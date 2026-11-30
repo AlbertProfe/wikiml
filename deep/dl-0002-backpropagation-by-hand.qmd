@@ -1,0 +1,225 @@
+---
+title: "Lab#DL-0002: Backpropagation by hand"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
+number-sections: true
+---
+
+::: {.labs}
+📘 **Lab#DL-0002: Backpropagation by hand**
+
+We already have a graph of plus and times. Now we walk it *backwards* and, at every node, apply the chain rule by hand: first on a tiny expression, then through a single neuron with a $\tanh$ activation.
+
+This lab follows Andrej Karpathy’s lecture [The spelled-out intro to neural networks and backpropagation: building micrograd](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} ([playlist](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}). The code lives in [AlbertProfe/wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"} (`z2h-01`), derived from [karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"} (MIT Licence).
+
+[Code on GitHub](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}
+:::
+
+The cells are live Python in the browser. We still write the gradients ourselves; the engine that does it for us comes in the next lab.
+
+# The chain rule, one node at a time
+
+The chain rule is less a formula than a habit: *each node only knows its local slope; the gradient of the final output is that local slope, multiplied by the gradient already sitting on the node’s output.*
+
+If $L$ depends on $d$ and $d$ depends on $e$, then
+
+$$
+\frac{\partial L}{\partial e} = \frac{\partial L}{\partial d} \cdot \frac{\partial d}{\partial e}.
+$$
+
+You never have to see the whole expression at once. You stand at a node, you ask “if my output wiggles, how does $L$ wiggle?” (that number has already arrived from above), and “if my input wiggles, how does my output wiggle?” (that is the local derivative, which plus and times know in their sleep). Multiply, and pass the product to the parent.
+
+An everyday picture: a chain of bicycle gears. Turning the first cog a little turns the last wheel by the product of the local ratios. You do not need a drawing of the whole bicycle; you need each ratio, and you multiply as you go.
+
+Karpathy’s first manual example starts at about **32:10**.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="1930" >}}
+
+# A small expression, filled in by hand
+
+Take the same expression as the previous lab:
+
+$$
+e = a \cdot b, \quad d = e + c, \quad L = d \cdot f
+$$
+
+with $a=2$, $b=-3$, $c=10$, $f=-2$. Then $e=-6$, $d=4$, $L=-8$.
+
+Start at the end: $\partial L / \partial L = 1$. For a product $L = d \cdot f$ the local derivatives swap the other factor, so
+
+$$
+\frac{\partial L}{\partial d} = f = -2, \qquad \frac{\partial L}{\partial f} = d = 4.
+$$
+
+Addition $d = e + c$ has local derivative $1$ on each input, so those parents just inherit $-2$:
+
+$$
+\frac{\partial L}{\partial e} = -2, \qquad \frac{\partial L}{\partial c} = -2.
+$$
+
+And $e = a \cdot b$ swaps factors again:
+
+$$
+\frac{\partial L}{\partial a} = (-2)\cdot b = 6, \qquad \frac{\partial L}{\partial b} = (-2)\cdot a = -4.
+$$
+
+::: {.code-unit #dl-0002-simple data-id="Ex#DL-2001"}
+[Ex#DL-2001](#dl-0002-simple){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+class Value:
+    def __init__(self, data, label=""):
+        self.data = data
+        self.grad = 0.0
+        self.label = label
+
+    def __repr__(self):
+        return f"Value({self.label}={self.data}, grad={self.grad})"
+
+a = Value(2.0, "a")
+b = Value(-3.0, "b")
+c = Value(10.0, "c")
+f = Value(-2.0, "f")
+e = Value(a.data * b.data, "e")
+d = Value(e.data + c.data, "d")
+L = Value(d.data * f.data, "L")
+
+# Fill gradients by hand, starting from L.
+L.grad = 1.0
+d.grad = f.data          # -2
+f.grad = d.data          #  4
+e.grad = d.grad * 1.0    # -2  (addition)
+c.grad = d.grad * 1.0    # -2
+a.grad = e.grad * b.data #  6
+b.grad = e.grad * a.data # -4
+
+for v in (a, b, c, e, d, f, L):
+    print(v)
+```
+:::
+
+Read $a.\mathrm{grad} = 6$ as advice: if you want $L$ to go *up*, increase $a$. A tiny bump $\Delta a = 0.01$ should lift $L$ by about $0.06$, from $-8$ to $-7.94$. You can check that by re-evaluating the expression, exactly as Karpathy does.
+
+```{mermaid}
+flowchart BT
+  a["a = 2, grad = 6"] --> e["e = −6, grad = −2"]
+  b["b = −3, grad = −4"] --> e
+  e --> d["d = 4, grad = −2"]
+  c["c = 10, grad = −2"] --> d
+  d --> L["L = −8, grad = 1"]
+  f["f = −2, grad = 4"] --> L
+```
+
+# One neuron, and tanh as a single node
+
+A neuron is just a slightly larger expression. Each input $x_i$ is multiplied by a weight $w_i$, the products are summed, a bias $b$ is added, and a squashing function such as $\tanh$ maps the result into $(-1, 1)$:
+
+$$
+n = x_1 w_1 + x_2 w_2 + b, \qquad o = \tanh(n).
+$$
+
+Karpathy builds this from about **52:52**. He treats $\tanh$ as *one* node, not as a pile of exponentials, and that is the point: a node can sit at any level of abstraction, so long as you know its local derivative,
+
+$$
+\frac{d}{dn}\tanh(n) = 1 - \tanh(n)^2 = 1 - o^2.
+$$
+
+The numbers in the lecture are chosen so the arithmetic comes out tidy: $x_1=2$, $x_2=0$, $w_1=-3$, $w_2=1$, and $b \approx 6.8814$, which makes $n \approx 0.8814$ and $o \approx 0.7071$.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="3172" >}}
+
+Start with $o.\mathrm{grad} = 1$. Then $n.\mathrm{grad} = 1 - o^2 \approx 0.5$. Every $+$ along the way just copies that $0.5$ backwards. The $\times$ nodes swap in the other factor, and one of them is zero because $x_2 = 0$: wiggling $w_2$ cannot change an input that is silent.
+
+::: {.code-unit #dl-0002-neuron data-id="Ex#DL-2002"}
+[Ex#DL-2002](#dl-0002-neuron){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+
+class Value:
+    def __init__(self, data, label=""):
+        self.data = data
+        self.grad = 0.0
+        self.label = label
+
+    def __repr__(self):
+        return f"{self.label:2s}  data={self.data: .4f}  grad={self.grad: .4f}"
+
+x1 = Value(2.0, "x1")
+x2 = Value(0.0, "x2")
+w1 = Value(-3.0, "w1")
+w2 = Value(1.0, "w2")
+b  = Value(6.8813735870195432, "b")
+n  = Value(x1.data * w1.data + x2.data * w2.data + b.data, "n")
+o  = Value(math.tanh(n.data), "o")
+
+o.grad = 1.0
+n.grad = (1 - o.data**2) * o.grad     # ~ 0.5
+# The two additions that built n just pass n.grad through.
+b.grad  = n.grad
+w1.grad = n.grad * x1.data            # ~  1.0
+x1.grad = n.grad * w1.data            # ~ -1.5
+w2.grad = n.grad * x2.data            #    0.0  (x2 is 0)
+x2.grad = n.grad * w2.data            # ~  0.5
+
+print("n =", n.data, "  o =", o.data)
+for v in (x1, x2, w1, w2, b, n, o):
+    print(v)
+```
+:::
+
+If you want this neuron’s output to rise, $w_1$ is the weight to increase (`w1.grad` is about $+1$). $w_2$ cannot help, not because the weight is bad, but because its input is zero in this example.
+
+Doing this by hand for a two-input neuron is already a little tedious. Doing it for a network is impossible. The next lab lets each operation remember its own local rule, and then walks the graph for us.
+
+# Summary
+
+| Idea | In one sentence |
+|---|---|
+| Chain rule | Local slope, multiplied by the gradient already on the output, is the gradient of the final result. |
+| Plus | Passes the incoming gradient through, unchanged. |
+| Times | Multiplies the incoming gradient by the *other* factor. |
+| $\tanh$ | Local derivative $1 - o^2$, where $o = \tanh(n)$. |
+| A neuron | Weighted sum plus bias, then an activation; backprop is the same walk as on any other expression. |
+| A gradient of zero | This input cannot change the output *in this example* (here, $w_2$ because $x_2 = 0$). |
+
+# FAQ
+
+**Why start from the end, with a gradient of $1$?**
+Because we are asking for the derivative of $L$ (or $o$) *with respect to $L$ itself*, which is $1$. Every earlier gradient is “how much do I affect that final node?”.
+
+**Why can $\tanh$ be a single node?**
+Because we know its local derivative. We could have built $\tanh$ from $\exp$ instead (Karpathy does this later, at **1:27:05**). The graph would be deeper and the answer the same. The size of a node is a modelling choice.
+
+**What does a negative weight gradient mean?**
+Decrease that weight if you want the output to go up. The sign is the direction; the magnitude is how much the output cares.
+
+**Is this already training?**
+Not yet. We have a direction for every slider. Training, in the last lab, is taking a small step in that direction, over and over.
+
+**Where is this in the lecture?**
+Manual backprop on a simple expression from **32:10**; a brief preview of one optimisation step at **51:10**; the neuron and $\tanh$ from **52:52**. Official YouTube chapter markers, checked on the video page (30 November 2026).
+
+# See also
+
+- [Lab#DL-0001: Derivatives and the computation graph](dl-0001-derivatives-and-the-computation-graph.qmd)
+- [Lab#DL-0003: Building micrograd](dl-0003-building-micrograd.qmd)
+- [ANN: Mathematical model](/ann/ann-mathematical.qmd)
+- [ANN: Activation functions](/ann/ann-activation-functions.qmd)
+
+# References
+
+- [1] Andrej Karpathy, *The spelled-out intro to neural networks and backpropagation: building micrograd*, 2022. [Video](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} in [Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}.
+- [2] Andrej Karpathy, *micrograd*, GitHub, MIT Licence. [https://github.com/karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"}
+- [3] Lab code: [AlbertProfe/wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}, tag `z2h-01`.

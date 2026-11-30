@@ -1,0 +1,367 @@
+---
+title: "Lab#DL-0004: From neuron to MLP and training"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
+number-sections: true
+pyodide:
+  packages:
+    - matplotlib
+---
+
+::: {.labs}
+📘 **Lab#DL-0004: From neuron to MLP and training**
+
+The engine can differentiate any expression. A neural network is one particular expression: a neuron, then a layer of them, then layers stacked as a multi-layer perceptron. We put a loss on top, take a small step against the gradient, and repeat on a tiny dataset of four examples.
+
+This lab follows Andrej Karpathy’s lecture [The spelled-out intro to neural networks and backpropagation: building micrograd](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} ([playlist](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}), from about **1:43:55**. The library and the training script are [`nn.py`](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/nn.py){.external target="_blank"} and [`train.py`](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/train.py){.external target="_blank"} in [wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"} (`z2h-01`), derived from [karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"} (MIT Licence).
+
+[Code on GitHub](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}
+:::
+
+The cells are live Python in the browser. There is no PyTorch here. The first cell rebuilds a compact engine so the page stands alone; the second cell trains.
+
+# A neuron, a layer, then an MLP
+
+Karpathy models the library on PyTorch’s `nn` modules, starting at **1:43:55**.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="6235" >}}
+
+- A **neuron** has a weight per input and a bias. It computes a weighted sum, plus the bias, then $\tanh$. The bias is the neuron’s “trigger happiness”: a higher bias means the neuron fires more readily.
+- A **layer** is just a list of neurons that all see the same inputs and do not talk to each other.
+- An **MLP** (multi-layer perceptron) is layers in a queue: the output of one is the input of the next. `MLP(3, [4, 4, 1])` means three inputs, two hidden layers of four neurons, and a single output.
+
+```{mermaid}
+flowchart LR
+  x1((x1)) --> H1[hidden 4]
+  x2((x2)) --> H1
+  x3((x3)) --> H1
+  H1 --> H2[hidden 4]
+  H2 --> y((y))
+```
+
+None of this is a new kind of mathematics. It is a tidy way to *build a large expression* whose leaves are the weights. `parameters()` collects those leaves so we can step them later. `zero_grad()` clears their `.grad` before the next backward pass.
+
+::: {.code-unit #dl-0004-mlp data-id="Ex#DL-4001"}
+[Ex#DL-4001](#dl-0004-mlp){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+random.seed(0)
+
+class Value:
+    def __init__(self, data, _children=(), _op=""):
+        self.data = data
+        self.grad = 0.0
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+    def __pow__(self, p):
+        out = Value(self.data ** p, (self,), f"**{p}")
+        def _backward():
+            self.grad += p * (self.data ** (p - 1)) * out.grad
+        out._backward = _backward
+        return out
+    def __neg__(self): return self * -1
+    def __radd__(self, other): return self + other
+    def __sub__(self, other): return self + (-other)
+    def tanh(self):
+        t = (math.exp(2 * self.data) - 1) / (math.exp(2 * self.data) + 1)
+        out = Value(t, (self,), "tanh")
+        def _backward():
+            self.grad += (1 - t**2) * out.grad
+        out._backward = _backward
+        return out
+    def backward(self):
+        topo, visited = [], set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = 1.0
+        for v in reversed(topo):
+            v._backward()
+
+class Neuron:
+    def __init__(self, nin):
+        self.w = [Value(random.uniform(-1, 1)) for _ in range(nin)]
+        self.b = Value(random.uniform(-1, 1))
+    def __call__(self, x):
+        return sum((wi * xi for wi, xi in zip(self.w, x)), self.b).tanh()
+    def parameters(self):
+        return self.w + [self.b]
+
+class Layer:
+    def __init__(self, nin, nout):
+        self.neurons = [Neuron(nin) for _ in range(nout)]
+    def __call__(self, x):
+        out = [n(x) for n in self.neurons]
+        return out[0] if len(out) == 1 else out
+    def parameters(self):
+        return [p for n in self.neurons for p in n.parameters()]
+
+class MLP:
+    def __init__(self, nin, nouts):
+        sz = [nin] + list(nouts)
+        self.layers = [Layer(sz[i], sz[i + 1]) for i in range(len(nouts))]
+    def __call__(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+    def parameters(self):
+        return [p for layer in self.layers for p in layer.parameters()]
+    def zero_grad(self):
+        for p in self.parameters():
+            p.grad = 0.0
+
+model = MLP(3, [4, 4, 1])
+print("parameters:", len(model.parameters()))
+print("one forward pass:", model([2.0, 3.0, -1.0]))
+```
+:::
+
+`MLP(3, [4, 4, 1])` has $41$ parameters: $(3\times 4 + 4) + (4\times 4 + 4) + (4\times 1 + 1) = 16 + 20 + 5$. The exact output of the first forward pass does not matter; the weights are random. What matters is that it is an ordinary `Value`, so `.backward()` already works on it.
+
+# A tiny dataset, a loss, and a step
+
+From **1:51:04** Karpathy uses four examples, each with three numbers, and targets in $\{+1, -1\}$. It is a miniature binary classifier, small enough that you can watch every prediction.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="6664" >}}
+
+$$
+\begin{aligned}
+x^{(1)} &= (2, 3, -1),\quad y^{(1)} = +1 \\
+x^{(2)} &= (3, -1, 0.5),\quad y^{(2)} = -1 \\
+x^{(3)} &= (0.5, 1, 1),\quad y^{(3)} = -1 \\
+x^{(4)} &= (1, 1, -1),\quad y^{(4)} = +1
+\end{aligned}
+$$
+
+The loss is the sum of squared errors, $\sum_i (y_{\mathrm{pred}}^{(i)} - y^{(i)})^2$. It is zero only when every prediction hits its target. One call to `loss.backward()` fills a gradient into every weight. Then each parameter takes a small step
+
+$$
+p \leftarrow p - \eta \cdot \frac{\partial L}{\partial p}
+$$
+
+with a learning rate $\eta$. That is gradient descent: walk downhill on the loss, a short step at a time.
+
+The loop, shown from **2:01:12**, is always the same four beats: **forward**, **zero the gradients**, **backward**, **update**. Forgetting to zero is a classic bug. Because `_backward` uses `+=`, a second backward pass would add a fresh gradient on top of the old one and the step would look mysteriously too large. A toy problem can hide it for a while; then it bites.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="7272" >}}
+
+::: {.code-unit #dl-0004-train data-id="Ex#DL-4002"}
+[Ex#DL-4002](#dl-0004-train){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 7
+#| fig-height: 4
+# Self-contained: the compact engine from the previous cell is repeated
+# so this one still runs if you press Run Code on it alone.
+import math, random
+import matplotlib.pyplot as plt
+random.seed(0)
+
+class Value:
+    def __init__(self, data, _children=(), _op=""):
+        self.data = data
+        self.grad = 0.0
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+    def __pow__(self, p):
+        out = Value(self.data ** p, (self,), f"**{p}")
+        def _backward():
+            self.grad += p * (self.data ** (p - 1)) * out.grad
+        out._backward = _backward
+        return out
+    def __neg__(self): return self * -1
+    def __radd__(self, other): return self + other
+    def __sub__(self, other): return self + (-other)
+    def tanh(self):
+        t = (math.exp(2 * self.data) - 1) / (math.exp(2 * self.data) + 1)
+        out = Value(t, (self,), "tanh")
+        def _backward():
+            self.grad += (1 - t**2) * out.grad
+        out._backward = _backward
+        return out
+    def backward(self):
+        topo, visited = [], set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = 1.0
+        for v in reversed(topo):
+            v._backward()
+
+class Neuron:
+    def __init__(self, nin):
+        self.w = [Value(random.uniform(-1, 1)) for _ in range(nin)]
+        self.b = Value(random.uniform(-1, 1))
+    def __call__(self, x):
+        return sum((wi * xi for wi, xi in zip(self.w, x)), self.b).tanh()
+    def parameters(self):
+        return self.w + [self.b]
+
+class Layer:
+    def __init__(self, nin, nout):
+        self.neurons = [Neuron(nin) for _ in range(nout)]
+    def __call__(self, x):
+        out = [n(x) for n in self.neurons]
+        return out[0] if len(out) == 1 else out
+    def parameters(self):
+        return [p for n in self.neurons for p in n.parameters()]
+
+class MLP:
+    def __init__(self, nin, nouts):
+        sz = [nin] + list(nouts)
+        self.layers = [Layer(sz[i], sz[i + 1]) for i in range(len(nouts))]
+    def __call__(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+    def parameters(self):
+        return [p for layer in self.layers for p in layer.parameters()]
+    def zero_grad(self):
+        for p in self.parameters():
+            p.grad = 0.0
+
+model = MLP(3, [4, 4, 1])
+
+
+xs = [
+    [2.0, 3.0, -1.0],
+    [3.0, -1.0, 0.5],
+    [0.5, 1.0, 1.0],
+    [1.0, 1.0, -1.0],
+]
+ys = [1.0, -1.0, -1.0, 1.0]
+
+steps = 80
+learning_rate = 0.1
+history = []
+for step in range(steps + 1):
+    ypred = [model(x) for x in xs]
+    loss = sum((yout - ygt) ** 2 for ygt, yout in zip(ys, ypred))
+    model.zero_grad()
+    loss.backward()
+    for p in model.parameters():
+        p.data -= learning_rate * p.grad
+    history.append(loss.data)
+    if step % 20 == 0 or step == steps:
+        preds = [round(y.data, 3) for y in ypred]
+        print(f"step {step:3d}  loss={loss.data:.4f}  preds={preds}")
+
+print("targets:", ys)
+
+plt.plot(history)
+plt.xlabel("step")
+plt.ylabel("sum of squared errors")
+plt.title("Loss on the four-example dataset")
+plt.show()
+```
+:::
+
+The predictions should drift towards $+1, -1, -1, +1$, and the loss should fall. If you re-run the first cell you get a new random start; the curve will look different and the destination should be the same idea.
+
+On your own machine you can run the same loop from the repo, with a few more steps:
+
+```bash
+git clone https://github.com/AlbertProfe/wikiml-zero-to-hero.git
+cd wikiml-zero-to-hero/01-micrograd
+python train.py
+```
+
+# What does not change when the network grows
+
+Karpathy’s summary, from **2:14:03**, is the sentence to keep: a production model has vastly more parameters and a different loss, but the loop is the same. Forward, zero, backward, update. micrograd works on scalars so you can *see* every node; PyTorch packs those scalars into tensors so the same mathematics can run quickly. You have already implemented the thing that libraries wrap.
+
+# Summary
+
+| Idea | In one sentence |
+|---|---|
+| Neuron | Weighted sum of inputs, plus a bias, then $\tanh$. |
+| Layer | Several neurons that share the same inputs and are otherwise independent. |
+| MLP | Layers chained so each feeds the next. |
+| Loss | A single number that says how wrong the whole network is (here, the sum of squared errors). |
+| Gradient descent | Move every parameter a little against its gradient, $p \leftarrow p - \eta\,\partial L/\partial p$. |
+| Training loop | Forward, `zero_grad`, backward, update; repeat. |
+| `zero_grad` | Required because gradients *accumulate*; leftover grads make a silently oversized step. |
+
+# FAQ
+
+**Why $\tanh$ and not ReLU?**
+Because that is what the lecture uses, and it matches the neuron we differentiated by hand. The official [micrograd](https://github.com/karpathy/micrograd){.external target="_blank"} repository uses ReLU in `Neuron`. The local derivative changes; the rest of the library does not.
+
+**Why only four examples?**
+So you can watch them. The same loop trains a model on thousands of examples; the arithmetic does not change.
+
+**What learning rate should I use?**
+Small enough not to bounce past the bottom, large enough not to crawl. $0.1$ is comfortable on this toy. If the loss explodes, shrink $\eta$.
+
+**Why is the last layer a single neuron?**
+Because we want one number per example, a score we can compare to $+1$ or $-1$. A classification head with more classes would be a larger last layer and a different loss; the MLP wiring would be the same.
+
+**Where is this in the lecture?**
+Building `Neuron`, `Layer`, and `MLP` from **1:43:55**; the tiny dataset and the loss from **1:51:04**; collecting parameters at **1:57:56**; manual gradient descent and training from **2:01:12**; the summary from **2:14:03**. Official YouTube chapter markers, checked on the video page (30 November 2026).
+
+# See also
+
+- [Lab#DL-0003: Building micrograd](dl-0003-building-micrograd.qmd)
+- [The learning loop](/foundations/ml-learning-loop.qmd)
+- [ANN: model and demos](/ann/ann-model-and-demos.qmd)
+- [nn.py](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/nn.py){.external target="_blank"} and [train.py](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/train.py){.external target="_blank"} in the lab repo
+
+# References
+
+- [1] Andrej Karpathy, *The spelled-out intro to neural networks and backpropagation: building micrograd*, 2022. [Video](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} in [Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}.
+- [2] Andrej Karpathy, *micrograd*, GitHub, MIT Licence. [https://github.com/karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"}
+- [3] Lab code: [AlbertProfe/wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}, tag `z2h-01`.

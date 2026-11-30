@@ -3,6 +3,7 @@
 
 Fails the render on a missing required field, a duplicate id, or a missing
 code folder (and starter.py) for types that keep their code in data/.
+Labs (type: lab) need repo, path and ref, and must not have a starter.py folder.
 sample_output must not be stored in YAML; it lives in sample.txt.
 files / filesQty are computed from the folder and never read from YAML.
 Warns if solution is show or toggle but solution.py is missing.
@@ -21,7 +22,10 @@ DATA = ROOT / "data"
 GEN = ROOT / "_generated"
 
 REQUIRED = ("id", "name", "tags", "description", "credit")
-REQUIRED_ALSO = ("type", "section", "level", "source", "page", "status", "solution")
+REQUIRED_COMMON = ("type", "section", "level", "source", "page", "status")
+# Local examples/Helsinki entries also need a solution visibility field.
+# Labs live in GitHub repos and need a pin: repo, path, ref.
+LAB_FIELDS = ("repo", "path", "ref")
 CREDIT_FIELDS = ("author", "url", "licence")
 SOLUTIONS = {"show", "toggle", "hidden"}
 # Labs live in GitHub repos; examples and Helsinki exercises keep code here.
@@ -104,7 +108,13 @@ def load_catalogs() -> list[dict]:
 def validate_entry(
     item: dict, loc: str, expected_sec: str, seen: dict[str, str], yml: Path
 ) -> None:
-    for key in REQUIRED + REQUIRED_ALSO:
+    entry_type_early = str(item.get("type") or "").lower()
+    also = list(REQUIRED_COMMON)
+    if entry_type_early in LOCAL_CODE_TYPES or entry_type_early == "":
+        also.append("solution")
+    if entry_type_early == "lab":
+        also.extend(LAB_FIELDS)
+    for key in list(REQUIRED) + also:
         if key not in item or item[key] in (None, ""):
             err(f"{loc}: missing required field '{key}'")
 
@@ -149,7 +159,10 @@ def validate_entry(
 
     entry_type = str(item.get("type") or "").lower()
     folder = folder_for(str(eid)) if eid else None
-    if entry_type in LOCAL_CODE_TYPES:
+    if entry_type == "lab":
+        # Labs are pinned GitHub trees; they must not require data/<sec>/.../starter.py
+        pass
+    elif entry_type in LOCAL_CODE_TYPES:
         if folder is None:
             return
         rel = folder.relative_to(ROOT)

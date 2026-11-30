@@ -1,0 +1,258 @@
+---
+title: "Lab#DL-0003: Building micrograd"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
+number-sections: true
+---
+
+::: {.labs}
+📘 **Lab#DL-0003: Building micrograd**
+
+Manual backprop is “obviously ridiculous” for anything bigger than a toy, as Karpathy puts it. Each operation will now remember how to push a gradient to its inputs. `backward()` will sort the graph and call those functions in reverse. We also fix the bug that appears when one value is used twice, and we look at the same neuron in PyTorch — as a reading note, because the browser cell cannot import `torch`.
+
+This lab follows Andrej Karpathy’s lecture [The spelled-out intro to neural networks and backpropagation: building micrograd](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} ([playlist](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}). The finished engine is [`engine.py`](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/engine.py){.external target="_blank"} in [wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"} (`z2h-01`), derived from [karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"} (MIT Licence).
+
+[Code on GitHub](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/engine.py){.external target="_blank"}
+:::
+
+The cells are live Python in the browser, pure Python only.
+
+# Each operation stores a little `_backward`
+
+At about **1:09:02** Karpathy hangs a closure on every new `Value`. The closure knows the parents of that node and the local rule we used by hand in the previous lab. It is not called yet. It is just filed away.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="4142" >}}
+
+- Addition: `self.grad += out.grad` and the same for the other parent.
+- Multiplication: multiply `out.grad` by the *other* factor.
+- $\tanh$: multiply `out.grad` by $1 - t^2$.
+
+The `+=` is not a flourish. We will need it the moment a value is used in two places.
+
+# `backward()`: sort, then walk in reverse
+
+A node’s gradient is finished only after every node that *depends* on it has already passed gradient back. That is a topological order of the graph, walked in reverse, starting from the output with `.grad = 1`. Karpathy implements this at about **1:17:32**.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="4652" >}}
+
+The picture is a kitchen: you cannot put away a bowl until every dish that used it has been washed. Depth-first search, adding a node only after its children, gives you that order.
+
+::: {.code-unit #dl-0003-engine data-id="Ex#DL-3001"}
+[Ex#DL-3001](#dl-0003-engine){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+
+class Value:
+    def __init__(self, data, _children=(), _op="", label=""):
+        self.data = data
+        self.grad = 0.0
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+        self.label = label
+
+    def __repr__(self):
+        name = self.label or "?"
+        return f"Value({name}={self.data:.4f}, grad={self.grad:.4f})"
+
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+
+    def tanh(self):
+        t = (math.exp(2 * self.data) - 1) / (math.exp(2 * self.data) + 1)
+        out = Value(t, (self,), "tanh")
+        def _backward():
+            self.grad += (1 - t**2) * out.grad
+        out._backward = _backward
+        return out
+
+    def backward(self):
+        topo, visited = [], set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = 1.0
+        for v in reversed(topo):
+            v._backward()
+
+x1 = Value(2.0, label="x1")
+x2 = Value(0.0, label="x2")
+w1 = Value(-3.0, label="w1")
+w2 = Value(1.0, label="w2")
+b  = Value(6.8813735870195432, label="b")
+n = x1 * w1 + x2 * w2 + b
+n.label = "n"
+o = n.tanh(); o.label = "o"
+o.backward()
+for v in (x1, x2, w1, w2, b, n, o):
+    print(v)
+```
+:::
+
+These should be the same gradients we filled in by hand: $w_1 \approx 1$, $x_1 \approx -1.5$, $w_2 = 0$, $x_2 \approx 0.5$, $n \approx 0.5$. The engine has caught up with the notebook.
+
+# A value used twice must *accumulate*
+
+Here is the bug Karpathy catches at **1:22:28**. Suppose $L = a + a$, or more honestly $L = d * d$ with $d$ coming from earlier. If `_backward` *assigns* (`=`) instead of adding (`+=`), the second use overwrites the first, and half the gradient vanishes.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="4948" >}}
+
+The calculus is the multivariable chain rule: if $L$ depends on $a$ along two paths, the derivatives add. The everyday picture is two pipes into the same tank; you count both flows.
+
+::: {.code-unit #dl-0003-twice data-id="Ex#DL-3002"}
+[Ex#DL-3002](#dl-0003-twice){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Reuses Value from the previous cell in this page if you ran it;
+# the class is repeated so the cell also stands alone.
+class Value:
+    def __init__(self, data, _children=(), _op=""):
+        self.data = data
+        self.grad = 0.0
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+
+    def backward(self):
+        topo, visited = [], set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = 1.0
+        for v in reversed(topo):
+            v._backward()
+
+a = Value(3.0)
+L = a + a          # 2a, so dL/da should be 2
+L.backward()
+print("L = a + a:     a.grad =", a.grad, "(want 2)")
+
+b = Value(3.0)
+M = b * b          # b^2, so dM/db should be 6
+M.backward()
+print("M = b * b:     b.grad =", b.grad, "(want 6)")
+```
+:::
+
+If you mentally replace `+=` with `=` in `__add__`, `a + a` would report `a.grad = 1`. That is the bug. The same trap is why a training loop must *zero* the gradients before the next `backward()`: otherwise yesterday’s advice is still in the tank. We will meet that properly in the next lab.
+
+# The same neuron in PyTorch, as a reading note
+
+From **1:39:31** Karpathy rebuilds the two-input neuron with `torch.Tensor` and `requires_grad=True`, calls `.backward()`, and checks that the gradients match micrograd. That comparison is the right one to have in your head. It is **not runnable in this page**: the browser kernel is Pyodide, which has no PyTorch, and we will not pretend otherwise.
+
+{{< video https://www.youtube.com/watch?v=VMj-3S1tku0 start="5971" >}}
+
+If you run this on your own machine, with PyTorch installed, you should see the same $2.0$, $0.0$, $-3.0$, $1.0$ pattern we already have, and gradients about $1$, $0$, $-1.5$, $0.5$ on $x_1, x_2, w_1, w_2$ — wait, on $w_1, x_1, w_2, x_2$ as before. The API is noisier (`dtype=float64`, `item()`, `grad`); the mathematics is the same.
+
+```python
+# Not run here: PyTorch is not available in the browser cell.
+# Compare on your machine after: pip install torch
+import torch
+
+x1 = torch.Tensor([2.0]).double(); x1.requires_grad = True
+x2 = torch.Tensor([0.0]).double(); x2.requires_grad = True
+w1 = torch.Tensor([-3.0]).double(); w1.requires_grad = True
+w2 = torch.Tensor([1.0]).double(); w2.requires_grad = True
+b = torch.Tensor([6.8813735870195432]).double(); b.requires_grad = True
+n = x1 * w1 + x2 * w2 + b
+o = torch.tanh(n)
+o.backward()
+print(o.item(), n.item())
+print("x1", x1.grad.item(), "w1", w1.grad.item())
+print("x2", x2.grad.item(), "w2", w2.grad.item())
+```
+
+micrograd is not a toy because it is wrong. It is a toy because it is slow: it works on one scalar at a time. PyTorch batches those scalars into tensors so the same backward pass can run in parallel. The chain rule does not change.
+
+# Summary
+
+| Idea | In one sentence |
+|---|---|
+| `_backward` | A closure on each node that knows how to push `out.grad` to its parents. |
+| Topological sort | Visit a node only after its children; then walk that list in reverse. |
+| `backward()` | Set the output gradient to $1$, then call `_backward` from the end of the graph to the start. |
+| `+=`, not `=` | A value used twice has two contributions, and they must add. |
+| `zero_grad` | The other side of `+=`: wipe yesterday’s gradients before the next backward pass. |
+| PyTorch | The same math, on tensors; not available in these browser cells. |
+
+# FAQ
+
+**Why a closure, not a big `if op == "+"` switch?**
+Each node already knows its parents and its operation. A closure captures exactly that, and `backward()` does not have to care what kind of node it is visiting.
+
+**What if the graph has a cycle?**
+It should not. A computation graph of ordinary arithmetic is acyclic: you cannot use an output as its own ancestor. The visited set in `build_topo` also stops us from walking the same node twice.
+
+**Why does addition use `+= out.grad` even when the two parents are different objects?**
+Because the *same* object might also appear in another node. Using `+=` everywhere means we never have to special-case “is this used twice?”.
+
+**Can I check a gradient without PyTorch?**
+Yes: nudge the input by a tiny $h$, re-run the forward pass, and divide the change in the output by $h$, as in Lab#DL-0001. Karpathy does this constantly.
+
+**Where is this in the lecture?**
+`_backward` from **1:09:02**; `backward()` and the topological sort from **1:17:32**; the “used twice” bug from **1:22:28**; the PyTorch comparison from **1:39:31**. Official YouTube chapter markers, checked on the video page (30 November 2026).
+
+# See also
+
+- [Lab#DL-0002: Backpropagation by hand](dl-0002-backpropagation-by-hand.qmd)
+- [Lab#DL-0004: From neuron to MLP and training](dl-0004-from-neuron-to-mlp.qmd)
+- [engine.py in the lab repo](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/engine.py){.external target="_blank"}
+
+# References
+
+- [1] Andrej Karpathy, *The spelled-out intro to neural networks and backpropagation: building micrograd*, 2022. [Video](https://www.youtube.com/watch?v=VMj-3S1tku0){.external target="_blank"} in [Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ){.external target="_blank"}.
+- [2] Andrej Karpathy, *micrograd*, GitHub, MIT Licence. [https://github.com/karpathy/micrograd](https://github.com/karpathy/micrograd){.external target="_blank"}
+- [3] Lab code: [AlbertProfe/wikiml-zero-to-hero](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}, tag `z2h-01`.
