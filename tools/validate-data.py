@@ -3,10 +3,13 @@
 
 Fails the render on a missing required field, a duplicate id, or a missing
 code folder (and starter.py) for types that keep their code in data/.
-Labs (type: lab) need repo, path and ref, and must not have a starter.py folder.
+Labs (type: lab) are either a pinned GitHub tree (repo, path and ref) or an
+in-repo folder (path only, no repo/ref). They must not have a starter.py
+folder under data/.
 sample_output must not be stored in YAML; it lives in sample.txt.
 files / filesQty are computed from the folder and never read from YAML.
 Warns if solution is show or toggle but solution.py is missing.
+IDs may be Ex#PY-0001 / Lab#DL-0001, or the Lab#LL01-1 / Ex#LL01-2 form.
 """
 from __future__ import annotations
 
@@ -24,13 +27,16 @@ GEN = ROOT / "_generated"
 REQUIRED = ("id", "name", "tags", "description", "credit")
 REQUIRED_COMMON = ("type", "section", "level", "source", "page", "status")
 # Local examples/Helsinki entries also need a solution visibility field.
-# Labs live in GitHub repos and need a pin: repo, path, ref.
+# External labs need a pin: repo, path, ref. In-repo labs need path only.
 LAB_FIELDS = ("repo", "path", "ref")
 CREDIT_FIELDS = ("author", "url", "licence")
 SOLUTIONS = {"show", "toggle", "hidden"}
-# Labs live in GitHub repos; examples and Helsinki exercises keep code here.
+# Examples and Helsinki exercises keep code under data/; labs may be external or in-repo.
 LOCAL_CODE_TYPES = {"example", "helsinki"}
-ID_RE = re.compile(r"^(Ex|Lab)#[A-Z]{2}-\d{4}$")
+# Lab#DL-0001 / Ex#PY-0001, or Lab#LL01-1 / Ex#LL01-2 (do not invent mixed forms).
+ID_RE = re.compile(
+    r"^(Ex|Lab)#(?:[A-Z]{2}-\d{4}|[A-Z]{2}\d{2}-\d+)$"
+)
 FORBIDDEN_STORED = ("files", "filesQty", "files_qty", "sample_output")
 
 errors: list[str] = []
@@ -113,7 +119,10 @@ def validate_entry(
     if entry_type_early in LOCAL_CODE_TYPES or entry_type_early == "":
         also.append("solution")
     if entry_type_early == "lab":
-        also.extend(LAB_FIELDS)
+        if item.get("repo"):
+            also.extend(LAB_FIELDS)
+        else:
+            also.append("path")
     for key in list(REQUIRED) + also:
         if key not in item or item[key] in (None, ""):
             err(f"{loc}: missing required field '{key}'")
@@ -125,7 +134,9 @@ def validate_entry(
     eid = item.get("id")
     if eid:
         if not ID_RE.match(str(eid)):
-            err(f"{loc}: id '{eid}' must look like Ex#PY-0001 or Lab#FU-0003")
+            err(
+                f"{loc}: id '{eid}' must look like Ex#PY-0001, Lab#FU-0003, or Lab#LL01-1"
+            )
         elif eid in seen:
             err(f"{loc}: duplicate id '{eid}' (already in {seen[eid]})")
         else:
@@ -160,8 +171,18 @@ def validate_entry(
     entry_type = str(item.get("type") or "").lower()
     folder = folder_for(str(eid)) if eid else None
     if entry_type == "lab":
-        # Labs are pinned GitHub trees; they must not require data/<sec>/.../starter.py
-        pass
+        # External labs are pinned GitHub trees; in-repo labs need a real folder.
+        # Neither kind requires data/<sec>/.../starter.py.
+        if not item.get("repo"):
+            rel = str(item.get("path") or "").strip().lstrip("/")
+            folder = (ROOT / rel) if rel else None
+            if not rel or folder is None or not folder.is_dir():
+                err(
+                    f"{loc}: in-repo lab needs an existing folder in 'path' "
+                    f"(got {item.get('path')!r})"
+                )
+            elif not folder.resolve().is_relative_to(ROOT.resolve()):
+                err(f"{loc}: lab path '{rel}' must stay inside the repo")
     elif entry_type in LOCAL_CODE_TYPES:
         if folder is None:
             return
