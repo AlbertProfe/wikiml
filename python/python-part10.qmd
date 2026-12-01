@@ -1,16 +1,535 @@
 ---
 title: "Python Helsinki: 10"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
 ---
 
 # Advanced Course in Programming: Part 10
 
-## Object-oriented programming techniques
+## Class hierarchies, OOP techniques, a larger application
 
 - [Part 10](https://programming-24.mooc.fi/part-10/){.external target='_blank'}
 - [Part 1: Class hierarchies](https://programming-24.mooc.fi/part-10/1-class-hierarchies){.external target='_blank'}
 - [Part 2: Access modifiers](https://programming-24.mooc.fi/part-10/2-access-modifiers){.external target='_blank'}
-- [Part 3: Object oriented programming techniques](https://programming-24.mooc.fi/part-10/3-object-oriented-programming-techniques){.external target='_blank'}
+- [Part 3: Object oriented programming techniques](https://programming-24.mooc.fi/part-10/3-oo-programming-techniques){.external target='_blank'}
+- [Part 4: Developing a larger application](https://programming-24.mooc.fi/part-10/4-application-development){.external target='_blank'}
 
+In Part 9 we learned to hide attributes, share a class variable, and put one object inside another. This part is about *families* of classes: a base class that holds what is common, a derived class that adds what is special, and a handful of techniques that make objects feel like native Python. At the end we split a slightly larger program into a few classes that each have one job. The cells are live Python in the browser. There is no install, and they cannot prompt you: change the values in the code and run again.
 
 # Some notes
 
+## Class hierarchies
+
+Two classes often share some of the same attributes. A rider and a mechanic both have a name and an email, and both need the same "change the email domain" method. Copying that code twice is a waste, and a later fix has to be made in two places. Combining everything into one class is not better: every rider would then carry a shop name they do not use.
+
+**Inheritance** is the usual answer. You write a base class with the shared traits, and each special class inherits them and adds its own. The derived class name is followed by the base class in parentheses:
+
+```{pyodide}
+#| autorun: true
+class Member:
+    def __init__(self, name, email):
+        self.name = name
+        self.email = email
+
+    def update_email_domain(self, new_domain):
+        old_domain = self.email.split("@")[1]
+        self.email = self.email.replace(old_domain, new_domain)
+
+class Rider(Member):
+    def __init__(self, name, email, bike):
+        super().__init__(name, email)
+        self.bike = bike
+
+class Mechanic(Member):
+    def __init__(self, name, email, shop):
+        super().__init__(name, email)
+        self.shop = shop
+
+ada = Rider("Ada Rider", "ada@example.com", "steel tourer")
+ada.update_email_domain("example.edu")
+print(ada.email, ada.bike)
+
+lee = Mechanic("Lee Spanner", "lee@example.fi", "North workshop")
+lee.update_email_domain("example.ex")
+print(lee.email, lee.shop)
+```
+
+`Rider` and `Mechanic` both inherit `update_email_domain`. You did not rewrite it. The constructor of the derived class calls `super().__init__` so the base class can set the shared attributes, and then it sets the ones that only this class has. `super()` is how you reach a trait in the base class; you leave `self` out of that call, because Python adds it for you.
+
+A derived class can also **override** a method: it defines a method with the same name, and that version is the one used on its objects. Methods that were *not* overridden stay inherited. A crate always adds a record at the end. A rack lets you choose the slot:
+
+```{pyodide}
+#| autorun: true
+class Record:
+    def __init__(self, title, artist):
+        self.title = title
+        self.artist = artist
+
+class Crate:
+    def __init__(self):
+        self.records = []
+
+    def add(self, record):
+        self.records.append(record)
+
+    def list_records(self):
+        for record in self.records:
+            print(f"{record.title} ({record.artist})")
+
+class Rack(Crate):
+    def __init__(self):
+        super().__init__()
+
+    def add(self, record, location):
+        self.records.insert(location, record)
+
+r1 = Record("Kind of Blue", "Miles Davis")
+r2 = Record("Blue", "Joni Mitchell")
+r3 = Record("Hejira", "Joni Mitchell")
+
+crate = Crate()
+crate.add(r1)
+crate.add(r2)
+crate.add(r3)
+
+rack = Rack()
+rack.add(r1, 0)
+rack.add(r2, 0)
+rack.add(r3, 0)
+
+print("Crate:")
+crate.list_records()
+print()
+print("Rack:")
+rack.list_records()
+```
+
+`list_records` is the same for both, because `Rack` did not override it. The rack received the records at the front, so the last one added is printed first.
+
+Even after you override a method, you can still call the original through `super()`. A gold travel card uses the ordinary bonus, then adds a little extra:
+
+```{pyodide}
+#| autorun: true
+class Trip:
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+
+class TravelCard:
+    def __init__(self):
+        self.trips = []
+
+    def add_trip(self, trip):
+        self.trips.append(trip)
+
+    def bonus(self):
+        total = 0
+        for trip in self.trips:
+            total += trip.price * 0.05
+        return total
+
+class GoldCard(TravelCard):
+    def __init__(self):
+        super().__init__()
+
+    def bonus(self):
+        return super().bonus() * 1.05
+
+ordinary = TravelCard()
+ordinary.add_trip(Trip("Coast line", 20))
+ordinary.add_trip(Trip("Hill walk", 10))
+
+gold = GoldCard()
+gold.add_trip(Trip("Coast line", 20))
+gold.add_trip(Trip("Hill walk", 10))
+
+print(ordinary.bonus())
+print(gold.bonus())
+```
+
+A derived class can use every trait of its base class, except the private ones (two underscores). Those stay hidden even from the subclass. We will come back to that in the next section. If the attributes of the derived class are exactly those of the base class, the derived constructor can be just `super().__init__()` and nothing more.
+
+{{< ex Ex#PY-0012 >}}
+
+`DeadlineTask` should print the title and the due date. A plain `Task` prints only the title. Try adding a third class, such as a repeating task, if you want a little more work.
+
+## Access modifiers
+
+In Part 9 we hid an attribute from the *client* with two underscores. That hiding also applies to a derived class. If a notebook stores its pages in `self.__pages`, a "pro" subclass cannot loop over `self.__pages` to search them. Python will look for a mangled name that belongs to the subclass, and you get an `AttributeError`:
+
+```{pyodide}
+#| autorun: true
+class Notebook:
+    def __init__(self):
+        self.__pages = []
+
+    def add(self, page):
+        self.__pages.append(page)
+
+class SearchNotebook(Notebook):
+    def __init__(self):
+        super().__init__()
+
+    def find(self, word):
+        found = []
+        for page in self.__pages:
+            if word in page:
+                found.append(page)
+        return found
+
+book = SearchNotebook()
+book.add("buy bread")
+try:
+    print(book.find("bread"))
+except AttributeError as err:
+    print(err)
+```
+
+Many languages have a middle ground called **protected**: hidden from the client, but visible to subclasses. Python has no keyword for this. The convention is a *single* underscore: `self._pages`. Nothing in the language stops a client from touching it, but you are expected not to. A subclass may use it freely:
+
+```{pyodide}
+#| autorun: true
+class Notebook:
+    def __init__(self):
+        self._pages = []
+
+    def add(self, page):
+        self._pages.append(page)
+
+    def all_pages(self):
+        return ", ".join(self._pages)
+
+class SearchNotebook(Notebook):
+    def __init__(self):
+        super().__init__()
+
+    def find(self, word):
+        found = []
+        for page in self._pages:
+            if word in page:
+                found.append(page)
+        return found
+
+book = SearchNotebook()
+book.add("buy bread")
+book.add("call the workshop")
+book.add("buy stamps")
+print(book.find("buy"))
+print(book.all_pages())
+```
+
+The same rule applies to methods. A helper that both the base class and a subclass need can be protected:
+
+```{pyodide}
+#| autorun: true
+class Person:
+    def __init__(self, name):
+        self._name = self._title_case(name)
+
+    def _title_case(self, name):
+        parts = []
+        for part in name.split(" "):
+            parts.append(part.capitalize())
+        return " ".join(parts)
+
+class Player(Person):
+    def __init__(self, name, nickname, role):
+        super().__init__(name)
+        self._nickname = self._title_case(nickname)
+        self._role = role
+
+    def __str__(self):
+        return f"{self._name} ({self._nickname}), {self._role}"
+
+print(Player("ada lovelace", "ada", "captain"))
+```
+
+A short map of the three conventions:
+
+| Access | Example | Visible to the client | Visible to a derived class |
+| --- | --- | --- | --- |
+| Public | `self.name` | yes | yes |
+| Protected | `self._name` | no (by convention) | yes |
+| Private | `self.__name` | no | no |
+
+::: {.callout-note}
+# Choose protected when a subclass needs the data
+
+Use `__` when only the class that *defines* the attribute should touch it. Use `_` when a future subclass will need to read or change it, but ordinary client code should still go through the public methods.
+:::
+
+{{< ex Ex#PY-0013 >}}
+
+`containing("red")` should find the mug and the plate, and leave the blue bowl out. The list lives in `_items`, so the subclass can see it. Try adding a method that counts the matches, or one that removes an item.
+
+## Object oriented programming techniques
+
+A method can return an object of the same class. A shirt can hand you a sale copy of itself, at a lower price, without changing the original:
+
+```{pyodide}
+#| autorun: true
+class Shirt:
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+
+    def __str__(self):
+        return f"{self.name} (price {self.price})"
+
+    def on_sale(self):
+        return Shirt(self.name, self.price * 0.75)
+
+plain = Shirt("Linen shirt", 40)
+sale = plain.on_sale()
+print(plain)
+print(sale)
+```
+
+Inside the class, `self` is the object the method was called on. You can return `self` itself, not just one of its attributes. A method that picks the cheaper of two shirts can return one of the two objects:
+
+```{pyodide}
+#| autorun: true
+class Shirt:
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+
+    def __str__(self):
+        return f"{self.name} (price {self.price})"
+
+    def cheaper(self, other):
+        if self.price < other.price:
+            return self
+        return other
+
+linen = Shirt("Linen shirt", 40)
+wool = Shirt("Wool shirt", 55)
+print(linen.cheaper(wool))
+```
+
+That works, but it is a special method name for a job that Python already writes with `>`. If you implement a specially named method, the ordinary operator starts to work on your objects. This is **operator overloading**. You have already met `__str__`: Python looks for that name when it needs a string. `__gt__` is the method behind `>`:
+
+```{pyodide}
+#| autorun: true
+class Shirt:
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+
+    def __str__(self):
+        return f"{self.name} (price {self.price})"
+
+    def __gt__(self, other):
+        return self.price > other.price
+
+linen = Shirt("Linen shirt", 40)
+wool = Shirt("Wool shirt", 55)
+if wool > linen:
+    print("Wool is greater")
+else:
+    print("Linen is greater")
+```
+
+You decide what "greater" means. Here it is price. It could just as well be the name, in alphabetical order. The usual comparison and arithmetic operators each have a method name:
+
+| Operator | Usual meaning | Method |
+| --- | --- | --- |
+| `<` | less than | `__lt__` |
+| `>` | greater than | `__gt__` |
+| `==` | equal to | `__eq__` |
+| `!=` | not equal to | `__ne__` |
+| `<=` | less than or equal to | `__le__` |
+| `>=` | greater than or equal to | `__ge__` |
+| `+` | addition | `__add__` |
+| `-` | subtraction | `__sub__` |
+| `*` | multiplication | `__mul__` |
+| `/` | division | `__truediv__` |
+| `//` | integer division | `__floordiv__` |
+
+You almost never implement all of them. Dividing one student by another is rarely a meaningful idea. Implement the operators that make sense for *your* objects. Two slogans can be added with `+` if `__add__` returns a new slogan:
+
+```{pyodide}
+#| autorun: true
+class Slogan:
+    def __init__(self, text):
+        self.text = text
+
+    def __str__(self):
+        return self.text
+
+    def __add__(self, other):
+        return Slogan(self.text + " — " + other.text)
+
+first = Slogan("Less, but better")
+second = Slogan("Make it work")
+print(first + second)
+```
+
+`__str__` is the readable text you show a human. `__repr__` is a more technical picture, often the code you would type to build an object with the same contents. `print` uses `__str__` when it exists, and falls back to `__repr__`. A list always uses `__repr__` for its items, which is why a list of objects can look "raw" even when `__str__` is defined:
+
+```{pyodide}
+#| autorun: true
+class Person:
+    def __init__(self, name, age):
+        self.name = name
+        self.age = age
+
+    def __repr__(self):
+        return f"Person({repr(self.name)}, {self.age})"
+
+    def __str__(self):
+        return f"{self.name} ({self.age} years)"
+
+anna = Person("Anna", 25)
+print(anna)
+print(repr(anna))
+print([anna, Person("Peter", 99)])
+```
+
+A class whose main job is to hold a collection can be made **iterable**, so a `for` loop works on it. You implement two methods. `__iter__` prepares a counter (or whatever you need to walk the collection) and usually returns `self`. `__next__` returns the next item and bumps the counter. When there is nothing left, it raises `StopIteration`, which a `for` loop handles for you:
+
+```{pyodide}
+#| autorun: true
+class Record:
+    def __init__(self, title, artist):
+        self.title = title
+        self.artist = artist
+
+class Crate:
+    def __init__(self):
+        self._records = []
+
+    def add(self, record):
+        self._records.append(record)
+
+    def __iter__(self):
+        self._n = 0
+        return self
+
+    def __next__(self):
+        if self._n < len(self._records):
+            record = self._records[self._n]
+            self._n += 1
+            return record
+        raise StopIteration
+
+crate = Crate()
+crate.add(Record("Kind of Blue", "Miles Davis"))
+crate.add(Record("Blue", "Joni Mitchell"))
+crate.add(Record("Hejira", "Joni Mitchell"))
+
+for record in crate:
+    print(record.title)
+```
+
+{{< ex Ex#PY-0014 >}}
+
+`River` is longer than `Spark`, so `a > b` should be `True`. The `for` loop should print both tracks. You can add `__lt__`, or a method that totals the seconds, if you want a little more work.
+
+## Developing a larger application
+
+You do not need classes for a short script you will run once. When a program grows, the details pile up unless you cut the work into pieces. A useful rule is **separation of concerns**: each piece of the program looks after one job. In object-oriented code this is often called the **single-responsibility principle** — one class, one responsibility.
+
+A common cut is this:
+
+- a small class for the thing you are talking about (a member, a book, a trip)
+- a class for the **application logic** — adding, finding, listing
+- a class for **storage** — reading and writing a file
+- a class for the **user interface** — reading commands and printing answers
+
+The interface should not rummage in the file format, and the file class should not print menus. Each can then be tested on its own.
+
+Here is a tiny club register, split that way. In the browser we cannot prompt, and a real file is awkward, so the store keeps its lines in memory. A `FileStore` on your own machine would use the same methods, `load` and `save`, with an ordinary text file.
+
+```{pyodide}
+#| autorun: true
+class Member:
+    def __init__(self, name, number):
+        self.name = name
+        self.number = number
+
+    def __str__(self):
+        return f"{self.name} ({self.number})"
+
+class Register:
+    def __init__(self):
+        self._members = {}
+
+    def add(self, name, number):
+        self._members[name] = Member(name, number)
+
+    def find(self, name):
+        return self._members.get(name)
+
+    def all_members(self):
+        return list(self._members.values())
+
+class MemoryStore:
+    def __init__(self, lines=None):
+        self.lines = [] if lines is None else list(lines)
+
+    def load(self):
+        members = {}
+        for line in self.lines:
+            name, number = line.strip().split(";")
+            members[name] = Member(name, number)
+        return members
+
+    def save(self, members):
+        self.lines = []
+        for member in members:
+            self.lines.append(f"{member.name};{member.number}")
+
+class ClubApp:
+    def __init__(self, store):
+        self._store = store
+        self._register = Register()
+        loaded = self._store.load()
+        for member in loaded.values():
+            self._register.add(member.name, member.number)
+
+    def add(self, name, number):
+        self._register.add(name, number)
+
+    def search(self, name):
+        found = self._register.find(name)
+        if found is None:
+            return "not in the register"
+        return str(found)
+
+    def list_all(self):
+        return ", ".join(str(m) for m in self._register.all_members())
+
+    def close(self):
+        self._store.save(self._register.all_members())
+
+store = MemoryStore(["Ada;A1"])
+app = ClubApp(store)
+app.add("Alan", "A2")
+print(app.search("Ada"))
+print(app.search("Grace"))
+print(app.list_all())
+app.close()
+print(store.lines)
+```
+
+`ClubApp` does not know how the lines are stored. It only asks the store to `load` and `save`. That is **dependency injection**: the thing a class needs is passed in from the outside, instead of being created inside the constructor. Later you can pass a `FileStore`, or even a cloud store, as long as it offers the same two methods. Not a line of the interface has to change.
+
+A real interface would have an `execute` method that reads commands in a loop and delegates each one — `add`, `search`, `list`, `exit` — to a small method. Keep `execute` thin: its only job is to pass the work on. Test the store with a few lines before you wire it into the app. The extra classes cost some typing; they pay you back when the program starts to grow.
+
+# See also
+
+- [Python Helsinki: 9](python-part9.qmd)
+- [Python Helsinki: 11](python-part11.qmd)
+
+# References
+
+- [1] University of Helsinki, *Python Programming MOOC 2024*, Part 10 of the Advanced Course in Programming. [Part 10](https://programming-24.mooc.fi/part-10/){.external target="_blank"}, and the sections [Class hierarchies](https://programming-24.mooc.fi/part-10/1-class-hierarchies){.external target="_blank"}, [Access modifiers](https://programming-24.mooc.fi/part-10/2-access-modifiers){.external target="_blank"}, [Object oriented programming techniques](https://programming-24.mooc.fi/part-10/3-oo-programming-techniques){.external target="_blank"}, and [Developing a larger application](https://programming-24.mooc.fi/part-10/4-application-development){.external target="_blank"}. Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/){.external target="_blank"}.
