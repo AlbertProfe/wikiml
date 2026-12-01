@@ -1,5 +1,15 @@
 ---
 title: "Python Helsinki: 9"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
 ---
 
 # Advanced Course in Programming: Part 9
@@ -11,7 +21,474 @@ title: "Python Helsinki: 9"
 - [Part 2: Objects as attributes](https://programming-24.mooc.fi/part-9/2-objects-as-attributes){.external target='_blank'}
 - [Part 3: Encapsulation](https://programming-24.mooc.fi/part-9/3-encapsulation){.external target='_blank'}
 - [Part 4: Scope of methods](https://programming-24.mooc.fi/part-9/4-scope-of-methods){.external target='_blank'}
+- [Part 5: Class attributes](https://programming-24.mooc.fi/part-9/5-class-attributes){.external target='_blank'}
+- [Part 6: More examples with classes](https://programming-24.mooc.fi/part-9/6-more-examples-with-classes){.external target='_blank'}
 
+In Part 8 we learned to write a class and to call methods on one object. This part is about how objects *share* memory, how one object can contain another, and how a class can hide what the client should not touch. The cells are live Python in the browser. There is no install, and they cannot prompt you: change the values in the code and run again.
 
 # Some notes
 
+## Objects and references
+
+Every value in Python is an object, including the ones you build from your own classes. You can put them in a list, loop over them, and add them up, just as you would with strings or numbers:
+
+```{pyodide}
+#| autorun: true
+from datetime import date
+
+class CompletedCourse:
+    def __init__(self, name, credits, when):
+        self.name = name
+        self.credits = credits
+        self.when = when
+
+completed = [
+    CompletedCourse("Mathematics 1", 5, date(2020, 3, 11)),
+    CompletedCourse("Programming 1", 6, date(2019, 12, 17)),
+    CompletedCourse("Physics 2", 4, date(2019, 11, 10)),
+]
+
+total = 0
+for course in completed:
+    print(course.name)
+    total += course.credits
+print("Total credits:", total)
+```
+
+A list does not store the objects themselves. It stores **references** — arrows that point at objects in memory. The same object can appear more than once. If two slots point at the same dog, renaming it through one slot renames it for both:
+
+```{pyodide}
+#| autorun: true
+class Dog:
+    def __init__(self, name):
+        self.name = name
+
+    def __str__(self):
+        return self.name
+
+dogs = []
+fluffy = Dog("Fluffy")
+dogs.append(fluffy)
+dogs.append(fluffy)
+dogs.append(Dog("Fluffy"))  # a different object, same name
+
+dogs[0].name = "Pooch"
+print(dogs[0], dogs[1], dogs[2])
+```
+
+Indexes 0 and 1 share one object. Index 2 is a look-alike. Changing it later would not move the first two.
+
+`is` asks whether two names point at the *same* object. `==` asks whether their *contents* look the same:
+
+```{pyodide}
+#| autorun: true
+list1 = [1, 2, 3]
+list2 = [1, 2, 3]
+list3 = list1
+print("is:", list1 is list2, list1 is list3)
+print("==:", list1 == list2, list1 == list3)
+```
+
+`list1` and `list2` have the same numbers, but they are two lists. `list3` is just another name for `list1`.
+
+::: {.callout-note}
+# `is` or `==`?
+
+Use `is` (and `is not`) when you care about identity: the same object in memory, or a check against `None`. Use `==` when you care about the values being equal.
+:::
+
+{{< ex Ex#PY-0009 >}}
+
+The first two stamps should both become "beta". The third stays "alpha", and `is` should be `True` then `False`.
+
+Objects from your own classes are usually mutable, so a function that receives one can change it for the caller as well. Both sides hold a reference to the same student:
+
+```{pyodide}
+#| autorun: true
+class Student:
+    def __init__(self, name, number):
+        self.name = name
+        self.number = number
+
+    def __str__(self):
+        return f"{self.name} ({self.number})"
+
+def change_name(student):
+    student.name = "Saul Student"
+
+steve = Student("Steve Student", "12345")
+print(steve)
+change_name(steve)
+print(steve)
+```
+
+A method can also take another object of the same class. On the left of the dot is `self`; in the parentheses is the other person. If you write a type hint for that other parameter, put the class name in quotes, because the class is still being defined:
+
+```{pyodide}
+#| autorun: true
+class Person:
+    def __init__(self, name, year_of_birth):
+        self.name = name
+        self.year_of_birth = year_of_birth
+
+    def older_than(self, another):
+        return self.year_of_birth < another.year_of_birth
+
+ada = Person("Ada", 1815)
+alan = Person("Alan", 1912)
+print(ada.older_than(alan))
+print(alan.older_than(ada))
+```
+
+Helper variables that you need only inside one method should be ordinary locals, *without* `self`. If you write `self.longest = ""`, that name lives on the object after the method returns, and it can clash with another method later. Keep `self` for attributes that belong to the object for its whole life.
+
+## Objects as attributes
+
+An attribute can itself be an object — including one you defined. A completed course can remember a student and a course, and you reach the student's name with a chain of dots: `completed.student.name`.
+
+You only need `import` when the class lives in another file (or in the standard library). If everything is in the same file, as on this page and in most of the course exercises, do not write `from person import Person`.
+
+A very common pattern is a *collection* of objects as an attribute: a team and its players.
+
+```{pyodide}
+#| autorun: true
+class Player:
+    def __init__(self, name, goals):
+        self.name = name
+        self.goals = goals
+
+    def __str__(self):
+        return f"{self.name} ({self.goals} goals)"
+
+class Team:
+    def __init__(self, name):
+        self.name = name
+        self.players = []
+
+    def add_player(self, player):
+        self.players.append(player)
+
+    def summary(self):
+        goals = [player.goals for player in self.players]
+        print("Team:", self.name)
+        print("Players:", len(self.players))
+        print("Goals:", goals)
+
+    def find_player(self, name):
+        for player in self.players:
+            if player.name == name:
+                return player
+        return None
+
+team = Team("Campus Allstars")
+team.add_player(Player("Eric", 10))
+team.add_player(Player("Emily", 22))
+team.add_player(Player("Andy", 1))
+team.summary()
+
+found = team.find_player("Andy")
+print(found)
+missing = team.find_player("Charlie")
+if missing is not None:
+    print(missing.goals)
+else:
+    print("Charlie is not in this team")
+```
+
+`None` is a reference to nothing. It is useful when a search has no answer. Be careful with it: `missing.goals` will raise `AttributeError` if `missing` is `None`. Check first with `is not None`.
+
+{{< ex Ex#PY-0010 >}}
+
+`find` should give you the Kindred book, and print "not on this shelf" when the title is missing. Try adding a third book, or a method that totals the pages.
+
+## Encapsulation
+
+The **client** is the code that uses a class. Two goals matter: using the object should stay simple, and the object should never fall into a nonsense state — no month 13, no negative study credits.
+
+A public method such as `add_credits` can refuse a bad value, but if the attribute itself is public the client can still write `student.study_credits = -100` and break the promise. To hide an attribute, start its name with two underscores: `self.__credits`. The client then cannot reach it with `student.__credits`.
+
+```{pyodide}
+#| autorun: true
+class CreditCard:
+    def __init__(self, number, name, balance):
+        self.__number = number
+        self.name = name
+        self.__balance = balance
+
+    def deposit(self, amount):
+        if amount > 0:
+            self.__balance += amount
+
+    def withdraw(self, amount):
+        if amount > 0 and amount <= self.__balance:
+            self.__balance -= amount
+
+    def balance(self):
+        return self.__balance
+
+card = CreditCard("123456", "Randy Riches", 5000)
+print(card.balance())
+card.deposit(100)
+card.withdraw(500)
+print(card.balance())
+card.withdraw(10000)  # not enough; balance stays
+print(card.balance())
+try:
+    print(card.__number)
+except AttributeError as err:
+    print(err)
+```
+
+This hiding is **encapsulation**: the data sits in a capsule, and the methods are the door. Python does not make attributes truly secret — there is a way around the underscores — but you are expected to respect the rule. Think of `__` as a private sign on the door.
+
+### Getters and setters
+
+Methods whose only job is to read or write an attribute are usually called **getters** and **setters**. In Python the comfortable way to write them is with `@property`. The client then uses ordinary attribute syntax, without parentheses, while the class still checks the value:
+
+```{pyodide}
+#| autorun: true
+class Wallet:
+    def __init__(self):
+        self.__money = 0
+
+    @property
+    def money(self):
+        return self.__money
+
+    @money.setter
+    def money(self, money):
+        if money >= 0:
+            self.__money = money
+        else:
+            raise ValueError("The amount must not be below zero")
+
+wallet = Wallet()
+wallet.money = 50
+print(wallet.money)
+try:
+    wallet.money = -30
+except ValueError as err:
+    print(err)
+print(wallet.money)
+```
+
+::: {.callout-note}
+# The getter comes first
+
+Write the `@property` getter before the `@money.setter`. The getter is what *names* the attribute the client sees; the setter then hangs new behaviour on that name. A clear failure should raise `ValueError`, so the client is told why the assignment was refused.
+:::
+
+You do not have to expose every private attribute as a property. A diary might let you change the owner with a setter, but add and print entries only through ordinary methods, so the inner list never leaks out. If you later store the entries in a different structure, the public methods can stay the same.
+
+{{< ex Ex#PY-0011 >}}
+
+A negative assignment should raise, and the last print should still be 25. You can add a `reset()` method, or a maximum score, if you want a little more work.
+
+## Scope of methods
+
+A method can be hidden in the same way as an attribute: start the name with `__`. Private methods are helpers for work the client does not need to see. Inside the class you call them with `self`, as usual.
+
+```{pyodide}
+#| autorun: true
+class Recipient:
+    def __init__(self, name, email):
+        self.__name = name
+        if self.__check_email(email):
+            self.__email = email
+        else:
+            raise ValueError("The email address is not valid")
+
+    def __check_email(self, email):
+        return len(email) > 5 and "." in email and "@" in email
+
+    @property
+    def email(self):
+        return self.__email
+
+    @email.setter
+    def email(self, email):
+        if self.__check_email(email):
+            self.__email = email
+        else:
+            raise ValueError("The email address is not valid")
+
+peter = Recipient("Peter Emailer", "peter@example.com")
+print(peter.email)
+peter.email = "peter@mooc.fi"
+print(peter.email)
+try:
+    peter.__check_email("someone@example.com")
+except AttributeError as err:
+    print(err)
+```
+
+The constructor and the setter share the same check. The client never calls `__check_email` directly.
+
+A method can see its own local variables, and the attributes and methods of its class, even the private ones. The class cannot see a method's locals. The client sees only the public names. That separation is the **namespace**: two methods may both have a local called `total` without colliding. This is why helper values stay local, and why `self` is reserved for what belongs to the object.
+
+A private method is also useful when you want to keep a constructor short, or reuse a setup later. A deck of cards can shuffle itself in `__reset_deck`, and `deal` can pop from the private list without the client ever touching the deck directly.
+
+## Class attributes
+
+So far every attribute has belonged to *one* object. Sometimes you want a value that is **shared** by every instance: one general interest rate, one table of country codes. That is a **class variable**. You declare it in the class body, without `self`, and you read it through the class name:
+
+```{pyodide}
+#| autorun: true
+class SavingsAccount:
+    general_rate = 0.03
+
+    def __init__(self, number, balance, extra_rate):
+        self.__balance = balance
+        self.__extra_rate = extra_rate
+        self.number = number
+
+    def add_interest(self):
+        total = SavingsAccount.general_rate + self.__extra_rate
+        self.__balance += self.__balance * total
+
+    @property
+    def balance(self):
+        return self.__balance
+
+    @property
+    def total_interest(self):
+        return self.__extra_rate + SavingsAccount.general_rate
+
+print("General rate:", SavingsAccount.general_rate)
+a = SavingsAccount("12345", 100, 0.03)
+b = SavingsAccount("54321", 200, 0.06)
+print(a.total_interest, b.total_interest)
+SavingsAccount.general_rate = 0.10
+print("General rate:", SavingsAccount.general_rate)
+print(a.total_interest, b.total_interest)
+```
+
+Changing `SavingsAccount.general_rate` changes the total for every account at once. The class variable exists even before you create an account. A `@property` can also *compute* a value, such as `total_interest`, without storing a matching attribute.
+
+A **class method** is a method that belongs to the class, not to one object. You mark it with `@classmethod`. Its first parameter is `cls`, which refers to the class, just as `self` refers to an instance. You do not pass `cls` yourself. You can call the method on the class, even if no object exists yet:
+
+```{pyodide}
+#| autorun: true
+class Registration:
+    def __init__(self, owner, plate):
+        self.owner = owner
+        self.license_plate = plate
+
+    @property
+    def license_plate(self):
+        return self.__plate
+
+    @license_plate.setter
+    def license_plate(self, plate):
+        if Registration.plate_valid(plate):
+            self.__plate = plate
+        else:
+            raise ValueError("The license plate is not valid")
+
+    @classmethod
+    def plate_valid(cls, plate):
+        if len(plate) < 3 or "-" not in plate:
+            return False
+        letters, numbers = plate.split("-", 1)
+        return letters.isalpha() and numbers.isdigit()
+
+print(Registration.plate_valid("abc-123"))
+print(Registration.plate_valid("xx"))
+car = Registration("Mary Motorist", "abc-123")
+print(car.owner, car.license_plate)
+```
+
+`Registration.plate_valid("xyz-789")` works with no object at all. The constructor can use the same check, still through the class name, not through `self`.
+
+## More examples with classes
+
+A class method can also *return a new object*. A point in the plane can offer `Point.origo()` or a mirrored copy, and a line can be built from two points:
+
+```{pyodide}
+#| autorun: true
+import math
+
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    @classmethod
+    def origo(cls):
+        return Point(0, 0)
+
+    @classmethod
+    def mirrored(cls, point, mirror_x, mirror_y):
+        x = -point.x if mirror_y else point.x
+        y = -point.y if mirror_x else point.y
+        return Point(x, y)
+
+    def __str__(self):
+        return f"({self.x}, {self.y})"
+
+class Line:
+    def __init__(self, beginning, end):
+        self.beginning = beginning
+        self.end = end
+
+    def length(self):
+        dx = self.end.x - self.beginning.x
+        dy = self.end.y - self.beginning.y
+        return math.sqrt(dx * dx + dy * dy)
+
+    def centre_point(self):
+        return Point(
+            (self.beginning.x + self.end.x) / 2,
+            (self.beginning.y + self.end.y) / 2,
+        )
+
+    def __str__(self):
+        return f"{self.beginning} ... {self.end}"
+
+p = Point(1, 3)
+print(p, Point.origo(), Point.mirrored(p, True, True))
+line = Line(p, Point.mirrored(p, True, True))
+print(line.length())
+print(line.centre_point())
+print(line)
+```
+
+Methods and constructors may give a parameter a **default value**. If the caller omits the argument, the default is used. That keeps object creation simple, and it keeps an "empty" value consistent — `0` credits, an empty note — instead of leaving the client to invent one.
+
+::: {.callout-warning}
+# Do not use a mutable default
+
+A default value of `[]` is created *once*, when the function is defined, and then shared. Two students constructed with no course list would then share the same list, and adding a course to one would add it to the other. Use `None` as the default, and create a fresh list inside the constructor when the argument is missing.
+:::
+
+```{pyodide}
+#| autorun: true
+class Student:
+    def __init__(self, name, completed_courses=None):
+        self.name = name
+        if completed_courses is None:
+            self.completed_courses = []
+        else:
+            self.completed_courses = completed_courses
+
+    def add_course(self, course):
+        self.completed_courses.append(course)
+
+sally = Student("Sally Student")
+sassy = Student("Sassy Student")
+sally.add_course("ItP")
+sally.add_course("ACiP")
+print(sally.completed_courses)
+print(sassy.completed_courses)
+```
+
+Sally's courses stay on Sally's list.
+
+# See also
+
+- [Python Helsinki: 8](python-part8.qmd)
+- [Python Helsinki: 10](python-part10.qmd)
+
+# References
+
+- [1] University of Helsinki, *Python Programming MOOC 2024*, Part 9 of the Advanced Course in Programming. [Part 9](https://programming-24.mooc.fi/part-9/){.external target="_blank"}, and the sections [Objects and references](https://programming-24.mooc.fi/part-9/1-objects-and-references){.external target="_blank"}, [Objects as attributes](https://programming-24.mooc.fi/part-9/2-objects-as-attributes){.external target="_blank"}, [Encapsulation](https://programming-24.mooc.fi/part-9/3-encapsulation){.external target="_blank"}, [Scope of methods](https://programming-24.mooc.fi/part-9/4-scope-of-methods){.external target="_blank"}, [Class attributes](https://programming-24.mooc.fi/part-9/5-class-attributes){.external target="_blank"}, and [More examples with classes](https://programming-24.mooc.fi/part-9/6-more-examples-with-classes){.external target="_blank"}. Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/){.external target="_blank"}.
