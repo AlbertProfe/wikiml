@@ -27,7 +27,7 @@ This lab follows Andrej Karpathy’s lecture [The spelled-out intro to neural ne
 [Code on GitHub](https://github.com/AlbertProfe/wikiml-zero-to-hero/tree/z2h-01/01-micrograd){.external target="_blank"}
 :::
 
-The cells are live Python in the browser. There is no PyTorch here. The first cell rebuilds a compact engine so the page stands alone; the second cell trains.
+The cells are live Python in the browser. There is no PyTorch here. One cell builds `Neuron`, `Layer` and `MLP` so the page stands alone; a later cell trains.
 
 # A neuron, a layer, then an MLP
 
@@ -60,10 +60,6 @@ Karpathy’s first draft of `class Neuron`: `__init__` makes random `Value` weig
 ![](/images/deep/dl01-4-karpathy-neuron-forward.png){fig-alt="Screenshot of a Jupyter cell from Karpathy’s micrograd lecture: the finished class Neuron. __call__ computes act = sum((wi*xi for wi, xi in zip(self.w, x)), self.b), then out = act.tanh() and returns out. The Out cell is Value(data=-0.576762268022608)." .lightbox width="100%" fig-align="center"}
 
 The placeholder becomes a real weighted sum plus bias, squashed by `tanh`. The start value `self.b` in `sum()` is how the bias is added.
-
-![](/images/deep/dl01-4-karpathy-layer.png){fig-alt="Screenshot of a Jupyter cell from Karpathy’s micrograd lecture: class Neuron plus a new class Layer. Layer.__init__ creates self.neurons = [Neuron(nin) for _ in range(nout)]. __call__ returns [n(x) for n in self.neurons]. Layer(2, 3) on x = [2.0, 3.0] outputs three Values, about 0.831, 0.810 and 0.995." .lightbox width="100%" fig-align="center"}
-
-A `Layer` is just a list of independent neurons, all fed the same inputs, giving one output each.
 :::
 
 A `Neuron` is the basic building block of a neural network. It takes inputs, multiplies each by a weight, adds a bias, and produces one output.
@@ -100,10 +96,166 @@ That's `w1*x1 + w2*x2 + b`. Usually an activation function like `tanh` is then a
 
 **Where it's heading**
 
-The comment `# w * x + b` is the plan. The next step replaces the `print` and `return 0.0` with a sum of `wi * xi` over the pairs, plus `b`. That is what the cell below already does, and then it applies `tanh`.
+The comment `# w * x + b` is the plan. The next step replaces the `print` and `return 0.0` with a sum of `wi * xi` over the pairs, plus `b`. That is what the finished `__call__` in the screenshot does, and then it applies `tanh`. The final code is in [Final code](#final-code) below.
 
 Since `x` holds plain floats, `Value.__mul__` has to accept a plain number, not only another `Value`. The engine in this lab already does that: if `other` is not a `Value`, it is wrapped with `Value(other)`, so `wi * xi` works.
 
+
+## Creating the classes Layer and MLP
+
+::: {.column-margin .margin-clear}
+![](/images/deep/dl01-4-karpathy-layer.png){fig-alt="Screenshot of a Jupyter cell from Karpathy’s micrograd lecture: class Neuron plus a new class Layer. Layer.__init__ creates self.neurons = [Neuron(nin) for _ in range(nout)]. __call__ returns [n(x) for n in self.neurons]. Layer(2, 3) on x = [2.0, 3.0] outputs three Values, about 0.831, 0.810 and 0.995." .lightbox width="100%" fig-align="center"}
+
+A `Layer` is just a list of independent neurons, all fed the same inputs, giving one output each.
+
+![](/images/deep/dl01-4-karpathy-mlp.png){fig-alt="Screenshot of a Jupyter cell from Karpathy’s micrograd lecture: class Neuron, class Layer, and a new class MLP. MLP.__init__ sets sz = [nin] + nouts and self.layers = [Layer(sz[i], sz[i+1]) for i in range(len(nouts))]. __call__ feeds x through each layer in turn. With x = [2.0, 3.0, -1.0], MLP(3, [4, 4, 1]) outputs [Value(data=-0.8862273530216576)]." .lightbox width="100%" fig-align="center"}
+
+An `MLP` chains layers, so each layer's outputs become the next layer's inputs. `sz` lists the sizes 3, 4, 4, 1.
+:::
+
+A `Layer` is a list of neurons. They all see the same inputs and do not talk to each other. Each one produces its own output.
+
+**`__init__(self, nin, nout)`**
+
+```python
+self.neurons = [Neuron(nin) for _ in range(nout)]
+```
+
+- `nin` is how many inputs each neuron takes. `nout` is how many neurons sit in the layer.
+- `Layer(2, 3)` means three neurons, each with two inputs. The `for _ in range(nout)` loop just repeats `nout` times.
+
+**`__call__(self, x)`**
+
+```python
+outs = [n(x) for n in self.neurons]
+return outs
+```
+
+- It calls every neuron on the same `x` and returns one output per neuron.
+- In the screenshot, `Layer(2, 3)` on `x = [2.0, 3.0]` gives three `Value`s.
+
+An `MLP` (multi-layer perceptron) is layers in a queue: the outputs of one layer become the inputs of the next.
+
+**`__init__(self, nin, nouts)`**
+
+```python
+sz = [nin] + nouts
+self.layers = [Layer(sz[i], sz[i+1]) for i in range(len(nouts))]
+```
+
+- `nin` is the number of inputs to the whole network. `nouts` is the size of each layer after that.
+- `sz` is the list of sizes, start to finish. For `MLP(3, [4, 4, 1])` that list is 3, 4, 4, 1.
+- Each `Layer(sz[i], sz[i+1])` is wired from one size to the next: 3 to 4, 4 to 4, then 4 to 1.
+
+**`__call__(self, x)`**
+
+This feeds `x` through each layer in turn.
+
+```
+3 → 4 → 4 → 1
+```
+
+Three inputs, two hidden layers of four neurons, then a single output. Try it with `x = [2.0, 3.0, -1.0]` and `n = MLP(3, [4, 4, 1])`. Three numbers go in; after the last layer you get one `Value` out. The exact number depends on the random weights. In the screenshot it is about `-0.886`.
+
+## Final code
+
+This is the finished `Neuron`, `Layer` and `MLP` from the screenshots, sitting on the lab's `Value` engine. A fixed random seed keeps the output stable.
+
+::: {.code-unit #dl01-4-final data-id="Ex#DL01-8a"}
+[Ex#DL01-8a](#dl01-4-final){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+random.seed(0)
+
+class Value:
+    def __init__(self, data, _children=(), _op=""):
+        self.data = data
+        self.grad = 0.0
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+    def __repr__(self):
+        return f"Value(data={self.data})"
+    def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data + other.data, (self, other), "+")
+        def _backward():
+            self.grad += out.grad
+            other.grad += out.grad
+        out._backward = _backward
+        return out
+    def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
+        out = Value(self.data * other.data, (self, other), "*")
+        def _backward():
+            self.grad += other.data * out.grad
+            other.grad += self.data * out.grad
+        out._backward = _backward
+        return out
+    def __pow__(self, p):
+        out = Value(self.data ** p, (self,), f"**{p}")
+        def _backward():
+            self.grad += p * (self.data ** (p - 1)) * out.grad
+        out._backward = _backward
+        return out
+    def __neg__(self): return self * -1
+    def __radd__(self, other): return self + other
+    def __sub__(self, other): return self + (-other)
+    def tanh(self):
+        t = (math.exp(2 * self.data) - 1) / (math.exp(2 * self.data) + 1)
+        out = Value(t, (self,), "tanh")
+        def _backward():
+            self.grad += (1 - t**2) * out.grad
+        out._backward = _backward
+        return out
+    def backward(self):
+        topo, visited = [], set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = 1.0
+        for v in reversed(topo):
+            v._backward()
+
+class Neuron:
+    def __init__(self, nin):
+        self.w = [Value(random.uniform(-1,1)) for _ in range(nin)]
+        self.b = Value(random.uniform(-1,1))
+    def __call__(self, x):
+        # w * x + b
+        act = sum((wi*xi for wi, xi in zip(self.w, x)), self.b)
+        out = act.tanh()
+        return out
+
+class Layer:
+    def __init__(self, nin, nout):
+        self.neurons = [Neuron(nin) for _ in range(nout)]
+    def __call__(self, x):
+        outs = [n(x) for n in self.neurons]
+        return outs
+
+class MLP:
+    def __init__(self, nin, nouts):
+        sz = [nin] + nouts
+        self.layers = [Layer(sz[i], sz[i+1]) for i in range(len(nouts))]
+    def __call__(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+x = [2.0, 3.0, -1.0]
+n = MLP(3, [4, 4, 1])
+print(n(x))
+```
+:::
+
+The [final code](#final-code) above is the walk-through from the video. The cell below is the same classes, with `parameters()` and `zero_grad()` added, which the training loop will need.
 
 ::: {.code-unit #dl01-4-mlp data-id="Ex#DL01-8"}
 [Ex#DL01-8](#dl01-4-mlp){.code-unit-id}
@@ -201,12 +353,6 @@ model = MLP(3, [4, 4, 1])
 print("parameters:", len(model.parameters()))
 print("one forward pass:", model([2.0, 3.0, -1.0]))
 ```
-:::
-
-::: {.column-margin .margin-clear}
-![](/images/deep/dl01-4-karpathy-mlp.png){fig-alt="Screenshot of a Jupyter cell from Karpathy’s micrograd lecture: class Neuron, class Layer, and a new class MLP. MLP.__init__ sets sz = [nin] + nouts and self.layers = [Layer(sz[i], sz[i+1]) for i in range(len(nouts))]. __call__ feeds x through each layer in turn. With x = [2.0, 3.0, -1.0], MLP(3, [4, 4, 1]) outputs [Value(data=-0.8862273530216576)]." .lightbox width="100%" fig-align="center"}
-
-An `MLP` chains layers, so each layer's outputs become the next layer's inputs. `sz` lists the sizes 3, 4, 4, 1.
 :::
 
 `MLP(3, [4, 4, 1])` has $41$ parameters: $(3\times 4 + 4) + (4\times 4 + 4) + (4\times 1 + 1) = 16 + 20 + 5$. The exact output of the first forward pass does not matter; the weights are random. What matters is that it is an ordinary `Value`, so `.backward()` already works on it.
