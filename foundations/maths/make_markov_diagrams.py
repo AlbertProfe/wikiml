@@ -1,6 +1,11 @@
 """Own teaching diagrams for Markov Chains: a weather state graph.
 
 Light and dark PNG pairs. Original to the wiki.
+Transition matrix P (rows = from, columns = to, order Sunny, Cloudy, Rainy):
+
+    [[0.7, 0.2, 0.1],
+     [0.3, 0.4, 0.3],
+     [0.2, 0.3, 0.5]]
 """
 from __future__ import annotations
 
@@ -8,7 +13,7 @@ import math
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyArrowPatch, Arc
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
 OUT = Path(__file__).resolve().parents[2] / "images" / "maths-markov-chains"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -18,24 +23,22 @@ LIGHT = {
     "text": "#2a2a2e",
     "muted": "#5c5c66",
     "sunny": "#e8c15a",
-    "sunny_edge": "#b08920",
-    "cloud": "#b7c4d4",
-    "cloud_edge": "#6b7c90",
-    "rain": "#6a93b8",
-    "rain_edge": "#3b5e7c",
-    "arrow": "#4a4a52",
+    "sunny_ink": "#7a5a10",
+    "cloudy": "#b7c4d4",
+    "cloudy_ink": "#3d4e62",
+    "rainy": "#6a93b8",
+    "rainy_ink": "#1e3f5a",
 }
 DARK = {
     "bg": "#232136",
     "text": "#e0def4",
     "muted": "#908caa",
     "sunny": "#f6c177",
-    "sunny_edge": "#ea9d34",
-    "cloud": "#6e6a86",
-    "cloud_edge": "#908caa",
-    "rain": "#3e8fb0",
-    "rain_edge": "#9ccfd8",
-    "arrow": "#908caa",
+    "sunny_ink": "#f6c177",
+    "cloudy": "#908caa",
+    "cloudy_ink": "#c4c0d8",
+    "rainy": "#3e8fb0",
+    "rainy_ink": "#9ccfd8",
 }
 
 
@@ -52,12 +55,17 @@ def _setup(w, h, pal):
 
 def _save(fig, name):
     path = OUT / name
-    fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=0.24, facecolor=fig.get_facecolor())
+    fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=0.28, facecolor=fig.get_facecolor())
     plt.close(fig)
     print("wrote", path)
 
 
-def _arrow(ax, p1, p2, color, lw=1.5, rad=0.0, shrink=18, mutation=12):
+def _pt_on_circle(center, r, angle_deg):
+    a = math.radians(angle_deg)
+    return (center[0] + r * math.cos(a), center[1] + r * math.sin(a))
+
+
+def _arrow(ax, p1, p2, color, rad, lw=1.9, mutation=16):
     ax.add_patch(
         FancyArrowPatch(
             p1,
@@ -67,136 +75,149 @@ def _arrow(ax, p1, p2, color, lw=1.5, rad=0.0, shrink=18, mutation=12):
             linewidth=lw,
             color=color,
             connectionstyle=f"arc3,rad={rad}",
-            shrinkA=shrink,
-            shrinkB=shrink,
+            shrinkA=0,
+            shrinkB=0,
             zorder=3,
+            capstyle="round",
             clip_on=False,
         )
     )
 
 
-def _self_loop(ax, xy, r, direction, color, label, pal):
-    """A visible loop sitting clearly outside the node.
-
-    direction: 'nw', 'ne', 'south'
-    """
-    x, y = xy
-    if direction == "nw":
-        cx, cy = x - 0.72, y + 0.72
-        theta1, theta2 = -40, 220
-        lx, ly = cx - 0.42, cy + 0.42
-        # arrowhead at the end of the arc
-        end_ang = math.radians(theta1)
-    elif direction == "ne":
-        cx, cy = x + 0.72, y + 0.72
-        theta1, theta2 = -40, 220
-        # flip: start from the right
-        theta1, theta2 = -40 + 80, 220 + 80  # will refine
-        theta1, theta2 = 140, 400  # 140 to 40+360
-        lx, ly = cx + 0.42, cy + 0.42
-        end_ang = math.radians(40)
-    else:  # south, slightly to the right so it does not sit on a caption
-        cx, cy = x + 0.85, y - 0.55
-        theta1, theta2 = 110, 430
-        lx, ly = cx + 0.55, cy - 0.15
-        end_ang = math.radians(70)
-
-    loop_r = 0.42
-    ax.add_patch(
-        Arc(
-            (cx, cy),
-            2 * loop_r,
-            2 * loop_r,
-            angle=0,
-            theta1=theta1,
-            theta2=theta2,
-            color=color,
-            linewidth=1.5,
-            zorder=3,
-        )
+def _label(ax, xy, text, color, pal, dx=0, dy=0):
+    ax.text(
+        xy[0] + dx,
+        xy[1] + dy,
+        text,
+        ha="center",
+        va="center",
+        fontsize=11,
+        fontweight="bold",
+        color=color,
+        zorder=6,
+        bbox=dict(boxstyle="round,pad=0.15", facecolor=pal["bg"], edgecolor="none", alpha=0.92),
     )
-    # arrowhead
-    if direction == "nw":
-        ang = math.radians(-25)
-        hx = cx + loop_r * math.cos(ang)
-        hy = cy + loop_r * math.sin(ang)
-        ax.annotate(
-            "",
-            xy=(hx, hy),
-            xytext=(hx + 0.08 * math.sin(ang), hy - 0.08 * math.cos(ang)),
-            arrowprops=dict(arrowstyle="-|>", color=color, lw=1.2),
-            zorder=4,
-        )
-    elif direction == "ne":
-        ang = math.radians(205)
-        hx = cx + loop_r * math.cos(ang)
-        hy = cy + loop_r * math.sin(ang)
-        ax.annotate(
-            "",
-            xy=(hx, hy),
-            xytext=(hx + 0.08 * math.sin(ang), hy - 0.08 * math.cos(ang)),
-            arrowprops=dict(arrowstyle="-|>", color=color, lw=1.2),
-            zorder=4,
-        )
-    else:
-        ang = math.radians(100)
-        hx = cx + loop_r * math.cos(ang)
-        hy = cy + loop_r * math.sin(ang)
-        ax.annotate(
-            "",
-            xy=(hx, hy),
-            xytext=(hx + 0.08 * math.sin(ang), hy - 0.08 * math.cos(ang)),
-            arrowprops=dict(arrowstyle="-|>", color=color, lw=1.2),
-            zorder=4,
-        )
-    ax.text(lx, ly, label, ha="center", va="center", fontsize=9, color=pal["text"], zorder=6)
+
+
+def _mid_of_arc(p1, p2, rad, t=0.5):
+    """Approximate a point along an arc3 curve (quadratic Bezier)."""
+    x1, y1 = p1
+    x2, y2 = p2
+    # control point used by matplotlib arc3: offset from midpoint along the normal
+    mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+    dx, dy = x2 - x1, y2 - y1
+    # length
+    L = math.hypot(dx, dy) or 1
+    # unit perpendicular (left of direction)
+    nx, ny = -dy / L, dx / L
+    # matplotlib's rad is "curvature": control is midpoint + rad * something
+    # For FancyArrowPatch connectionstyle arc3, rad is the fraction of the
+    # distance between points used as the offset of the control point.
+    cx, cy = mx + rad * dy, my - rad * dx  # this matches arc3's "rad" fairly well
+    # quadratic bezier at t
+    def q(a, b, c):
+        return (1 - t) ** 2 * a + 2 * (1 - t) * t * b + t ** 2 * c
+    return (q(x1, cx, x2), q(y1, cy, y2))
 
 
 def weather(pal, suffix):
-    w, h = 7.4, 6.1
+    # wide canvas so two-way curves and labels never sit on top of each other
+    w, h = 9.4, 8.8
     fig, ax = _setup(w, h, pal)
-    r = 0.66
+    r = 0.78
     nodes = {
-        "Sunny": ((1.85, 4.15), pal["sunny"], pal["sunny_edge"]),
-        "Cloudy": ((5.55, 4.15), pal["cloud"], pal["cloud_edge"]),
-        "Rainy": ((3.70, 1.85), pal["rain"], pal["rain_edge"]),
+        "Sunny":  ((2.15, 6.15), pal["sunny"], pal["sunny_ink"]),
+        "Cloudy": ((7.25, 6.15), pal["cloudy"], pal["cloudy_ink"]),
+        "Rainy":  ((4.70, 2.05), pal["rainy"], pal["rainy_ink"]),
     }
-    for name, ((x, y), fill, edge) in nodes.items():
-        ax.add_patch(Circle((x, y), r, facecolor=fill, edgecolor=edge, linewidth=1.8, zorder=4))
-        ax.text(x, y, name, ha="center", va="center", fontsize=11, color=pal["text"], fontweight="bold", zorder=5)
+    for name, ((x, y), fill, ink) in nodes.items():
+        ax.add_patch(
+            Circle((x, y), r, facecolor=fill, edgecolor=ink, linewidth=2.2, zorder=4)
+        )
+        # dark text on light fills; theme text on dark rainy/cloudy in dark mode
+        tcol = pal["text"]
+        if suffix == "light" and name in ("Sunny", "Cloudy"):
+            tcol = "#2a2a2e"
+        elif suffix == "light" and name == "Rainy":
+            tcol = "#f7f7f8"
+        ax.text(x, y, name, ha="center", va="center", fontsize=13, fontweight="bold", color=tcol, zorder=5)
 
-    S, C, R = nodes["Sunny"][0], nodes["Cloudy"][0], nodes["Rainy"][0]
-    col = pal["arrow"]
+    S = nodes["Sunny"][0]
+    C = nodes["Cloudy"][0]
+    R = nodes["Rainy"][0]
+    s_ink, c_ink, r_ink = pal["sunny_ink"], pal["cloudy_ink"], pal["rainy_ink"]
 
-    _self_loop(ax, S, r, "nw", col, "0.7", pal)
-    _self_loop(ax, C, r, "ne", col, "0.4", pal)
-    _self_loop(ax, R, r, "south", col, "0.5", pal)
+    # --- self-loops: clearly outside the triangle, big arrowheads ---
+    # Sunny, west. rad > 0 keeps the bow outside (to the left).
+    p1 = _pt_on_circle(S, r, 125)
+    p2 = _pt_on_circle(S, r, 210)
+    _arrow(ax, p1, p2, s_ink, rad=1.25, lw=1.9, mutation=18)
+    _label(ax, (S[0] - 1.55, S[1] + 0.15), "0.7", s_ink, pal)
 
-    # Sunny <-> Cloudy
-    _arrow(ax, S, C, col, rad=-0.22, shrink=22)
-    ax.text(3.70, 4.95, "0.2", ha="center", va="center", fontsize=9, color=pal["text"])
-    _arrow(ax, C, S, col, rad=-0.22, shrink=22)
-    ax.text(3.70, 3.32, "0.3", ha="center", va="center", fontsize=9, color=pal["text"])
+    # Cloudy, east. Travel is downward on the right, so rad < 0 bows outward.
+    p1 = _pt_on_circle(C, r, 55)
+    p2 = _pt_on_circle(C, r, -30)
+    _arrow(ax, p1, p2, c_ink, rad=-1.25, lw=1.9, mutation=18)
+    _label(ax, (C[0] + 1.55, C[1] + 0.15), "0.4", c_ink, pal)
 
-    # Sunny <-> Rainy: labels sit on the outside of each curve
-    _arrow(ax, S, R, col, rad=0.22, shrink=22)
-    ax.text(2.05, 2.85, "0.1", ha="center", va="center", fontsize=9, color=pal["text"])
-    _arrow(ax, R, S, col, rad=0.22, shrink=22)
-    ax.text(3.15, 3.15, "0.2", ha="center", va="center", fontsize=9, color=pal["text"])
+    # Rainy, south. rad > 0 bows downward, below the node.
+    p1 = _pt_on_circle(R, r, 240)
+    p2 = _pt_on_circle(R, r, 300)
+    _arrow(ax, p1, p2, r_ink, rad=1.25, lw=1.9, mutation=18)
+    _label(ax, (R[0], R[1] - 1.38), "0.5", r_ink, pal)
 
-    # Cloudy <-> Rainy
-    _arrow(ax, C, R, col, rad=-0.22, shrink=22)
-    ax.text(5.35, 2.85, "0.3", ha="center", va="center", fontsize=9, color=pal["text"])
-    _arrow(ax, R, C, col, rad=-0.22, shrink=22)
-    ax.text(4.25, 3.15, "0.3", ha="center", va="center", fontsize=9, color=pal["text"])
+    # --- Sunny <-> Cloudy: two well-separated bows, labels outside ---
+    # Sunny → Cloudy (upper bow). 0.2
+    p1 = _pt_on_circle(S, r, 55)
+    p2 = _pt_on_circle(C, r, 125)
+    _arrow(ax, p1, p2, s_ink, rad=-0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, -0.28, 0.5)
+    _label(ax, mid, "0.2", s_ink, pal, dy=0.28)
+
+    # Cloudy → Sunny (lower bow, still above the Rainy triangle). 0.3
+    p1 = _pt_on_circle(C, r, 210)
+    p2 = _pt_on_circle(S, r, 330)
+    _arrow(ax, p1, p2, c_ink, rad=-0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, -0.28, 0.5)
+    _label(ax, mid, "0.3", c_ink, pal, dy=-0.34)
+
+    # --- Sunny <-> Rainy: both on the left, clearly separated ---
+    # Sunny → Rainy, outer (left) bow. 0.1
+    p1 = _pt_on_circle(S, r, 240)
+    p2 = _pt_on_circle(R, r, 160)
+    _arrow(ax, p1, p2, s_ink, rad=0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, 0.28, 0.5)
+    _label(ax, mid, "0.1", s_ink, pal, dx=-0.32)
+
+    # Rainy → Sunny, inner-left but still distinct. 0.2
+    p1 = _pt_on_circle(R, r, 125)
+    p2 = _pt_on_circle(S, r, 285)
+    _arrow(ax, p1, p2, r_ink, rad=0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, 0.28, 0.5)
+    _label(ax, mid, "0.2", r_ink, pal, dx=0.22, dy=0.12)
+
+    # --- Cloudy <-> Rainy: both on the right, clearly separated ---
+    # Cloudy → Rainy, outer (right) bow. 0.3
+    p1 = _pt_on_circle(C, r, 300)
+    p2 = _pt_on_circle(R, r, 20)
+    _arrow(ax, p1, p2, c_ink, rad=-0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, -0.28, 0.5)
+    _label(ax, mid, "0.3", c_ink, pal, dx=0.32)
+
+    # Rainy → Cloudy, inner-right. 0.3
+    p1 = _pt_on_circle(R, r, 55)
+    p2 = _pt_on_circle(C, r, 255)
+    _arrow(ax, p1, p2, r_ink, rad=-0.28, lw=1.9, mutation=17)
+    mid = _mid_of_arc(p1, p2, -0.28, 0.5)
+    _label(ax, mid, "0.3", r_ink, pal, dx=-0.22, dy=0.12)
 
     ax.text(
         w / 2,
-        0.32,
-        "Tomorrow’s weather depends on today, not on last Tuesday.",
+        0.28,
+        "Each number sits on the arrow it belongs to, in the colour of the state it leaves.",
         ha="center",
         va="center",
-        fontsize=9,
+        fontsize=9.5,
         color=pal["muted"],
         style="italic",
     )
