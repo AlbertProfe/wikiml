@@ -76,6 +76,7 @@ def _box(ax, x, y, w, h, pal, fill="card", edge=None, lw=1.2, r=0.08):
         edgecolor=pal[edge] if edge in pal else (edge or pal["edge"]),
         linewidth=lw,
         zorder=2,
+        clip_on=False,
     )
     ax.add_patch(p)
     return p
@@ -117,7 +118,7 @@ def _text(ax, x, y, s, pal, size=10, weight="regular", color="text", ha="center"
 
 def save(fig, stem, theme):
     path = OUT / f"{stem}-{theme}.png"
-    fig.savefig(path, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.16)
+    fig.savefig(path, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.24)
     plt.close(fig)
     print("wrote", path, path.stat().st_size)
 
@@ -135,13 +136,13 @@ EVENTS = [
 
 
 def timeline(pal, theme):
-    W, H = 12.6, 5.9
+    W, H = 12.6, 7.35
     fig, ax = _setup(W, H, pal)
-    _text(ax, W / 2, 5.62, "Evolution of neural networks", pal, size=14, weight="bold")
+    _text(ax, W / 2, 6.98, "Evolution of neural networks", pal, size=14, weight="bold")
     _text(
         ax,
         W / 2,
-        5.28,
+        6.58,
         "Each step is there because the previous design hit a wall.",
         pal,
         size=9,
@@ -149,12 +150,14 @@ def timeline(pal, theme):
     )
 
     xs = [1.55, 4.70, 7.85, 11.00]
-    y_top, y_bot = 3.42, 1.18
+    y_top, y_bot = 4.30, 2.20
+    mid = (y_top + y_bot) / 2
     r = 0.28
+    card_w, card_h, gap = 2.55, 1.22, 0.52
 
-    ax.plot([xs[0], xs[-1]], [y_top, y_top], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1)
-    ax.plot([xs[-1], xs[-1], xs[0], xs[0]], [y_top, 2.30, 2.30, y_bot], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1)
-    ax.plot([xs[0], xs[-1]], [y_bot, y_bot], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1)
+    ax.plot([xs[0], xs[-1]], [y_top, y_top], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1, clip_on=False)
+    ax.plot([xs[-1], xs[-1], xs[0], xs[0]], [y_top, mid, mid, y_bot], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1, clip_on=False)
+    ax.plot([xs[0], xs[-1]], [y_bot, y_bot], color=pal["edge"], lw=2.0, solid_capstyle="round", zorder=1, clip_on=False)
 
     fills = ["teacher_fill", "student_fill", "accent_fill", "soft_fill"]
     edges = ["teacher", "student", "accent", "soft"]
@@ -164,20 +167,19 @@ def timeline(pal, theme):
         x = xs[i % 4]
         y = y_top if i < 4 else y_bot
         fill, edge = fills[i % 4], edges[i % 4]
-        ax.add_patch(Circle((x, y), r, facecolor=pal[fill], edgecolor=pal[edge], linewidth=1.7, zorder=3))
+        ax.add_patch(Circle((x, y), r, facecolor=pal[fill], edgecolor=pal[edge], linewidth=1.7, zorder=3, clip_on=False))
         _text(ax, x, y, year, pal, size=7.2, weight="bold", color=edge)
 
-        card_w, card_h = 2.55, 1.15
         if i < 4:
-            cy = y + 0.48
+            cy = y + gap
             _box(ax, x - card_w / 2, cy, card_w, card_h, pal, fill="card", edge=edge, lw=1.15)
-            _text(ax, x, cy + 0.78, title, pal, size=8.4, weight="bold")
-            _text(ax, x, cy + 0.28, credit, pal, size=7.0, color="muted")
+            _text(ax, x, cy + card_h * 0.68, title, pal, size=8.4, weight="bold")
+            _text(ax, x, cy + card_h * 0.24, credit, pal, size=7.0, color="muted")
         else:
-            cy = y - 0.48 - card_h
+            cy = y - gap - card_h
             _box(ax, x - card_w / 2, cy, card_w, card_h, pal, fill="card", edge=edge, lw=1.15)
-            _text(ax, x, cy + 0.78, title, pal, size=8.4, weight="bold")
-            _text(ax, x, cy + 0.28, credit, pal, size=7.0, color="muted")
+            _text(ax, x, cy + card_h * 0.68, title, pal, size=8.4, weight="bold")
+            _text(ax, x, cy + card_h * 0.24, credit, pal, size=7.0, color="muted")
 
     save(fig, "ann-evolution-timeline", theme)
 
@@ -235,32 +237,32 @@ def _xor_panel(ax, pal, title, title_color, kind):
 
 
 def xor_picture(pal, theme):
-    fig = plt.figure(figsize=(12.2, 6.15), dpi=200)
+    fig = plt.figure(figsize=(12.2, 6.55), dpi=200)
     fig.patch.set_facecolor(pal["bg"])
     fig.text(
-        0.5, 0.955, "Why a straight fence cannot do XOR",
+        0.5, 0.965, "Why a straight fence cannot do XOR",
         ha="center", va="center", fontsize=14, fontweight="bold",
         color=pal["text"], fontfamily="DejaVu Sans",
     )
     fig.text(
-        0.5, 0.905,
+        0.5, 0.918,
         "Same four points. A perceptron can only draw one line. A hidden layer can bend the boundary.",
         ha="center", va="center", fontsize=9, color=pal["muted"], fontfamily="DejaVu Sans",
     )
 
-    ax1 = fig.add_axes([0.07, 0.16, 0.40, 0.68])
-    ax2 = fig.add_axes([0.55, 0.16, 0.40, 0.68])
+    ax1 = fig.add_axes([0.07, 0.15, 0.40, 0.66])
+    ax2 = fig.add_axes([0.55, 0.15, 0.40, 0.66])
     _xor_panel(ax1, pal, "A perceptron", "accent", "line")
     _xor_panel(ax2, pal, "A network with a hidden layer", "student", "band")
 
     fig.text(
-        0.27, 0.055,
+        0.27, 0.052,
         "No straight line puts both 1s on one side\nand both 0s on the other.",
         ha="center", va="center", fontsize=8.2, color=pal["muted"], fontfamily="DejaVu Sans",
         linespacing=1.3,
     )
     fig.text(
-        0.75, 0.055,
+        0.75, 0.052,
         "Two hidden lines, then a combination:\nthe 1s sit in the band, the 0s sit outside.",
         ha="center", va="center", fontsize=8.2, color=pal["muted"], fontfamily="DejaVu Sans",
         linespacing=1.3,
@@ -279,13 +281,13 @@ WALLS = [
 
 
 def walls_chain(pal, theme):
-    W, H = 12.6, 6.35
+    W, H = 12.6, 6.70
     fig, ax = _setup(W, H, pal)
-    _text(ax, W / 2, 6.08, "A wall, then a fix, then a new wall", pal, size=14, weight="bold")
+    _text(ax, W / 2, 6.40, "A wall, then a fix, then a new wall", pal, size=14, weight="bold")
     _text(
         ax,
         W / 2,
-        5.72,
+        6.04,
         "The story is not a list of inventions. Each fix leaves a new limitation, which the next idea has to face.",
         pal,
         size=9,
@@ -295,7 +297,7 @@ def walls_chain(pal, theme):
     # 2 x 3 cards. Each card is wall stacked on fix, with a tiny chevron between.
     card_w, wall_h, fix_h, gap_v = 3.55, 1.15, 1.05, 0.0
     xs = [0.70, 4.52, 8.34]
-    ys = [3.15, 0.35]  # bottom of each row's card stack
+    ys = [3.40, 0.48]  # bottom of each row's card stack
 
     centers = []
     for i, (wall, fix, tone) in enumerate(WALLS):
