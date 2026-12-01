@@ -1,0 +1,1974 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.6.32">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Training vs Inference – Wiki-ML</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<link href="../deep/overfitting-and-regularization.html" rel="next">
+<link href="../deep/training-a-deep-net.html" rel="prev">
+<link href="..//images/home/favicon.ico" rel="icon">
+<script src="../site_libs/quarto-html/quarto.js"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-2486e1f0a3ee9ee1fc393803a1361cdb.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-dark-d0b846a387a2e909230dcd0fc904df5f.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-3ca355e43805e513d3e42c591af71840.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+</head>
+
+<body class="nav-sidebar floating nav-fixed">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../index.html">
+    <span class="navbar-title">Wiki-ML</span>
+    </a>
+  </div>
+            <div id="quarto-search" class="" title="Search"></div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../index.html"> 
+<span class="menu-text">Home</span></a>
+  </li>  
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-sections" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Sections</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-sections">    
+        <li>
+    <a class="dropdown-item" href="../foundations/foundations-index.html"><i class="bi bi-bricks" role="img">
+</i> 
+ <span class="dropdown-text">Foundations</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../bigdata/bigdata-index.html"><i class="bi bi-database" role="img">
+</i> 
+ <span class="dropdown-text">Data</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-index.html"><i class="bi bi-graph-up" role="img">
+</i> 
+ <span class="dropdown-text">Classic ML</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/evaluation-index.html"><i class="bi bi-bullseye" role="img">
+</i> 
+ <span class="dropdown-text">Model evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/deep-index.html"><i class="bi bi-share" role="img">
+</i> 
+ <span class="dropdown-text">Deep Learning</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/generative-index.html"><i class="bi bi-stars" role="img">
+</i> 
+ <span class="dropdown-text">LLMs and Transformers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/rag-index.html"><i class="bi bi-search" role="img">
+</i> 
+ <span class="dropdown-text">RAG and agents</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../aidev/aidev-index.html"><i class="bi bi-code-slash" role="img">
+</i> 
+ <span class="dropdown-text">AI for developers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../mlops/mlops-index.html"><i class="bi bi-gear-wide-connected" role="img">
+</i> 
+ <span class="dropdown-text">MLOps</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../sysdesign/sysdesign-index.html"><i class="bi bi-diagram-3" role="img">
+</i> 
+ <span class="dropdown-text">System Design</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../books/books-index.html"><i class="bi bi-book" role="img">
+</i> 
+ <span class="dropdown-text">Books</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-foundations" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Foundations</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-foundations">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../foundations/foundations-index.html">
+ <span class="dropdown-text">Foundations</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Maths</li>
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-index.html">
+ <span class="dropdown-text">Maths for machine learning</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-symbols.html">
+ <span class="dropdown-text">ML math symbols, explained easy</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-linear-algebra.html">
+ <span class="dropdown-text">Linear algebra essentials</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-calculus.html">
+ <span class="dropdown-text">Calculus essentials</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-probability.html">
+ <span class="dropdown-text">Probability and statistics essentials</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-markov-chains.html">
+ <span class="dropdown-text">Markov Chains</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-optimization.html">
+ <span class="dropdown-text">Optimization essentials</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Machine Learning</li>
+        <li>
+    <a class="dropdown-item" href="../foundations/ml-learning-loop.html">
+ <span class="dropdown-text">The learning loop</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../machine/machine-index.html">
+ <span class="dropdown-text">Machine Learning</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Python (Helsinki MOOC 2024)</li>
+        <li>
+    <a class="dropdown-item" href="../python/python-index.html">
+ <span class="dropdown-text">Python</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part1.html">
+ <span class="dropdown-text">Python Helsinki: 1</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part2.html">
+ <span class="dropdown-text">Python Helsinki: 2</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part3.html">
+ <span class="dropdown-text">Python Helsinki: 3</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part4.html">
+ <span class="dropdown-text">Python Helsinki: 4</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part5.html">
+ <span class="dropdown-text">Python Helsinki: 5</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part6.html">
+ <span class="dropdown-text">Python Helsinki: 6</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part7.html">
+ <span class="dropdown-text">Python Helsinki: 7</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part8.html">
+ <span class="dropdown-text">Python Helsinki: 8</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part9.html">
+ <span class="dropdown-text">Python Helsinki: 9</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part10.html">
+ <span class="dropdown-text">Python Helsinki: 10</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part11.html">
+ <span class="dropdown-text">Python Helsinki: 11</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part12.html">
+ <span class="dropdown-text">Python Helsinki: 12</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part13.html">
+ <span class="dropdown-text">Python Helsinki: 13</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../python/python-part14.html">
+ <span class="dropdown-text">Python Helsinki: 14</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../foundations/labs.html">
+ <span class="dropdown-text">Foundations: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/mlab01-1.html">
+ <span class="dropdown-text">Lab#FU01-1: Taxi fare, pure Python</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/mlab01-2.html">
+ <span class="dropdown-text">Lab#FU01-2: Taxi fare, NumPy and scikit-learn</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../foundations/resources.html">
+ <span class="dropdown-text">Foundations: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-data" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Data</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-data">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../bigdata/bigdata-index.html">
+ <span class="dropdown-text">Big Data</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../bigdata/labs.html">
+ <span class="dropdown-text">Data: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../bigdata/resources.html">
+ <span class="dropdown-text">Data: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-classic-ml" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Classic ML</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-classic-ml">    
+        <li class="dropdown-header">What is Classic ML?</li>
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-index.html">
+ <span class="dropdown-text">Algorithms: Introduction</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Algorithm Types</li>
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-linear-regression.html">
+ <span class="dropdown-text">Algorithms: Linear regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-logistic-regression.html">
+ <span class="dropdown-text">Algorithms: Logistic regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-naive-bayes.html">
+ <span class="dropdown-text">Algorithms: Naïve Bayes</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-support-vector-machines.html">
+ <span class="dropdown-text">Algorithms: Support Vector Machines</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-decision-tree.html">
+ <span class="dropdown-text">Algorithms: Decision tree</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-k-nearest-neighbor.html">
+ <span class="dropdown-text">Algorithms: K-Nearest neighbor</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-random-forest.html">
+ <span class="dropdown-text">Algorithms: Random forest</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-gradient-boosting.html">
+ <span class="dropdown-text">Algorithms: Gradient boosting</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-k-means.html">
+ <span class="dropdown-text">Algorithms: K-Means</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-e-means.html">
+ <span class="dropdown-text">Algorithms: e-means</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../algorithms/algo-markov-decision-processes.html">
+ <span class="dropdown-text">Markov Decision Processes</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../algorithms/labs.html">
+ <span class="dropdown-text">Classic ML: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../algorithms/resources.html">
+ <span class="dropdown-text">Classic ML: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-evaluation" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Evaluation</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-evaluation">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/evaluation-index.html">
+ <span class="dropdown-text">Model evaluation</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/labs.html">
+ <span class="dropdown-text">Model evaluation: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/resources.html">
+ <span class="dropdown-text">Model evaluation: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-deep-learning" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Deep Learning</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-deep-learning">    
+        <li class="dropdown-header">Neural Network Basics</li>
+        <li>
+    <a class="dropdown-item" href="../ann/evolution-of-neural-networks.html">
+ <span class="dropdown-text">ANN: Evolution</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-index.html">
+ <span class="dropdown-text">ANN: Overview</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-introduction.html">
+ <span class="dropdown-text">ANN: Introduction</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-mathematical.html">
+ <span class="dropdown-text">ANN: Mathematical Model</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-model-and-demos.html">
+ <span class="dropdown-text">ANN: Model And Demos</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-activation-functions.html">
+ <span class="dropdown-text">ANN: Activation Functions</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-gradient.html">
+ <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">ANN Types</li>
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-overview.html">
+ <span class="dropdown-text">ANN Types: Overview</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-feedforward.html">
+ <span class="dropdown-text">ANN Types: Feedforward</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-convolutional.html">
+ <span class="dropdown-text">ANN Types: Convolutional (CNN)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-recurrent.html">
+ <span class="dropdown-text">ANN Types: Recurrent (RNN)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-lstm-and-gru.html">
+ <span class="dropdown-text">ANN Types: LSTM And GRU</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/ann-types-autoencoders.html">
+ <span class="dropdown-text">ANN Types: Autoencoders</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Deep Learning Essentials</li>
+        <li>
+    <a class="dropdown-item" href="../deep/deep-index.html">
+ <span class="dropdown-text">Deep Learning</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/why-depth.html">
+ <span class="dropdown-text">Why Depth</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/training-a-deep-net.html">
+ <span class="dropdown-text">Training a Deep Net</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/training-vs-inference.html">
+ <span class="dropdown-text">Training vs Inference</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/overfitting-and-regularization.html">
+ <span class="dropdown-text">Overfitting and Regularization</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/tools-and-hardware.html">
+ <span class="dropdown-text">Tools and Hardware</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Generative models</li>
+        <li>
+    <a class="dropdown-item" href="../deep/gans.html">
+ <span class="dropdown-text">Generative adversarial networks</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/variational-autoencoders.html">
+ <span class="dropdown-text">Variational autoencoders</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/diffusion-models.html">
+ <span class="dropdown-text">Diffusion models</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../deep/labs.html">
+ <span class="dropdown-text">Deep Learning: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/dl01-1-derivatives-and-the-computation-graph.html">
+ <span class="dropdown-text">Lab#DL01-1: Derivatives and the computation graph</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/dl01-2-backpropagation-by-hand.html">
+ <span class="dropdown-text">Lab#DL01-2: Backpropagation by hand</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/dl01-3-building-micrograd.html">
+ <span class="dropdown-text">Lab#DL01-3: Building micrograd</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../deep/dl01-4-from-neuron-to-mlp.html">
+ <span class="dropdown-text">Lab#DL01-4: From neuron to MLP and training</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../deep/resources.html">
+ <span class="dropdown-text">Deep Learning: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-llms" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">LLMs</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-llms">    
+        <li class="dropdown-header">Start here</li>
+        <li>
+    <a class="dropdown-item" href="../generative/generative-index.html">
+ <span class="dropdown-text">LLMs and Transformers</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Language models</li>
+        <li>
+    <a class="dropdown-item" href="../generative/what-is-a-language-model.html">
+ <span class="dropdown-text">What is a language model?</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/tokenization-and-embeddings.html">
+ <span class="dropdown-text">Tokenization and embeddings</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/language-model-training.html">
+ <span class="dropdown-text">Language model training</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/fine-tuning-and-alignment.html">
+ <span class="dropdown-text">Fine-tuning and alignment</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/language-model-inference.html">
+ <span class="dropdown-text">Language model inference</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Transformers</li>
+        <li>
+    <a class="dropdown-item" href="../generative/evolution-of-llm-architecture.html">
+ <span class="dropdown-text">Evolution of LLM Architecture</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/llm-inference.html">
+ <span class="dropdown-text">LLMs: Inference</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/language-model-architecture.html">
+ <span class="dropdown-text">Language model architecture</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/evolution-of-attention.html">
+ <span class="dropdown-text">The evolution of attention</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/attention-is-all-you-need.html">
+ <span class="dropdown-text">Attention Is All You Need</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/generative-transformer.html">
+ <span class="dropdown-text">The Transformer</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/transformer-by-hand.html">
+ <span class="dropdown-text">Transformer by hand</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Reasoning models</li>
+        <li>
+    <a class="dropdown-item" href="../generative/what-is-a-reasoning-model.html">
+ <span class="dropdown-text">What is a reasoning model?</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/evolution-of-reasoning-models.html">
+ <span class="dropdown-text">Evolution of reasoning models</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/evaluating-reasoning.html">
+ <span class="dropdown-text">Evaluating reasoning</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/inference-time-scaling.html">
+ <span class="dropdown-text">Inference-time scaling</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/reinforcement-learning-for-reasoning.html">
+ <span class="dropdown-text">Reinforcement learning for reasoning</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/what-is-distillation.html">
+ <span class="dropdown-text">What is distillation?</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../generative/labs.html">
+ <span class="dropdown-text">LLMs and Transformers: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/ll01-1-distilling-a-reasoning-model.html">
+ <span class="dropdown-text">Lab#LL01-1: Distilling a reasoning model</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../generative/resources.html">
+ <span class="dropdown-text">LLMs and Transformers: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-rag--agents" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">RAG &amp; Agents</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-rag--agents">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../rag/rag-index.html">
+ <span class="dropdown-text">RAG and agents</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">RAG</li>
+        <li>
+    <a class="dropdown-item" href="../rag/why-rag.html">
+ <span class="dropdown-text">Why RAG</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/rag-indexing.html">
+ <span class="dropdown-text">Indexing for RAG</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/rag-retrieval.html">
+ <span class="dropdown-text">Retrievers for RAG</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/agentic-rag.html">
+ <span class="dropdown-text">Agentic RAG</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/rag-failure-modes.html">
+ <span class="dropdown-text">Failure modes of RAG</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/generative-rag.html">
+ <span class="dropdown-text">RAG</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Agents</li>
+        <li>
+    <a class="dropdown-item" href="../rag/history-of-agents.html">
+ <span class="dropdown-text">History of agents</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/agent-architectures.html">
+ <span class="dropdown-text">Agent architectures</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/compound-ai-systems.html">
+ <span class="dropdown-text">Compound AI systems</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/agent-challenges.html">
+ <span class="dropdown-text">Key challenges in building agents</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../rag/llms-for-agents.html">
+ <span class="dropdown-text">LLMs for agents</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../rag/labs.html">
+ <span class="dropdown-text">RAG and agents: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../rag/resources.html">
+ <span class="dropdown-text">RAG and agents: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-ai-for-devs" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">AI for Devs</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-ai-for-devs">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../aidev/aidev-index.html">
+ <span class="dropdown-text">AI for developers</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../aidev/labs.html">
+ <span class="dropdown-text">AI for developers: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../aidev/resources.html">
+ <span class="dropdown-text">AI for developers: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-mlops" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">MLOps</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-mlops">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../mlops/mlops-index.html">
+ <span class="dropdown-text">MLOps</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../mlops/labs.html">
+ <span class="dropdown-text">MLOps: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../mlops/resources.html">
+ <span class="dropdown-text">MLOps: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-system-design" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">System Design</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-system-design">    
+        <li class="dropdown-header">What is this section?</li>
+        <li>
+    <a class="dropdown-item" href="../sysdesign/sysdesign-index.html">
+ <span class="dropdown-text">System Design</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Labs</li>
+        <li>
+    <a class="dropdown-item" href="../sysdesign/labs.html">
+ <span class="dropdown-text">System Design: Labs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Resources</li>
+        <li>
+    <a class="dropdown-item" href="../sysdesign/resources.html">
+ <span class="dropdown-text">System Design: Resources</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-books" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Books</span>
+    </a>
+    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="nav-menu-books">    
+        <li class="dropdown-header">Library</li>
+        <li>
+    <a class="dropdown-item" href="../books/books-index.html">
+ <span class="dropdown-text">Books</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Notes</li>
+        <li>
+    <a class="dropdown-item" href="../books/a-brief-introduction-to-neural-networks.html">
+ <span class="dropdown-text">A Brief Introduction to Neural Networks</span></a>
+  </li>  
+    </ul>
+  </li>
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+  <a href="" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="Toggle dark mode"><i class="bi"></i></a>
+</div>
+      </div> <!-- /container-fluid -->
+    </nav>
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../deep/deep-index.html">Deep Learning Essentials</a></li><li class="breadcrumb-item"><a href="../deep/training-vs-inference.html">Training vs Inference</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto">
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+ <span class="menu-text">Deep Learning</span>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="false">
+ <span class="menu-text">Neural Network Basics</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/evolution-of-neural-networks.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Evolution</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Overview</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-introduction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Introduction</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-mathematical.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Mathematical Model</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-model-and-demos.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Model And Demos</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-activation-functions.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Activation Functions</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-gradient.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN: Gradient</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false">
+ <span class="menu-text">ANN Types</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: Overview</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-feedforward.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: Feedforward</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-convolutional.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: Convolutional (CNN)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-recurrent.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: Recurrent (RNN)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-lstm-and-gru.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: LSTM And GRU</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../ann/ann-types-autoencoders.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ANN Types: Autoencoders</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true">
+ <span class="menu-text">Deep Learning Essentials</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/deep-index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deep Learning</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/why-depth.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Why Depth</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/training-a-deep-net.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Training a Deep Net</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/training-vs-inference.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">Training vs Inference</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/overfitting-and-regularization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Overfitting and Regularization</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/tools-and-hardware.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Tools and Hardware</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false">
+ <span class="menu-text">Generative models</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/gans.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Generative adversarial networks</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/variational-autoencoders.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Variational autoencoders</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/diffusion-models.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Diffusion models</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false">
+ <span class="menu-text">Labs</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/labs.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deep Learning: Labs</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/dl01-1-derivatives-and-the-computation-graph.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lab#DL01-1: Derivatives and the computation graph</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/dl01-2-backpropagation-by-hand.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lab#DL01-2: Backpropagation by hand</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/dl01-3-building-micrograd.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lab#DL01-3: Building micrograd</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/dl01-4-from-neuron-to-mlp.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Lab#DL01-4: From neuron to MLP and training</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="px-0"><hr class="sidebar-divider hi "></li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false">
+ <span class="menu-text">Resources</span></a>
+          <a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="false" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth1 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../deep/resources.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Deep Learning: Resources</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#two-jobs-not-one" id="toc-two-jobs-not-one" class="nav-link active" data-scroll-target="#two-jobs-not-one">Two jobs, not one</a></li>
+  <li><a href="#this-is-inference" id="toc-this-is-inference" class="nav-link" data-scroll-target="#this-is-inference">This is inference</a></li>
+  <li><a href="#a-small-ann-two-phases" id="toc-a-small-ann-two-phases" class="nav-link" data-scroll-target="#a-small-ann-two-phases">A small ANN, two phases</a></li>
+  <li><a href="#the-inference-pipeline-step-by-step" id="toc-the-inference-pipeline-step-by-step" class="nav-link" data-scroll-target="#the-inference-pipeline-step-by-step">The inference pipeline, step by step</a></li>
+  <li><a href="#frozen-weights-data-flows-forward" id="toc-frozen-weights-data-flows-forward" class="nav-link" data-scroll-target="#frozen-weights-data-flows-forward">Frozen weights, data flows forward</a></li>
+  <li><a href="#where-this-goes-next" id="toc-where-this-goes-next" class="nav-link" data-scroll-target="#where-this-goes-next">Where this goes next</a></li>
+  <li><a href="#in-one-table" id="toc-in-one-table" class="nav-link" data-scroll-target="#in-one-table">In one table</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also">See also</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../deep/deep-index.html">Deep Learning Essentials</a></li><li class="breadcrumb-item"><a href="../deep/training-vs-inference.html">Training vs Inference</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">Training vs Inference</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="two-jobs-not-one" class="level1">
+<h1>Two jobs, not one</h1>
+<p><mark><strong>Training</strong> is when a network learns: it looks at examples, measures how wrong it is, and updates its weights. <strong>Inference</strong> is when that finished network is put to work: the weights stay frozen, and a new input is sent on a forward pass only.</mark></p>
+<p>An everyday picture is a student and an exam. Training is the months of study: read, try, get it wrong, adjust. Inference is sitting the paper. You do not rewrite the textbook in the exam hall. You use what you already know, once, on a question you have not seen.</p>
+<p>The same split shows up in a kitchen. Training is recipe development: taste, add a pinch of salt, taste again. Inference is serving tonight’s bowl. The recipe is already written.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/deep/training-vs-inference-ai.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Training learns from data and updates the weights. Inference uses a fixed model and a forward pass to produce an output."><img src="../images/deep/training-vs-inference-ai.jpg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A two-panel diagram titled Training vs Inference in AI. The left panel, Training Phase, shows data feeding a neural network, weight updates, gradients computed by backpropagation, and a note about high compute and large batches. The right panel, Inference Phase, shows a prompt going into a fixed model with frozen weights, an output, a key-value cache, and goals of low latency and high throughput."></a></p>
+</figure>
+</div>
+<figcaption>Training learns from data and updates the weights. Inference uses a fixed model and a forward pass to produce an output.</figcaption>
+</figure>
+</div>
+</div>
+<p>The left-hand side is the loop from <a href="../deep/training-a-deep-net.html">Training a Deep Net</a>: data in, a prediction, a loss, a backward pass, a small step on the weights. It is heavy work, often on many GPUs, for days or weeks. The right-hand side is the daily job: a prompt or an image goes in, the same frozen weights are used, and an answer comes out. Speed and memory matter more than “make the loss a little smaller.”</p>
+<p>The chat example on the right also mentions a <strong>KV cache</strong>. That is an inference trick for language models, and we pick it up on <a href="../generative/llm-inference.html">LLMs: Inference</a>. This page stays with a small network, so the two phases are easy to see.</p>
+</section>
+<section id="this-is-inference" class="level1">
+<h1>This is inference</h1>
+<p>When you ask a chatbot “Why is the sky blue?”, the model is not studying a new textbook. It is using weights it already has. The question is the input; a short burst of computation is the forward pass; the paragraph you read is the output. No gradient is computed. No weight is moved.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/deep/this-is-inference.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="A chatbot answers “Why is the sky blue?”: the question goes in, the model runs inference, and a reply comes out, with no training and no weight updates."><img src="../images/deep/this-is-inference.jpg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:80.0%" alt="A portrait infographic titled This is Inference. A chat on the left asks why the sky is blue. In the middle, three steps: input, processing (inference), and output. On the right, a green reply about Rayleigh scattering, with a small sun-and-sky drawing. A note at the bottom says no training is happening and the weights are not updated."></a></p>
+</figure>
+</div>
+<figcaption>A chatbot answers “Why is the sky blue?”: the question goes in, the model runs inference, and a reply comes out, with no training and no weight updates.</figcaption>
+</figure>
+</div>
+</div>
+<p>That is the whole idea, in one conversation. The rest of this page makes the same idea precise on a tiny classifier.</p>
+</section>
+<section id="a-small-ann-two-phases" class="level1">
+<h1>A small ANN, two phases</h1>
+<p>Take handwritten digits. During <strong>training</strong>, the network sees thousands of labelled pictures — this is a 7, this is a 3, this is a 5 — and slowly adjusts its weights so that the predicted label matches the true one. The tool for that adjustment is backpropagation, the same downhill walk as in <a href="../ann/ann-gradient.html">ANN: Gradient</a> and in the <a href="../deep/dl01-4-from-neuron-to-mlp.html">micrograd labs</a>.</p>
+<p>During <strong>inference</strong>, those weights are frozen. A new, unseen picture of a 7 is shown to the same network. The numbers flow forward, once. The output says “this is a 7,” perhaps with a confidence such as 98.6%. Nothing is learned from that one picture; the next 7, or a 2, will use the same weights.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/deep/training-vs-inference-digit-ann.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Handwritten digit recognition: training learns from many labelled digits and updates the weights; inference applies the frozen weights to a new 7 and predicts “this is a 7.”"><img src="../images/deep/training-vs-inference-digit-ann.jpg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A two-panel diagram titled Training vs Inference: Handwritten Digit Recognition with ANN. Training, on the left, shows labelled digits 7, 3, 5 and 0 going into a multi-layer perceptron, with backpropagation and a weight update. Inference, on the right, shows a new handwritten 7 going into the same trained model with frozen weights, and a prediction This is a 7 with confidence 98.6 percent."></a></p>
+</figure>
+</div>
+<figcaption>Handwritten digit recognition: training learns from many labelled digits and updates the weights; inference applies the frozen weights to a new 7 and predicts “this is a 7.”</figcaption>
+</figure>
+</div>
+</div>
+<p>If you only remember one contrast: training is <em>learn and update</em>; inference is <em>freeze and predict</em>.</p>
+</section>
+<section id="the-inference-pipeline-step-by-step" class="level1">
+<h1>The inference pipeline, step by step</h1>
+<p>The forward pass is the heart of inference, but a real pipeline has a little work on either side of it.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/deep/inference-digit-pipeline.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Four steps from a handwritten 5 to a prediction: capture the digit, preprocess it (resize and normalise), run a forward pass through the network, then turn the output scores into probabilities with softmax and pick the winner."><img src="../images/deep/inference-digit-pipeline.jpg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A four-step pipeline titled Handwritten Digit Recognition: Step-by-Step Inference Pipeline. Step 1 is a messy handwritten 5 on paper. Step 2, preprocessing, resizes it to 28 by 28 and normalises pixel values to the range 0 to 1. Step 3 is a forward pass through an ANN with 784 input neurons, hidden layers of 128 and 64 with ReLU, and 10 output neurons. Step 4 shows output logits, softmax probabilities, and the prediction Digit equals 5 with 97 percent confidence."></a></p>
+</figure>
+</div>
+<figcaption>Four steps from a handwritten 5 to a prediction: capture the digit, preprocess it (resize and normalise), run a forward pass through the network, then turn the output scores into probabilities with softmax and pick the winner.</figcaption>
+</figure>
+</div>
+</div>
+<p><strong>1. Capture.</strong> A digit is written on paper or a tablet, or photographed. The raw picture is not yet in the shape the network expects.</p>
+<p><strong>2. Preprocessing.</strong> The picture is resized to <span class="math inline">\(28\times 28\)</span> pixels — 784 numbers, one per pixel — and the values are scaled into a simple range, often 0 to 1. This is housekeeping, not learning. It only makes the input match what the model was trained on.</p>
+<p><strong>3. Forward pass.</strong> Those 784 numbers enter the input layer. They are multiplied by the frozen weights, a <a href="../ann/ann-activation-functions.html">non-linearity</a> such as ReLU is applied in the hidden layers, and ten output scores appear, one for each digit 0 to 9. Those raw scores are often called <strong>logits</strong>.</p>
+<p><strong>4. Softmax and a decision.</strong> Softmax turns the ten scores into ten probabilities that add up to 1. The largest one is the prediction. In the figure, the 5 has the highest logit and a probability of about 0.97, so the answer is “digit = 5,” with 97% confidence.</p>
+<p>None of these four steps updates a weight. That is what “forward pass only” means.</p>
+</section>
+<section id="frozen-weights-data-flows-forward" class="level1">
+<h1>Frozen weights, data flows forward</h1>
+<p>Here is the same idea on a slightly different task, so the picture of the layers is easy to stare at. A <span class="math inline">\(28\times 28\)</span> picture of a handwritten letter “A” is fed to a network with 784 inputs, two hidden layers (128 and 64 units, with ReLU), and 26 outputs, one per letter. The output for A is high, about 0.82; B, C and Z are small.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/deep/inference-forward-pass-frozen.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Inference as a forward pass only: a 28 by 28 picture of a handwritten A flows through frozen layers, and the output for A is the largest."><img src="../images/deep/inference-forward-pass-frozen.jpg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:80.0%" alt="A portrait diagram titled Inference: Forward Pass Only, Weights Frozen. On the left, a 28 by 28 pixel grid of a handwritten letter A. Then four columns of neurons: an input layer of 784, hidden layers of 128 and 64 with ReLU, and an output layer of 26 letters A to Z, with A at 0.82, B at 0.04, C at 0.02 and Z at 0.01. A note at the bottom says there is no training, no gradients and no weight updates."></a></p>
+</figure>
+</div>
+<figcaption>Inference as a forward pass only: a 28 by 28 picture of a handwritten A flows through frozen layers, and the output for A is the largest.</figcaption>
+</figure>
+</div>
+</div>
+<p>During inference, data flows <strong>forward</strong> through the network. There is no backward pass, no gradient, no weight update. The weights are frozen; the model is making a prediction. If you want to <em>change</em> those weights, you are back in training, and you need a labelled example and a loss.</p>
+<p>That is also why a trained micrograd MLP can already be used as a tiny inference engine: after the training loop in <a href="../deep/dl01-4-from-neuron-to-mlp.html">Lab#DL01-4</a> you just call the model on a new input. The engine still <em>could</em> backward; inference is the choice not to.</p>
+</section>
+<section id="where-this-goes-next" class="level1">
+<h1>Where this goes next</h1>
+<p>The same split — train once, then run many times with frozen weights — is how a language model is served. The mechanics get more interesting: tokens, a prefill step, a decode loop, and a cache of recent work. That is <a href="../generative/llm-inference.html">LLMs: Inference</a>.</p>
+</section>
+<section id="in-one-table" class="level1">
+<h1>In one table</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Training</th>
+<th>Inference</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Learn: make the loss smaller</td>
+<td>Serve: produce an output for a new input</td>
+</tr>
+<tr class="even">
+<td>Weights</td>
+<td>Updated on every step</td>
+<td>Frozen</td>
+</tr>
+<tr class="odd">
+<td>Direction</td>
+<td>Forward and backward</td>
+<td>Forward only</td>
+</tr>
+<tr class="even">
+<td>Needs labels?</td>
+<td>Yes, for the loss</td>
+<td>No</td>
+</tr>
+<tr class="odd">
+<td>Typical worry</td>
+<td>Accuracy, overfitting, compute for days</td>
+<td>Latency, memory, how many requests you can serve</td>
+</tr>
+<tr class="even">
+<td>Everyday picture</td>
+<td>Studying for the exam</td>
+<td>Sitting the exam</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Is inference the same as “test time”?</strong> Almost. People say <em>test time</em> when they evaluate a held-out set after training, and <em>inference</em> when a finished model is used in a product. In both cases the weights are frozen and the data go forward. The next page, on language models, also talks about spending extra compute at test time (thinking longer). That is still inference, not a new training run.</p>
+<p><strong>If the weights are frozen, can the model still be wrong?</strong> Yes. Frozen only means “not learning from this input.” A confident, frozen model can still misread a messy 7 as a 1. Training is how you try to reduce that; inference is how you <em>use</em> whatever you have.</p>
+<p><strong>Why not update the weights on every live question?</strong> You could, in principle, but you would need a trusted label, you would risk forgetting earlier lessons, and you would make each answer slower and less predictable. The usual design is: train carefully, then infer often.</p>
+<p><strong>Does a bigger network change the split?</strong> No.&nbsp;A huge language model has the same two phases. Only the engineering around inference grows: caches, batching, special attention kernels. That is the story on <a href="../generative/llm-inference.html">LLMs: Inference</a>.</p>
+</section>
+<section id="see-also" class="level1">
+<h1>See also</h1>
+<ul>
+<li><a href="../deep/training-a-deep-net.html">Training a Deep Net</a></li>
+<li><a href="../ann/ann-gradient.html">ANN: Gradient</a></li>
+<li><a href="../ann/ann-activation-functions.html">ANN: Activation Functions</a></li>
+<li><a href="../deep/dl01-4-from-neuron-to-mlp.html">Lab#DL01-4: From neuron to MLP and training</a></li>
+<li><a href="../deep/overfitting-and-regularization.html">Overfitting and Regularization</a></li>
+<li><a href="../generative/llm-inference.html">LLMs: Inference</a></li>
+</ul>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] The training loop, the loss, and the downhill step are set out on <a href="../deep/training-a-deep-net.html">Training a Deep Net</a> and <a href="../ann/ann-gradient.html">ANN: Gradient</a>. The small MLP you can train and then call on a new input is <a href="../deep/dl01-4-from-neuron-to-mlp.html">Lab#DL01-4</a>.</li>
+<li>[2] Handwritten digit classification is the classic textbook task (the MNIST <span class="math inline">\(28\times 28\)</span> greyscale digits). The pipeline on this page — resize, normalise, a small fully connected net, softmax — is the usual first version of that task, not a particular published model.</li>
+<li>[3] Serving language models, and the KV cache mentioned in the first figure, are taken up in <a href="../generative/llm-inference.html">LLMs: Inference</a>.</li>
+</ul>
+
+
+</section>
+
+<a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+window.document.addEventListener("DOMContentLoaded", function (event) {
+  const toggleBodyColorMode = (bsSheetEl) => {
+    const mode = bsSheetEl.getAttribute("data-mode");
+    const bodyEl = window.document.querySelector("body");
+    if (mode === "dark") {
+      bodyEl.classList.add("quarto-dark");
+      bodyEl.classList.remove("quarto-light");
+    } else {
+      bodyEl.classList.add("quarto-light");
+      bodyEl.classList.remove("quarto-dark");
+    }
+  }
+  const toggleBodyColorPrimary = () => {
+    const bsSheetEl = window.document.querySelector("link#quarto-bootstrap");
+    if (bsSheetEl) {
+      toggleBodyColorMode(bsSheetEl);
+    }
+  }
+  toggleBodyColorPrimary();  
+  const disableStylesheet = (stylesheets) => {
+    for (let i=0; i < stylesheets.length; i++) {
+      const stylesheet = stylesheets[i];
+      stylesheet.rel = 'prefetch';
+    }
+  }
+  const enableStylesheet = (stylesheets) => {
+    for (let i=0; i < stylesheets.length; i++) {
+      const stylesheet = stylesheets[i];
+      stylesheet.rel = 'stylesheet';
+    }
+  }
+  const manageTransitions = (selector, allowTransitions) => {
+    const els = window.document.querySelectorAll(selector);
+    for (let i=0; i < els.length; i++) {
+      const el = els[i];
+      if (allowTransitions) {
+        el.classList.remove('notransition');
+      } else {
+        el.classList.add('notransition');
+      }
+    }
+  }
+  const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+    const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+    const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+    let newTheme = '';
+    if(darkModeDefault) {
+      newTheme = isAlternate ? baseTheme : alternateTheme;
+    } else {
+      newTheme = isAlternate ? alternateTheme : baseTheme;
+    }
+    const changeGiscusTheme = () => {
+      // From: https://github.com/giscus/giscus/issues/336
+      const sendMessage = (message) => {
+        const iframe = document.querySelector('iframe.giscus-frame');
+        if (!iframe) return;
+        iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+      }
+      sendMessage({
+        setConfig: {
+          theme: newTheme
+        }
+      });
+    }
+    const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+    if (isGiscussLoaded) {
+      changeGiscusTheme();
+    }
+  }
+  const toggleColorMode = (alternate) => {
+    // Switch the stylesheets
+    const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+    manageTransitions('#quarto-margin-sidebar .nav-link', false);
+    if (alternate) {
+      enableStylesheet(alternateStylesheets);
+      for (const sheetNode of alternateStylesheets) {
+        if (sheetNode.id === "quarto-bootstrap") {
+          toggleBodyColorMode(sheetNode);
+        }
+      }
+    } else {
+      disableStylesheet(alternateStylesheets);
+      toggleBodyColorPrimary();
+    }
+    manageTransitions('#quarto-margin-sidebar .nav-link', true);
+    // Switch the toggles
+    const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+    for (let i=0; i < toggles.length; i++) {
+      const toggle = toggles[i];
+      if (toggle) {
+        if (alternate) {
+          toggle.classList.add("alternate");     
+        } else {
+          toggle.classList.remove("alternate");
+        }
+      }
+    }
+    // Hack to workaround the fact that safari doesn't
+    // properly recolor the scrollbar when toggling (#1455)
+    if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+      manageTransitions("body", false);
+      window.scrollTo(0, 1);
+      setTimeout(() => {
+        window.scrollTo(0, 0);
+        manageTransitions("body", true);
+      }, 40);  
+    }
+  }
+  const isFileUrl = () => { 
+    return window.location.protocol === 'file:';
+  }
+  const hasAlternateSentinel = () => {  
+    let styleSentinel = getColorSchemeSentinel();
+    if (styleSentinel !== null) {
+      return styleSentinel === "alternate";
+    } else {
+      return false;
+    }
+  }
+  const setStyleSentinel = (alternate) => {
+    const value = alternate ? "alternate" : "default";
+    if (!isFileUrl()) {
+      window.localStorage.setItem("quarto-color-scheme", value);
+    } else {
+      localAlternateSentinel = value;
+    }
+  }
+  const getColorSchemeSentinel = () => {
+    if (!isFileUrl()) {
+      const storageValue = window.localStorage.getItem("quarto-color-scheme");
+      return storageValue != null ? storageValue : localAlternateSentinel;
+    } else {
+      return localAlternateSentinel;
+    }
+  }
+  const darkModeDefault = false;
+  let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+  // Dark / light mode switch
+  window.quartoToggleColorScheme = () => {
+    // Read the current dark / light value 
+    let toAlternate = !hasAlternateSentinel();
+    toggleColorMode(toAlternate);
+    setStyleSentinel(toAlternate);
+    toggleGiscusIfUsed(toAlternate, darkModeDefault);
+  };
+  // Ensure there is a toggle, if there isn't float one in the top right
+  if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+    const a = window.document.createElement('a');
+    a.classList.add('top-right');
+    a.classList.add('quarto-color-scheme-toggle');
+    a.href = "";
+    a.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+    const i = window.document.createElement("i");
+    i.classList.add('bi');
+    a.appendChild(i);
+    window.document.body.appendChild(a);
+  }
+  // Switch to dark mode if need be
+  if (hasAlternateSentinel()) {
+    toggleColorMode(true);
+  } else {
+    toggleColorMode(false);
+  }
+  const icon = "";
+  const anchorJS = new window.AnchorJS();
+  anchorJS.options = {
+    placement: 'right',
+    icon: icon
+  };
+  anchorJS.add('.anchored');
+  const isCodeAnnotation = (el) => {
+    for (const clz of el.classList) {
+      if (clz.startsWith('code-annotation-')) {                     
+        return true;
+      }
+    }
+    return false;
+  }
+  const onCopySuccess = function(e) {
+    // button target
+    const button = e.trigger;
+    // don't keep focus
+    button.blur();
+    // flash "checked"
+    button.classList.add('code-copy-button-checked');
+    var currentTitle = button.getAttribute("title");
+    button.setAttribute("title", "Copied!");
+    let tooltip;
+    if (window.bootstrap) {
+      button.setAttribute("data-bs-toggle", "tooltip");
+      button.setAttribute("data-bs-placement", "left");
+      button.setAttribute("data-bs-title", "Copied!");
+      tooltip = new bootstrap.Tooltip(button, 
+        { trigger: "manual", 
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]});
+      tooltip.show();    
+    }
+    setTimeout(function() {
+      if (tooltip) {
+        tooltip.hide();
+        button.removeAttribute("data-bs-title");
+        button.removeAttribute("data-bs-toggle");
+        button.removeAttribute("data-bs-placement");
+      }
+      button.setAttribute("title", currentTitle);
+      button.classList.remove('code-copy-button-checked');
+    }, 1000);
+    // clear code selection
+    e.clearSelection();
+  }
+  const getTextToCopy = function(trigger) {
+      const codeEl = trigger.previousElementSibling.cloneNode(true);
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+  }
+  const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+    text: getTextToCopy
+  });
+  clipboard.on('success', onCopySuccess);
+  if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+    // For code content inside modals, clipBoardJS needs to be initialized with a container option
+    // TODO: Check when it could be a function (https://github.com/zenorocha/clipboard.js/issues/860)
+    const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+      text: getTextToCopy,
+      container: window.document.getElementById('quarto-embedded-source-code-modal')
+    });
+    clipboardModal.on('success', onCopySuccess);
+  }
+    var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+    var mailtoRegex = new RegExp(/^mailto:/);
+      var filterRegex = new RegExp('/' + window.location.host + '/');
+    var isInternal = (href) => {
+        return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+    }
+    // Inspect non-navigation links and adorn them if external
+ 	var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+    for (var i=0; i<links.length; i++) {
+      const link = links[i];
+      if (!isInternal(link.href)) {
+        // undo the damage that might have been done by quarto-nav.js in the case of
+        // links that we want to consider external
+        if (link.dataset.originalHref !== undefined) {
+          link.href = link.dataset.originalHref;
+        }
+      }
+    }
+  function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+    const config = {
+      allowHTML: true,
+      maxWidth: 500,
+      delay: 100,
+      arrow: false,
+      appendTo: function(el) {
+          return el.parentElement;
+      },
+      interactive: true,
+      interactiveBorder: 10,
+      theme: 'quarto',
+      placement: 'bottom-start',
+    };
+    if (contentFn) {
+      config.content = contentFn;
+    }
+    if (onTriggerFn) {
+      config.onTrigger = onTriggerFn;
+    }
+    if (onUntriggerFn) {
+      config.onUntrigger = onUntriggerFn;
+    }
+    window.tippy(el, config); 
+  }
+  const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+  for (var i=0; i<noterefs.length; i++) {
+    const ref = noterefs[i];
+    tippyHover(ref, function() {
+      // use id or data attribute instead here
+      let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+      try { href = new URL(href).hash; } catch {}
+      const id = href.replace(/^#\/?/, "");
+      const note = window.document.getElementById(id);
+      if (note) {
+        return note.innerHTML;
+      } else {
+        return "";
+      }
+    });
+  }
+  const xrefs = window.document.querySelectorAll('a.quarto-xref');
+  const processXRef = (id, note) => {
+    // Strip column container classes
+    const stripColumnClz = (el) => {
+      el.classList.remove("page-full", "page-columns");
+      if (el.children) {
+        for (const child of el.children) {
+          stripColumnClz(child);
+        }
+      }
+    }
+    stripColumnClz(note)
+    if (id === null || id.startsWith('sec-')) {
+      // Special case sections, only their first couple elements
+      const container = document.createElement("div");
+      if (note.children && note.children.length > 2) {
+        container.appendChild(note.children[0].cloneNode(true));
+        for (let i = 1; i < note.children.length; i++) {
+          const child = note.children[i];
+          if (child.tagName === "P" && child.innerText === "") {
+            continue;
+          } else {
+            container.appendChild(child.cloneNode(true));
+            break;
+          }
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(container);
+        }
+        return container.innerHTML
+      } else {
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        return note.innerHTML;
+      }
+    } else {
+      // Remove any anchor links if they are present
+      const anchorLink = note.querySelector('a.anchorjs-link');
+      if (anchorLink) {
+        anchorLink.remove();
+      }
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(note);
+      }
+      // TODO in 1.5, we should make sure this works without a callout special case
+      if (note.classList.contains("callout")) {
+        return note.outerHTML;
+      } else {
+        return note.innerHTML;
+      }
+    }
+  }
+  for (var i=0; i<xrefs.length; i++) {
+    const xref = xrefs[i];
+    tippyHover(xref, undefined, function(instance) {
+      instance.disable();
+      let url = xref.getAttribute('href');
+      let hash = undefined; 
+      if (url.startsWith('#')) {
+        hash = url;
+      } else {
+        try { hash = new URL(url).hash; } catch {}
+      }
+      if (hash) {
+        const id = hash.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note !== null) {
+          try {
+            const html = processXRef(id, note.cloneNode(true));
+            instance.setContent(html);
+          } finally {
+            instance.enable();
+            instance.show();
+          }
+        } else {
+          // See if we can fetch this
+          fetch(url.split('#')[0])
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.getElementById(id);
+            if (note !== null) {
+              const html = processXRef(id, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      } else {
+        // See if we can fetch a full url (with no hash to target)
+        // This is a special case and we should probably do some content thinning / targeting
+        fetch(url)
+        .then(res => res.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const htmlDoc = parser.parseFromString(html, "text/html");
+          const note = htmlDoc.querySelector('main.content');
+          if (note !== null) {
+            // This should only happen for chapter cross references
+            // (since there is no id in the URL)
+            // remove the first header
+            if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+              note.children[0].remove();
+            }
+            const html = processXRef(null, note);
+            instance.setContent(html);
+          } 
+        }).finally(() => {
+          instance.enable();
+          instance.show();
+        });
+      }
+    }, function(instance) {
+    });
+  }
+      let selectedAnnoteEl;
+      const selectorForAnnotation = ( cell, annotation) => {
+        let cellAttr = 'data-code-cell="' + cell + '"';
+        let lineAttr = 'data-code-annotation="' +  annotation + '"';
+        const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+        return selector;
+      }
+      const selectCodeLines = (annoteEl) => {
+        const doc = window.document;
+        const targetCell = annoteEl.getAttribute("data-target-cell");
+        const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+        const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+        const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+        const lineIds = lines.map((line) => {
+          return targetCell + "-" + line;
+        })
+        let top = null;
+        let height = null;
+        let parent = null;
+        if (lineIds.length > 0) {
+            //compute the position of the single el (top and bottom and make a div)
+            const el = window.document.getElementById(lineIds[0]);
+            top = el.offsetTop;
+            height = el.offsetHeight;
+            parent = el.parentElement.parentElement;
+          if (lineIds.length > 1) {
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+            height = bottom - top;
+          }
+          if (top !== null && height !== null && parent !== null) {
+            // cook up a div (if necessary) and position it 
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            div.style.top = top - 2 + "px";
+            div.style.height = height + 4 + "px";
+            div.style.left = 0;
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            gutterDiv.style.top = top - 2 + "px";
+            gutterDiv.style.height = height + 4 + "px";
+          }
+          selectedAnnoteEl = annoteEl;
+        }
+      };
+      const unselectCodeLines = () => {
+        const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+        elementsIds.forEach((elId) => {
+          const div = window.document.getElementById(elId);
+          if (div) {
+            div.remove();
+          }
+        });
+        selectedAnnoteEl = undefined;
+      };
+        // Handle positioning of the toggle
+    window.addEventListener(
+      "resize",
+      throttle(() => {
+        elRect = undefined;
+        if (selectedAnnoteEl) {
+          selectCodeLines(selectedAnnoteEl);
+        }
+      }, 10)
+    );
+    function throttle(fn, ms) {
+    let throttle = false;
+    let timer;
+      return (...args) => {
+        if(!throttle) { // first call gets through
+            fn.apply(this, args);
+            throttle = true;
+        } else { // all the others get throttled
+            if(timer) clearTimeout(timer); // cancel #2
+            timer = setTimeout(() => {
+              fn.apply(this, args);
+              timer = throttle = false;
+            }, ms);
+        }
+      };
+    }
+      // Attach click handler to the DT
+      const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+      for (const annoteDlNode of annoteDls) {
+        annoteDlNode.addEventListener('click', (event) => {
+          const clickedEl = event.target;
+          if (clickedEl !== selectedAnnoteEl) {
+            unselectCodeLines();
+            const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+            if (activeEl) {
+              activeEl.classList.remove('code-annotation-active');
+            }
+            selectCodeLines(clickedEl);
+            clickedEl.classList.add('code-annotation-active');
+          } else {
+            // Unselect the line
+            unselectCodeLines();
+            clickedEl.classList.remove('code-annotation-active');
+          }
+        });
+      }
+  const findCites = (el) => {
+    const parentEl = el.parentElement;
+    if (parentEl) {
+      const cites = parentEl.dataset.cites;
+      if (cites) {
+        return {
+          el,
+          cites: cites.split(' ')
+        };
+      } else {
+        return findCites(el.parentElement)
+      }
+    } else {
+      return undefined;
+    }
+  };
+  var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+  for (var i=0; i<bibliorefs.length; i++) {
+    const ref = bibliorefs[i];
+    const citeInfo = findCites(ref);
+    if (citeInfo) {
+      tippyHover(citeInfo.el, function() {
+        var popup = window.document.createElement('div');
+        citeInfo.cites.forEach(function(cite) {
+          var citeDiv = window.document.createElement('div');
+          citeDiv.classList.add('hanging-indent');
+          citeDiv.classList.add('csl-entry');
+          var biblioDiv = window.document.getElementById('ref-' + cite);
+          if (biblioDiv) {
+            citeDiv.innerHTML = biblioDiv.innerHTML;
+          }
+          popup.appendChild(citeDiv);
+        });
+        return popup.innerHTML;
+      });
+    }
+  }
+});
+</script>
+<nav class="page-navigation">
+  <div class="nav-page nav-page-previous">
+      <a href="../deep/training-a-deep-net.html" class="pagination-link" aria-label="Training a Deep Net">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Training a Deep Net</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../deep/overfitting-and-regularization.html" class="pagination-link" aria-label="Overfitting and Regularization">
+        <span class="nav-page-text">Overfitting and Regularization</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+<p><a href="https://creativecommons.org/licenses/by/4.0/">Attribution 4.0 International (CC BY 4.0)</a></p>
+</div>   
+    <div class="nav-footer-center">
+<p>Attention is all you need</p>
+</div>
+    <div class="nav-footer-right">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/AlbertProfe/">
+      <i class="bi bi-github" role="img">
+</i> 
+    </a>
+  </li>  
+</ul>
+    </div>
+  </div>
+</footer>
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
+
+
+
+
+</body></html>
