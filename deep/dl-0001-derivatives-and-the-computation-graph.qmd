@@ -205,7 +205,7 @@ Nothing here computes a derivative yet. The object has only learned to *remember
 
 With a label on each `Value`, the drawing matches our names $a$ to $L$, and $L = d \times f = -8$ is the final output.
 
-![](/images/deep/dl-0001-karpathy-graph-grad.png){fig-alt="Screenshot from Karpathy’s micrograd lecture: the same labelled Graphviz drawing, now with a grad field on each Value; d has data 4.0 and grad 0.0, f has data minus 2.0 and grad 0.0, and they feed a times node to give L with data minus 8.0 and grad 1.0." .lightbox width="100%" fig-align="center"}
+![](/images/deep/dl-0001-karpathy-graph-grad.png){#fig-dl-0001-graph-grad fig-alt="Screenshot from Karpathy’s micrograd lecture: the same labelled Graphviz drawing, now with a grad field on each Value; d has data 4.0 and grad 0.0, f has data minus 2.0 and grad 0.0, and they feed a times node to give L with data minus 8.0 and grad 1.0." .lightbox width="100%" fig-align="center"}
 
 Each `Value` now also carries `grad`: how much $L$ would change if we nudged that value. $L$'s grad is 1 because $L$ changes one-for-one with itself; the others start at 0 until backpropagation fills them in.
 :::
@@ -233,6 +233,87 @@ Every arrow is a parent pointing to a child that used it. When we later walk *ba
 
 The full `Value` class, with gradients, lives in [`engine.py`](https://github.com/AlbertProfe/wikiml-zero-to-hero/blob/z2h-01/01-micrograd/engine.py){.external target="_blank"} of the lab repo. The next lab fills the graph in by hand.
 
+# Why grad, and why it starts at $L$
+
+The graph we have just built is not only a picture of the arithmetic. It is the road map for backpropagation.
+
+Each node will carry a number called `grad`. For a node $x$, that number is $\partial L / \partial x$: how much $L$ changes if you nudge this value. We fill those numbers in by walking the graph *backwards*, from the output toward the inputs.
+
+We have to start somewhere. The start is $L$ itself. If I nudge $L$ by a tiny $h$, $L$ changes by exactly $h$, so the slope is $1$:
+
+$$
+\frac{\partial L}{\partial L} = 1.
+$$
+
+That is why, in the [drawing above](#fig-dl-0001-graph-grad), $L$ already shows `grad` $1$ and every other node still shows $0$. Nothing has been walked backwards yet. The $1$ at $L$ is the first push; the rest of the grads are still waiting.
+
+The cell below is the same measurement we used at the start of the lab, now applied to $L$ itself. Nudge the output by $h$, and the slope is $1$.
+
+```{pyodide}
+#| autorun: true
+L = -8.0
+h = 0.0001
+slope = ((L + h) - L) / h
+print("L        =", L)
+print("L + h    =", L + h)
+print("slope    =", slope)
+```
+
+Then we walk back along the arrows, and every other `grad` gets filled in. That walk is [Lab#DL-0002: Backpropagation by hand](dl-0002-backpropagation-by-hand.qmd).
+
+The `Value` objects in the graph are built from a Python class. If the syntax is new, the note below is a short map. A slower walk through classes is in [Python: classes, objects and methods](/python/python-part8.qmd).
+
+::: {.column-margin .margin-clear}
+![](/images/deep/dl-0001-karpathy-value-class-code.png){fig-alt="A Jupyter cell showing the full Value class: init with data, children, op and label; repr; add; mul; then a equals 2.0, b equals minus 3.0, c equals 10.0, e equals a times b, and d equals a times b plus c." .lightbox width="100%" fig-align="center"}
+
+The full `Value` class: `data`, children, op, label, plus `+` and `*`.
+:::
+
+::: {.callout-note collapse="true"}
+# Python note: what is a class?
+
+A class is a blueprint for creating objects that bundle **data** and **behavior** together. The `Value` class is an example.
+
+**1. Class = blueprint, object = thing built from it**
+
+```python
+a = Value(2.0, label='a')
+```
+
+This builds one `Value` object. `a`, `b`, and `c` are three separate objects made from the same blueprint.
+
+**2. `__init__` runs when the object is created**
+
+```python
+def __init__(self, data, _children=(), _op='', label=''):
+    self.data = data
+```
+
+`self` means "this object". `self.data = data` stores the number inside the object. Every object keeps its own `data`, `_prev`, `_op` and `label`.
+
+**3. Methods are functions that belong to the class**
+
+They always take `self` as the first parameter. Python passes it automatically, so you call `a.something()` and never write `self` yourself.
+
+**4. Double-underscore ("dunder") methods hook into Python syntax**
+
+- `__repr__` controls how the object prints, which is why `d` shows `Value(data=4.0)`.
+- `__add__` makes `a + b` work. Python turns it into `a.__add__(b)`.
+- `__mul__` does the same for `a * b`.
+
+**5. What your code builds**
+
+```
+a=2.0 ──┐
+        (*) → e=-6.0 ──┐
+b=-3.0 ─┘               (+) → d=4.0
+                c=10.0 ─┘
+```
+
+Each result remembers its inputs in `_prev` and the operation in `_op`. This is the foundation for backpropagation in neural networks.
+:::
+
+
 # Summary
 
 | Idea | In one sentence |
@@ -243,6 +324,7 @@ The full `Value` class, with gradients, lives in [`engine.py`](https://github.co
 | Gradient | The list of all partial derivatives. |
 | `Value` | A number that also stores its parents and the operation that made it. |
 | Computation graph | The directed acyclic graph of those parent links, from inputs to the final expression. |
+| `grad` | How much $L$ changes if you nudge this node; $L$ itself starts at $1$, and the rest are filled in backwards. |
 
 # FAQ
 
