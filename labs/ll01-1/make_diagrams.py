@@ -1,6 +1,6 @@
 """Own teaching diagrams for What is distillation and Lab#LL01-1.
 
-Light and dark PNG pairs, drawn to match the DL-0002 palette.
+Light and dark PNG pairs, drawn to match the DL01-2 palette.
 This script is original to the wiki; it does not copy Raschka book figures.
 """
 

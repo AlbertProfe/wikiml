@@ -1,6 +1,6 @@
 """Own teaching diagrams for Evolution of Neural Networks.
 
-Light and dark PNG pairs, drawn to match the distillation / DL-0002 palette.
+Light and dark PNG pairs, drawn to match the distillation / DL01-2 palette.
 Original to the wiki; not copied from any book or blog figure.
 """
 

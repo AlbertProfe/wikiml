@@ -9,7 +9,7 @@ folder under data/.
 sample_output must not be stored in YAML; it lives in sample.txt.
 files / filesQty are computed from the folder and never read from YAML.
 Warns if solution is show or toggle but solution.py is missing.
-IDs may be Ex#PY-0001 / Lab#DL-0001, or the Lab#LL01-1 / Ex#LL01-2 form.
+IDs may be Ex#PY-0001 (legacy four-digit form) or Lab#LL01-1 / Lab#DL01-1 / Ex#LL01-2. Deep Learning IDs must use the new form.
 """
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ CREDIT_FIELDS = ("author", "url", "licence")
 SOLUTIONS = {"show", "toggle", "hidden"}
 # Examples and Helsinki exercises keep code under data/; labs may be external or in-repo.
 LOCAL_CODE_TYPES = {"example", "helsinki"}
-# Lab#DL-0001 / Ex#PY-0001, or Lab#LL01-1 / Ex#LL01-2 (do not invent mixed forms).
+# Ex#PY-0001 (legacy), or Lab#LL01-1 / Lab#DL01-1 / Ex#LL01-2 (do not invent mixed forms).
+# Deep Learning (DL) IDs must use the new form; other sections may still use four digits.
 ID_RE = re.compile(
     r"^(Ex|Lab)#(?:[A-Z]{2}-\d{4}|[A-Z]{2}\d{2}-\d+)$"
 )
@@ -135,7 +136,13 @@ def validate_entry(
     if eid:
         if not ID_RE.match(str(eid)):
             err(
-                f"{loc}: id '{eid}' must look like Ex#PY-0001, Lab#FU-0003, or Lab#LL01-1"
+                f"{loc}: id '{eid}' must look like Ex#PY-0001, Lab#FU-0003, or Lab#DL01-1"
+            )
+        elif re.match(r"^(Ex|Lab)#DL", str(eid)) and not re.match(
+            r"^(Ex|Lab)#DL\d{2}-\d+$", str(eid)
+        ):
+            err(
+                f"{loc}: id '{eid}' must use the new DL form (Lab#DL01-1 / Ex#DL01-1), not the four-digit form"
             )
         elif eid in seen:
             err(f"{loc}: duplicate id '{eid}' (already in {seen[eid]})")
