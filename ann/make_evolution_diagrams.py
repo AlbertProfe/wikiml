@@ -1,4 +1,4 @@
-"""Own teaching diagrams for Evolution of Neural Networks.
+"""Own teaching diagrams for ANN: Evolution.
 
 Light and dark PNG pairs, drawn to match the distillation / DL01-2 palette.
 Original to the wiki; not copied from any book or blog figure.
