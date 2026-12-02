@@ -113,7 +113,7 @@ Optional. For a long folded cell, a screenshot of the folded view may sit in `::
 
 ## Pre-ship test rule
 
-DRAFT, proposed 3 December 2026, not yet approved by Albert. Replaces the by-hand browser test. Before every ship:
+Adopted 2 December 2026 by Albert. Replaces the by-hand browser test. Before every ship:
 
 1. Run `python3 tools/check-cells.py` over the whole site. It must report 0 errors.
 2. Render with `prender.py` (no `--to`), then run the headless cell test from the repo root:
