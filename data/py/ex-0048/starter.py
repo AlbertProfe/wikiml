@@ -1,13 +1,14 @@
-# Write a log with "w" (start fresh), add to it with "a", then read it back.
-with open("log.txt", "w") as f:
-    f.write("training started\n")
+# Find the best and the worst score with a for loop and a helper variable.
+names = ["Ada", "Alan", "Grace", "Linus"]
+scores = [88, 92, 75, 92]
 
-with open("log.txt", "a") as f:
-    f.write("epoch 1: loss 0.92\n")
-    f.write("epoch 2: loss 0.61\n")
+best = 0
+worst = 0
+for i in range(len(scores)):
+    if scores[i] > scores[best]:
+        best = i
+    if scores[i] < scores[worst]:
+        worst = i
 
-with open("log.txt") as f:
-    lines = f.readlines()
-
-print("Lines in the log:", len(lines))
-print(lines[-1].strip())
+print("Best:", names[best], scores[best])
+print("Worst:", names[worst], scores[worst])

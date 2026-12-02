@@ -1,0 +1,5 @@
+input_string = "monkey"  # preset (no input() in the browser)
+print("Please type in a string:", input_string)
+print(input_string[0])
+print(input_string[1])
+print(input_string[3])

@@ -1,7 +1,9 @@
-# A word is a palindrome if it reads the same backwards. A slice with step -1 reverses it.
-def is_palindrome(word: str) -> bool:
-    return word == word[::-1]
+numbers = [2, 5, 1, 2, 4]
 
-words = ["level", "python", "racecar", "Anna"]
-for word in words:
-    print(f"{word:<8} {is_palindrome(word)}")
+ordered = sorted(numbers)   # a new sorted list; numbers is untouched
+print(ordered, numbers)
+
+numbers.sort()              # sorts numbers itself, returns None
+print(numbers)
+
+print(max(numbers), min(numbers), sum(numbers))

@@ -1,8 +1,8 @@
-# How many days between two dates, and which weekday was the first one?
-from datetime import datetime
+text = "machine learning"
+print(text[0:7])
+print(text[8:])
+print(text[::2])
+print(text[::-1])
 
-birthday = datetime.strptime("10.12.1815", "%d.%m.%Y")   # Ada Lovelace
-course_end = datetime(2026, 12, 18)
-
-print("Weekday:", birthday.strftime("%A"))
-print("Days between:", (course_end - birthday).days)
+numbers = [1, 2, 3, 4, 5, 6]
+print(numbers[1:4], numbers[::-1])

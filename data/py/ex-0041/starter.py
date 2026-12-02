@@ -1,8 +1,6 @@
-# mean returns a value; it does not print. The caller decides what to do with it.
-def mean(numbers: list) -> float:
-    return sum(numbers) / len(numbers)
-
-scores = [7, 9, 4, 10]
-average = mean(scores)
-print(f"The average is {average}")
-print("Above 7?", mean(scores) > 7)
+numbers = [3, 6, 8, 2, 11]
+print(numbers[0])
+print(numbers[-1])
+numbers[1] = 10
+print(numbers)
+print(len(numbers))

@@ -1,14 +1,9 @@
-# Find the best and the worst score with a for loop and a helper variable.
-names = ["Ada", "Alan", "Grace", "Linus"]
-scores = [88, 92, 75, 92]
+numbers = [1, 2, 3]
+numbers.append(4)        # at the end
+numbers.insert(0, 10)    # at index 0
+print(numbers)
 
-best = 0
-worst = 0
-for i in range(len(scores)):
-    if scores[i] > scores[best]:
-        best = i
-    if scores[i] < scores[worst]:
-        worst = i
-
-print("Best:", names[best], scores[best])
-print("Worst:", names[worst], scores[worst])
+numbers.pop(1)           # remove by index (and return it)
+numbers.remove(4)        # remove by value (the first one)
+print(numbers)
+print(3 in numbers, 99 in numbers)

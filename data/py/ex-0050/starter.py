@@ -1,7 +1,5 @@
-# A lottery draw: 7 different numbers from 1 to 40, sorted.
-# The seed makes the draw repeatable.
-from random import seed, sample
+pi = 3.14159265
+print(f"pi to two decimals: {pi:.2f}")
 
-seed(2026)
-numbers = sorted(sample(range(1, 41), 7))
-print("This week's numbers:", numbers)
+for name, score in [("Ada", 9.5), ("Alan", 10), ("Grace", 7.25)]:
+    print(f"{name:<8}|{score:>6.1f}")
