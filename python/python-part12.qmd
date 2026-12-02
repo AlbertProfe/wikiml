@@ -1,16 +1,160 @@
 ---
 title: "Python Helsinki: 12"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
 ---
 
 # Advanced Course in Programming: Part 12
 
-## Generators and iterators
+## Functions as arguments, generators, functional programming, regular expressions
 
 - [Part 12](https://programming-24.mooc.fi/part-12/){.external target='_blank'}
 - [Part 1: Functions as arguments](https://programming-24.mooc.fi/part-12/1-functions-as-arguments){.external target='_blank'}
 - [Part 2: Generators](https://programming-24.mooc.fi/part-12/2-generators){.external target='_blank'}
 - [Part 3: Functional programming](https://programming-24.mooc.fi/part-12/3-functional-programming){.external target='_blank'}
+- [Part 4: Regular expressions](https://programming-24.mooc.fi/part-12/4-regular-expressions){.external target='_blank'}
 
+In Part 11 we met comprehensions and recursion. This part goes one step further: functions become values that you pass around, generators hand out one item at a time, `map`, `filter` and `reduce` process whole series, and regular expressions describe patterns in text. The cells are live Python in the browser. There is no install, and they cannot prompt you or read your files: change the values in the code and run again.
 
 # Some notes
 
+## Functions as arguments
+
+Sorting numbers or strings just works. A list of tuples is sorted by the first item of each tuple, which is not always what you want. If you want the products sorted by price, you have to say so.
+
+`sort` and `sorted` accept a `key` argument: a **function** that is called once for each item and returns the value to compare. Pay attention to the difference: `key=order_by_price` passes the function itself. `key=order_by_price(...)` would pass its result. There are no parentheses after the name.
+
+{{< ex Ex#PY-0312 >}}
+
+The last lines print a line every time the key function runs, so you can see that it is called once per item. `reverse=True` flips the order, for both `sort` and `sorted`.
+
+If a helper is only used by one function, you can define it *inside* that function. The same idea works for a list of your own objects: the key function reads the attribute you want to sort by.
+
+{{< ex Ex#PY-0313 >}}
+
+### Lambda expressions
+
+Writing a named function for a one-off job is heavy. A **lambda expression** makes a small anonymous function on the spot: `lambda parameters: expression`. `lambda item: item[1]` is the same as `def price(item): return item[1]`, only without a name.
+
+A lambda is an ordinary function in every other respect, so you can use it wherever a function is expected. `min` and `max` take a `key` too.
+
+{{< ex Ex#PY-0314 >}}
+
+The second sort key joins the vowels of each word with a comprehension, so the words are ordered by their vowels only. Lambdas and comprehensions combine well, as long as the line stays readable.
+
+### Your own functions that take functions
+
+You can write functions that receive a function as an argument. The result depends on what you pass in.
+
+{{< ex Ex#PY-0315 >}}
+
+`copy_lines` has a default for `criterion`: a lambda that always says `True`, so the default is "keep everything". The course version copies lines from one file to another, with `open`:
+
+``` py
+def copy_lines(source_file, target_file, criterion=lambda x: True):
+    with open(source_file) as source, open(target_file, "w") as target:
+        for line in source:
+            line = line.strip()
+            if criterion(line):
+                target.write(line + "\n")
+```
+
+The browser cell has no files lying around, so I use a list of lines and return the result. The idea is the same. Note that `line[-1]` fails on an empty line, so I use `line[-1:]`, which gives an empty string instead.
+
+## Generators
+
+Sometimes you only want the *next* item of a series, not the whole series built again each time. A recursive Fibonacci rebuilds the start of the sequence over and over. A **generator** produces one item when asked and remembers where it was.
+
+A generator function contains `yield`. It is like `return`, with one difference: the function does not end. It stops, and next time it continues from the same place. You ask for values with `next()`. When there are no more, it raises `StopIteration`, which you can catch, or let a `for` loop handle.
+
+{{< ex Ex#PY-0316 >}}
+
+The endless `fibonacci` generator at the end is safe, because I only take ten values with `next`. Do not put an endless generator in a plain `for` loop. It would never finish, like a `while True` with no `break`.
+
+### Generator expressions
+
+You do not need a function for a simple generator. Take a list comprehension and change the square brackets to round ones. Nothing is calculated until you ask for an item, so a generator can describe a very large series without storing it.
+
+{{< ex Ex#PY-0317 >}}
+
+Printing a generator shows only its type and an address, which is not helpful. That is why the cell prints the type name instead.
+
+## Functional programming
+
+**Functional programming** is a style that avoids changing state: fewer variables, more chains of function calls. Lambdas and comprehensions fit that style. Python is not a pure functional language. It lets you mix styles, even in one program, and you pick what is clearest for the problem. Other styles you already know: *imperative* (commands in order), *procedural* (code grouped into procedures) and *object-oriented* (state kept in objects).
+
+Three functions are the core of it.
+
+### map
+
+`map(function, series)` applies the function to every item. It looks like a comprehension, but note what it returns: an **iterator**, not a list. Going through it once uses it up. A second `for` loop over the same `map` prints nothing. Convert it with `list(...)` if you need it more than once.
+
+{{< ex Ex#PY-0318 >}}
+
+`map` takes a lambda or a named function, and a comprehension gives the same result. Which one you use is a matter of taste.
+
+It works for objects of your own classes as well. Use a lambda that reads an attribute, or calls a method:
+
+{{< ex Ex#PY-0319 >}}
+
+### filter
+
+`filter(function, series)` keeps the items for which the function returns `True`. It also returns an iterator, so the same warning applies: the second loop below is empty.
+
+{{< ex Ex#PY-0320 >}}
+
+The last line is the comprehension version of the same selection.
+
+### reduce
+
+`reduce` is in the `functools` module, so it needs an import. It folds a series into **one** value. It starts from an initial value, then applies a two-argument function again and again: the current result and the next item give the new result.
+
+{{< ex Ex#PY-0321 >}}
+
+The named helper prints each step, so you can follow `0 + 2 = 2`, `2 + 3 = 5` and so on. For a product the initial value is 1, not 0. (What would happen with 0? Try it.)
+
+If you leave out the initial value, `reduce` uses the first item as the start. That is fine for numbers. It fails when the items are of a different type than the result. With bank accounts, `reduce(balance_sum_helper, accounts)` would try to add a number to an account and raise a `TypeError`. So give the initial value whenever the result is not of the same type as the items.
+
+## Regular expressions
+
+A **regular expression** (regex) describes a set of strings by a pattern. It is a small language inside the language, and most programming languages understand more or less the same syntax. Use the `re` module. `re.search(pattern, text)` is truthy when the pattern is somewhere in the text. `re.findall(pattern, text)` returns all the matches.
+
+{{< ex Ex#PY-0322 >}}
+
+`^P.*on$` means: begins with `P`, then anything, ends with `on`. `\d+` means: one or more digits. I write it with an `r` in front of the quotes (a raw string), so Python does not treat the backslash as an escape.
+
+### The syntax
+
+The vertical bar (pipe) separates alternatives: `911|112` matches a string that contains either `911` or `112`. The rest:
+
+| Pattern | Meaning |
+| --- | --- |
+| `[aeio]`, `[0-68a-d]` | one character from a group or a range (ranges include both ends) |
+| `*`, `+`, `{m}` | repeat the part before: any number of times (including zero), at least once, exactly `m` times |
+| `.` | any single character |
+| `^`, `$` | the start and the end of the string |
+| `\` | escape: `1\+` matches the text `1+`, while `1+` means one or more ones |
+| `( )` | group parts together: `(ab)+c` |
+
+The course uses an `input()` loop to try patterns out. A browser cell cannot do that, so the cell below runs a fixed list of patterns against fixed strings. Change them and run again.
+
+{{< ex Ex#PY-0323 >}}
+
+Look at `^[123]*$`: with both anchors, the whole string may contain only 1, 2 and 3. Without them, any string with a 1, 2 or 3 anywhere would match. The Helsinki section ends with another larger object oriented exercise, where regular expressions are not required.
+
+# See also
+
+- [Python Helsinki: 11](python-part11.qmd)
+- [Python Helsinki: 13](python-part13.qmd)
+
+# References
+
+- [1] University of Helsinki, *Python Programming MOOC 2024*, Part 12 of the Advanced Course in Programming. [Part 12](https://programming-24.mooc.fi/part-12/){.external target="_blank"}, and the sections [Functions as arguments](https://programming-24.mooc.fi/part-12/1-functions-as-arguments){.external target="_blank"}, [Generators](https://programming-24.mooc.fi/part-12/2-generators){.external target="_blank"}, [Functional programming](https://programming-24.mooc.fi/part-12/3-functional-programming){.external target="_blank"}, and [Regular expressions](https://programming-24.mooc.fi/part-12/4-regular-expressions){.external target="_blank"}. Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/){.external target="_blank"}.
