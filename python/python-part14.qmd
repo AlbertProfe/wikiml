@@ -9,7 +9,215 @@ format:
     css: ../styles.css
     toc: true
     toc-depth: 5
-    include-after-body: ../tools/code-unit.html
+    include-after-body:
+      - ../tools/code-unit.html
+      - text: |
+          <script>
+          /* Pilot: fold def bodies in Ex#PY-0179 only. Page-local; fail silently. */
+          (function () {
+            "use strict";
+            var CARD = "#ex-py-0179";
+            var TIMEOUT_MS = 30000;
+            var TICK_MS = 100;
+            var startOverHooked = false;
+
+            function unitEl() {
+              return document.querySelector(CARD);
+            }
+
+            function editorView(unit) {
+              if (!unit) return null;
+              var content = unit.querySelector(".cm-content");
+              if (!content) return null;
+              var v = content.cmView;
+              if (!v) return null;
+              // In this CodeMirror 6 build, the ContentView stores the
+              // EditorView on .view (parent is not set on that node).
+              if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+                v = v.view;
+              } else {
+                while (v.parent) v = v.parent;
+                if (v.view && v.view.state) v = v.view;
+              }
+              if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+              try {
+                var ctor = v.constructor;
+                if (ctor && typeof ctor.findFromDOM === "function") {
+                  return ctor.findFromDOM(unit) || ctor.findFromDOM(v.dom) || v;
+                }
+              } catch (err) {}
+              return v;
+            }
+
+            function defLines(view) {
+              var doc = view.state.doc;
+              var out = [];
+              for (var i = 1; i <= doc.lines; i++) {
+                var line = doc.line(i);
+                if (/^\s+def\s/.test(line.text)) out.push(line);
+              }
+              return out;
+            }
+
+            function foldMarkerFor(view, pos) {
+              var gutter = view.dom.querySelector(".cm-foldGutter");
+              if (!gutter) return null;
+              var lineEl = null;
+              try {
+                if (typeof view.domAtPos === "function") {
+                  var loc = view.domAtPos(pos + 1);
+                  var n = loc && loc.node;
+                  if (n && n.nodeType === 3) n = n.parentElement;
+                  if (n && n.closest) lineEl = n.closest(".cm-line");
+                }
+              } catch (err) {}
+              if (!lineEl) return null;
+              var rect = lineEl.getBoundingClientRect();
+              var mid = (rect.top + rect.bottom) / 2;
+              var els = gutter.querySelectorAll(".cm-gutterElement");
+              for (var i = 0; i < els.length; i++) {
+                var el = els[i];
+                var r = el.getBoundingClientRect();
+                if (r.height < 2) continue;
+                if (mid >= r.top - 1 && mid <= r.bottom + 1) {
+                  return el.querySelector("span");
+                }
+              }
+              return null;
+            }
+
+            function markerTitle(span) {
+              if (!span) return "";
+              return (span.getAttribute("title") || "") + " " +
+                (span.getAttribute("aria-label") || "") + " " +
+                (span.textContent || "");
+            }
+
+            function revealLine(view, pos) {
+              var block = view.lineBlockAt(pos);
+              var scroller = view.scrollDOM;
+              if (!scroller) return;
+              var top = scroller.scrollTop;
+              var bottom = top + scroller.clientHeight;
+              if (block.top < top + 4 || block.bottom > bottom - 4) {
+                scroller.scrollTop = Math.max(0, block.top - 8);
+              }
+            }
+
+            function allDefMarkersReady(view) {
+              var defs = defLines(view);
+              if (!defs.length) return false;
+              for (var i = 0; i < defs.length; i++) {
+                if (!foldMarkerFor(view, defs[i].from)) return false;
+              }
+              return true;
+            }
+
+            function alreadyFolded(view) {
+              var defs = defLines(view);
+              if (!defs.length) return false;
+              var n = 0;
+              for (var i = 0; i < defs.length; i++) {
+                var title = markerTitle(foldMarkerFor(view, defs[i].from));
+                if (/unfold line/i.test(title)) n++;
+              }
+              var placeholders = view.dom.querySelectorAll(".cm-foldPlaceholder").length;
+              return n === defs.length || placeholders >= defs.length;
+            }
+
+            function foldDefs(view) {
+              var defs = defLines(view);
+              if (!defs.length) return false;
+              if (alreadyFolded(view)) return true;
+              if (!allDefMarkersReady(view)) return false;
+              for (var i = 0; i < defs.length; i++) {
+                var pos = defs[i].from;
+                revealLine(view, pos);
+                var span = foldMarkerFor(view, pos);
+                var title = markerTitle(span);
+                if (/unfold line/i.test(title)) continue;
+                if (span && /fold line/i.test(title)) span.click();
+              }
+              try {
+                if (view.scrollDOM) view.scrollDOM.scrollTop = 0;
+              } catch (err) {}
+              return alreadyFolded(view);
+            }
+
+            function hookStartOver(unit) {
+              if (startOverHooked || !unit) return;
+              startOverHooked = true;
+              unit.addEventListener("click", function (ev) {
+                var btn = ev.target && ev.target.closest && ev.target.closest(
+                  "button, a, .code-unit-action-reload"
+                );
+                if (!btn) return;
+                var label = (btn.textContent || "") + " " +
+                  (btn.getAttribute("title") || "") + " " +
+                  (btn.getAttribute("aria-label") || "") + " " +
+                  (btn.className || "");
+                if (!/reload|start over/i.test(label)) return;
+                var tries = 0;
+                var timer = setInterval(function () {
+                  tries++;
+                  try {
+                    var v = editorView(unit);
+                    if (v && foldDefs(v)) {
+                      clearInterval(timer);
+                      return;
+                    }
+                  } catch (err) {}
+                  if (tries > 50) clearInterval(timer);
+                }, 50);
+              });
+            }
+
+            function attempt() {
+              var unit = unitEl();
+              if (!unit) return false;
+              var view = editorView(unit);
+              if (!view) return false;
+              if (foldDefs(view)) {
+                hookStartOver(unit);
+                return true;
+              }
+              return false;
+            }
+
+            function start() {
+              var t0 = Date.now();
+              var done = false;
+              function tick() {
+                if (done) return;
+                try {
+                  if (attempt()) {
+                    done = true;
+                    return;
+                  }
+                } catch (err) {}
+                if (Date.now() - t0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+              }
+              tick();
+              var unit = unitEl();
+              if (!unit || typeof MutationObserver === "undefined") return;
+              var obs = new MutationObserver(function () {
+                if (!done) tick();
+              });
+              try {
+                obs.observe(unit, { childList: true, subtree: true });
+                setTimeout(function () {
+                  try { obs.disconnect(); } catch (err) {}
+                }, TIMEOUT_MS + 1000);
+              } catch (err) {}
+            }
+
+            if (document.readyState === "loading") {
+              document.addEventListener("DOMContentLoaded", start);
+            } else {
+              start();
+            }
+          })();
+          </script>
     include-in-header:
       - text: |
           <style>
