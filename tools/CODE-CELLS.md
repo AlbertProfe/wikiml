@@ -25,10 +25,10 @@ Pages with any card (kinds 1–3) use `format: live-html` with the same theme as
 include-after-body:
   - ../tools/code-unit.html
   - ../tools/fold-long-code.html    # if the page has or may have long runnable cards
-  # - ../tools/copy-code.html       # pending on another branch; do not invent it here
+  - ../tools/copy-code.html         # required on every page with runnable cards
 ```
 
-`code-unit.html` first, then fold, then copy (when it exists). Path depth must match the page folder.
+`code-unit.html` first, then fold (when needed), then copy. Path depth must match the page folder. Pages with only read-only cards still need `code-unit.html` but not `copy-code.html`.
 
 A `pyodide: packages:` key is only for listing extra wheels (numpy, matplotlib). It is not a new render path and must not change how the cell looks. Helsinki pages that stay in the stdlib omit it.
 
@@ -51,7 +51,7 @@ Folder: `data/<sec>/ex-NNNN/` with `starter.py` (required), optional `sample.txt
 
 ## Header, tags, credit, theme
 
-**Every runnable card (kinds 1 and 2) must have a `.code-unit-meta` header with a name and 2–4 tags**, the same markup as a Helsinki catalog card:
+**Every card — runnable (kinds 1 and 2) and read-only (kind 3) — must have a `.code-unit-meta` header with a name and 2–4 tags**, the same markup as a Helsinki catalog card:
 
 ```
 <div class="code-unit-meta">
@@ -60,7 +60,7 @@ Folder: `data/<sec>/ex-NNNN/` with `starter.py` (required), optional `sample.txt
 </div>
 ```
 
-An id badge alone is not enough. The copy-code icon (when `copy-code.html` is included) sits in that header.
+An id badge alone is not enough. On a runnable card the copy-code icon sits in that header. Read-only cards keep Quarto's own copy button on the static block; do not add a second button.
 
 A catalog card shows: title, tag chips, credit line (when sourced), id badge in the toolbar, then the editor, then Output / Sample tabs if `sample.txt` exists.
 
@@ -84,7 +84,7 @@ Credit:
 
 Shipped on runnable cards, right-aligned: **Download**, **Reload**, **Clear**, **Run Code**. Fork is omitted on purpose (no sensible target). Narrow screens: secondary actions become icon-only, Run stays labelled.
 
-**Copy** is not yet shipped on master. A `copy-code.html` include is pending on another branch; do not add a one-off copy button on a page. When it lands, it must match the existing toolbar and the gold rule, and it sits in the `.code-unit-meta` header. That is why the header is required on every runnable card.
+**Copy** on runnable cards comes from `tools/copy-code.html`. The icon sits in the `.code-unit-meta` header and copies the editor's full current document (including folded bodies and any edits). Do not add a one-off copy button on a page. Read-only cards already have Quarto's own copy button on the static `py` block; `copy-code.html` leaves those alone.
 
 ## Links and anchors
 
@@ -92,7 +92,7 @@ The id badge is a self-link to `#<anchor>`. Default anchor is the id in lowercas
 
 ## Labs
 
-Explain the idea in prose **before** the cell. The `.labs` heading block names the lab (`Lab#…`). Keep cells small enough to run in the browser; heavy code stays in the pinned repo. Same card chrome, **required header** (name + tags), and fold policy as the rest of the site.
+Explain the idea in prose **before** the cell. The `.labs` heading block names the lab (`Lab#…`). Keep cells small enough to run in the browser; heavy code stays in the pinned repo. Same card chrome, **required header** (name + tags), copy-code include, and fold policy as the rest of the site.
 
 ## Margin mini-maps
 
@@ -101,10 +101,10 @@ Optional. For a long folded cell, a screenshot of the folded view may sit in `::
 ## Checklist for a new cell
 
 - [ ] Kind chosen (catalog / inline / read-only / really a plain block).
-- [ ] Page has `live-html` + `code-unit.html` (and `fold-long-code.html` if it may be long).
+- [ ] Page has `live-html` + `code-unit.html` (and `fold-long-code.html` if it may be long, and `copy-code.html` if it has runnable cards), in that order.
 - [ ] Relative include path is correct. No `--to`. No template/theme edits.
 - [ ] Id is unique, valid, and does not reuse a retired form. Catalog + folder if kind 1.
-- [ ] **Header required** on every runnable card: `.code-unit-meta` with a name and 2–4 tags. Credit only if sourced; none on Albert’s own or on read-only cards.
+- [ ] **Header required** on every card, runnable and read-only: `.code-unit-meta` with a name and 2–4 tags. Credit only if sourced; none on Albert’s own or on read-only cards.
 - [ ] Live: `#| autorun: true`, no `input()`, fixed values, sample tab if output is stable.
 - [ ] Read-only: static `py` fence, flatten CSS comes from `styles.css`, no credit, no Run.
 - [ ] Long cell: fold include on the page; `data-fold="off"` only if folding would hide the point.
@@ -133,7 +133,7 @@ Fix errors before you render. Warnings are still to be cleaned up.
 
 | Gap | Status |
 |---|---|
-| No Copy button on master | Wait for the pending `copy-code.html` (other branch). Do not fork a page-local button. Every runnable card already has a `.code-unit-meta` header so the icon can sit there. |
+| Copy button | `copy-code.html` is included on every runnable-card page. The icon sits in the `.code-unit-meta` header. Read-only cards keep Quarto's own copy button. Do not fork a page-local button. |
 | Mini-maps only on two cells | Keep optional, case by case. |
 | Some pages use `pyodide: packages:` | Keep only as a package list. |
 | No repo README/CONTRIBUTING for cells | A short pointer from this guide is enough. |

@@ -9,6 +9,8 @@ Reports:
      or 2+ defs, honouring data-fold=off) missing fold-long-code.html (warning)
   4. Duplicate Ex#/Lab# ids and duplicate card anchors (error)
   5. .code-unit cards missing a title or tags (warning)
+  6. Pages with runnable cards missing the path-relative
+     tools/copy-code.html include (error)
 
 Read-only: it never writes sources and is not hooked into pre-render or
 _quarto.yml. Gold rule: it does not change how cells look or run.
@@ -17,7 +19,7 @@ Usage (from the repo root):
 
   python3 tools/check-cells.py
 
-Exit 1 if any errors (checks 1, 2, 4). Warnings (3, 5) do not fail the run.
+Exit 1 if any errors (checks 1, 2, 4, 6). Warnings (3, 5) do not fail the run.
 """
 from __future__ import annotations
 
@@ -503,6 +505,7 @@ def main() -> int:
     bare_rows: list[str] = []
     missing_include: list[str] = []
     missing_fold: list[str] = []
+    missing_copy: list[str] = []
     dup_rows: list[str] = []
     meta_rows: list[str] = []
 
@@ -521,11 +524,16 @@ def main() -> int:
         cells = walk_page(path, text, body_start)
 
         uses_cards = any(c.kind in {"ex", "unit"} for c in cells)
+        uses_runnable = any(c.kind == "ex" or (c.kind == "unit" and c.live) for c in cells)
         has_cu = has_include(fm, path, "code-unit.html")
         has_fold = has_include(fm, path, "fold-long-code.html")
+        has_copy = has_include(fm, path, "copy-code.html")
 
         if uses_cards and not has_cu:
             missing_include.append(loc(path, 1) + "  uses .code-unit or {{< ex >}} but missing path-relative tools/code-unit.html include")
+
+        if uses_runnable and not has_copy:
+            missing_copy.append(loc(path, 1) + "  has runnable cards but missing path-relative tools/copy-code.html include")
 
         long_on_page: list[Cell] = []
 
@@ -619,6 +627,7 @@ def main() -> int:
     report("3. Long foldable cards, missing fold-long-code.html [warning]", missing_fold, "warning")
     report("4. Duplicate Ex#/Lab# ids or card anchors [error]", dup_rows, "error")
     report("5. Code-unit cards missing title/tags [warning]", meta_rows, "warning")
+    report("6. Missing path-relative tools/copy-code.html include on a runnable-card page [error]", missing_copy, "error")
 
     print("== Summary ==")
     print(f"  bare-pyodide:         {len(bare_rows)}")
@@ -626,7 +635,8 @@ def main() -> int:
     print(f"  missing-fold-include: {len(missing_fold)} (warnings)")
     print(f"  duplicate-ids:        {len(dup_rows)}")
     print(f"  missing-title-tags:   {len(meta_rows)} (warnings)")
-    errors = len(bare_rows) + len(missing_include) + len(dup_rows)
+    print(f"  missing-copy-include: {len(missing_copy)}")
+    errors = len(bare_rows) + len(missing_include) + len(dup_rows) + len(missing_copy)
     warnings = len(missing_fold) + len(meta_rows)
     print(f"  errors: {errors}  warnings: {warnings}")
 
