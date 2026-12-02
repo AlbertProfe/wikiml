@@ -1,15 +1,258 @@
 ---
 title: "Python Helsinki: 14"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
 ---
 
 # Advanced Course in Programming: Part 14
 
-## Data processing
+## A game project: Sokoban
 
 - [Part 14](https://programming-24.mooc.fi/part-14/){.external target='_blank'}
-- [Part 1: Data processing with Python](https://programming-24.mooc.fi/part-14/1-data-processing-with-python){.external target='_blank'}
-- [Part 2: Visualizing data](https://programming-24.mooc.fi/part-14/2-visualizing-data){.external target='_blank'}
-- [Part 3: More PyQt](https://programming-24.mooc.fi/part-14/3-more-pyqt){.external target='_blank'}
+- [Part 1: Game project](https://programming-24.mooc.fi/part-14/1-game-project){.external target='_blank'}
+- [Part 2: Robot and boxes](https://programming-24.mooc.fi/part-14/2-robot-and-boxes){.external target='_blank'}
+- [Part 3: Finishing the game](https://programming-24.mooc.fi/part-14/3-finishing-the-game){.external target='_blank'}
+- [Part 4: Your own game](https://programming-24.mooc.fi/part-14/4-your-own-game){.external target='_blank'}
+
+The final part builds one larger program with pygame: a variation of the classic **Sokoban**. The player moves a robot on a grid and pushes boxes onto target squares, using as few moves as possible. The course's code is on GitHub: [moocfi/sokoban](https://github.com/moocfi/sokoban){.external target='_blank'}.
+
+::: {.callout-note}
+# Pygame does not run in this page
+
+The pygame code is shown as plain code. To play it, run `pip install pygame`, put the images (`floor.png`, `wall.png`, `target.png`, `box.png`, `robot.png`, `done.png`, `target_robot.png`) in the same folder, and run the file with Python. The **runnable cells** are the game logic, with the window taken out: the grid, the moves, the solved check, and the logic of the two game ideas at the end. They are live Python in the browser and cannot prompt you, so change the values in the code and run again.
+:::
 
 # Some notes
 
+## The game map
+
+The whole game is one class, `Sokoban`. The constructor starts pygame, loads the images, makes a new game, works out the window size from the grid, and starts the main loop. Each square of the grid is a number: the **position of its image in a list**.
+
+| Number | Image | Meaning |
+| --- | --- | --- |
+| 0 | `floor` | empty floor |
+| 1 | `wall` | wall |
+| 2 | `target` | target square, where a box should end up |
+| 3 | `box` | a box |
+| 4 | `robot` | the robot |
+| 5 | `done` | a box on a target |
+| 6 | `target_robot` | the robot standing on a target |
+
+At the start only 0 to 4 are in the grid, because no box or robot is on a target yet. The class, at this first stage, looks like this:
+
+``` py
+import pygame
+
+class Sokoban:
+    def __init__(self):
+        pygame.init()
+
+        self.load_images()
+        self.new_game()
+
+        self.height = len(self.map)
+        self.width = len(self.map[0])
+        self.scale = self.images[0].get_width()
+
+        window_height = self.scale * self.height
+        window_width = self.scale * self.width
+        self.window = pygame.display.set_mode((window_width, window_height))
+
+        pygame.display.set_caption("Sokoban")
+
+        self.main_loop()
+
+    def load_images(self):
+        self.images = []
+        for name in ["floor", "wall", "target", "box", "robot", "done", "target_robot"]:
+            self.images.append(pygame.image.load(name + ".png"))
+
+    def new_game(self):
+        self.map = [[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                    [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1],
+                    [1, 2, 3, 0, 0, 0, 1, 0, 0, 1, 2, 3, 0, 0, 0, 0, 1],
+                    [1, 0, 0, 1, 2, 3, 0, 2, 3, 0, 0, 0, 1, 0, 0, 0, 1],
+                    [1, 0, 4, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1],
+                    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]]
+
+    def main_loop(self):
+        while True:
+            self.check_events()
+            self.draw_window()
+
+    def check_events(self):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                exit()
+
+    def draw_window(self):
+        self.window.fill((0, 0, 0))
+
+        for y in range(self.height):
+            for x in range(self.width):
+                square = self.map[y][x]
+                self.window.blit(self.images[square], (x * self.scale, y * self.scale))
+
+        pygame.display.flip()
+
+if __name__ == "__main__":
+    Sokoban()
+```
+
+The main loop is short: `check_events`, then `draw_window`, forever. `draw_window` goes through the whole grid and blits the image for every square at `(x * scale, y * scale)`. All images are squares of the same size, so one number, `scale`, is enough.
+
+One detail to remember: when you *index the list*, y (the row) comes first: `self.map[y][x]`. When you talk to *pygame*, x comes first: `(x * scale, y * scale)`. Mixing them up is the most common bug in a game like this.
+
+{{< ex Ex#PY-0177 >}}
+
+The cell prints the grid with the usual Sokoban symbols (`#` wall, `.` target, `$` box, `@` robot), counts the squares, and calculates the window size. I assume 64 pixels per square there.
+
+## Robot and boxes
+
+The hard part is moving the robot so that it pushes boxes. First the keys. Each arrow calls `move` with `(change in y, change in x)`:
+
+``` py
+def check_events(self):
+    for event in pygame.event.get():
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_LEFT:
+                self.move(0, -1)
+            if event.key == pygame.K_RIGHT:
+                self.move(0, 1)
+            if event.key == pygame.K_UP:
+                self.move(-1, 0)
+            if event.key == pygame.K_DOWN:
+                self.move(1, 0)
+
+        if event.type == pygame.QUIT:
+            exit()
+```
+
+The game needs to know where the robot is. Instead of keeping its position in extra variables, `find_robot` searches the grid for a 4 or a 6. That is a little slower, but the state of the game then lives in **one** place, so it cannot disagree with itself.
+
+``` py
+def find_robot(self):
+    for y in range(self.height):
+        for x in range(self.width):
+            if self.map[y][x] in [4, 6]:
+                return (y, x)
+```
+
+Then `move`. It goes through these steps:
+
+1. Find the robot and compute where it would go.
+2. If that square is a wall (1): do nothing.
+3. If it holds a box (3 or 5): compute where the box would go. If that is a wall or another box (1, 3 or 5): do nothing. Otherwise the box moves.
+4. Move the robot.
+
+``` py
+def move(self, move_y, move_x):
+    robot_old_y, robot_old_x = self.find_robot()
+    robot_new_y = robot_old_y + move_y
+    robot_new_x = robot_old_x + move_x
+
+    if self.map[robot_new_y][robot_new_x] == 1:
+        return
+
+    if self.map[robot_new_y][robot_new_x] in [3, 5]:
+        box_new_y = robot_new_y + move_y
+        box_new_x = robot_new_x + move_x
+
+        if self.map[box_new_y][box_new_x] in [1, 3, 5]:
+            return
+
+        self.map[robot_new_y][robot_new_x] -= 3
+        self.map[box_new_y][box_new_x] += 3
+
+    self.map[robot_old_y][robot_old_x] -= 4
+    self.map[robot_new_y][robot_new_x] += 4
+```
+
+The `-= 3`, `+= 3`, `-= 4` and `+= 4` look odd, but they work because of the order of the images. Taking a box (3) off a floor square gives 0, floor. Taking it off a box-on-target (5) gives 2, an empty target. Adding a box to a floor (0) gives 3, and to a target (2) gives 5. The same with 4 and 6 for the robot. The same code is right on floor and on targets.
+
+The cell below is the game with the window removed. It is a class with the same `find_robot` and `move`, plus a return value saying whether something moved, so that we can print it. It runs on the real map, and prints the grid at the end.
+
+{{< ex Ex#PY-0178 >}}
+
+Read the output: the robot pushes a box up once. The next push is blocked, because the box would go into the wall. A move left onto the target square works, the next left is a wall, and the robot walks back and out through the gap in the wall.
+
+### Refactoring?
+
+The number tricks make the program short, but they are a puzzle for someone who reads it later. `in [1, 3, 5]` is a **magic number** list: you have to know that it means "wall, box, box on a target". Using names instead of numbers would help a bit, but it would not explain why adding and subtracting works. A more readable design would keep the map apart from the positions of the robot and the boxes, at the price of more code. That is the subject of later courses on software engineering.
+
+## Finishing the game
+
+The finishing touches: a move counter, a new game on F2, exit on Esc, and a message when the game is solved. For the counter, make room for a line of text below the grid, create a font, set `self.moves = 0` in `new_game`, add one in `move`, and draw the text in `draw_window`:
+
+``` py
+# in __init__
+self.window = pygame.display.set_mode((window_width, window_height + self.scale))
+self.game_font = pygame.font.SysFont("Arial", 24)
+
+# in new_game
+self.moves = 0
+
+# in draw_window
+game_text = self.game_font.render("Moves: " + str(self.moves), True, (255, 0, 0))
+self.window.blit(game_text, (25, self.height * self.scale + 10))
+```
+
+The keys are two more `if`s in `check_events`, and two more lines of text:
+
+``` py
+if event.key == pygame.K_F2:
+    self.new_game()
+if event.key == pygame.K_ESCAPE:
+    exit()
+```
+
+The game is **solved** when every box is on a target. The easy way to check: if there is still a 2 (an empty target) or a 6 (the robot on a target) anywhere, it is not solved.
+
+``` py
+def game_solved(self):
+    for y in range(self.height):
+        for x in range(self.width):
+            if self.map[y][x] in [2, 6]:
+                return False
+    return True
+```
+
+When it is solved, `draw_window` shows a congratulation text in the middle of the window, and `move` starts with `if self.game_solved(): return`, so that the player cannot keep moving.
+
+In the next cell I use a tiny level of my own: a corridor with the robot, one box and one target. One push solves it.
+
+{{< ex Ex#PY-0179 >}}
+
+A testing tip from the course: a state like "solved" is hard to reach when you test. For a while you can make `game_solved` simply `return True`, check that the message and the locking look right, and then take the change away. Finding the *shortest* solution is a hard problem by itself. It belongs to a course about data structures and algorithms.
+
+## Your own game
+
+The last exercise is to build a small game of your own, about as big as Sokoban. It needs a sprite the player moves, collectable items or enemies, a clear task, a counter that tells how the player is doing, and source code that is split into functions. It is peer reviewed: you play and review two games of other students, looking at how fun the game is and how readable the code is. Part 14 is graded for effort, so hand in the game even if it is not finished, with comments about what is missing.
+
+The material has two ideas to start from. In a **collecting game**, the robot moves with the arrow keys, a coin appears in a random place and moves when the robot reaches it, and monsters must be avoided. In a **rain of coins**, the robot moves left and right at the bottom while coins and monsters fall from the top.
+
+Both are mostly the same question: *do these two rectangles touch?* Two rectangles overlap when each one starts before the other one ends, both in x and in y. In the cell I use a fixed path and a fixed list of coin positions instead of the random ones, so the output is always the same.
+
+{{< ex Ex#PY-0180 >}}
+
+The rain of coins is a list of falling things. Each frame every item moves down. Then it is caught (a coin gives a point, a monster costs a life), or it leaves the bottom of the window. I removed the randomness again: a table says which item appears in which frame and where.
+
+{{< ex Ex#PY-0181 >}}
+
+Notice that the loop goes over a *copy* of the list, `items[:]`. Removing things from a list while you loop over the same list skips items. Both cells print a score and a counter, which is the "counter" the exercise asks for.
+
+# See also
+
+- [Python Helsinki: 13](python-part13.qmd)
+
+# References
+
+- [1] University of Helsinki, *Python Programming MOOC 2024*, Part 14 of the Advanced Course in Programming. [Part 14](https://programming-24.mooc.fi/part-14/){.external target="_blank"}, and the sections [Game project](https://programming-24.mooc.fi/part-14/1-game-project){.external target="_blank"}, [Robot and boxes](https://programming-24.mooc.fi/part-14/2-robot-and-boxes){.external target="_blank"}, [Finishing the game](https://programming-24.mooc.fi/part-14/3-finishing-the-game){.external target="_blank"}, and [Your own game](https://programming-24.mooc.fi/part-14/4-your-own-game){.external target="_blank"}. Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/){.external target="_blank"}.
