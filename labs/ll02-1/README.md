@@ -1,12 +1,12 @@
-# Lab#LL01-2: Group advantage and length cost
+# Lab#LL02-1: Group advantage and length cost
 
 Two tiny teaching helpers for the lab page
-`generative/ll01-2-group-advantage-and-length-cost.qmd`. They are the same
+`generative/ll02-1-group-advantage-and-length-cost.qmd`. They are the same
 code as the two live cells on that page, so you can run them locally too:
 
 ```bash
-python labs/ll01-2/group_advantage.py
-python labs/ll01-2/length_cost.py
+python labs/ll02-1/group_advantage.py
+python labs/ll02-1/length_cost.py
 ```
 
 - `group_advantage.py` — the GRPO-style signal: each reward minus the group mean.
