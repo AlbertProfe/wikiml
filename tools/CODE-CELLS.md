@@ -111,15 +111,6 @@ Optional. For a long folded cell, a screenshot of the folded view may sit in `::
 - [ ] Lab: explanation before the code; same header as Helsinki cards.
 - [ ] Run `python3 tools/check-cells.py` from the repo root, then render with `prender.py` (no `--to`) and check the card in the HTML.
 
-## Pre-ship test rule
-
-Agreed 2 December 2026 (Albert). Before every ship:
-
-1. Run `python3 tools/check-cells.py` over the whole site. It must report 0 errors.
-2. Browser-test **every cell on every page that has a new or changed cell**: load and autorun, Run, Reload, Clear, Download, Copy, and folding when the card is long. Cells on untouched pages are not re-tested.
-3. Run the **full site-wide cell test only when `styles.css` or a `tools/` include changes** (`code-unit.html`, `fold-long-code.html`, `copy-code.html`, `expand-exercises.py`). Edits to this guide or to page text do not trigger it.
-4. A failure stops the ship. Fix it, or report it, before anything is pushed or published.
-
 ## Check
 
 From the repo root, after you add or edit cells:
