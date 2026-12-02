@@ -1,8 +1,8 @@
 ---
 title: "The Transformer"
-subtitle: "Draft"
+subtitle: "Trained all at once, written one token at a time"
 format:
-  html:
+  live-html:
     fontsize: "1.0em"
     theme:
       light: cosmo
@@ -10,58 +10,211 @@ format:
     css: ../styles.css
     toc: true
     toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# What you need first
 
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
+A Transformer does two jobs with the same weights, and they look nothing alike. **In training**, it reads a whole sentence in one pass and gets a grade on every position at once. **When writing**, it produces one token, adds it to the text, and goes round again. This page is about why both are true, and why the second does not break the first.
 
-The old pointer text is kept under [What is already written](#what-is-already-written), so nothing is lost while the unique part of this page — encoder–decoder versus decoder-only — is filled in.
+Two pages give you the parts, so we do not rebuild them here.
+
+- [Transformer by hand](transformer-by-hand.qmd) computes one simplified block with a pencil: attention mixes the positions, a feed-forward network mixes the features.
+- [Transformer by hand II](transformer-by-hand-2.qmd) opens the whole 2017 model with its real shapes: embeddings, positions, Q, K and V, the causal mask, cross-attention, Add & Norm, the tied head.
+
+The story of how the design changed afterwards is [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd). The paper itself is in [Attention Is All You Need](attention-is-all-you-need.qmd). Here we use the parts, we do not describe them again.
+
+# Three shapes from one map
+
+::: {.column-margin .margin-clear}
+::: {.fig-on-white}
+[![](/images/transformer-training-generation/serret-fig8-encoder-decoder.png){fig-alt="Block diagram of the original Transformer in one notation. An encoder of N layers, each with multi-headed attention, add and layer norm, feed forward, add and layer norm. A decoder of N layers with masked multi-headed attention, a second multi-headed attention that takes key and value from the encoder and query from the decoder, and a feed forward block. Then a linear layer and a softmax give the next token." .lightbox width="100%" fig-align="center"}](https://arxiv.org/abs/2604.00965){.external target="_blank"}
 :::
 
+Encoder–decoder, as drawn by M. F. Serret, Figure 8 ([arXiv:2604.00965](https://arxiv.org/abs/2604.00965){.external target="_blank"}, CC BY 4.0). Cropped from the paper, unchanged.
 
-# Two shapes, one idea
+::: {.fig-on-white}
+[![](/images/transformer-training-generation/serret-fig9-gpt-decoder.png){fig-alt="Block diagram of a GPT decoder repeated N times: input embedding, masked multi-headed attention, add and layer norm, feed forward, add and layer norm, then a linear layer and a softmax for the next token." .lightbox width="100%" fig-align="center"}](https://arxiv.org/abs/2604.00965){.external target="_blank"}
+:::
 
-The 2017 Transformer is an **encoder–decoder**: one stack reads the source, the other writes the target, and attention ties the two together. Most of today's large language models are **decoder-only**: a single stack that reads what has been written so far and predicts the next token. This page will make that distinction clear, and unpack the sentence *read in parallel, write one token at a time*, without retelling the attention story or repeating the paper guide.
+Decoder-only, same notation: Figure 9 of the same paper (CC BY 4.0). Cropped, unchanged. The encoder, the cross-attention and the second embedding are simply gone.
+:::
 
-# Encoder–decoder versus decoder-only
+Take the map of [part II](transformer-by-hand-2.qmd) and remove pieces. What is left is what most models are.
 
-- Encoder–decoder, as in the 2017 figure: a bidirectional encoder over the source, a decoder that generates the output, and encoder–decoder attention in between. Machine translation is the original job.
-- Decoder-only: no separate encoder. The same stack is used as a language model. Masked (causal) attention stops a token from looking ahead. GPT-style models live here.
-- Planned: one plain diagram of the two shapes side by side, in light and dark, and a short note on why the decoder-only line became the default for large language models.
-- Pointers, not copies: the 2017 figure and the paper's Table 1 stay on [Attention Is All You Need](attention-is-all-you-need.qmd) and [Language model architecture](language-model-architecture.qmd). The longer historical flagship is [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+::: {.light-only}
+![Three ways to wire the same block: encoder–decoder, decoder-only and encoder-only.](/images/transformer-training-generation/three-shapes-light.png){fig-alt="Three columns of stacked boxes. Encoder-decoder: source words, an encoder that sees everything, a masked decoder with cross-attention, the next target word. Decoder-only: words so far, a masked decoder, the next word. Encoder-only: the whole sentence, an encoder that sees everything, a label or a filled-in word." .lightbox width="100%" fig-align="center"}
+:::
 
-# Read in parallel, write one token at a time
+::: {.dark-only}
+![Three ways to wire the same block: encoder–decoder, decoder-only and encoder-only.](/images/transformer-training-generation/three-shapes-dark.png){fig-alt="Three columns of stacked boxes. Encoder-decoder: source words, an encoder that sees everything, a masked decoder with cross-attention, the next target word. Decoder-only: words so far, a masked decoder, the next word. Encoder-only: the whole sentence, an encoder that sees everything, a label or a filled-in word." .lightbox width="100%" fig-align="center"}
+:::
 
-- Training and prefill can look at a whole context at once (with a causal mask, in the decoder-only case).
-- Generation still writes one new token, then another. That split is developed as prefill and decode in [Language model inference](language-model-inference.qmd); this page only needs the architectural reason it works that way.
-- Planned: a small "all positions at once, then one new token" sketch, or a pointer to the inference page if that picture is enough.
+- **Encoder–decoder** is the 2017 model. One stack reads the source, the other writes the target, and cross-attention carries the source across. Translation is the job it was built for.
+- **Decoder-only** drops the source side: no second embedding, no encoder, no cross-attention. Every layer has two sub-layers, masked self-attention and the feed-forward network, and the head is still tied to the embedding. This is the GPT shape.
+- **Encoder-only** keeps the other half. It reads a whole sentence in both directions and ends in a label, or in a word to fill a gap. This is the BERT shape. It does not write long answers, so it is not our subject here.
 
-# What is already written
+Serret's introduction draws the same split, and adds the way these models are used. A model is first pretrained on a task that needs no labels, next-token prediction for GPT and masked-word completion for BERT. Then the same weights are fine-tuned, with a different output head, on a smaller dataset for the real task ([Serret, 2026](#references), §3.3). The pretraining task is exactly what makes the next two sections different from each other.
 
-The path from the seq2seq bottleneck to self-attention is told in [The evolution of attention](evolution-of-attention.qmd). The 2017 paper — encoder and decoder stacks, scaled dot-product attention, multi-head attention, masking, and positional encoding — is in the [reader's guide to Attention Is All You Need](attention-is-all-you-need.qmd). One block, with small integers you can add by hand, is in [Transformer by hand](transformer-by-hand.qmd).
+Why one of these shapes won, and when, is the story of [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd). We do not retell it.
 
-[Language model architecture](language-model-architecture.qmd) is the builder's overview: decoder-only models, the 2017 paper's Table 1, linear attention, and the hybrids that mix the two. The sentence *read in parallel, write one token at a time* is taken further, as prefill and decode, in [Language model inference](language-model-inference.qmd).
+# Training: all positions at once
 
-The original transformer figure also lives on the [section home](generative-index.qmd). A 3Blue1Brown video on the same idea is embedded on [ANN: Model And Demos](/ann/ann-model-and-demos.qmd).
+Take one sentence, *the quick brown fox jumps over*. Two lists are made from it. The **input** is the sentence without its last word. The **target** is the same sentence without its first word. The target is the input **shifted by one**: at each position, the answer to "what comes next?" is simply the next word of the sentence.
 
-# Planned diagrams
+::: {.callout-tip}
+# Everyday example
 
-- Light and dark: encoder–decoder beside decoder-only, with a one-line caption for each.
-- Optional: a tiny causal-mask grid, only if it earns its place next to the paper guide.
+A practice exam with the answer key beside it. You answer question 1, you check it, and you go to question 2 *with the right answer to question 1 in your head*, not your own wrong one. That is **teacher forcing**: at every step, the model is given the true words so far, whatever it would have written itself.
+:::
 
-# Planned references
+Because the true words are all known in advance, nothing has to wait. Every position is a separate small exercise: *given the words up to here, what comes next?* They can all be done in the same pass.
 
-- Vaswani et al., 2017, already walked through in [Attention Is All You Need](attention-is-all-you-need.qmd).
-- Radford et al. (GPT, GPT-2) for the decoder-only turn; a short pointer, not a second GPT page.
-- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) and [Language model architecture](language-model-architecture.qmd).
+::: {.light-only}
+![One pass, five lessons: each input word may look at itself and the words before it, and is graded on the next word.](/images/transformer-training-generation/mask-grid-light.png){fig-alt="A five by five grid. Rows are the input words the, quick, brown, fox, jumps. Columns are the words a row may look at. The allowed cells form a lower triangle of ticks; the cells above the diagonal are crossed out. To the right of each row is its target word, quick, brown, fox, jumps, over, and its loss: 2.19, 2.07, 1.70, 1.66 and 1.84, with a mean of 1.90." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![One pass, five lessons: each input word may look at itself and the words before it, and is graded on the next word.](/images/transformer-training-generation/mask-grid-dark.png){fig-alt="A five by five grid. Rows are the input words the, quick, brown, fox, jumps. Columns are the words a row may look at. The allowed cells form a lower triangle of ticks; the cells above the diagonal are crossed out. To the right of each row is its target word, quick, brown, fox, jumps, over, and its loss: 2.19, 2.07, 1.70, 1.66 and 1.84, with a mean of 1.90." .lightbox width="100%" fig-align="center"}
+:::
+
+The grid is the **causal mask** of [part II](transformer-by-hand-2.qmd#level-3-one-masked-attention-block), seen from outside. It is there for a reason that only shows up in training. Take row 2, counting from 0: *brown*, graded on *fox*. But *fox* is sitting in the very same input, one place to the right. Without the mask, that row could read its own answer, the loss would fall to nearly zero, and the model would learn to copy instead of to predict. The triangle is what makes "all positions at once" honest: each row is cut off from the future it is being asked about.
+
+The grade is the usual one. For each position, the loss is $-\log p$ of the true next word, and the five losses are averaged into one number for the whole pass. The formula and what the loss means are in [Language model training](language-model-training.qmd#the-loss-next-token-cross-entropy). The point here is how it is *collected*: five lessons, one forward pass, one backward pass.
+
+The encoder–decoder model trains the same way on its target side, with the target shifted by one and a start token in front. Its source side is not shifted and not masked: the encoder simply reads the whole source, once.
+
+# Generating: one token at a time
+
+When the model writes, the target is not known. There is no answer key, so there is nothing to shift. The model has only what it has written so far, and it goes round a loop:
+
+1. Run the model on the words so far.
+2. Look at the **last** row of the output only: the probabilities for the next word.
+3. Pick one word from them. How is in [What is a language model?](what-is-a-language-model.qmd#sampling).
+4. Add it to the text, and go back to step 1.
+
+Only the last row is used. The earlier rows are not wasted, though; they are the same rows the model computed on the previous round. The mask guarantees it: row $t$ never looked at anything after $t$, so adding a new word at the end cannot change it. That is why the keys and values of the old words can be stored and reused instead of recomputed. In Serret's accounting, recomputing everything at each step costs about $N^3 d$ in total for $N$ tokens, and keeping the keys and values brings it to about $N^2 d$, at the price of memory ([Serret, 2026](#references), §4). The old queries can be thrown away: their only effect on later words is through the keys and values.
+
+How big that stored cache gets, and what it does to speed, is a different subject. It lives in [Language model inference](language-model-inference.qmd#prefill-and-decode) and [LLMs: Inference](llm-inference.qmd#how-big-is-the-kv-cache). We stop at the reason it exists.
+
+The cell below runs both jobs on a tiny model, with the same function. It uses only arithmetic and numpy. The model is untrained, its weights are random, so the words it writes are nonsense. That does not matter: the point is the shape of the two loops, and one check at the end.
+
+::: {.code-unit #ex-ll08-1 data-id="Ex#LL08-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">One pass for training, one word at a time for writing</div>
+<div class="code-unit-tags"><span class="code-unit-tag">causal-mask</span> <span class="code-unit-tag">teacher-forcing</span> <span class="code-unit-tag">autoregressive</span></div>
+</div>
+
+[Ex#LL08-1](#ex-ll08-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+words = ["the", "quick", "brown", "fox", "jumps", "over"]
+ids = np.arange(6)                       # "the quick brown fox jumps over"
+rng = np.random.default_rng(0)
+E = rng.normal(size=(6, 4))              # embeddings: 6 words, 4 numbers each
+W = rng.normal(size=(4, 6))              # head: 4 numbers back to 6 scores
+
+def next_word_probs(x):
+    """One pass over x. Row t may only look at positions 0..t."""
+    n = len(x)
+    mask = np.tril(np.ones((n, n)))                  # 1 = may look
+    mix = mask / mask.sum(axis=1, keepdims=True)     # plain average of what it sees
+    scores = (mix @ E[x]) @ W
+    e = np.exp(scores - scores.max(axis=1, keepdims=True))
+    return e / e.sum(axis=1, keepdims=True)
+
+# Training: the input is the sentence, the target is the sentence shifted by one.
+x, y = ids[:-1], ids[1:]
+p = next_word_probs(x)                               # ONE pass, all 5 positions
+loss = -np.log(p[np.arange(len(y)), y])
+print("input  :", [words[i] for i in x])
+print("target :", [words[i] for i in y])
+print("loss per position:", np.round(loss, 2), " mean:", f"{loss.mean():.2f}")
+
+# Generation: start with "the", then add one word at a time.
+seq = [0]
+for step in range(5):
+    seq.append(int(next_word_probs(np.array(seq))[-1].argmax()))
+    print(f"step {step + 1}:", " ".join(words[i] for i in seq))
+
+# The same row, whether the pass is full or only the prefix:
+print("row 2 same?", np.allclose(p[2], next_word_probs(x[:3])[-1]))
+```
+
+:::
+
+Read the output in three parts. The first block is training: one call, five losses, and their mean. These are the numbers in the grid above. A random model over six words should score about $\ln 6 \approx 1.79$, and it does, roughly; training is the long process of pushing that number down. The second block is writing: five calls, one word each. The last line is the check that matters. Row 2 of the full pass, and the last row of a pass over only the first three words, are the same numbers. Try changing `mask` to all ones and see that line turn `False`.
+
+# Why the mismatch works
+
+Training sees *true* words and writes nothing. Writing sees the model's *own* words and has no key. These are different situations, and it is fair to ask why practice on one prepares you for the other.
+
+The answer is the line you just checked. A row of the model depends only on the words at or before it. So "predict the next word given these words" is the *same question* in both settings, and the model answers it with the same function. Training asks that question at thousands of different places in real text. Writing asks it again and again, at the end of a text that keeps growing. The mask is what ties the two together: it removes everything from the training pass that the writing pass could not have had.
+
+There is one honest gap. In training the words so far are always right. When writing, one odd word changes what comes next, and the model has never been graded on recovering from its own mistakes. This is called *exposure bias*. Pretraining alone does not fix it, and learning from the model's own answers, which comes after pretraining, is partly a response to it. That is told in [Language model training](language-model-training.qmd#post-training) and [Evolution of post-training](evolution-of-post-training.qmd).
+
+# In one table
+
+| | Training | Generating |
+|---|---|---|
+| Words the model gets | the true words, always | its own words so far |
+| Target | the input shifted by one | none: it is deciding |
+| Causal mask | essential: stops a row reading its answer | harmless: nothing to the right exists yet |
+| Rows used | all of them, one lesson each | the last one only |
+| Passes | one forward pass per sentence | one per new word |
+| Keys and values | computed once, thrown away | kept, and reused ([the cache](language-model-inference.qmd#prefill-and-decode)) |
+| What it produces | a loss, then weight updates | one word, then a longer text |
+| Everyday picture | the practice exam with the key | the real exam, on your own |
+
+# FAQ
+
+## Is teacher forcing a form of cheating?
+
+No. It gives the model the true *earlier* words, never the word it is being graded on. The mask keeps the second part true.
+
+## Why is the target shifted by one?
+
+Because the task is "predict the next word". At position $t$ the input is word $t$ and the answer is word $t+1$. Shift the sentence by one and you have both lists.
+
+## Does BERT train this way?
+
+No. It reads both sides of a hidden word and fills it in, so it has no causal mask and no shift. That is why it understands text but is not used to write it.
+
+## Does the model write all the words at once in training?
+
+It *scores* all of them at once, because the true words are known. It does not write them. Writing is only the loop in the section above.
+
+## Where does label smoothing fit?
+
+It changes the loss, not the shape of the training or generating loops: the target gets a little probability spread over the other words. The 2017 paper uses it, and the [reader's guide](attention-is-all-you-need.qmd) says where to find it.
 
 # See also
 
-- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd)
-- [The evolution of attention](evolution-of-attention.qmd)
-- [Attention Is All You Need](attention-is-all-you-need.qmd)
-- [Language model architecture](language-model-architecture.qmd)
-- [Transformer by hand](transformer-by-hand.qmd)
-- [Language model inference](language-model-inference.qmd)
+- [Transformer by hand](transformer-by-hand.qmd) — one block, computed with a pencil.
+- [Transformer by hand II](transformer-by-hand-2.qmd) — the 2017 model, opened box by box, with its real shapes.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) — the story of the design after 2017.
+- [The evolution of attention](evolution-of-attention.qmd) — where the attention idea came from.
+- [Attention Is All You Need](attention-is-all-you-need.qmd) — a reader's guide to the 2017 paper.
+- [Language model architecture](language-model-architecture.qmd) — the builder's overview: decoder-only models, linear attention and hybrids.
+- [Language model training](language-model-training.qmd) — the loss, pretraining and post-training.
+- [Language model inference](language-model-inference.qmd) and [LLMs: Inference](llm-inference.qmd) — prefill, decode and the cache, and the serving stack.
+- [What is a language model?](what-is-a-language-model.qmd) — next-token probabilities and sampling.
+- [Start here](generative-index.qmd) — the section home, which still carries the original 2017 figure.
+- [ANN: Model And Demos](/ann/ann-model-and-demos.qmd) — a 3Blue1Brown video on the same idea.
+
+# References
+
+- [1] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser and Illia Polosukhin, *Attention Is All You Need*, 2017. [https://arxiv.org/abs/1706.03762](https://arxiv.org/abs/1706.03762){.external target="_blank"}.
+- [2] Michel Fabrice Serret, *Understanding Transformers and Attention Mechanisms: An Introduction for Applied Mathematicians*, arXiv:2604.00965, 1 April 2026, Paul Scherrer Institute. [https://arxiv.org/abs/2604.00965](https://arxiv.org/abs/2604.00965){.external target="_blank"}. Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/){.external target="_blank"}. Figures 8 and 9 are reproduced here as crops from the paper, unchanged.
+- [3] Alec Radford, Karthik Narasimhan, Tim Salimans and Ilya Sutskever, *Improving Language Understanding by Generative Pre-Training*, 2018. [PDF](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf){.external target="_blank"}.
+- [4] Jacob Devlin, Ming-Wei Chang, Kenton Lee and Kristina Toutanova, *BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding*, 2018. [https://arxiv.org/abs/1810.04805](https://arxiv.org/abs/1810.04805){.external target="_blank"}.
