@@ -111,6 +111,24 @@ Optional. For a long folded cell, a screenshot of the folded view may sit in `::
 - [ ] Lab: explanation before the code; same header as Helsinki cards.
 - [ ] Run `python3 tools/check-cells.py` from the repo root, then render with `prender.py` (no `--to`) and check the card in the HTML.
 
+## Pre-ship test rule
+
+DRAFT, proposed 3 December 2026, not yet approved by Albert. Replaces the by-hand browser test. Before every ship:
+
+1. Run `python3 tools/check-cells.py` over the whole site. It must report 0 errors.
+2. Render with `prender.py` (no `--to`), then run the headless cell test from the repo root:
+
+   ```
+   /workspace/wiki-team/.venv-ml/bin/python tools/test-cells.py
+   ```
+
+   By default it diffs against `origin/master`, finds the changed `.qmd` pages and tests every runnable cell on them in headless Chromium: load and autorun (no Python error), Run, Reload, Clear, Download, Copy, and folding when the card is long. It prints a pass/fail table and exits 1 on any failure.
+3. If `styles.css`, any `tools/` include (`*.html`, `*.js`, `*.css`, `*.scss`, `*.lua`), `tools/expand-exercises.py`, `_quarto.yml` or `_extensions/` changed, the script tests every cell on the whole site by itself. `--all` forces that, `--pages <page>` picks pages by hand. Edits to this guide or to page text with no cell change do not trigger it.
+4. A failure stops the ship. Fix it, or report it, before anything is pushed or published. A warning (for example an autorun cell that prints nothing) does not stop the ship, but read it.
+5. The script only reads the rendered `_site`. It never changes a page, an include or how a cell looks (the gold rule).
+
+Not covered by the script, so look by eye when it matters: how the card looks (spacing, colours, narrow screens), the margin mini-maps, and cells that need a real keyboard (`input()` is banned anyway).
+
 ## Check
 
 From the repo root, after you add or edit cells:
@@ -140,6 +158,6 @@ Fix errors before you render. Warnings are still to be cleaned up.
 
 ## Helpers
 
-- The lint is `tools/check-cells.py` (see Check). Do not change the renderer to hook it in.
+- The lint is `tools/check-cells.py` (see Check). The browser test is `tools/test-cells.py` (see Pre-ship test rule). Do not change the renderer to hook either in.
 - A snippet (editor or a short `tools/cell-snippets.md`) for the four kinds is still a proposal, so a new cell is copied, not invented.
 - Not a new template, and not a change to `code-unit.html` or `expand-exercises.py`.
