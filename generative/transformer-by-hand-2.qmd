@@ -35,6 +35,10 @@ How it differs from the flagship: [Evolution of LLM Architecture](evolution-of-l
 The diagram this page follows is by Prof. Tom Yeh: [Transformer](https://pro.byhand.ai/d/transformer-classic){.external target="_blank"}, an interactive diagram from [AI by Hand](https://www.byhand.ai/){.external target="_blank"}. Open it next to this page and click through the boxes. Thank you, Tom Yeh, for making it and sharing it.
 :::
 
+::: {.fig-on-white}
+[![The Transformer (Vaswani et al., 2017), whole model, collapsed. Diagram by Prof. Tom Yeh, AI by Hand: click it to open the interactive original.](/images/transformer-byhand-diagram/hero.jpg){fig-alt="Diagram of the classic Transformer, drawn as boxes. Two inputs, source and target, each go into a pink Token Embedding box labelled vocab 37000 by d 512. A sine-wave circle for positional encoding is added to each. The source goes into a box Encoder times 6, the target into a box Decoder times 6, and an arrow runs from the encoder to the decoder. The decoder feeds a trapezoid LM Head, tied by dashed lines to both embeddings, then a softmax bar chart and the word probabilities." fig-align="center" width="85%"}](https://pro.byhand.ai/d/transformer-classic){.external target="_blank"}
+:::
+
 # How to read the diagram
 
 The diagram shows context and detail in the same place: where each piece sits in the whole model, and the real shapes inside each piece. It does this with *zoom*. The whole model is a handful of boxes. Click a box and it opens into the layer inside. Click again and it opens into the attention inside that. The map stays in view, and a box never hides what is inside it.
@@ -129,6 +133,42 @@ $$
 where $M$ is $0$ where looking is allowed and $-\infty$ where it is not.
 
 The diagram draws one wide box, 512 → 512. In the paper the 512 numbers are cut into **8 heads of 64**, which attend side by side and are glued back together before Out. The shapes are the same. How the heads are shared, saved or cached, and how later models changed that, is the story of [The evolution of attention](evolution-of-attention.qmd) and [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+
+::: {.column-margin .margin-clear}
+![](/images/transformer-byhand-diagram/zoom-5-encoder-self-attention.png){fig-alt="Dark-theme screenshot with the SelfAttention box of the encoder expanded. Green boxes Q, K and V, each 512 to 512, at the top. Q and K go into a MatMul, then a circled multiplication sign for the scale, then a Softmax bar chart with no mask. The result and V go into a second MatMul, then a green Out box 512 to 512, then Add and Norm." .lightbox width="100%" fig-align="center"}
+
+Encoder SelfAttention opened. The same block as below, with no mask.
+:::
+
+## The same block, without the mask
+
+Open **SelfAttention** in the encoder and you see the same seven steps, with one difference: there is no causal mask. The source sentence is complete before the model reads it, so every position may listen to every other position, the ones before it and the ones after it. $Q$, $K$ and $V$ are all projections of the same stream, the source with its positions added.
+
+::: {.column-margin .margin-clear}
+![](/images/transformer-byhand-diagram/zoom-7-cross-attention.png){fig-alt="Dark-theme screenshot with the decoder CrossAttention box expanded. Green boxes Q, K and V, each 512 to 512. Q comes from the decoder stream above. A line from the left, from the encoder, feeds K and V. Then MatMul, scale, Softmax with no mask, a second MatMul with V, and an Out box 512 to 512." .lightbox width="100%" fig-align="center"}
+
+Decoder CrossAttention opened. Q comes from the decoder; the line from the left, from the encoder, feeds K and V.
+:::
+
+## The same block, fed by the encoder
+
+Open **CrossAttention** in the decoder and the block is again the same, with one change in where its inputs come from. $Q$ is a projection of the decoder's own stream, the target written so far. $K$ and $V$ are projections of the **encoder's output**: that is the line that comes in from the left. The scores are therefore a table with one row per target position and one column per source position: how much each word we are writing looks at each word we read. There is no mask here either, because the whole source is known.
+
+::: {.column-margin .margin-clear}
+![](/images/transformer-byhand-diagram/zoom-6-feedforward.png){fig-alt="Dark-theme screenshot with the encoder FeedForward box expanded. Top to bottom: a trapezoid Linear 512 to 2048, a ReLU curve, a second trapezoid Linear 2048 to 512, then Add and Norm." .lightbox width="100%" fig-align="center"}
+
+The FeedForward box opened: Linear 512 → 2048, ReLU, Linear 2048 → 512.
+:::
+
+## The feed-forward block
+
+Open **FeedForward** and there is no attention in it. It is two **Linear** layers with a **ReLU** between them:
+
+1. **Linear, 512 → 2048.** Each position's vector of 512 numbers is widened to 2048.
+2. **ReLU.** Negative values become 0, the rest pass through. This is the non-linearity.
+3. **Linear, 2048 → 512.** The vector is narrowed back to 512, so the layer can add it to its input in Add & Norm.
+
+It acts on every position on its own, with the same weights for all positions. The two matrices hold $2 \times 512 \times 2048 = 2{,}097{,}152$ weights, which is why this box is twice the size of an attention block in [the table below](#the-real-shapes-counted).
 
 # The real shapes, counted
 
