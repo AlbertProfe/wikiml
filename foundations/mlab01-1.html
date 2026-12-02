@@ -1289,6 +1289,14 @@ Try it
 </div>
 </div>
 <div id="lab-fu01-1" class="code-unit" data-id="Lab#FU01-1">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Taxi fare, pure Python
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">taxi</span> <span class="code-unit-tag">python</span> <span class="code-unit-tag">regression</span>
+</div>
+</div>
 <p><a href="#lab-fu01-1" class="code-unit-id">Lab#FU01-1</a></p>
 <div>
 <div id="pyodide-1" class="exercise-cell">
@@ -1655,6 +1663,299 @@ W10=
     document.addEventListener("DOMContentLoaded", requestScan);
   } else {
     requestScan();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
   }
 })();
 </script>
