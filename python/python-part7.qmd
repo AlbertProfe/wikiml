@@ -1,15 +1,386 @@
 ---
 title: "Python Helsinki: 7"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
 ---
 
 # Introduction to Programming: Part 7
 
-# Modules
+## Modules
 
 - [Part 7](https://programming-24.mooc.fi/part-7/){.external target='_blank'}
 - [Part 1: Modules](https://programming-24.mooc.fi/part-7/1-modules){.external target='_blank'}
 - [Part 2: Randomness](https://programming-24.mooc.fi/part-7/2-randomness){.external target='_blank'}
 - [Part 3: Times and dates](https://programming-24.mooc.fi/part-7/3-times-and-dates){.external target='_blank'}
 - [Part 4: Data processing](https://programming-24.mooc.fi/part-7/4-data-processing){.external target='_blank'}
+- [Part 5: Creating your own modules](https://programming-24.mooc.fi/part-7/5-creating-modules){.external target='_blank'}
+- [Part 6: More Python features](https://programming-24.mooc.fi/part-7/6-more-features){.external target='_blank'}
+
+This is the last part of the Introduction course. You stop writing everything yourself. Python ships with a large **standard library**: ready-made modules for maths, random numbers, dates, CSV and JSON. Then you write a module of your own, and pick up a few small features that make code shorter. After this, NumPy, pandas and PyTorch are just more modules.
+
+The cells on this page are live Python in the browser. There is no install. The first load takes a few seconds. The cells cannot prompt you, so they use values already written in the code; change those values and run again. Two things do not run in the browser — downloading from the internet and importing a `.py` file you wrote — so they are shown as plain code.
 
 # Some notes
+
+## Modules
+
+A **module** is a file of Python code — functions, classes, constants — that another program can use. `import` loads it; a dot reaches inside.
+
+```{pyodide}
+#| autorun: true
+import math
+
+print(math.sqrt(9))
+print(math.log(8, 2))      # logarithm base 2
+print(math.pi)
+```
+
+### Importing only what you need
+
+`from module import name` brings a name in directly, so you can drop the prefix. `as` gives it a shorter name.
+
+```{pyodide}
+#| autorun: true
+from math import sqrt, floor
+import statistics as st
+
+print(sqrt(16), floor(2.7))
+print(st.mean([2, 4, 9]), st.median([2, 4, 9]))
+```
+
+::: {.callout-tip}
+# Avoid `from module import *`
+
+It pours every name of the module into your program. You lose track of where a name came from, and one may silently replace your own variable.
+:::
+
+### What is inside a module?
+
+`dir(module)` lists its names; `help(module.name)` prints the documentation. The [Python standard library](https://docs.python.org/3/library/){.external target="_blank"} is the full reference.
+
+```{pyodide}
+#| autorun: true
+import math
+names = []
+for name in dir(math):
+    if not name.startswith("_"):
+        names.append(name)
+print(names[:12])
+```
+
+### Debugging revisited
+
+When a program fails, the error message tells you the **file, line and type** of the problem. Read it from the bottom up. Then the old tools: a `print` with the variables, or a breakpoint in the debugger ([Part 4](python-part4.qmd#the-editor-the-interpreter-and-the-debugger)). Python also has a built-in breakpoint: put `breakpoint()` on a line, and the program stops there in the terminal.
+
+## Randomness
+
+The `random` module makes pseudo-random choices — the basis of shuffling a dataset, splitting train and test sets, or initialising neural-network weights.
+
+```{pyodide}
+#| autorun: true
+from random import randint, choice, shuffle, sample
+
+print(randint(1, 6))                  # one die, 1 to 6 inclusive
+print(choice(["rock", "paper", "scissors"]))
+
+cards = ["A", "K", "Q", "J", "10"]
+shuffle(cards)                        # changes the list in place
+print(cards)
+
+print(sample(range(1, 41), 7))        # 7 different numbers from 1..40
+```
+
+Run the cell several times: the results change. `sample` never repeats a number, which is what a lottery draw needs. `randint` in a loop could.
+
+### Where do the numbers come from?
+
+They are not truly random. A **pseudo-random generator** computes each number from the previous state, starting from a **seed**. Give it the same seed and you get the same sequence — every time. That is how experiments in machine learning are made *reproducible*.
+
+```{pyodide}
+#| autorun: true
+from random import seed, randint
+
+def five_draws():
+    draws = []
+    for i in range(5):
+        draws.append(randint(1, 100))
+    return draws
+
+seed(42)
+print(five_draws())
+seed(42)
+print(five_draws())   # identical
+```
+
+For passwords and keys use the `secrets` module instead: its numbers come from the operating system's source of true randomness.
+
+{{< ex Ex#PY-0050 >}}
+
+Try it: change the seed and run again. Then remove the `seed` line: now every run draws different numbers.
+
+## Times and dates
+
+The `datetime` module represents moments in time. `datetime.now()` gives the current time; `datetime(year, month, day)` builds a fixed one.
+
+```{pyodide}
+#| autorun: true
+from datetime import datetime
+
+my_time = datetime.now()
+print(my_time)
+
+midsummer = datetime(2026, 6, 26)
+print(midsummer.year, midsummer.month, midsummer.day)
+```
+
+### Comparing and subtracting
+
+Datetimes compare with `<` and `>`. Subtracting two gives a **timedelta**, a length of time. Adding a timedelta moves a date.
+
+```{pyodide}
+#| autorun: true
+from datetime import datetime, timedelta
+
+start = datetime(2026, 9, 1)
+end = datetime(2026, 12, 18)
+
+print(end > start)
+difference = end - start
+print(difference.days, "days")
+
+one_week = timedelta(days=7)
+print(start + one_week)
+```
+
+### Formatting
+
+`strftime` turns a datetime into a string with your own layout. `strptime` does the reverse: it reads a string into a datetime.
+
+```{pyodide}
+#| autorun: true
+from datetime import datetime
+
+moment = datetime(2026, 12, 2, 8, 45)
+print(moment.strftime("%d.%m.%Y"))
+print(moment.strftime("%A %d %B %Y, %H:%M"))
+
+parsed = datetime.strptime("24.12.2026", "%d.%m.%Y")
+print(parsed.strftime("%A"))
+```
+
+| Code | Means | Example |
+|---|---|---|
+| `%d` | day, two digits | 02 |
+| `%m` | month, two digits | 12 |
+| `%Y` | year, four digits | 2026 |
+| `%H:%M` | hour and minute | 08:45 |
+| `%A` / `%B` | weekday / month name | Wednesday / December |
+
+{{< ex Ex#PY-0051 >}}
+
+Try it: put your own birthday in. Which weekday was it?
+
+## Data processing
+
+### The `csv` module
+
+In Part 6 we split CSV lines by hand. The `csv` module does it properly: it also handles a separator *inside* a quoted field, where `split` would break the record.
+
+```{pyodide}
+#| autorun: true
+import csv
+
+with open("test.csv", "w") as f:
+    f.write('012121212;5\n012345678;2\n"aaa;bbb";4\n')
+
+with open("test.csv") as my_file:
+    for line in csv.reader(my_file, delimiter=";"):
+        print(line)
+```
+
+The third line keeps `aaa;bbb` together as one field.
+
+### JSON
+
+**JSON** is the format most web services and configuration files speak. Its shape is exactly Python's: lists in `[]`, dictionaries in `{}`, strings, numbers, `true`/`false`. `json.loads` turns JSON text into Python objects; `json.dumps` goes the other way.
+
+```{pyodide}
+#| autorun: true
+import json
+
+text = """
+[
+  {"name": "Introduction to Programming", "abbreviation": "ItP", "periods": [1, 3]},
+  {"name": "Advanced Course in Programming", "abbreviation": "ACiP", "periods": [2, 4]}
+]
+"""
+
+courses = json.loads(text)
+for course in courses:
+    print(course["abbreviation"], "-", course["name"], course["periods"])
+
+print(json.dumps({"model": "gpt", "layers": 12}))
+```
+
+With a file you would read it first, or use `json.load(file_handle)` directly.
+
+### Retrieving a file from the internet
+
+`urllib.request.urlopen` downloads a URL. Machine-readable APIs usually answer in JSON, so the two modules work together. This does not run in the browser cell, so here it is as plain code:
+
+``` py
+import urllib.request
+import json
+
+# a web page: the raw HTML of the University of Helsinki front page
+my_request = urllib.request.urlopen("https://helsinki.fi")
+print(my_request.read())
+
+# a JSON API: read the bytes, then parse them
+response = urllib.request.urlopen("https://example.org/api/courses.json")  # any JSON endpoint
+courses = json.loads(response.read())
+print(courses[0])
+```
+
+### Finding more modules
+
+Beyond the standard library there are hundreds of thousands of packages on [PyPI](https://pypi.org/){.external target="_blank"}, installed with `pip install`. The ones this wiki uses most — `numpy`, `pandas`, `matplotlib`, `torch` — are all just modules you import.
+
+## Creating your own modules
+
+Any `.py` file is a module. Save these functions as `words.py`:
+
+``` py
+# words.py
+def first_word(my_string: str) -> str:
+    parts = my_string.split(" ")
+    return parts[0]
+
+def last_word(my_string: str) -> str:
+    parts = my_string.split(" ")
+    return parts[-1]
+
+def number_of_words(my_string: str) -> int:
+    return len(my_string.split(" "))
+```
+
+Then, in another program **in the same folder**:
+
+``` py
+import words
+from words import last_word
+
+sentence = "Sheila sells seashells by the seashore"
+print(words.first_word(sentence))   # Sheila
+print(last_word(sentence))          # seashore
+print(words.number_of_words(sentence))  # 6
+```
+
+The type hints (`: str`, `-> int`) pay off here: the editor shows them when you use the module, so you do not have to open `words.py` to remember what each function expects.
+
+### `if __name__ == "__main__":`
+
+Code at the top level of a module runs when it is imported. If `words.py` has test prints, they would appear in every program that imports it. The fix is the line you have seen in every exercise template: Python sets `__name__` to `"__main__"` only when the file is run directly.
+
+``` py
+# at the end of words.py
+if __name__ == "__main__":
+    # runs with: python3 words.py
+    # skipped with: import words
+    print(first_word("This is a test"))
+    print(number_of_words("One two three four five"))
+```
+
+## More Python features
+
+### Conditional expressions
+
+`a if condition else b` is an `if` that fits in one expression.
+
+```{pyodide}
+#| autorun: true
+x = 7
+print("even" if x % 2 == 0 else "odd")
+
+y = 3
+y = y + 1 if x % 2 == 0 else 0
+print(y)
+```
+
+### `pass`: the empty block
+
+A block cannot be empty. `pass` is a statement that does nothing, so you can sketch a function or class now and fill it in later.
+
+```{pyodide}
+#| autorun: true
+def to_do_later():
+    pass
+
+to_do_later()
+print("still running")
+```
+
+### Loops with `else`
+
+A `for` or `while` loop can have an `else`. It runs only if the loop ended **without** `break`. Perfect for "search, and report if not found".
+
+```{pyodide}
+#| autorun: true
+my_list = [3, 5, 9, 1]
+for x in my_list:
+    if x % 2 == 0:
+        print("found an even number", x)
+        break
+else:
+    print("there were no even numbers")
+```
+
+### Default parameter values
+
+A parameter can have a default. It is used only when the caller passes nothing. An empty string is still a value, so it does not trigger the default.
+
+```{pyodide}
+#| autorun: true
+def say_hello(name="Emily"):
+    print("Hi there,", name)
+
+say_hello()
+say_hello("Eric")
+say_hello("")
+```
+
+### Any number of arguments: `*args`
+
+A star before a parameter collects all the remaining arguments into a **tuple**.
+
+```{pyodide}
+#| autorun: true
+def summary(*values):
+    print("You passed", len(values), "arguments")
+    print("Their sum is", sum(values))
+
+summary(1, 2, 3, 4, 5)
+summary(10)
+```
+
+{{< ex Ex#PY-0052 >}}
+
+Try it: add a third course to the JSON text that runs in period 5. Now `courses_in(5)` finds it, and the `else` branch stays silent.
+
+# See also
+
+- [Python Helsinki: 6](python-part6.qmd)
+- [Python Helsinki: 8](python-part8.qmd) — the Advanced Course starts with classes and objects.
+
+# References
+
+- [1] University of Helsinki, *Python Programming MOOC 2024*, Part 7 of the Introduction to Programming course. [Part 7](https://programming-24.mooc.fi/part-7/){.external target="_blank"}, and the sections [Modules](https://programming-24.mooc.fi/part-7/1-modules){.external target="_blank"}, [Randomness](https://programming-24.mooc.fi/part-7/2-randomness){.external target="_blank"}, [Times and dates](https://programming-24.mooc.fi/part-7/3-times-and-dates){.external target="_blank"}, [Data processing](https://programming-24.mooc.fi/part-7/4-data-processing){.external target="_blank"}, [Creating your own modules](https://programming-24.mooc.fi/part-7/5-creating-modules){.external target="_blank"}, and [More Python features](https://programming-24.mooc.fi/part-7/6-more-features){.external target="_blank"}. Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/){.external target="_blank"}.
+- [2] Python Software Foundation, [The Python Standard Library](https://docs.python.org/3/library/){.external target="_blank"} — `math`, `random`, `datetime`, `csv`, `json`, `urllib.request`.
