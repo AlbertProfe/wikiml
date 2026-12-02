@@ -1,0 +1,176 @@
+---
+title: "Evolution of post-training"
+subtitle: "How we teach a model after it has read the internet, from InstructGPT to a merged specialist"
+format:
+  html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+---
+
+# After the model has read the internet
+
+A pretrained model is a brilliant typist with no job. It has read a huge library and it can continue any text. Ask it a question, though, and it may answer with three more questions, because that is also a likely continuation.
+
+**Post-training** is everything we do after that, to turn the typist into a useful assistant, a coder or an agent. The loss at the bottom is still about tokens. What changes, stage after stage, is *the signal*: who or what tells the model that an answer was good.
+
+This page is the story of that signal, as a causal timeline. Each stage exists because the previous one hit a wall. The running example at the end is **Beam**, a 2026 open model from Reflection AI, because Brandon Amos's talk *Post-training Beam* shows a full modern recipe in one place [1][2].
+
+The map of the whole training process (pretraining, midtraining, post-training) stays on [Language model training](language-model-training.qmd). The 2022–23 recipes in detail (SFT, LoRA, RLHF, DPO) live on [Fine-tuning and alignment](fine-tuning-and-alignment.qmd). GRPO and DeepSeek-R1 live on [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd). When a step has a page, we walk over to it.
+
+::: {.light-only}
+![Six stages of post-training, each one adding a better signal than the last.](/images/generative/post-training/post-training-timeline-light.png){#fig-pt-timeline fig-alt="A two-row timeline. Top row: 2022 follow the request, SFT on demonstrations; 2022 learn what people prefer, reward model and PPO; 2023 preferences without an RL loop, DPO. Bottom row: 2024 to 2025 reward what a program checks, verifiers and GRPO; 2025 to 2026 grade every real job, agentic tasks, judges and a length cost; 2026 train specialists then merge, on-policy distillation." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Six stages of post-training, each one adding a better signal than the last.](/images/generative/post-training/post-training-timeline-dark.png){#fig-pt-timeline-dark fig-alt="The same two-row timeline of six post-training stages on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+# Before 2022: a typist with no manners
+
+GPT-3 (2020) showed that a big enough model could do many tasks from a prompt. But you had to *trick* it: write the start of a document in which the answer would naturally appear. The model was trained to continue text, not to help.
+
+::: {.callout-tip}
+# Everyday example
+
+A new employee who has read every book in the company library, and never once spoken to a customer. Knowledge is not the problem. Manners, focus and judgement are.
+:::
+
+**The wall:** next-token prediction on the internet teaches *what text looks like*, not *what a good answer is*.
+
+# 2022 — Follow the request (SFT)
+
+The first fix is simple. Write a few thousand examples of a request and a good reply, and keep training with the same next-token loss, but only on the reply. That is **supervised fine-tuning** (SFT), or instruction tuning. The InstructGPT paper made it the first step of a three-step recipe [3].
+
+It works surprisingly well. The model learns the *format* of helping: answer the question, use the chat template, stop when done.
+
+**The wall:** someone has to write every good answer. That is slow, expensive, and capped at the writer's skill. And for many requests there is no single right answer to copy.
+
+# 2022 — Learn what people prefer (RLHF)
+
+It is much easier to *compare* two answers than to write a perfect one. So InstructGPT added two more steps: collect human comparisons ("A is better than B"), train a **reward model** to predict them, then improve the model with reinforcement learning (PPO) against that reward model [3]. This is **RLHF**, and it is what made ChatGPT feel polite.
+
+The lecture figure of that three-step recipe is already on [Language model training](language-model-training.qmd#post-training).
+
+**The wall:** the reward model is a stand-in for people, and a stand-in can be fooled. Annotators disagree. The model learns to please: longer answers, flattery, confident tone. And the RL loop with a separate reward model is heavy machinery.
+
+# 2023 — Preferences, without the RL loop (DPO)
+
+**Direct Preference Optimization** (DPO) showed that you can learn from the same comparisons with a simple classification-style loss, without training a separate reward model and without an RL loop [4]. It became the default for many open models because it is cheap and stable.
+
+**The wall:** DPO still learns from *taste*. For maths, code or a terminal task, taste is the wrong signal. Either the tests pass or they do not.
+
+# 2024–25 — Reward what a program can check (RLVR)
+
+When the answer can be checked by a program — a unit test, an exact number, a proof checker — you do not need a human or a reward model at all. You need a **verifier**. This is **reinforcement learning with verifiable rewards** (RLVR).
+
+The popular algorithm is **GRPO**: sample a group of answers to the same prompt, score each one, and push the model toward the answers that beat the group average [5]. DeepSeek-R1 (2025) showed that this alone can grow long, careful reasoning [6]. That story is told on [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) and [Evolution of reasoning models](evolution-of-reasoning-models.qmd).
+
+![Group-based feedback: sample several answers to one prompt, score them, and use each reward minus the group mean as the update signal. Image: Brandon Amos, *Post-training Beam*, [slide 25](https://bamos.github.io/presentations/2026.beam.pdf#page=25){.external target="_blank"} [1]. Original methods: PPO [7] and GRPO [5].](/images/generative/post-training/beam-slide-25.png){fig-alt="Slide titled Preliminary: PPO and GRPO. A prompt x produces four samples y1 to y4 with rewards 0, 1, 1, 0; the advantage is each reward minus the group mean, feeding a policy update." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+::: {.callout-tip}
+# Everyday example
+
+RLHF is a teacher who says "I like this essay better". RLVR is the answer key at the back of the book. The answer key never gets tired, never flatters, and scales to a million problems — as long as the problem *has* an answer key.
+:::
+
+**The wall:** a maths verifier is one job. A real assistant has dozens: fix a bug in a large repository, use a terminal, search the web, follow a strict format, refuse harm without refusing everything. Each needs its own task and its own grader. And a model rewarded only for being right learns to write *very* long answers.
+
+# 2025–26 — Grade every real job
+
+The modern goal, in Amos's words, is to **add an end-to-end signal for every practical use case**, and then "climb all the tasks" [1]. The model tries a task, a verifier or a judge scores the attempt, and that score updates the model.
+
+![The modern post-training loop: many task families, each with a verifiable reward or a judge signal. Image: Brandon Amos, *Post-training Beam*, [slide 14](https://bamos.github.io/presentations/2026.beam.pdf#page=14){.external target="_blank"} [1]. Original: Beam Model Technical Report, §4 [2].](/images/generative/post-training/beam-slide-14.png){fig-alt="Slide titled Preliminary: post-training. A list of task families, from software engineering and terminal use to safety, instruction following and helpfulness, feeds a loop: model, response, verifiable reward or judge signal, training update. Beam's run: over one million tasks and over one hundred million rollouts." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+Three things change at this stage:
+
+1. **Tasks become a product.** Labs build pipelines that generate and filter millions of tasks, and adversarial audits that throw out tasks a cheater could pass. That is the topic of [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd).
+2. **RL becomes a distributed system.** Thousands of GPUs generate attempts in sandboxes while the trainer keeps updating. Beam's run used 10.5K GPUs for four weeks and more than 100 million rollouts [1][2]. That is [RL at scale](rl-at-scale.qmd).
+3. **Tokens get a price.** A length cost, tied to a chosen reasoning effort, teaches the model to be right *and* brief.
+
+**The wall:** one giant run that does everything is hard to steer. Fixing the safety behaviour can break the coding behaviour, and every experiment touches every domain.
+
+# 2026 — Train specialists, then merge them
+
+The latest answer is to split the work. From one shared midtrained model, train an **agentic specialist** (code, terminal, maths, search) and an **alignment specialist** (conversation, safety, tool use, instruction following), each with its own SFT and RL. Then merge them into one student with **on-policy distillation**: the student writes its own attempts, and the right teacher corrects it token by token [1][2].
+
+![Beam's training pipeline: two specialists, each with SFT and RL, merged into one student (MOPD). Image: Brandon Amos, *Post-training Beam*, [slide 9](https://bamos.github.io/presentations/2026.beam.pdf#page=9){.external target="_blank"} [1]. Original: Beam Model Technical Report [2].](/images/generative/post-training/beam-slide-09.png){fig-alt="Slide titled The training pipeline. Pretrained model, midtrained model, then three branches: Agentic SFT and Agentic RL, MOPD SFT, Alignment SFT and Alignment RL. All three feed Beam after MOPD, which also produces a small drafter for speculative decoding." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+Beam is not alone. Several 2026 labs train specialist teachers and consolidate them, though they split the work in different ways [1].
+
+![What other 2026 models do: teacher structures, from two teachers to more than forty, and one joint run. Image: Brandon Amos, *Post-training Beam*, [slide 48](https://bamos.github.io/presentations/2026.beam.pdf#page=48){.external target="_blank"} [1]. Model sources are listed in the talk's [SOURCES.md](https://github.com/bamos/presentations/blob/main/_presentations/2026.beam/SOURCES.md){.external target="_blank"}.](/images/generative/post-training/beam-slide-48.png){fig-alt="Slide titled What other models do: a table of models, their teacher structure, and release month, including Beam, Mistral Large 4, Kimi K3, DeepSeek V4.1 Flash, Nemotron, MiMo and Inkling." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+::: {.callout-tip}
+# Everyday example
+
+Two coaches train one athlete: a sprint coach and a technique coach. Each works on their part. Then, at competition practice, the athlete runs the whole race and whichever coach knows that part best gives feedback on it. That is the merge.
+:::
+
+The mechanics are on [On-policy distillation](on-policy-distillation.qmd), next to the classic teacher–student idea on [What is distillation?](what-is-distillation.qmd).
+
+# Where next
+
+The talk ends with open questions, not answers [1]. Graders can still be fooled. Long RL runs depend on details that look boring — stale samples, number formats, how the same token is routed in training and in serving. Splitting into specialists makes iteration easy but can miss skills that need both at once. The trend line is clear, though: every stage keeps what came before (SFT is still step one in 2026) and adds a richer, more automatic signal.
+
+# A short history in a table
+
+::: {.column-page-right}
+::: {tbl-colwidths="[10,22,30,38]"}
+
+| Year | Stage | Signal | Wall it hit |
+| ---: | --- | --- | --- |
+| 2020 | Pretrained model, prompted | None: continue the text | Knows text, not what a good answer is |
+| 2022 | SFT (instruction tuning) | Written good answers | Slow to write, capped at the writer, no single right answer |
+| 2022 | RLHF | Human comparisons via a reward model, then PPO | Reward model can be gamed; flattery and length; heavy RL loop |
+| 2023 | DPO | The same comparisons, a simple loss | Still taste, wrong signal for checkable work |
+| 2024–25 | RLVR with GRPO | A program checks the answer | One verifier is one job; answers grow very long |
+| 2025–26 | Agentic tasks, judges, length cost | A grader for every practical use case | One giant run is hard to steer |
+| 2026 | Specialists + on-policy distillation | Teacher distributions on the student's own attempts | Merge cost; skills that need both teachers |
+:::
+
+:::
+
+Read down the "signal" column: a person writing, a person choosing, a program checking, a grader for every job, a teacher correcting. Each step costs less human time per lesson and covers more of the job.
+
+# FAQ
+
+**Is post-training the same as fine-tuning?**
+Fine-tuning is one tool inside post-training. Post-training is the whole stage after pretraining and midtraining: SFT, preference learning, RL, and merging.
+
+**Does RL replace SFT?**
+No. Every recipe on this page still starts with SFT. It seeds the format and the behaviour, so that RL has sensible attempts to grade. In Beam, each specialist and the merged student all begin with SFT [2].
+
+**Why not use human preferences for everything?**
+They are slow, people disagree, and a learned reward can be gamed. Where a program can check the result, a verifier is cheaper and harder to flatter. Preferences are still used where there is no checker, such as tone and helpfulness.
+
+**What is a "rollout"?**
+One full attempt at a task: the model's reasoning, its tool calls, the sandbox's replies, and the final answer. RL learns from many rollouts per task.
+
+**Why are reasoning answers getting shorter again?**
+Because tokens cost money and time. Recent recipes add a length cost, often tied to a reasoning-effort setting, so that a short correct answer earns more than a long correct one. The trade-offs are on [RL at scale](rl-at-scale.qmd#tokens-have-a-price).
+
+**Where can I try any of this?**
+In [Lab#LL01-2: Group advantage and length cost](ll01-2-group-advantage-and-length-cost.qmd). The cells compute the GRPO-style signal and a length cost on a toy group of rollouts, in the browser.
+
+# See also
+
+- [Language model training](language-model-training.qmd) — the map: pretraining, midtraining, post-training
+- [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) — SFT, LoRA, RLHF and DPO
+- [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd) and [RL at scale](rl-at-scale.qmd)
+- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) and [Evolution of reasoning models](evolution-of-reasoning-models.qmd)
+- [What is distillation?](what-is-distillation.qmd) and [On-policy distillation](on-policy-distillation.qmd)
+- [Lab#LL01-2: Group advantage and length cost](ll01-2-group-advantage-and-length-cost.qmd)
+
+# References
+
+- [1] Brandon Amos, *Post-training Beam*, MIT ScaleML seminar, 30 November 2026. [Slides page](https://bamos.github.io/presentations/2026.beam.html){.external target="_blank"}, [PDF](https://bamos.github.io/presentations/2026.beam.pdf){.external target="_blank"}, [Beamer source and figure credits](https://github.com/bamos/presentations/tree/main/_presentations/2026.beam){.external target="_blank"}. Slide images on this page are reproduced from the PDF with credit; slide numbers are PDF page numbers.
+- [2] Reflection Team, *Beam Model Technical Report*, 2026. [arXiv:2611.26358](https://arxiv.org/abs/2611.26358){.external target="_blank"}; [report PDF](https://reflection.ai/documents/beam-model-tech-report){.external target="_blank"}. Blog: [Introducing Beam](https://reflection.ai/blog/introducing-beam){.external target="_blank"}.
+- [3] Long Ouyang and colleagues, *Training language models to follow instructions with human feedback*, 2022 (InstructGPT). [https://arxiv.org/abs/2203.02155](https://arxiv.org/abs/2203.02155){.external target="_blank"}.
+- [4] Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Ermon, Christopher D. Manning and Chelsea Finn, *Direct Preference Optimization: Your Language Model is Secretly a Reward Model*, 2023. [https://arxiv.org/abs/2305.18290](https://arxiv.org/abs/2305.18290){.external target="_blank"}.
+- [5] Zhihong Shao and colleagues, *DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models*, 2024 (GRPO). [https://arxiv.org/abs/2402.03300](https://arxiv.org/abs/2402.03300){.external target="_blank"}.
+- [6] DeepSeek-AI, *DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning*, 2025. [https://arxiv.org/abs/2501.12948](https://arxiv.org/abs/2501.12948){.external target="_blank"}.
+- [7] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford and Oleg Klimov, *Proximal Policy Optimization Algorithms*, 2017. [https://arxiv.org/abs/1707.06347](https://arxiv.org/abs/1707.06347){.external target="_blank"}.

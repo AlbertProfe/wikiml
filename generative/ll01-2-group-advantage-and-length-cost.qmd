@@ -1,0 +1,183 @@
+---
+title: "Lab#LL01-2: Group advantage and length cost"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body: ../tools/code-unit.html
+number-sections: true
+---
+
+::: {.labs}
+📘 **Lab#LL01-2: Group advantage and length cost**
+
+How does a reinforcement-learning run turn "right" and "wrong" into a push on the model? And how do you teach it to be right *and* brief? We first think it through on paper, then compute it on toy rollouts in the browser.
+
+This lab follows the "RL at scale" part of Brandon Amos's talk *Post-training Beam* and the Beam technical report. The articles that go with it are [RL at scale](rl-at-scale.qmd) and [Evolution of post-training](evolution-of-post-training.qmd). The two cells are toys: no model, no GPU, just the arithmetic. The same scripts live in `labs/ll01-2/` in this wiki repo.
+:::
+
+# The thinking first
+
+## A score is not yet a lesson
+
+In RL the model tries a task and a verifier says 1 (correct) or 0 (wrong). That number alone does not say *which way* to move. If the task is easy and every try scores 1, there is nothing to learn. If it is hopeless and every try scores 0, there is nothing to learn either. The useful information is in the **difference** between tries.
+
+So GRPO-style training samples a **group** of attempts at the same prompt and compares each one with the group:
+
+$$
+\tilde{A}_i = r_i - \frac{1}{G}\sum_{j=1}^{G} r_j
+$$
+
+The **advantage** $\tilde{A}_i$ is positive for an attempt that did better than its siblings, negative for one that did worse. The update makes positive-advantage attempts more likely and negative ones less likely.
+
+::: {.callout-tip}
+# Everyday example
+
+A class of four sits the same test. A teacher who only marks "pass" or "fail" learns nothing from a class that all passed. A teacher who compares the four papers sees which approach worked, and tells the class to do more of that.
+:::
+
+![Group-based feedback: four samples, their rewards, and the advantage as reward minus the group mean. Image: Brandon Amos, *Post-training Beam*, [slide 25](https://bamos.github.io/presentations/2026.beam.pdf#page=25){.external target="_blank"} [1]. Original methods: PPO [3] and GRPO [4].](/images/generative/post-training/beam-slide-25.png){fig-alt="Slide titled Preliminary: PPO and GRPO. A prompt x produces four samples y1 to y4 with rewards 0, 1, 1, 0; the advantage is each reward minus the group mean, feeding a policy update." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+Before you run the cell, predict: with rewards $0, 0, 0, 1$, what advantage does the lucky attempt get? And what happens when all four are correct?
+
+## Every token has a price
+
+Reward only correctness and the model learns that writing more never hurts. Long reasoning is slow and expensive to serve. Beam adds two things [1][2]:
+
+1. An **effort** setting $e$ (low, high) that fixes a **budget** $B(e)$ of tokens. Run past it and the attempt is stopped with no correctness reward.
+2. A **linear length cost**: every token costs $\lambda(e)$, so the reward becomes $r(y) - \lambda(e)\,c(y)$, where $c(y)$ is the number of tokens.
+
+In the talk's illustration the price is tied to the budget, $\lambda(e) = \kappa / B(e)$. A bigger budget means cheaper tokens, and spending the whole budget always costs exactly $\kappa$ [1].
+
+![Effort, budget and a linear token cost. Image: Brandon Amos, *Post-training Beam*, [slide 33](https://bamos.github.io/presentations/2026.beam.pdf#page=33){.external target="_blank"} [1]. Original: Beam Model Technical Report, §4.1.2 [2]; the budget-normalised price is the talk's illustration.](/images/generative/post-training/beam-slide-33.png){fig-alt="Slide titled Token efficiency via a linear length penalty with the objective r of y minus lambda of e times c of y, the flow from effort to budget to token price, and a plot of penalty against rollout length for low and high effort." .lightbox width="100%" fig-align="center" style="border:1px solid #d0d0d6;border-radius:8px"}
+
+Predict again: if $\kappa$ is small, which of two correct answers wins, the short one or the long one? If $\kappa$ is large, can a short *wrong* answer beat a long *correct* one?
+
+# Group advantage
+
+The cell computes the advantage for four toy groups.
+
+::: {.code-unit #ex-ll01-3 data-id="Ex#LL01-3"}
+[Ex#LL01-3](#ex-ll01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Group-relative advantage, the GRPO-style signal, on toy groups.
+# A reward of 1 means the verifier said "correct", 0 means "wrong".
+GROUPS = {
+    "mixed group": [0, 1, 1, 0],
+    "one lucky try": [0, 0, 0, 1],
+    "all correct": [1, 1, 1, 1],
+    "all wrong": [0, 0, 0, 0],
+}
+
+
+def advantages(rewards):
+    mean = sum(rewards) / len(rewards)
+    return [r - mean for r in rewards]
+
+
+for name, rewards in GROUPS.items():
+    adv = advantages(rewards)
+    shown = ", ".join(f"{a:+.2f}" for a in adv)
+    print(f"{name:14} rewards {rewards}  ->  advantages [{shown}]")
+    if all(a == 0 for a in adv):
+        print(f"{'':14} every advantage is 0: this prompt teaches nothing")
+```
+:::
+
+You should see $-0.50, +0.50, +0.50, -0.50$ for the mixed group, and $+0.75$ for the one lucky try: a rare success is a big lesson. The all-correct and all-wrong groups give zero everywhere. That is why task curation filters out tasks the model always solves or never solves: they burn GPU time and teach nothing (see [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd)).
+
+Try it: change a group to `[1, 1, 1, 0]` and see which attempt gets the big negative push.
+
+# Length cost and effort
+
+Now each rollout is *(correct?, tokens)*. The cell prints the shaped reward and its advantage within the group, for three settings.
+
+::: {.code-unit #ex-ll01-4 data-id="Ex#LL01-4"}
+[Ex#LL01-4](#ex-ll01-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Correctness reward minus a linear token cost, with an effort budget.
+# Each rollout is (correct?, tokens used). Price per token = kappa / budget.
+BUDGETS = {"low": 2000, "high": 8000}
+ROLLOUTS = [
+    ("short, correct", True, 900),
+    ("long, correct", True, 1900),
+    ("short, wrong", False, 400),
+    ("very long, correct", True, 2600),
+]
+
+
+def shaped_reward(correct, tokens, budget, kappa):
+    if tokens > budget:
+        return 0.0 - kappa  # stopped at the budget: no correctness reward
+    price = kappa / budget
+    return (1.0 if correct else 0.0) - price * tokens
+
+
+def table(effort, kappa):
+    budget = BUDGETS[effort]
+    rewards = [shaped_reward(c, t, budget, kappa) for _, c, t in ROLLOUTS]
+    mean = sum(rewards) / len(rewards)
+    print(f"effort={effort} (budget {budget}), kappa={kappa}")
+    for (name, _, tokens), r in zip(ROLLOUTS, rewards):
+        print(f"  {name:18} {tokens:5d} tokens  reward {r:+.3f}  advantage {r - mean:+.3f}")
+    print()
+
+
+table("low", 0.2)
+table("low", 1.5)
+table("high", 1.5)
+```
+:::
+
+Read the three tables:
+
+- **Low effort, small $\kappa = 0.2$.** Both correct answers win, and the short one wins a little more. The very long answer ran past the 2,000-token budget, so it lost its correctness reward. That is the behaviour we want.
+- **Low effort, large $\kappa = 1.5$.** Now the long correct answer has a *negative* reward, and the short **wrong** answer gets a higher advantage than it. The price is so high that the model is pushed toward giving up early. This is the failure mode the talk warns about: too strong a penalty sacrifices correctness [1].
+- **High effort, $\kappa = 1.5$.** The same $\kappa$ over an 8,000-token budget makes each token four times cheaper. Every correct answer is positive again, short still beats long, and the wrong answer is clearly last.
+
+Try it: add lines such as `table("low", 0.6)` with values between 0.2 and 1.5 and find where the long correct answer stops beating the short wrong one.
+
+# What this toy leaves out
+
+- No model, no gradients. A real update multiplies each advantage by the gradient of the log-probability of every token in the attempt, with PPO-style clipping and corrections for stale samples [3][4]. See [RL at scale](rl-at-scale.qmd#stale-samples).
+- Real rewards are not only 0 or 1: judges give scores, and detected reward hacks get zero correctness reward [1].
+- Beam's report describes a linear penalty and an effort-controlled budget; the $\kappa / B(e)$ normalisation is the talk's illustration, not a published coefficient schedule [1].
+
+# FAQ
+
+**Why subtract the mean instead of using the raw reward?**
+Raw rewards would push up *every* correct attempt by the same amount, even on a task the model always solves. Subtracting the group mean keeps only the information that tells good attempts from bad ones, and it needs no separate critic model.
+
+**Some GRPO versions also divide by the standard deviation. Why not here?**
+That is a common variant. The talk shows only the centred version, and so does this lab [1]. Dividing by the spread rescales the push but does not change its sign.
+
+**Why tie the token price to the budget?**
+So that "high effort" really means "you may think longer". With one fixed price, a high-effort run would be punished for using the room it was given.
+
+**Does this make reasoning harder to read?**
+It can. A strong length cost encourages clipped, unnatural text. That is one of the trade-offs listed on [RL at scale](rl-at-scale.qmd#tokens-have-a-price).
+
+# See also
+
+- [RL at scale](rl-at-scale.qmd) and [Evolution of post-training](evolution-of-post-training.qmd)
+- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) — GRPO and DeepSeek-R1
+- [Lab#LL01-1: Distilling a reasoning model](ll01-1-distilling-a-reasoning-model.qmd)
+- [LLMs and Transformers: Labs](labs.qmd)
+- Lab helpers in this repo: `labs/ll01-2/`
+
+# References
+
+- [1] Brandon Amos, *Post-training Beam*, MIT ScaleML seminar, 30 November 2026. [Slides page](https://bamos.github.io/presentations/2026.beam.html){.external target="_blank"}, [PDF](https://bamos.github.io/presentations/2026.beam.pdf){.external target="_blank"}, [Beamer source and figure credits](https://github.com/bamos/presentations/tree/main/_presentations/2026.beam){.external target="_blank"}. Slide images reproduced with credit; slide numbers are PDF page numbers.
+- [2] Reflection Team, *Beam Model Technical Report*, 2026, §4.1.2. [arXiv:2611.26358](https://arxiv.org/abs/2611.26358){.external target="_blank"}.
+- [3] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford and Oleg Klimov, *Proximal Policy Optimization Algorithms*, 2017. [https://arxiv.org/abs/1707.06347](https://arxiv.org/abs/1707.06347){.external target="_blank"}.
+- [4] Zhihong Shao and colleagues, *DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models*, 2024 (GRPO). [https://arxiv.org/abs/2402.03300](https://arxiv.org/abs/2402.03300){.external target="_blank"}.
