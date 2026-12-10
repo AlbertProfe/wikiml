@@ -134,15 +134,42 @@ where $M$ is $0$ where looking is allowed and $-\infty$ where it is not.
 
 The diagram draws one wide box, 512 → 512. In the paper the 512 numbers are cut into **8 heads of 64**, which attend side by side and are glued back together before Out. The shapes are the same. How the heads are shared, saved or cached, and how later models changed that, is the story of [The evolution of attention](evolution-of-attention.qmd) and [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
 
+
+## The same block, without the mask
+
 ::: {.column-margin .margin-clear}
 ![](/images/transformer-byhand-diagram/zoom-5-encoder-self-attention.png){fig-alt="Dark-theme screenshot with the SelfAttention box of the encoder expanded. Green boxes Q, K and V, each 512 to 512, at the top. Q and K go into a MatMul, then a circled multiplication sign for the scale, then a Softmax bar chart with no mask. The result and V go into a second MatMul, then a green Out box 512 to 512, then Add and Norm." .lightbox width="100%" fig-align="center"}
 
 Encoder SelfAttention opened. The same block as below, with no mask.
 :::
 
-## The same block, without the mask
-
 Open **SelfAttention** in the encoder and you see the same seven steps, with one difference: there is no causal mask. The source sentence is complete before the model reads it, so every position may listen to every other position, the ones before it and the ones after it. $Q$, $K$ and $V$ are all projections of the same stream, the source with its positions added.
+
+
+In symbols, let $X$ be the source stream with its positions added: $n$ rows, one per source position, and $512$ columns. All three projections read the same $X$:
+
+$$
+Q = X W_Q,\qquad K = X W_K,\qquad V = X W_V
+$$
+
+Each $W$ is $512 \times 512$, so $Q$, $K$ and $V$ are $n \times 512$. Cut into 8 heads of 64, one head works with $(n \times 512)(512 \times 64)$: it sees a slice of $64$ numbers of each position.
+
+Without the mask, the formula from above loses its $+ M$:
+
+$$
+\operatorname{Attention}(Q,K,V) = \operatorname{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V,\qquad d_k = 64,\quad \sqrt{d_k} = 8
+$$
+
+The score table $QK^{\top}$ is $n \times n$: every source position against every source position, and no cell is blanked out. Softmax turns each row into shares that add up to $1$, and those shares mix the rows of $V$. The eight heads, each $n \times 64$, are glued side by side and projected once more:
+
+$$
+\operatorname{MultiHead}(X) = \operatorname{Concat}(h_1,\dots,h_8)\,W_O
+$$
+
+The concatenation is $n \times 512$ again, and $W_O$ is the Out box, $512 \to 512$. The small-number version of this arithmetic, with three positions and three features, is worked out cell by cell in [Transformer by hand](transformer-by-hand.qmd#attention-weighted-features).
+
+
+## The same block, fed by the encoder
 
 ::: {.column-margin .margin-clear}
 ![](/images/transformer-byhand-diagram/zoom-7-cross-attention.png){fig-alt="Dark-theme screenshot with the decoder CrossAttention box expanded. Green boxes Q, K and V, each 512 to 512. Q comes from the decoder stream above. A line from the left, from the encoder, feeds K and V. Then MatMul, scale, Softmax with no mask, a second MatMul with V, and an Out box 512 to 512." .lightbox width="100%" fig-align="center"}
@@ -150,17 +177,27 @@ Open **SelfAttention** in the encoder and you see the same seven steps, with one
 Decoder CrossAttention opened. Q comes from the decoder; the line from the left, from the encoder, feeds K and V.
 :::
 
-## The same block, fed by the encoder
-
 Open **CrossAttention** in the decoder and the block is again the same, with one change in where its inputs come from. $Q$ is a projection of the decoder's own stream, the target written so far. $K$ and $V$ are projections of the **encoder's output**: that is the line that comes in from the left. The scores are therefore a table with one row per target position and one column per source position: how much each word we are writing looks at each word we read. There is no mask here either, because the whole source is known.
+
+
+Give the two streams names. Let $Y$ be the decoder's stream, $m$ rows for the $m$ target positions written so far, and let $H_{\text{enc}}$ be the encoder's output, $n$ rows for the $n$ source positions. Both have $512$ columns:
+
+$$
+Q = Y W_Q,\qquad K = H_{\text{enc}} W_K,\qquad V = H_{\text{enc}} W_V
+$$
+
+Now the score table $QK^{\top}$ is $(m \times 512)(512 \times n) = m \times n$: one row per target position, one column per source position. Mixing the values with those shares gives an output of $m$ rows, one per target position, each with $512$ numbers. So the block hands back a stream shaped like the decoder's input, filled with information from the source.
+
+There is no $M$ in the formula here, for the same reason as in the encoder: the source is complete before the decoder starts writing, so every target position may look at every source position.
+
+
+## The feed-forward block
 
 ::: {.column-margin .margin-clear}
 ![](/images/transformer-byhand-diagram/zoom-6-feedforward.png){fig-alt="Dark-theme screenshot with the encoder FeedForward box expanded. Top to bottom: a trapezoid Linear 512 to 2048, a ReLU curve, a second trapezoid Linear 2048 to 512, then Add and Norm." .lightbox width="100%" fig-align="center"}
 
 The FeedForward box opened: Linear 512 → 2048, ReLU, Linear 2048 → 512.
 :::
-
-## The feed-forward block
 
 Open **FeedForward** and there is no attention in it. It is two **Linear** layers with a **ReLU** between them:
 
@@ -169,6 +206,23 @@ Open **FeedForward** and there is no attention in it. It is two **Linear** layer
 3. **Linear, 2048 → 512.** The vector is narrowed back to 512, so the layer can add it to its input in Add & Norm.
 
 It acts on every position on its own, with the same weights for all positions. The two matrices hold $2 \times 512 \times 2048 = 2{,}097{,}152$ weights, which is why this box is twice the size of an attention block in [the table below](#the-real-shapes-counted).
+
+
+In symbols, for one position's vector $x$ of $512$ numbers:
+
+$$
+\operatorname{FFN}(x) = \max(0,\, x W_1 + b_1)\, W_2 + b_2
+$$
+
+$W_1$ is $512 \times 2048$ and $b_1$ has $2048$ numbers. $W_2$ is $2048 \times 512$ and $b_2$ has $512$ numbers. Count everything, biases included:
+
+$$
+2 \cdot 512 \cdot 2048 + 2048 + 512 = 2{,}097{,}152 + 2{,}560 = 2{,}099{,}712
+$$
+
+The table below leaves the biases out, so it shows $2{,}097{,}152$.
+
+*Position-wise* means the same $W_1$, $b_1$, $W_2$ and $b_2$ are applied to every row of the stream. Row 3 never looks at row 4 here; each position only rewrites its own $512$ numbers. The ReLU in the middle is a door that opens one way: $\max(0, -3) = 0$ and $\max(0, 2) = 2$. The same two-layer network, with toy numbers, is computed by hand in [Transformer by hand](transformer-by-hand.qmd#feed-forward-first-layer).
 
 # The real shapes, counted
 
