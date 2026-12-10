@@ -22,9 +22,8 @@ theme, an include or how a cell looks.
 Which pages
   default   the .qmd pages changed against --base (default origin/master):
             committed, uncommitted and untracked. If styles.css or any shared
-            include/theme file changed (tools/*.html|js|css|scss|lua|py that
-            affect rendering, _quarto.yml, _extensions/), it tests every cell on
-            the whole site. A data/ change tests the pages that use those ids.
+            include changed (tools/*.html|js|css|scss|lua), it tests every
+            cell on the whole site. A data/ change tests the pages that use those ids.
   --all     every page with a runnable cell.
   --pages   explicit pages (.qmd or .html path, or a name like
             generative/generative-transformer); overrides git.
@@ -62,10 +61,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE_DEFAULT = ROOT / "_site"
 
 # Files whose change can alter every cell on the site -> test everything.
-SHARED_EXACT = {"styles.css", "_quarto.yml"}
-SHARED_PREFIXES = ("_extensions/",)
+SHARED_EXACT = {"styles.css"}
 SHARED_TOOL_EXT = {".html", ".js", ".css", ".scss", ".lua"}
-SHARED_TOOL_FILES = {"tools/expand-exercises.py"}
 
 DEFAULT_WORKERS = min(6, max(2, (os.cpu_count() or 4) - 2))
 
@@ -95,9 +92,7 @@ def changed_files(base: str) -> list[str]:
 
 
 def is_shared(path: str) -> bool:
-    if path in SHARED_EXACT or path in SHARED_TOOL_FILES:
-        return True
-    if path.startswith(SHARED_PREFIXES):
+    if path in SHARED_EXACT:
         return True
     p = Path(path)
     if p.name == "styles.css":

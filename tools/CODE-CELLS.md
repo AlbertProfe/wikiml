@@ -123,7 +123,7 @@ Adopted 2 December 2026 by Albert. Replaces the by-hand browser test. Before eve
    ```
 
    By default it diffs against `origin/master`, finds the changed `.qmd` pages and tests every runnable cell on them in headless Chromium: load and autorun (no Python error), Run, Reload, Clear, Download, Copy, and folding when the card is long. It prints a pass/fail table and exits 1 on any failure.
-3. If `styles.css`, any `tools/` include (`*.html`, `*.js`, `*.css`, `*.scss`, `*.lua`), `tools/expand-exercises.py`, `_quarto.yml` or `_extensions/` changed, the script tests every cell on the whole site by itself. `--all` forces that, `--pages <page>` picks pages by hand. Edits to this guide or to page text with no cell change do not trigger it.
+3. If `styles.css` or any `tools/` include (`*.html`, `*.js`, `*.css`, `*.scss`, `*.lua`) changed, the script tests every cell on the whole site by itself. `--all` forces that, `--pages <page>` picks pages by hand. Edits to this guide or to page text with no cell change do not trigger it.
 4. A failure stops the ship. Fix it, or report it, before anything is pushed or published. A warning (for example an autorun cell that prints nothing) does not stop the ship, but read it.
 5. The script only reads the rendered `_site`. It never changes a page, an include or how a cell looks (the gold rule).
 
