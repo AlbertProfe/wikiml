@@ -1,5 +1,6 @@
 ---
 title: "LLMs: Inference"
+subtitle: "Serving a frozen model, one token at a time"
 format:
   live-html:
     fontsize: "1.0em"
@@ -17,19 +18,36 @@ format:
 
 # From a prompt to a stream of tokens
 
-<mark>Once a language model is trained, serving it is an inference job: the weights stay frozen, a prompt is turned into tokens, and the model writes a reply one token at a time.</mark> The split between training and inference is the same one as on [Training vs Inference](/deep/training-vs-inference.qmd). What changes here is the *serving stack* around that forward pass.
+<mark>Once a language model is trained, serving it is an inference job: the weights stay frozen, a prompt is turned into tokens, and the model writes a reply one token at a time.</mark> The split between training and inference is the same one as on [Training vs Inference](/deep/training-vs-inference.qmd). What changes here is the *serving stack* around that forward pass, and why it is built the way it is.
 
-An everyday picture is writing a letter in reply to one you have just received. First you read the whole incoming letter and jot a few notes. Then you write your answer one word after another, glancing at the notes and at the words you have already written, so you do not start the letter again from the first line. Reading the incoming letter is **prefill**. Writing the reply, word by word, is the **decode** loop. The notepad is the **KV cache**.
+::: {.callout-tip}
+# Everyday example
+
+You receive a letter and write a reply. First you read the whole incoming letter and jot a few notes. Then you write your answer one word after another, glancing at the notes and at the words you have already written, so you never start again from the first line. Reading the incoming letter is **prefill**. Writing the reply, word by word, is the **decode** loop. The notepad is the **KV cache**.
+:::
 
 ![Five steps of LLM inference: a prompt, tokenization, a prefill that builds the KV cache, a decode loop, and a streamed reply.](/images/generative/llm-inference-process.jpg){fig-alt="A dark-background diagram titled LLM Inference Process. Step 1 is a user prompt: Explain quantum computing in simple terms. Step 2, tokenization, maps each word to a token ID, for example Explain to 872 and quantum to 1245. Step 3, prefill, builds the KV cache in parallel and is labelled compute-heavy. Step 4 is the decode loop: autoregressive, memory-bandwidth heavy, repeating until an end-of-sequence token or a maximum length. Step 5 is streamed output, detokenized as it is generated. A side panel lists two metrics: time to first token, dominated by prefill and compute-bound, and inter-token latency, a decode-step cost that is memory-bound." .lightbox width="100%" fig-align="center"}
 
-The figure is the path of one request. The prompt “Explain quantum computing in simple terms.” is split into token IDs (in the picture, *Explain* is 872, *quantum* is 1245, and so on). Prefill reads those tokens in parallel and builds the cache. Decode then emits one new token per step, until a stop token or a length limit, and the text is **streamed** back to you as it appears. Two clocks sit on the side: **TTFT** (time to first token), usually dominated by prefill and often compute-bound; and **ITL** (inter-token latency), the gap between streamed tokens, a decode cost that is often memory-bound.
+The figure is the path of one request. The prompt “Explain quantum computing in simple terms.” is split into token IDs (in the picture, *Explain* is 872, *quantum* is 1245, and so on). Prefill reads those tokens in parallel and builds the cache. Decode then emits one new token per step, until a stop token or a length limit, and the text is **streamed** back to you as it appears.
 
-[Language model inference](language-model-inference.qmd) already walks through prefill, decode, the roofline, and spending extra compute at test time, from the CS 329Z lecture. This page is the engineering map: the metrics people actually watch, how large the cache gets, the attention and scheduling tricks that keep a GPU busy, and a short diagnostic checklist.
+That is the whole job. Everything else on this page follows from four facts about it, one after another:
+
+1. The two phases have different appetites: prefill is hungry for arithmetic, decode is hungry for memory bandwidth.
+2. The notepad grows with every token, and soon it, not the weights, decides how many people you can serve.
+3. So the stack shrinks and shares the notepad, and packs many requests onto one GPU.
+4. And when that is not enough, it cuts bytes, guesses ahead, or splits the model across GPUs.
+
+[Language model inference](language-model-inference.qmd) is the shorter, conceptual version of the same story, from the CS 329Z lecture: prefill, decode, the roofline and test-time compute. This page is the engineering map.
+
+::: {.callout-note}
+# Credit
+
+The map of this page, its metrics, its worked KV-cache example and its diagnosis table follow the *Inference Engineering* poster by [\@technmak](https://x.com/technmak/status/2107678022094790933){.external target="_blank"} on X. Thank you. The wording and the diagrams drawn for this page are ours, and the papers behind each idea are in the [References](#references).
+:::
 
 # The same two phases
 
-Training built the typist; inference is the typist at work. The left-hand column below is the learning loop. The right-hand column is what this page is about: a frozen model, a prompt, a cache, and an output.
+Training built the typist; inference is the typist at work. The left-hand column below is the learning loop. The right-hand column is this page: a frozen model, a prompt, a cache, and an output.
 
 ::: {.fig-on-white}
 ![Training updates the weights. Inference, on the right, uses a fixed model and is the job this page unpacks.](/images/deep/training-vs-inference-ai.jpg){fig-alt="The same two-panel Training vs Inference in AI diagram: training on the left, with data, a neural net and weight updates; inference on the right, with a prompt, a fixed model, a KV cache and an output." .lightbox width="100%" fig-align="center"}
@@ -37,68 +55,53 @@ Training built the typist; inference is the typist at work. The left-hand column
 
 The details of *how* those weights were learned stay on [Training vs Inference](/deep/training-vs-inference.qmd) and [Language model training](language-model-training.qmd). From here on, the weights do not move.
 
-# A map of the serving stack
+# Two phases, two appetites
 
-The poster below is the detailed map of this page: request flow, metrics, the roofline, memory, attention variants, scheduling, optimisation levers, parallelism, and a fast diagnosis. Zoom in; the later sections follow the same numbering.
-
-::: {.fig-on-white}
-![Inference Engineering poster: ten panels covering the serving stack, from the request flow and key metrics to parallelism and a short diagnostic checklist.](/images/generative/inference-engineering-poster.jpg){fig-alt="A large ten-panel poster titled Inference Engineering. Panel 1 is the request flow through the serving stack: request, tokenization, queue and scheduler, prefill, KV cache, decode loop, streamed output. Panel 2 lists key metrics: TTFT, ITL, TPOT, throughput, user token rate and goodput. Panel 3 is a roofline sketch, with prefill more compute-bound and decode often bandwidth-bound. Panel 4 is memory, including a worked KV-cache example of about one gibibyte per sequence. Panel 5 compares multi-head, grouped-query and multi-query attention, and lists prefix caching, PagedAttention and FlashAttention. Panel 6 covers continuous batching, chunked prefill and prefill-decode disaggregation. Panel 7 covers quantization and speculative decoding. Panel 8 compares tensor, pipeline, data and expert parallelism. Panel 9 lists production signals to watch. Panel 10 is a four-line diagnostic: high TTFT, poor TPOT or ITL, out-of-memory at concurrency, and poor scale-out." .lightbox width="100%" fig-align="center"}
+::: {.light-only}
+![One request: a queue, a prefill that reads every prompt token at once, then one decode step per token, with the KV cache growing by one entry each step.](/images/lm-architecture-inference/inf-phases-light.png){#fig-inf-phases fig-alt="A timeline. A grey queue box, then a wide prefill box labelled all prompt tokens in parallel, then eight small decode boxes t1 to t8. A double arrow under the queue and prefill is labelled TTFT, time to first token. A short double arrow between two decode steps is labelled ITL, gap between tokens. Below, a KV cache row: a wide block written by prefill, then one plus-one block for each decode step. A footer says prefill is usually compute-bound and decode usually memory-bound." .lightbox width="100%" fig-align="center"}
 :::
 
-[Poster: \@technmak on X](https://x.com/technmak/status/2107678022094790933){.shot-credit .external target="_blank"}
+::: {.dark-only}
+![One request: a queue, a prefill that reads every prompt token at once, then one decode step per token, with the KV cache growing by one entry each step.](/images/lm-architecture-inference/inf-phases-dark.png){#fig-inf-phases-dark fig-alt="A timeline. A grey queue box, then a wide prefill box labelled all prompt tokens in parallel, then eight small decode boxes t1 to t8. A double arrow under the queue and prefill is labelled TTFT, time to first token. A short double arrow between two decode steps is labelled ITL, gap between tokens. Below, a KV cache row: a wide block written by prefill, then one plus-one block for each decode step. A footer says prefill is usually compute-bound and decode usually memory-bound." .lightbox width="100%" fig-align="center"}
+:::
 
-# Request flow
 
-A request arrives with a prompt and a few parameters, such as a maximum number of new tokens and the sampling settings. Then it walks through the stack in the poster’s first panel.
+A GPU has two ceilings: how many arithmetic operations it can do per second, and how fast it can move bytes from memory. A **roofline** plot, on [Language model inference](language-model-inference.qmd#the-roofline-why-decode-feels-slow), makes that visible: attainable performance is at most the minimum of peak compute and (memory bandwidth × arithmetic intensity). Arithmetic intensity is how much work you do for each byte you load.
 
-**Tokenization** turns text into token IDs and usually applies a chat template and a few special tokens. This step is cheap compared with the model, but a bad template will waste context and confuse the model. The idea of a token is on [Tokenization and embeddings](tokenization-and-embeddings.qmd).
+**Prefill** has high intensity: many prompt tokens share the same loaded weights, so the job is usually *compute-bound*. It is the main ingredient of the wait for the first word.
 
-**Queue and scheduler.** The server decides which requests to admit, in which order, and how to pack them into a batch. Modern servers do this continuously, not in fixed waves. That is **continuous batching**, below.
+**Decode** has low intensity: each step does a small piece of arithmetic for one new token, then has to load the weights and a growing cache again. So it is usually *memory-bandwidth bound*. That is why a well-tuned decode step can still show a modest FLOP utilisation, and why making decode faster is, very often, about moving fewer bytes, not buying a higher FLOP rating.
 
-**Prefill** reads the whole prompt in parallel and writes a key and a value for every prompt token, in every layer, into the **KV cache**. This is usually the heavy burst of arithmetic, and it is the main ingredient of TTFT.
+::: {.callout-tip}
+# Everyday example
 
-The **KV cache** stores those keys and values for every *active* sequence. It starts at the prompt length and grows with every generated token. The point of the cache is everyday: you do not re-read the whole letter before writing the next word. You look at the notepad.
-
-The **decode loop** writes one token per step. Each step reads the cache and the weights, appends a new key and value, and samples or argmaxes the next token. This phase is often limited by memory bandwidth rather than by peak FLOPs.
-
-**Streamed output** sends tokens to the client as they appear, after detokenization, instead of waiting for the full reply. That is why a chat window can start typing before the answer is finished.
-
-# Key metrics
-
-These are the clocks and rates on the poster’s second panel. Names vary a little between vendors, but the ideas are stable.
-
-- **TTFT** — time from the request arriving to the first output token being emitted. Prefill (and queueing) usually dominate.
-- **ITL** — inter-token latency: the gap between streamed tokens during decode.
-- **TPOT** — time per output token. The poster’s usual estimate is the average ITL after the first token: take the end-to-end latency, subtract TTFT, and divide by the number of later output tokens (or by 1 if there is only one).
-- **Throughput** — total output tokens per second, *across all* requests on the server.
-- **User token rate** — tokens per second *for one user*, often about $1 / \text{TPOT}$.
-- **Goodput** — the request rate that still meets a latency promise (an SLO).
-
-A useful everyday split: TTFT is how long you wait for the first word; ITL and TPOT are how fast the rest of the sentence types itself; throughput is how many words the restaurant can plate per second, across every table; goodput is how many tables still get their meal in time.
-
-The poster’s warning is worth keeping: **throughput is not goodput**. A server can emit a huge number of tokens by packing the GPU, and still leave every user waiting. If the promise is “the first token in under a second, and a smooth stream after that,” goodput only counts the requests that kept the promise.
-
-# Compute-bound versus memory-bound
-
-A GPU has two ceilings: how many arithmetic operations it can do, and how fast it can move bytes from memory. A **roofline** plot, on the poster’s third panel and on [Language model inference](language-model-inference.qmd#the-roofline-why-decode-feels-slow), makes that visible. Attainable performance is at most the minimum of peak compute and (memory bandwidth × arithmetic intensity).
-
-**Prefill** usually has high arithmetic intensity: many tokens share the same loaded weights, so the job is often *compute-bound*. **Decode** usually has low intensity: each new token does a relatively small matmul, then has to reload weights and a growing cache, so the job is often *memory-bandwidth bound*. That is why a well-tuned decode step can still show a modest FLOP utilization. Making decode faster is, very often, about moving fewer bytes, not buying a higher official FLOP rating.
+A chef preparing a banquet does a lot of chopping for each trip to the pantry: that is prefill. The same chef plating one dish at a time walks to the pantry for every plate: that is decode. Faster knives help the first job. A closer pantry helps the second.
+:::
 
 # How big is the KV cache?
 
-The weights have a fixed cost, roughly *parameters × bytes per parameter*. A 7-billion-parameter model in 16-bit precision is already on the order of 14 GiB, before the cache and the workspace. The **KV cache** is the cost that *grows with the conversation*. The poster’s formula is the usual one:
+The weights have a fixed cost, roughly *parameters × bytes per parameter*. A 7-billion-parameter model in 16-bit precision is already on the order of 14 GiB, before the cache and the workspace. The **KV cache** is the cost that *grows with the conversation*: a key and a value for every token, in every layer. The usual formula is:
 
 KV bytes ≈ 2 × *L* × *T* × *H*<sub>KV</sub> × *D*<sub>head</sub> × *b*
 
 The leading 2 is for keys and values. $L$ is the number of layers, $T$ is the total tokens (prompt plus generated so far), $H_{\mathrm{KV}}$ is the number of key–value heads, $D_{\mathrm{head}}$ is the size of each head, and $b$ is the bytes per element (2 for FP16 or BF16).
 
-Here is the poster’s worked example, for one sequence, in 16-bit, with 32 layers, 8 KV heads, a head size of 128, and a context of 8192 tokens:
+A classroom example, for one sequence, in 16-bit, with 32 layers, 8 KV heads, a head size of 128, and a context of 8192 tokens:
 
 2 × 32 × 8192 × 8 × 128 × 2 = 1,073,741,824 bytes ≈ 1 GiB per sequence.
 
-That is only the cache, for *one* active conversation at 8k tokens. Ten such conversations already ask for around 10 GiB of cache, on top of the weights. Active KV grows with prompt length plus generated length, so a long answer is not free after a short question: $T$ keeps rising.
+That is only the cache, for *one* active conversation at 8k tokens. Ten such conversations already ask for around 10 GiB of cache, on top of the weights. And $T$ keeps rising while the model writes, so a long answer is not free after a short question.
 
-The cell below is live Python in the browser. It uses only arithmetic. The starting numbers are that same classroom example. Change the context length, or the number of KV heads, and watch the bill move. Shrinking $H_{\text{KV}}$ is the point of grouped-query and multi-query attention, which the architecture page already computes for a 4k context; here we stay with the poster’s 8k example.
+::: {.light-only}
+![KV cache for one sequence grows in a straight line with the context; fewer KV heads make the line flatter.](/images/lm-architecture-inference/inf-kv-growth-light.png){#fig-inf-kv-growth fig-alt="A line chart of KV cache size in GiB against tokens in the context, from 0 to 32 thousand. Three straight lines: MHA with 32 KV heads reaches 16 GiB, GQA with 8 KV heads reaches 4 GiB, MQA with 1 KV head reaches half a GiB. A dot marks 8 thousand tokens with GQA at 1 GiB." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![KV cache for one sequence grows in a straight line with the context; fewer KV heads make the line flatter.](/images/lm-architecture-inference/inf-kv-growth-dark.png){#fig-inf-kv-growth-dark fig-alt="A line chart of KV cache size in GiB against tokens in the context, from 0 to 32 thousand. Three straight lines: MHA with 32 KV heads reaches 16 GiB, GQA with 8 KV heads reaches 4 GiB, MQA with 1 KV head reaches half a GiB. A dot marks 8 thousand tokens with GQA at 1 GiB." .lightbox width="100%" fig-align="center"}
+:::
+
+
+The cell below is live Python in the browser. It uses only arithmetic, and the starting numbers are that same classroom example. Change the context length, or the number of KV heads, and watch the bill move. Shrinking $H_{\text{KV}}$ is the point of grouped-query and multi-query attention, which the architecture page already computes for a 4k context; here we stay with the 8k example.
 
 ::: {.code-unit #ex-ll07-1 data-id="Ex#LL07-1"}
 
@@ -134,37 +137,64 @@ for t in (2048, 4096, 8192, 16384):
 
 :::
 
-# Attention variants and the cache
+::: {.callout-tip}
+# Everyday example
 
-[Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) and [The evolution of attention](evolution-of-attention.qmd) tell the design story. For serving, the practical question is: how much cache do you store, and how is that memory laid out?
+The notepad gets one new line for every word said, by you or by the other person. A short chat fits on a page. A long one fills a book, and a waiter serving ten tables is carrying ten books.
+:::
 
-**Multi-head attention (MHA)** gives every query head its own key and value heads. **Grouped-query attention (GQA)** lets several query heads share one KV group. **Multi-query attention (MQA)** shares a single set of keys and values across all query heads. Lower $H_{\text{KV}}$ cuts KV storage and the bandwidth of every decode step. That is why so many serving models use GQA: a small quality trade, a large memory win.
+# Shrink and share the notepad
 
-Two cache tricks sit next to that choice.
+If the notepad is what fills the GPU, the first fix is to write less in it, and to waste less of the paper. The design story of these ideas is in [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) and [The evolution of attention](evolution-of-attention.qmd); here we keep the serving view.
 
-**Prefix caching** reuses the KV of an identical token prefix — a system prompt you send a thousand times, or the shared start of a document. It helps prefill and TTFT. It does not, by itself, speed up the per-token decode once generation has started (the poster’s note: it helps prefill and TTFT, not decode TPOT).
+**Fewer KV heads.** In **multi-head attention (MHA)** every query head has its own key and value heads. **Grouped-query attention (GQA)** lets several query heads share one KV group. **Multi-query attention (MQA)** shares a single set of keys and values across all query heads [2]. Lower $H_{\text{KV}}$ cuts KV storage and the bandwidth of every decode step. That is why so many serving models use GQA: a small quality trade, a large memory win. In the chart above, it is the difference between the top line and the middle one.
 
-**PagedAttention**, from vLLM, manages the cache in pages, like virtual memory, instead of one huge contiguous block per request. That cuts waste when requests have very different lengths, and it is what makes continuous batching practical at high occupancy. It is a *memory layout*, not a new attention formula.
+**Prefix caching** reuses the KV of an identical token prefix: a system prompt you send a thousand times, or the shared start of a document. It helps prefill and the wait for the first token. It does not, by itself, speed up each decode step once generation has started.
 
-**FlashAttention** is an exact attention kernel that reduces trips to GPU memory (HBM). It is not the same thing as PagedAttention, and it does not change the $O(T^2)$ complexity of dense attention: the work is still quadratic in the sequence length, done with better constant factors. The attention page has the 2022 story.
+**PagedAttention**, from vLLM [4], manages the cache in pages, like virtual memory, instead of one huge contiguous block per request. That cuts waste when requests have very different lengths, and it is what makes continuous batching practical at high occupancy. It is a *memory layout*, not a new attention formula.
 
-# Scheduling
+**FlashAttention** [3] is an exact attention kernel that reduces trips to GPU memory (HBM). It is not the same thing as PagedAttention, and it does not change the $O(T^2)$ complexity of dense attention: the work is still quadratic in the sequence length, done with better constant factors.
 
-A serving stack is not only a model. It is also a timetable for many requests at once.
+::: {.callout-tip}
+# Everyday example
 
-**Continuous batching** keeps a dynamic batch of in-flight requests. As soon as one sequence finishes, a new one can join, instead of waiting for the whole batch to end. GPU utilization and throughput usually rise. The poster’s little Gantt chart is the idea: requests A, B, C and D start and finish at different times, and the batch stays full.
+GQA is several readers sharing one notepad instead of each keeping their own. Prefix caching is photocopying the first page you always write. PagedAttention is a ring binder instead of a bound book: you add pages where there is room, and nothing is reserved that nobody uses.
+:::
 
-**Chunked prefill** splits a long prompt into chunks and interleaves those chunks with decode steps. A single huge prefill would otherwise stall every user who is already streaming a reply. Think of not closing the kitchen to prep one very large order; you prep it in batches, and you keep sending plates to the other tables.
+# Keep the kitchen busy: scheduling
 
-**Prefill / decode disaggregation** goes further and uses separate GPU pools for the two phases, because their resource profiles differ: prefill wants compute, decode wants memory bandwidth. The cost is a transfer of the KV cache between the pools, often across the network. It is worth it when the mix of long prompts and long streams would otherwise make one pool bad at both jobs.
+A serving stack is not only a model. It is also a timetable for many requests at once, and a GPU that waits is money wasted.
 
-# Optimization levers
+::: {.light-only}
+![Static batching waits for the slowest request before starting the next batch; continuous batching lets a new request join as soon as one finishes.](/images/lm-architecture-inference/inf-batching-light.png){#fig-inf-batching fig-alt="Two Gantt charts of decode steps. Static: requests A, B, C and D start together and take 3, 7, 2 and 5 steps; requests E and F only start after step 7, so six requests take 11 steps. Continuous: E joins when C finishes at step 2 and F when A finishes at step 3, so the same six requests finish in 7 steps. A note says the picture is illustrative." .lightbox width="100%" fig-align="center"}
+:::
 
-**Quantization** stores numbers in fewer bits. Weight quantization (for example INT8 or INT4) cuts the memory and bandwidth of the model itself. KV-cache quantization (for example FP8 or INT8) cuts the memory and bandwidth of the notepad. Both can change quality, so they are measured, not assumed. The poster’s compact table is the usual first map: weights, lower memory and bandwidth, typical formats INT8 and INT4; KV cache, the same effects, typical formats FP8 and INT8.
+::: {.dark-only}
+![Static batching waits for the slowest request before starting the next batch; continuous batching lets a new request join as soon as one finishes.](/images/lm-architecture-inference/inf-batching-dark.png){#fig-inf-batching-dark fig-alt="Two Gantt charts of decode steps. Static: requests A, B, C and D start together and take 3, 7, 2 and 5 steps; requests E and F only start after step 7, so six requests take 11 steps. Continuous: E joins when C finishes at step 2 and F when A finishes at step 3, so the same six requests finish in 7 steps. A note says the picture is illustrative." .lightbox width="100%" fig-align="center"}
+:::
 
-**Speculative decoding** uses a small, cheap “draft” model to propose the next few tokens, and the large target model to verify them in a single parallel step. Accepted tokens come “for free” from the target’s point of view; rejected ones are corrected. The speedup depends on how cheap the draft is, how often it is right, and how efficient the verification is. The picture on [Language model inference](language-model-inference.qmd) is the same idea; this page only needs the serving consequence: you can raise the user token rate without changing the target model’s weights.
 
-**Parallelism** splits a model, or a workload, across GPUs when one GPU is not enough.
+**Continuous batching** keeps a dynamic batch of in-flight requests. As soon as one sequence finishes, a new one can join, instead of waiting for the whole batch to end [5]. GPU utilisation and throughput usually rise.
+
+**Chunked prefill** splits a long prompt into chunks and interleaves those chunks with decode steps [8]. A single huge prefill would otherwise stall every user who is already streaming a reply. You do not close the kitchen to prep one very large order; you prep it in batches, and you keep sending plates to the other tables.
+
+**Prefill / decode disaggregation** goes further and uses separate GPU pools for the two phases, because their appetites differ: prefill wants compute, decode wants memory bandwidth [9]. The cost is a transfer of the KV cache between the pools, often across the network. It is worth it when the mix of long prompts and long streams would otherwise make one pool bad at both jobs.
+
+# Fewer bytes, bolder guesses
+
+**Quantization** stores numbers in fewer bits. Weight quantization (for example INT8 or INT4) cuts the memory and bandwidth of the model itself [10]. KV-cache quantization (for example FP8 or INT8) cuts the memory and bandwidth of the notepad. Both can change quality, so they are measured, not assumed. Because decode is memory-bound, fewer bytes per number often means a faster step, not only a smaller footprint.
+
+**Speculative decoding** uses a small, cheap “draft” model to propose the next few tokens, and the large target model to verify them in a single parallel step [6]. Accepted tokens come “for free” from the target's point of view; rejected ones are corrected, so the output follows the same distribution as the target alone. The speed-up depends on how cheap the draft is, how often it is right, and how efficient the verification is. It works *because* of the appetites above: one decode step of the target can check several tokens for almost the price of one.
+
+::: {.callout-tip}
+# Everyday example
+
+Quantization is writing the same notes in a tighter shorthand. Speculative decoding is a junior who drafts the next sentence and a senior who reads it and either signs it or fixes the first wrong word. The senior reads faster than they write.
+:::
+
+# When one GPU is not enough
+
+**Parallelism** splits a model, or a workload, across GPUs.
 
 | Strategy | What is split | Typical use |
 |---|---|---|
@@ -175,18 +205,43 @@ A serving stack is not only a model. It is also a timetable for many requests at
 
 These can be combined. The architecture of MoE itself is on [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd#mixture-of-experts-20232024). The serving question is only: where do the experts sit, and what does the router have to ship?
 
+# Key metrics
+
+You cannot fix what you do not measure. Names vary a little between vendors, but the ideas are stable.
+
+- **TTFT**: time from the request arriving to the first output token. Queueing and prefill usually dominate.
+- **ITL**: inter-token latency, the gap between streamed tokens during decode.
+- **TPOT**: time per output token. The usual estimate is the average ITL after the first token: take the end-to-end latency, subtract TTFT, and divide by the number of later output tokens (or by 1 if there is only one).
+- **Throughput**: total output tokens per second, *across all* requests on the server.
+- **User token rate**: tokens per second *for one user*, often about $1 / \text{TPOT}$.
+- **Goodput**: the request rate that still meets a latency promise (an SLO).
+
+In restaurant words: TTFT is how long you wait for the first dish; ITL and TPOT are how fast the rest of the meal arrives; throughput is how many dishes the kitchen plates per second, across every table; goodput is how many tables still get their meal on time.
+
+So **throughput is not goodput**. A server can emit a huge number of tokens by packing the GPU, and still leave every user waiting. If the promise is “the first token in under a second, and a smooth stream after that”, goodput only counts the requests that kept the promise.
+
+# A map of the serving stack
+
+The poster below puts all of this on one sheet: request flow, metrics, the roofline, memory, attention variants, scheduling, optimisation levers, parallelism, and a fast diagnosis. Zoom in; it is a good page to keep open next to a dashboard.
+
+::: {.fig-on-white}
+![Inference Engineering poster: ten panels covering the serving stack, from the request flow and key metrics to parallelism and a short diagnostic checklist.](/images/generative/inference-engineering-poster.jpg){fig-alt="A large ten-panel poster titled Inference Engineering. Panel 1 is the request flow through the serving stack: request, tokenization, queue and scheduler, prefill, KV cache, decode loop, streamed output. Panel 2 lists key metrics: TTFT, ITL, TPOT, throughput, user token rate and goodput. Panel 3 is a roofline sketch, with prefill more compute-bound and decode often bandwidth-bound. Panel 4 is memory, including a worked KV-cache example of about one gibibyte per sequence. Panel 5 compares multi-head, grouped-query and multi-query attention, and lists prefix caching, PagedAttention and FlashAttention. Panel 6 covers continuous batching, chunked prefill and prefill-decode disaggregation. Panel 7 covers quantization and speculative decoding. Panel 8 compares tensor, pipeline, data and expert parallelism. Panel 9 lists production signals to watch. Panel 10 is a four-line diagnostic: high TTFT, poor TPOT or ITL, out-of-memory at concurrency, and poor scale-out." .lightbox width="100%" fig-align="center"}
+:::
+
+[Poster: \@technmak on X](https://x.com/technmak/status/2107678022094790933){.shot-credit .external target="_blank"}
+
 # What to watch, and a fast diagnosis
 
-In production, the poster’s ninth panel is a sensible dashboard: TTFT, ITL, TPOT and end-to-end latency at p50 and p99; queue time; how many sequences are active; KV occupancy per GPU; prefix-cache hit rate; bytes spilled to CPU or disk; achieved HBM bandwidth; collective-communication latency; and the time spent moving the KV cache across the network.
+In production, a sensible dashboard shows: TTFT, ITL, TPOT and end-to-end latency at p50 and p99; queue time; how many sequences are active; KV occupancy per GPU; prefix-cache hit rate; bytes spilled to CPU or disk; achieved HBM bandwidth; collective-communication latency; and the time spent moving the KV cache across the network.
 
-When something feels wrong, the tenth panel is a short first guess:
+When something feels wrong, the poster's last panel is a short first guess, and each line points back to a section above:
 
 | Symptom | First place to look |
 |---|---|
-| High TTFT | The queue, or a heavy or unchunked prefill. |
-| Poor TPOT or ITL | Decode bandwidth, or KV-cache traffic. |
-| Out of memory at concurrency | Weights + KV + workspace, all at once. Shrink $H_{\text{KV}}$, quantize, page the cache, or lower the batch. |
-| Poor scale-out | Communication or topology: the GPUs are spending the extra machines on talking, not on tokens. |
+| High TTFT | The queue, or a heavy or unchunked prefill ([scheduling](#keep-the-kitchen-busy-scheduling)). |
+| Poor TPOT or ITL | Decode bandwidth, or KV-cache traffic ([two appetites](#two-phases-two-appetites)). |
+| Out of memory at concurrency | Weights + KV + workspace, all at once. Shrink $H_{\text{KV}}$, quantize, page the cache, or lower the batch ([the notepad](#shrink-and-share-the-notepad)). |
+| Poor scale-out | Communication or topology: the GPUs are spending the extra machines on talking, not on tokens ([parallelism](#when-one-gpu-is-not-enough)). |
 
 None of these replaces a profiler. They only tell you which room to walk into first.
 
@@ -197,31 +252,42 @@ None of these replaces a profiler. They only tell you which room to walk into fi
 | Prefill | Reading the incoming letter | Parallel, usually compute-bound, builds the cache, dominates TTFT |
 | Decode loop | Writing the reply, word by word | One token per step, often memory-bound, dominates ITL and TPOT |
 | KV cache | The notepad of what was already said | Grows with prompt + generated length; the 8k example is already ~1 GiB per sequence |
+| GQA / MQA | Several readers sharing one notepad | Fewer KV heads, smaller cache, less decode bandwidth |
+| PagedAttention | A ring binder instead of a bound book | Less wasted cache memory, more requests in a batch |
 | Continuous batching | Seating a new table as soon as one leaves | Keeps the GPU busy; throughput goes up |
+| Quantization | The same notes in a tighter shorthand | Fewer bits for weights or for the cache |
+| Speculative decoding | A junior drafts, a senior checks | Speed-up depends on draft cost and how often the draft is right |
 | Goodput | Tables served *on time* | High throughput can still be a poor experience |
-| GQA / MQA | Sharing one notepad across several readers | Fewer KV heads, smaller cache, less decode bandwidth |
-| Quantization | Writing the same notes in a tighter shorthand | Fewer bits for weights or for the cache |
-| Speculative decoding | A typist drafts, a careful reader checks | Speedup depends on draft cost and how often the draft is right |
 
 # FAQ
 
-**Is this still “just a forward pass”?**
+## Is this still “just a forward pass”?
+
 Yes. Every prefill step and every decode step is a forward pass with frozen weights. The engineering is about *which* work you do, *what* you remember, and *how* you pack many requests onto a GPU. The learning loop stays on [Training vs Inference](/deep/training-vs-inference.qmd).
 
-**Why does the first token take longer than the ones after it?**
+## Why does the first token take longer than the ones after it?
+
 The first token has to wait for the prompt to be read and the cache to be built, and sometimes for a place in the queue. Later tokens are cheaper, one step at a time, although a very long decode can slow down as the cache grows.
 
-**If decode is memory-bound, will a “faster GPU” always help?**
-Only if “faster” means more memory bandwidth, a more careful kernel, a smaller cache, or fewer bytes per number — not only a higher FLOP number on the data sheet. That is the roofline lesson.
+## If decode is memory-bound, will a “faster GPU” always help?
 
-**Does FlashAttention replace PagedAttention?**
+Only if “faster” means more memory bandwidth, a more careful kernel, a smaller cache, or fewer bytes per number, not only a higher FLOP number on the data sheet. That is the roofline lesson.
+
+## Does FlashAttention replace PagedAttention?
+
 No. FlashAttention is an exact, bandwidth-friendly way to *compute* attention. PagedAttention is a way to *store* the cache in pages. Servers often use both, and they answer different questions.
 
-**Where does “thinking longer” fit?**
+## Does speculative decoding change the answer?
+
+Not when it is done as in the original papers: the verification step accepts or corrects the draft so that the output follows the target model's own distribution. It changes the speed, not the model.
+
+## Where does “thinking longer” fit?
+
 Spending more decode steps, or more samples, on a hard question is still inference. The ideas live on [Language model inference](language-model-inference.qmd) and [Inference-time scaling](inference-time-scaling.qmd). This page is about serving each of those steps well.
 
 # See also
 
+- [Language model architecture](language-model-architecture.qmd) — the previous page: why the KV cache exists, and what linear attention and hybrids do to it
 - [Training vs Inference](/deep/training-vs-inference.qmd)
 - [Language model inference](language-model-inference.qmd) — prefill and decode, the roofline, speculative decoding, and test-time compute, from CS 329Z
 - [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) and [The evolution of attention](evolution-of-attention.qmd)
@@ -237,3 +303,6 @@ Spending more decode steps, or more samples, on a hard question is still inferen
 - [5] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim and Byung-Gon Chun, *Orca: A Distributed Serving System for Transformer-Based Generative Models*, OSDI 2022 (iteration-level, continuous batching). [OSDI 2022](https://www.usenix.org/conference/osdi22/presentation/yu){.external target="_blank"}.
 - [6] Yaniv Leviathan, Matan Kalman and Yossi Matias, *Fast Inference from Transformers via Speculative Decoding*, 2023. [https://arxiv.org/abs/2211.17192](https://arxiv.org/abs/2211.17192){.external target="_blank"}. Charlie Chen, Sebastian Borgeaud, Geoffrey Irving, Jean-Baptiste Lespiau, Laurent Sifre and John Jumper, *Accelerating Large Language Model Decoding with Speculative Sampling*, 2023. [https://arxiv.org/abs/2302.01318](https://arxiv.org/abs/2302.01318){.external target="_blank"}.
 - [7] The ten-panel map and the 1 GiB KV-cache example follow the Inference Engineering poster by [(\@technmak)](https://x.com/technmak/status/2107678022094790933){.external target="_blank"}.
+- [8] Amey Agrawal, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani and Ramachandran Ramjee, *SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills*, 2023. [https://arxiv.org/abs/2308.16369](https://arxiv.org/abs/2308.16369){.external target="_blank"}.
+- [9] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin and Hao Zhang, *DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving*, 2024. [https://arxiv.org/abs/2401.09670](https://arxiv.org/abs/2401.09670){.external target="_blank"}.
+- [10] Tim Dettmers, Mike Lewis, Younes Belkada and Luke Zettlemoyer, *LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale*, 2022. [https://arxiv.org/abs/2208.07339](https://arxiv.org/abs/2208.07339){.external target="_blank"}. Elias Frantar, Saleh Ashkboos, Torsten Hoefler and Dan Alistarh, *GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers*, 2022. [https://arxiv.org/abs/2210.17323](https://arxiv.org/abs/2210.17323){.external target="_blank"}.

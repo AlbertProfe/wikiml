@@ -1,6 +1,6 @@
 ---
 title: "Language model architecture"
-subtitle: "From n-grams to Transformers, and why linear attention is in the mix"
+subtitle: "What the model remembers, and what that memory costs"
 format:
   html:
     fontsize: "1.0em"
@@ -12,121 +12,177 @@ format:
     toc-depth: 5
 ---
 
-# The shape of the typist
+# The typist's memory
 
-::: {.callout-note}
-# Source
+<mark>A language model guesses the next token. Its architecture decides how much of the past it can look at while it guesses, and what that look costs.</mark> That is the whole page in one line. Every design below is an answer to the same two questions: what do you keep of the text so far, and how much do you pay to keep it?
 
-A reader's guide to part of [CS 329Z Lecture 2](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf){.external target="_blank"} (Diyi Yang, Michael Ryan and John Yang; [Engineering AI Agents](https://cs329z.stanford.edu/){.external target="_blank"}, Stanford, autumn 2026). The outline and the pointers come from that lecture; the wording on this page is ours. The course is also listed under [Resources](../rag/resources.qmd#cs329z).
-:::
-
-
-Once you know that a language model is a next-token distribution, the next question is what computes it. The architecture is the typist's memory: how much of the past they can see, how much that look-back costs, and what they have to throw away to go faster.
-
-This page follows the lecture's short history, then the Transformer, then linear attention and the hybrid designs that try to keep both.
+The question gets sharper every year. A chat used to be a few sentences. An agent now carries a long transcript, tool results, files and a plan, all inside one context. The memory of the typist is no longer a detail; it is the bill.
 
 ::: {.callout-tip}
 # Everyday example
 
-Think of reading a long letter. Full attention is like being able to glance back at every earlier sentence whenever you need it: accurate, and slower as the letter grows. A recurrent model is like keeping only a short mental note of what has been said; cheap, and easy to forget a name from page one. Linear attention is a compressed notebook of constant size: you can keep writing for a long time without the notebook getting thicker, but the notes are a summary, not the original pages. A lot of current systems keep a few "glance back at everything" pages and use the notebook for the rest.
+Think of reading a long letter before you answer it. Full attention is being able to glance back at every earlier sentence whenever you need it: accurate, and slower as the letter grows. A recurrent model is keeping only a short mental note of what has been said: cheap, and easy to forget a name from page one. Linear attention is a notebook of constant size: you can keep writing for a long time without the notebook getting thicker, but the notes are a summary, not the original pages. Many current systems keep a few "glance back at everything" pages and use the notebook for the rest.
 :::
 
-# A brief history
+::: {.callout-note}
+# Credit
 
-The lecture's sketch is short on purpose:
+The outline of this page and its three lecture figures follow [CS 329Z Lecture 2](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf){.external target="_blank"} (Diyi Yang, Michael Ryan and John Yang; [Engineering AI Agents](https://cs329z.stanford.edu/){.external target="_blank"}, Stanford, autumn 2026). Thank you to the course team. The wording and the diagrams drawn for this page are ours. The course is also listed under [Resources](../rag/resources.qmd#cs329z).
+:::
 
-- *N-gram* models (the standard toolkit well into the 2000s, and in use long before) guess the next word from a fixed window of previous words. They are simple, and they hit a wall: a slightly longer phrase, or a slightly new wording, and the table has never seen it.
-- The first widely cited *neural language model* is Bengio, Ducharme, Vincent and Jauvin, [A Neural Probabilistic Language Model](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf){.external target="_blank"} (JMLR, 2003). Words become vectors; a network shares parameters across contexts instead of storing a giant sparse table.
-- *Recurrent* neural language models, associated in the lecture with work around 2010 (Mikolov and colleagues), fold the past into a hidden state that is updated token by token.
-- *Long short-term memory* was introduced by Hochreiter and Schmidhuber in 1997. The lecture's phrase is that it was popularised for language models in 2014 — a fair mid-2010s date for the wave of LSTM language models and sequence-to-sequence work, not the date the cell was invented.
+# Four answers to one question
 
-Then the field changed shape.
+Each step in this story keeps what worked and repairs the biggest thing that did not.
 
-# Transformers
+::: {.light-only}
+![Five ways to keep the past: a window, a running state, every token, a fixed-size summary, and a mix.](/images/lm-architecture-inference/lma-memory-light.png){#fig-lma-memory fig-alt="Five rows of twelve token squares. N-gram: only the last three tokens are highlighted, then the next token. RNN or LSTM: no tokens highlighted, everything goes through one state box, then the next token. Transformer: all twelve tokens highlighted, then the next token. Linear attention: no tokens highlighted, a fixed-size state, then the next token. Hybrid: four tokens highlighted and a state box, then the next token." .lightbox width="100%" fig-align="center"}
+:::
 
-The leap from recurrence to self-attention is already told in two places on this wiki. [The evolution of attention](evolution-of-attention.qmd) is the history: Bahdanau, Luong, then the 2017 decision to drop the recurrent backbone. [Attention Is All You Need](attention-is-all-you-need.qmd) is the reader's guide to that paper — encoder and decoder stacks, scaled dot-product attention, multi-head attention, masking, and positional encoding — with the original Figure 1. [Transformer by hand](transformer-by-hand.qmd) works through one block with small integers.
+::: {.dark-only}
+![Five ways to keep the past: a window, a running state, every token, a fixed-size summary, and a mix.](/images/lm-architecture-inference/lma-memory-dark.png){#fig-lma-memory-dark fig-alt="Five rows of twelve token squares. N-gram: only the last three tokens are highlighted, then the next token. RNN or LSTM: no tokens highlighted, everything goes through one state box, then the next token. Transformer: all twelve tokens highlighted, then the next token. Linear attention: no tokens highlighted, a fixed-size state, then the next token. Hybrid: four tokens highlighted and a state box, then the next token." .lightbox width="100%" fig-align="center"}
+:::
 
-What the lecture adds, for a builder, is the shape you actually meet today. The original paper is an encoder–decoder model for translation. Almost every chatbot you meet is a *decoder-only* Transformer: embeddings, positional information, blocks of masked self-attention and a feed-forward network, then a softmax over the vocabulary. The paper's own comparison (Table 1, below) is why that look-back beat recurrence: a shorter path between distant tokens, and more work that can run in parallel, at quadratic cost in the length of the sequence.
+
+**A window.** *N-gram* models, the standard toolkit well into the 2000s, guess the next word from a fixed window of previous words. They are simple, and they hit a wall: a slightly longer phrase, or a slightly new wording, and the table has never seen it. Anything older than the window is gone.
+
+**Vectors instead of a table.** The first widely cited *neural language model* is Bengio, Ducharme, Vincent and Jauvin, *A Neural Probabilistic Language Model* (JMLR, 2003) [2]. Words become vectors, and one network shares its parameters across contexts instead of storing a giant sparse table. So a phrase the model has never seen can still look like one it has.
+
+**A running state.** *Recurrent* neural language models, such as Mikolov and colleagues' RNN language model (2010) [3], fold the past into a hidden state that is updated token by token. Nothing is cut off by a window, but everything has to survive the squeeze into one vector. *Long short-term memory* (LSTM) was introduced by Hochreiter and Schmidhuber in 1997 [4] to help that state keep information longer. The lecture dates its popularity for language models to 2014: a fair date for the wave of LSTM language models and sequence-to-sequence work, not the date the cell was invented.
+
+**Every token, every time.** The Transformer (2017) stops squeezing: each new token can look back at every earlier token directly. The model itself is opened box by box on [Transformer by hand II](transformer-by-hand-2.qmd), and the decoder-only shape that almost every chatbot uses is drawn next to the others on [The Transformer](generative-transformer.qmd#three-shapes-from-one-map). Here we only need its memory: a key and a value for every earlier token, kept in the **KV cache**.
+
+The first three answers are why the Transformer won. The rest of this page is about the price it charges.
+
+# The bill: why a long context hurts
+
+The paper that introduced the Transformer compares its look-back with recurrence and convolutions in its Table 1. Self-attention gives the shortest path between two distant tokens, and the most work that can run in parallel. The price is in the first column: the work grows with the *square* of the sequence length.
 
 ::: {.fig-on-white}
 ![Table 1 from the 2017 paper: self-attention has a shorter path length than recurrence and convolutions, at quadratic cost in sequence length — CS 329Z Lecture 2 (Diyi Yang, Michael Ryan, John Yang), [slide p. 61](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=61){.external target="_blank"}. Original: Table 1 of [Vaswani et al. (2017)](https://arxiv.org/abs/1706.03762){.external target='_blank'}.](/images/agents-l2/arch-attention-vs-recurrence.png){#fig-l2-attn-vs-recurrence fig-alt="A table comparing self-attention, recurrent, convolutional and restricted self-attention layers on complexity, sequential operations, and maximum path length." .lightbox fig-align="center" width="100%"}
 :::
 
+The cause is simple. If every one of $n$ tokens looks at every other, that is $n^2$ comparisons: double the text, and you roughly quadruple the work. While the model writes, it also has to keep the KV cache, which grows with $n$. That is a tax every agent pays when the transcript, the tools and the files pile up. How large the cache gets on a real server, in GiB, is worked out in [LLMs: Inference](llm-inference.qmd#how-big-is-the-kv-cache).
+
+::: {.callout-tip}
+# Everyday example
+
+A meeting where everyone must shake hands with everyone else. Four people: six handshakes. Forty people: 780. The room did not get ten times harder; it got a hundred times harder.
+:::
+
+There are two ways to pay less. One keeps the exact maths and runs it with fewer trips to GPU memory: that is FlashAttention, told in [The evolution of attention](evolution-of-attention.qmd#2022-flashattention-made-exact-attention-faster). It does not change the $n^2$. The other changes the maths itself, and that is the next section.
 
 # Linear attention
 
-Softmax attention is $O(n^2)$ in the context length, and the KV cache grows with $n$. That is a tax every agent pays when the transcript, the tools, and the files pile up. The quadratic bill, and the 2020 reformulation that attacks it, are in [The evolution of attention](evolution-of-attention.qmd#2020-linear-attention-tackled-quadratic-complexity): [Katharopoulos, Vyas, Pappas and Fleuret](https://arxiv.org/abs/2006.16236){.external target="_blank"} rewrite attention with a kernel feature map so the cost can grow as $O(n)$, with a constant-size state — a different computation, not a faster softmax. FlashAttention, on the same page, is a third idea: keep the original softmax maths, but run it with fewer trips to GPU memory.
+In 2020, Katharopoulos, Vyas, Pappas and Fleuret rewrote attention with a kernel feature map, so the cost can grow as $O(n)$ instead of $O(n^2)$, with a constant-size state [6]. Each new token updates a compressed state instead of looking at every earlier token. It is a different computation, not a faster softmax. The history of that step is in [The evolution of attention](evolution-of-attention.qmd#2020-linear-attention-tackled-quadratic-complexity); here we look at what it means for a builder.
 
-The lecture's comparison is the one to keep for builders:
+::: {.light-only}
+![The shape of the bill: work grows with n squared for softmax attention and with n for linear attention; memory grows with n for the KV cache and stays flat for a fixed-size state.](/images/lm-architecture-inference/lma-cost-light.png){#fig-lma-cost fig-alt="Two line charts against context length. Left, work to read the context: softmax attention curves up like n squared, linear attention is a straight line, a hybrid with one global layer in four sits between them. Right, memory kept while writing: softmax grows in a straight line, linear attention is flat, the hybrid grows slowly. A note says the curves are illustrative, not measurements." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The shape of the bill: work grows with n squared for softmax attention and with n for linear attention; memory grows with n for the KV cache and stays flat for a fixed-size state.](/images/lm-architecture-inference/lma-cost-dark.png){#fig-lma-cost-dark fig-alt="Two line charts against context length. Left, work to read the context: softmax attention curves up like n squared, linear attention is a straight line, a hybrid with one global layer in four sits between them. Right, memory kept while writing: softmax grows in a straight line, linear attention is flat, the hybrid grows slowly. A note says the curves are illustrative, not measurements." .lightbox width="100%" fig-align="center"}
+:::
+
+
+The lecture's comparison is the one to keep:
 
 ::: {.fig-on-white}
 ![Full softmax attention versus linear attention: quadratic look-back and a growing KV cache, against a linear scan over a compressed state — CS 329Z Lecture 2 (Diyi Yang, Michael Ryan, John Yang), [slide p. 87](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=87){.external target="_blank"}. Lecture original.](/images/agents-l2/arch-softmax-vs-linear-attention.png){#fig-l2-softmax-vs-linear fig-alt="A two-column comparison of full softmax attention and linear attention, covering complexity, how tokens refer to the past, long-context behaviour, and memory." .lightbox fig-align="center" width="100%"}
 :::
 
+The gain is speed and memory. The cost, which the lecture shows with RULER (Hsieh and colleagues, 2024) [7], is long-context quality: a compressed state is a worse look-back than the original tokens. Ask for a name from page one, and the summary may no longer have it.
 
-```{mermaid}
-flowchart TD
-  X["Tokens in a long context"] --> S["Softmax attention"]
-  X --> L["Linear attention"]
-  S --> S1["Each new token can look at every earlier token"]
-  S --> S2["Time and KV memory grow with n squared and n"]
-  L --> L1["Each new token updates a compressed state"]
-  L --> L2["Time is linear; memory can stay constant"]
-  S1 --> H["Many systems use both"]
-  L1 --> H
-```
+::: {.callout-tip}
+# Everyday example
 
-The gain is speed and memory. The cost, which the lecture shows with [RULER](https://arxiv.org/abs/2404.06654){.external target="_blank"} (Hsieh et al., 2024), is long-context quality: a compressed state is a worse look-back than attending to the original tokens. A useful side note from the lecture: neither the Transformer nor linear attention *forces* a hard context limit by itself. What usually caps you is how the model was trained to use its positional embeddings. In practice you are limited to the context length the model learned.
+Minutes of a long meeting. They are short, and you can keep taking them all day. But if someone asks for the exact words a guest used at 9:05, the minutes may not have them. A recording would.
+:::
+
+A useful side note from the lecture: neither the Transformer nor linear attention *forces* a hard context limit by itself. What usually caps you is how the model was trained to use its positional information, plus the memory bill of the KV cache. In practice, you are limited to the context length the model learned.
 
 # Mixing the two
 
-So people mix them. Some layers, or some heads, keep global softmax attention; the rest use a linear or similarly cheap recurrence. The lecture illustrates this with figures credited to Songlin Yang, *DeltaNet Explained (Part III)* — the same line of work that sits behind [flash-linear-attention](https://github.com/fla-org/flash-linear-attention){.external target="_blank"} — and with a recent hybrid, [Kimi K3](https://arxiv.org/abs/2607.24653){.external target="_blank"} (Moonshot, 2026).
+If full attention is accurate but expensive, and linear attention is cheap but forgetful, the obvious move is to use both. Some layers, or some heads, keep global softmax attention; the rest use a linear or similarly cheap recurrence. Only the global layers pay a cache that grows with the text.
+
+::: {.light-only}
+![A hybrid stack: most layers keep a fixed-size state, a few global layers keep a KV cache.](/images/lm-architecture-inference/lma-hybrid-light.png){#fig-lma-hybrid fig-alt="Eight layers in a row: layers 1 to 3 linear with a state, layer 4 global with a KV cache, layers 5 to 7 linear, layer 8 global. A note says the pattern is illustrative and real models choose their own ratio and order." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![A hybrid stack: most layers keep a fixed-size state, a few global layers keep a KV cache.](/images/lm-architecture-inference/lma-hybrid-dark.png){#fig-lma-hybrid-dark fig-alt="Eight layers in a row: layers 1 to 3 linear with a state, layer 4 global with a KV cache, layers 5 to 7 linear, layer 8 global. A note says the pattern is illustrative and real models choose their own ratio and order." .lightbox width="100%" fig-align="center"}
+:::
+
+
+The lecture illustrates this with figures credited to Songlin Yang, *DeltaNet Explained (Part III)* [8], the same line of work behind the [flash-linear-attention](https://github.com/fla-org/flash-linear-attention){.external target="_blank"} library [9], and with a recent open model, Kimi K3 (Moonshot, 2026) [10], whose report builds on *Kimi Delta Attention*, a linear-attention design from that family.
 
 ::: {.fig-on-white}
 ![Kimi K3 as an example of mixed global and linear attention — CS 329Z Lecture 2 (Diyi Yang, Michael Ryan, John Yang), [slide p. 90](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=90){.external target="_blank"}. Original: [Kimi K3: Open Frontier Intelligence](https://arxiv.org/abs/2607.24653){.external target='_blank'}.](/images/agents-l2/arch-kimi-k3-mixed-attention.png){#fig-l2-kimi-k3 fig-alt="A diagram of the Kimi K3 hybrid architecture, mixing attention mechanisms." .lightbox fig-align="center" width="100%"}
 :::
 
+Other bets on memory, such as state-space models like Mamba, are told in [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd#other-shapes-state-space-models-and-hybrids).
 
 # Why this matters for agents
 
-The lecture closes the architecture section with a builder's list, not a theorist's:
+The lecture closes its architecture section with a builder's list, not a theorist's:
 
 - Agents meet extremely long contexts.
 - Inference efficiency is a design choice, not a later optimisation.
 - Knowing the architecture helps you pick a model whose memory and attention pattern fit the job.
 - The harness around the model should play to its strengths and cover its weaknesses. That is the job of an agent engineer, and it is the subject of [LLMs for agents](../rag/llms-for-agents.qmd).
 
+In plain words: before you pour a whole repository into a prompt, ask what the model will do with it. A full-attention model will read it all, and charge you for it. A hybrid will read it more cheaply, and may lose the detail you needed. Retrieval, summaries and tools exist because neither memory is free.
+
 # In one table
 
-| Architecture | What it keeps of the past | Cost of a longer context |
-|--------------|---------------------------|--------------------------|
-| N-gram | A fixed window of previous tokens | Tables blow up; unseen phrases get no help |
-| RNN / LSTM | A hidden state, updated token by token | Cheap per step; information has to survive the state |
-| Softmax Transformer | Every earlier token, via the KV cache | Time $O(n^2)$, memory $O(n)$ |
-| Linear attention | A compressed, often constant-size state | Time $O(n)$; weaker long-context recall |
-| Hybrid (e.g. mixed global + linear) | A few full look-backs, plus a cheap state | A compromise, now common in practice |
+| Architecture | What it keeps of the past | Everyday picture | Cost of a longer context |
+|--------------|---------------------------|------------------|--------------------------|
+| N-gram | A fixed window of previous tokens | Remembering only the last three words | Tables blow up; unseen phrases get no help |
+| RNN / LSTM | A hidden state, updated token by token | A short mental note | Cheap per step; information has to survive the state |
+| Softmax Transformer | Every earlier token, via the KV cache | Glancing back at the whole letter | Time $O(n^2)$, memory $O(n)$ |
+| Linear attention | A compressed, often constant-size state | Minutes of the meeting | Time $O(n)$; weaker long-context recall |
+| Hybrid (global + linear) | A few full look-backs, plus a cheap state | Minutes, plus a recording of a few key moments | A compromise, now common in practice |
 
 # FAQ
 
-**Why did Transformers replace LSTMs for language models?**
-Training can be parallel across the sequence, and the path from a token far back is short. That tradeoff is Table 1 below, and it is unpacked in [The evolution of attention](evolution-of-attention.qmd) and in the [reader's guide to the 2017 paper](attention-is-all-you-need.qmd).
+## Why did Transformers replace LSTMs for language models?
 
-**If linear attention is faster, why keep softmax attention at all?**
+Training can run in parallel across the sequence, and the path from a token far back is short. That trade-off is Table 1 above, and it is told as history in [The evolution of attention](evolution-of-attention.qmd).
+
+## If linear attention is faster, why keep softmax attention at all?
+
 Because the cheap state is a summary. Benchmarks such as RULER show that long-context work still benefits from being able to look at the original tokens. Hybrids are an attempt to have both.
 
-**Is the context window a law of the architecture?**
-Not in the strict sense the lecture is careful about. Attention does not forbid a longer sequence. What usually binds you is the positional scheme the model was trained with, plus the memory bill of the KV cache.
+## Is the context window a law of the architecture?
 
-**Where should I go for the attention equations?**
-The lecture walks through queries, keys, values, the causal mask, and multi-head attention. We unpack the same maths in [Attention Is All You Need](attention-is-all-you-need.qmd). This page stays with the design choices that leak into agents.
+Not in the strict sense. Attention does not forbid a longer sequence. What usually binds you is the positional scheme the model was trained with, plus the memory bill of the KV cache.
+
+## Is FlashAttention a kind of linear attention?
+
+No. FlashAttention computes the same exact softmax attention, with fewer trips to GPU memory; the work is still quadratic. Linear attention changes the computation so that it grows with $n$.
+
+## Where are the attention equations?
+
+Queries, keys, values, the causal mask and multi-head attention are in [Attention Is All You Need](attention-is-all-you-need.qmd), and you can compute one block with a pencil in [Transformer by hand](transformer-by-hand.qmd). This page stays with the design choices that leak into agents.
 
 # See also
 
 - [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) — the section flagship: the architecture timeline after 2017
-- [What is a language model?](what-is-a-language-model.qmd)
-- [Language model training](language-model-training.qmd)
-- [Language model inference](language-model-inference.qmd)
-- [LLMs for agents](../rag/llms-for-agents.qmd)
-- [Attention Is All You Need](attention-is-all-you-need.qmd) and [Evolution of attention](evolution-of-attention.qmd)
-- [Agent architectures](../rag/agent-architectures.qmd)
+- [LLMs: Inference](llm-inference.qmd) — the next page: what the KV cache costs on a real server
+- [The evolution of attention](evolution-of-attention.qmd) and [Attention Is All You Need](attention-is-all-you-need.qmd)
+- [What is a language model?](what-is-a-language-model.qmd), [Language model training](language-model-training.qmd) and [Language model inference](language-model-inference.qmd)
+- [LLMs for agents](../rag/llms-for-agents.qmd) and [Agent architectures](../rag/agent-architectures.qmd)
 - [RAG and agents: Resources](../rag/resources.qmd#cs329z)
+
+# References
+
+- [1] Diyi Yang, Michael Ryan and John Yang, *CS 329Z Lecture 2*, Engineering AI Agents, Stanford, autumn 2026. [Slides (PDF)](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf){.external target="_blank"}; [course site](https://cs329z.stanford.edu/){.external target="_blank"}.
+- [2] Yoshua Bengio, Réjean Ducharme, Pascal Vincent and Christian Jauvin, *A Neural Probabilistic Language Model*, JMLR 3, 2003. [PDF](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf){.external target="_blank"}.
+- [3] Tomáš Mikolov, Martin Karafiát, Lukáš Burget, Jan Černocký and Sanjeev Khudanpur, *Recurrent neural network based language model*, Interspeech 2010. [ISCA Archive](https://www.isca-archive.org/interspeech_2010/mikolov10_interspeech.html){.external target="_blank"}.
+- [4] Sepp Hochreiter and Jürgen Schmidhuber, *Long Short-Term Memory*, Neural Computation 9(8), 1997. [doi:10.1162/neco.1997.9.8.1735](https://doi.org/10.1162/neco.1997.9.8.1735){.external target="_blank"}.
+- [5] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser and Illia Polosukhin, *Attention Is All You Need*, 2017. [https://arxiv.org/abs/1706.03762](https://arxiv.org/abs/1706.03762){.external target="_blank"}.
+- [6] Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas and François Fleuret, *Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention*, 2020. [https://arxiv.org/abs/2006.16236](https://arxiv.org/abs/2006.16236){.external target="_blank"}.
+- [7] Cheng-Ping Hsieh and colleagues, *RULER: What's the Real Context Size of Your Long-Context Language Models?*, 2024. [https://arxiv.org/abs/2404.06654](https://arxiv.org/abs/2404.06654){.external target="_blank"}.
+- [8] Songlin Yang, *DeltaNet Explained (Part III)*, 2024. [Blog post](https://sustcsonglin.github.io/blog/2024/deltanet-3/){.external target="_blank"}.
+- [9] fla-org, *flash-linear-attention*. [GitHub](https://github.com/fla-org/flash-linear-attention){.external target="_blank"}.
+- [10] Kimi Team (Moonshot AI), *Kimi K3: Open Frontier Intelligence*, 2026. [https://arxiv.org/abs/2607.24653](https://arxiv.org/abs/2607.24653){.external target="_blank"}.
+- [11] Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra and Christopher Ré, *FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness*, 2022. [https://arxiv.org/abs/2205.14135](https://arxiv.org/abs/2205.14135){.external target="_blank"}.
