@@ -1,0 +1,284 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>The Orange Cheesecake Attention Matrix</title>
+<meta name="claude:search" content="A colorful explainer of the attention matrix A in a Transformer, told through a chef cooking an orange cheesecake. Shows training versus inference, how Q, K, V and softmax produce A, an interactive heatmap per layer and head, what A is and is not, and a short glossary. Similar to an illustrated cheat sheet on self-attention.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one column, a two-lane kitchen diagram (persistent recipe vs transient order), a live heatmap, then is/is-not and glossary. Blue = persistent weights, orange = transient A. */
+:root{
+  --bg:#f6f7fb; --surface:#ffffff; --fg:#1b1f2e; --muted:#5b6178; --line:#dde1ec;
+  --persist:#2f5bd3; --persist-soft:#e6ecfc;
+  --hot:#f26b1d; --hot-soft:#fff0e5; --hot-ink:#8a3708;
+  --mint:#14946f; --mint-soft:#e2f5ee;
+  --berry:#c2336b; --berry-soft:#fbe7ef;
+  --cell:#f2f3f8;
+  --f-display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12141d; --surface:#1b1e2a; --fg:#eceef5; --muted:#a2a8be; --line:#2d3142;
+  --persist:#7e9cff; --persist-soft:#1f2747;
+  --hot:#ff8a45; --hot-soft:#3a2214; --hot-ink:#ffc9a6;
+  --mint:#4fd1a8; --mint-soft:#15322a;
+  --berry:#ff7aa8; --berry-soft:#3a1a27;
+  --cell:#232736; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12141d; --surface:#1b1e2a; --fg:#eceef5; --muted:#a2a8be; --line:#2d3142;
+  --persist:#7e9cff; --persist-soft:#1f2747;
+  --hot:#ff8a45; --hot-soft:#3a2214; --hot-ink:#ffc9a6;
+  --mint:#4fd1a8; --mint-soft:#15322a;
+  --berry:#ff7aa8; --berry-soft:#3a1a27;
+  --cell:#232736; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 var(--f-body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 56px}
+main{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:56px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;line-height:1.12}
+h1{font-size:clamp(2rem,5.5vw,3.4rem);font-weight:700;letter-spacing:-.02em}
+h2{font-size:clamp(1.4rem,3vw,1.9rem);font-weight:700}
+h3{font-size:1.1rem;font-weight:700}
+p{margin:0;max-width:65ch}
+.eyebrow{font:600 .75rem/1 var(--f-body);letter-spacing:.12em;text-transform:uppercase;color:var(--hot)}
+.lede{color:var(--muted);font-size:1.1rem}
+section{display:flex;flex-direction:column;gap:20px}
+code,.mono{font-family:var(--f-mono);font-size:.92em}
+.hl-p{color:var(--persist);font-weight:600}
+.hl-h{color:var(--hot);font-weight:600}
+
+/* hero */
+header{display:flex;flex-direction:column;gap:16px}
+.legend{display:flex;flex-wrap:wrap;gap:10px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;font-size:.88rem;font-weight:500}
+.chip i{width:10px;height:10px;border-radius:50%;display:block}
+.chip.p{background:var(--persist-soft);color:var(--persist)} .chip.p i{background:var(--persist)}
+.chip.h{background:var(--hot-soft);color:var(--hot-ink)} .chip.h i{background:var(--hot)}
+
+/* kitchen diagram */
+.kitchen{display:grid;grid-template-columns:1fr;gap:14px}
+.lane{border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.lane.persist{background:var(--persist-soft);border:1.5px solid var(--persist)}
+.lane.transient{background:var(--hot-soft);border:1.5px dashed var(--hot)}
+.lane-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
+.lane-head h3{color:var(--fg)}
+.lane-head span{font-size:.85rem;color:var(--muted)}
+.weights{display:flex;flex-wrap:wrap;gap:10px}
+.w{background:var(--surface);border-radius:10px;padding:10px 14px;border:1px solid var(--line);min-width:0}
+.w b{font-family:var(--f-mono);color:var(--persist);display:block}
+.w small{color:var(--muted)}
+.bridge{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.9rem;padding-left:4px}
+.bridge svg{flex:none}
+.steps{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px}
+.step{background:var(--surface);border-radius:10px;padding:10px 12px;border:1px solid var(--line);flex:1 1 130px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.step b{font-size:.95rem}
+.step small{color:var(--muted);font-size:.8rem;line-height:1.4}
+.step .mono{color:var(--hot-ink)}
+.step.star{border:2px solid var(--hot);background:var(--surface)}
+.step.star b{color:var(--hot)}
+.step.gone{border-style:dashed;opacity:.85}
+.arrow{display:flex;align-items:center;color:var(--hot);font-weight:700}
+@media (max-width:640px){.arrow{display:none}.step{flex-basis:100%}}
+
+/* heatmap */
+.lab{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media (max-width:760px){.lab{grid-template-columns:1fr}}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tab{font:500 .88rem var(--f-body);padding:8px 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer}
+.tab[aria-pressed="true"]{border-color:var(--hot);background:var(--hot);color:#fff}
+.tab:focus-visible{outline:3px solid var(--persist);outline-offset:2px}
+.grid-wrap{overflow-x:auto}
+table.A{border-collapse:separate;border-spacing:6px;font-variant-numeric:tabular-nums}
+table.A th{font:500 .82rem var(--f-mono);color:var(--muted);padding:4px 6px;text-align:center;white-space:nowrap}
+table.A th.row{text-align:right}
+table.A td{width:78px;height:62px;border-radius:10px;text-align:center;font:600 1rem var(--f-mono);
+  background:color-mix(in oklab,var(--hot) calc(var(--w,0)*100%),var(--cell));color:var(--fg);transition:background .35s}
+table.A td.light{color:#fff}
+table.A td.zero{color:var(--muted);font-weight:400}
+table.A td.sum{background:transparent;color:var(--mint);font-size:.85rem;width:auto}
+.note{font-size:.88rem;color:var(--muted)}
+.facts{display:flex;flex-direction:column;gap:12px}
+.fact{display:flex;gap:12px;align-items:flex-start}
+.fact .dot{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font:700 .85rem var(--f-mono)}
+.fact p{font-size:.95rem}
+
+/* is / is not */
+.versus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.col{border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.col.is{background:var(--mint-soft)} .col.not{background:var(--berry-soft)}
+.col.is h3{color:var(--mint)} .col.not h3{color:var(--berry)}
+.col ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:9px}
+.col li{display:flex;gap:10px;font-size:.95rem;line-height:1.45}
+.col li::before{flex:none;font:700 .95rem var(--f-mono)}
+.col.is li::before{content:"✓";color:var(--mint)}
+.col.not li::before{content:"✕";color:var(--berry)}
+
+/* glossary */
+dl.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin:0}
+.term{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;border-left:4px solid var(--c,var(--line));min-width:0}
+.term dt{font-weight:600;font-size:.95rem}
+.term dd{margin:2px 0 0;color:var(--muted);font-size:.88rem;line-height:1.45}
+.term.p{--c:var(--persist)} .term.h{--c:var(--hot)} .term.n{--c:var(--muted)}
+
+.summary{background:var(--surface);border:1.5px solid var(--line);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:10px}
+.summary p{font-family:var(--f-display);font-size:clamp(1.1rem,2.4vw,1.35rem);line-height:1.45;font-weight:500;max-width:none}
+@media (prefers-reduced-motion:reduce){table.A td{transition:none}}
+</style>
+
+<main>
+  <header>
+    <span class="eyebrow">Transformers · self-attention</span>
+    <h1>The orange cheesecake attention matrix</h1>
+    <p class="lede">A chef learns recipes for years. Then a client orders an orange cheesecake, and the chef cooks it fresh. The recipe knowledge stays. The cooking plan for this one dish is used and then thrown away. The attention matrix <b>A</b> is that cooking plan.</p>
+    <div class="legend">
+      <span class="chip p"><i></i>Persistent: learned in training, kept</span>
+      <span class="chip h"><i></i>Transient: computed for this prompt, then discarded</span>
+    </div>
+  </header>
+
+  <section aria-labelledby="k-h">
+    <h2 id="k-h">Where A comes from</h2>
+    <p>The blue lane is the chef's skill. The orange lane is one order being cooked, a single forward pass for the prompt <span class="mono">"orange cheesecake"</span>.</p>
+    <div class="kitchen">
+      <div class="lane persist">
+        <div class="lane-head"><h3>The chef's recipe knowledge</h3><span>Training · weights, fixed during inference</span></div>
+        <div class="weights">
+          <div class="w"><b>W_Q</b><small>how to ask a question</small></div>
+          <div class="w"><b>W_K</b><small>how to describe yourself</small></div>
+          <div class="w"><b>W_V</b><small>what content to hand over</small></div>
+          <div class="w"><b>W₁, W₂, embeddings…</b><small>every other learned parameter</small></div>
+        </div>
+      </div>
+      <div class="bridge">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M6 14l6 6 6-6"/></svg>
+        Weights are read, never changed, to cook each order
+      </div>
+      <div class="lane transient">
+        <div class="lane-head"><h3>Cooking one order</h3><span>Inference · one layer, one head</span></div>
+        <div class="steps">
+          <div class="step"><b>Tokens</b><small><span class="mono">orange · cheese · cake</span></small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step"><b>Embeddings X</b><small>one vector per token, the ingredients</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step"><b>Q, K, V</b><small><span class="mono">Q=XW_Q, K=XW_K, V=XW_V</span></small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step"><b>Scores</b><small><span class="mono">QKᵀ / √d</span> how well each question matches each key</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step star"><b>A = softmax(…)</b><small>rows between 0 and 1, each summing to 1</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step"><b>Mix: A·V</b><small>each token draws from the others</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="step gone"><b>A discarded</b><small>the dish is served, the plan goes in the bin</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="m-h">
+    <h2 id="m-h">Inside one A</h2>
+    <p>Rows are the token doing the looking. Columns are the token being looked at. Pick a layer, head or prompt and watch a different A appear. The numbers are illustrative, not from a real model.</p>
+    <div class="lab">
+      <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+        <div class="tabs" role="group" aria-label="Choose an attention matrix">
+          <button class="tab" id="t0" aria-pressed="true" data-i="0">Layer 2 · head 1</button>
+          <button class="tab" id="t1" aria-pressed="false" data-i="1">Layer 6 · head 3</button>
+          <button class="tab" id="t2" aria-pressed="false" data-i="2">Prompt: lemon cheesecake</button>
+        </div>
+        <div class="grid-wrap"><table class="A" id="A" aria-live="polite"></table></div>
+        <p class="note" id="cap"></p>
+      </div>
+      <div class="facts">
+        <div class="fact"><span class="dot" style="background:var(--hot-soft);color:var(--hot-ink)">↔</span><p><b>A row is a recipe of shares.</b> "cake" might take 55% from "cheese", 35% from itself and 10% from the first word. Shares compete, because they must add up to 1.</p></div>
+        <div class="fact"><span class="dot" style="background:var(--mint-soft);color:var(--mint)">Σ1</span><p><b>Every row sums to 1.</b> Softmax guarantees it, so the result is a weighted average and never an inflation.</p></div>
+        <div class="fact"><span class="dot" style="background:var(--cell);color:var(--muted)">0</span><p><b>The grey corner is the causal mask.</b> In a GPT-style model a token cannot look at tokens that come after it.</p></div>
+        <div class="fact"><span class="dot" style="background:var(--berry-soft);color:var(--berry)">≠</span><p><b>A is not symmetric.</b> How much "cake" looks at "cheese" says nothing about how much "cheese" looks at "cake".</p></div>
+        <div class="fact"><span class="dot" style="background:var(--persist-soft);color:var(--persist)">×n</span><p><b>Many A's per prompt.</b> A model with 32 layers and 32 heads computes 1,024 of these matrices for one forward pass.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="v-h">
+    <h2 id="v-h">What A is, and what it is not</h2>
+    <div class="versus">
+      <div class="col is">
+        <h3>A is</h3>
+        <ul>
+          <li>A freshly computed pattern for one input, one layer and one head</li>
+          <li>A transient routing plan: how much each token draws from the others</li>
+          <li>The result of the attention mechanism, made with learned weights</li>
+          <li>Input-dependent: "orange cheesecake" and "lemon cheesecake" get different A's</li>
+          <li>Model, layer and head dependent: same sentence, different A in each</li>
+          <li>Possibly asymmetric: X→Y can differ from Y→X</li>
+        </ul>
+      </div>
+      <div class="col not">
+        <h3>A is not</h3>
+        <ul>
+          <li>The chef's recipe. The recipe is the persistent weights</li>
+          <li>Persistent. It is not saved as "the" attention matrix</li>
+          <li>Updated during inference. Each pass computes a fresh one</li>
+          <li>A universal reference matrix shared by everybody</li>
+          <li>A dictionary entry or stored definition for a word or phrase</li>
+          <li>The attention mechanism itself. The mechanism computes A</li>
+          <li>The whole understanding, which is spread across layers, heads and vectors</li>
+          <li>The K/V cache, which stores K and V tensors for speed, not A</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="g-h">
+    <h2 id="g-h">Vocabulary</h2>
+    <dl class="gloss">
+      <div class="term p"><dt>Training</dt><dd>Learns the persistent weights. The chef's years of practice.</dd></div>
+      <div class="term h"><dt>Inference</dt><dd>Uses the fixed weights on a new prompt. Cooking one order.</dd></div>
+      <div class="term p"><dt>Weights W_Q, W_K, W_V</dt><dd>Learned rules that turn embeddings into Q, K and V. The chef's skill.</dd></div>
+      <div class="term h"><dt>Token / embedding</dt><dd>Pieces of the input and their vectors. The ingredients for this order.</dd></div>
+      <div class="term h"><dt>Q, K, V</dt><dd>Query (what I look for), key (what I offer), value (what I hand over).</dd></div>
+      <div class="term n"><dt>Attention mechanism</dt><dd>The computation that compares tokens and mixes information.</dd></div>
+      <div class="term h"><dt>Attention matrix A</dt><dd>The fresh relevance pattern for one input, layer and head.</dd></div>
+      <div class="term n"><dt>Layer / head</dt><dd>A is computed separately in each one, so many A's exist per pass.</dd></div>
+      <div class="term n"><dt>Softmax</dt><dd>Turns scores into shares between 0 and 1 that sum to 1.</dd></div>
+      <div class="term h"><dt>Transient</dt><dd>Used for one forward pass, then not kept.</dd></div>
+      <div class="term n"><dt>K/V cache</dt><dd>Speeds up generation by keeping K and V. Not a stored A.</dd></div>
+      <div class="term n"><dt>Understanding</dt><dd>Spread across many layers, heads and computations, never in one A.</dd></div>
+    </dl>
+  </section>
+
+  <section class="summary" aria-label="Summary">
+    <span class="eyebrow">In one sentence</span>
+    <p>Training gives the chef <span class="hl-p">persistent recipe knowledge</span>; inference cooks each prompt fresh, computing a <span class="hl-h">transient A</span> per layer and head that routes how tokens mix, and is not the recipe, not a dictionary entry, not a universal reference and not the whole understanding.</p>
+  </section>
+</main>
+
+<script>
+const tokens=[["orange","cheese","cake"],["orange","cheese","cake"],["lemon","cheese","cake"]];
+const mats=[
+  [[1,0,0],[.30,.70,0],[.10,.55,.35]],
+  [[1,0,0],[.80,.20,0],[.60,.15,.25]],
+  [[1,0,0],[.45,.55,0],[.25,.50,.25]]
+];
+const caps=[
+  "Layer 2, head 1: this head mostly links each word to its neighbour. \"cake\" leans on \"cheese\".",
+  "Layer 6, head 3: same prompt, different head. This one keeps pointing back to the flavour word.",
+  "Same layer and head as the first, new prompt. Change the ingredient and A changes too."
+];
+const tbl=document.getElementById("A"),cap=document.getElementById("cap");
+function render(i){
+  const t=tokens[i],m=mats[i];
+  let h='<tr><th></th>'+t.map(x=>'<th scope="col">'+x+'</th>').join('')+'<th class="sum-h" style="color:var(--mint)">Σ</th></tr>';
+  m.forEach((r,ri)=>{
+    h+='<tr><th scope="row" class="row">'+t[ri]+' →</th>';
+    r.forEach(v=>{const cls=v===0?'zero':(v>.5?'light':'');h+='<td class="'+cls+'" style="--w:'+v+'">'+v.toFixed(2)+'</td>';});
+    h+='<td class="sum">='+r.reduce((a,b)=>a+b,0).toFixed(0)+'</td></tr>';
+  });
+  tbl.innerHTML=h;cap.textContent=caps[i];
+  document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.i===i)));
+}
+document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>render(+b.dataset.i)));
+render(0);
+</script>
+
+</body></html>
