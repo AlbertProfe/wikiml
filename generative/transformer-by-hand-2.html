@@ -1351,6 +1351,8 @@ Everyday example
 \]</span></p>
 <p>where <span class="math inline">\(M\)</span> is <span class="math inline">\(0\)</span> where looking is allowed and <span class="math inline">\(-\infty\)</span> where it is not.</p>
 <p>The diagram draws one wide box, 512 → 512. In the paper the 512 numbers are cut into <strong>8 heads of 64</strong>, which attend side by side and are glued back together before Out. The shapes are the same. How the heads are shared, saved or cached, and how later models changed that, is the story of <a href="../generative/evolution-of-attention.html">The evolution of attention</a> and <a href="../generative/evolution-of-llm-architecture.html">Evolution of LLM Architecture</a>.</p>
+<section id="the-same-block-without-the-mask" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="the-same-block-without-the-mask">The same block, without the mask</h2>
 
 <div class="no-row-height column-margin column-container"><div class="margin-clear">
 <div class="quarto-figure quarto-figure-center">
@@ -1359,9 +1361,24 @@ Everyday example
 </figure>
 </div>
 <p>Encoder SelfAttention opened. The same block as below, with no mask.</p>
-</div></div><section id="the-same-block-without-the-mask" class="level2 page-columns page-full">
-<h2 class="anchored" data-anchor-id="the-same-block-without-the-mask">The same block, without the mask</h2>
-<p>Open <strong>SelfAttention</strong> in the encoder and you see the same seven steps, with one difference: there is no causal mask. The source sentence is complete before the model reads it, so every position may listen to every other position, the ones before it and the ones after it. <span class="math inline">\(Q\)</span>, <span class="math inline">\(K\)</span> and <span class="math inline">\(V\)</span> are all projections of the same stream, the source with its positions added.</p>
+</div></div><p>Open <strong>SelfAttention</strong> in the encoder and you see the same seven steps, with one difference: there is no causal mask. The source sentence is complete before the model reads it, so every position may listen to every other position, the ones before it and the ones after it. <span class="math inline">\(Q\)</span>, <span class="math inline">\(K\)</span> and <span class="math inline">\(V\)</span> are all projections of the same stream, the source with its positions added.</p>
+<p>In symbols, let <span class="math inline">\(X\)</span> be the source stream with its positions added: <span class="math inline">\(n\)</span> rows, one per source position, and <span class="math inline">\(512\)</span> columns. All three projections read the same <span class="math inline">\(X\)</span>:</p>
+<p><span class="math display">\[
+Q = X W_Q,\qquad K = X W_K,\qquad V = X W_V
+\]</span></p>
+<p>Each <span class="math inline">\(W\)</span> is <span class="math inline">\(512 \times 512\)</span>, so <span class="math inline">\(Q\)</span>, <span class="math inline">\(K\)</span> and <span class="math inline">\(V\)</span> are <span class="math inline">\(n \times 512\)</span>. Cut into 8 heads of 64, one head works with <span class="math inline">\((n \times 512)(512 \times 64)\)</span>: it sees a slice of <span class="math inline">\(64\)</span> numbers of each position.</p>
+<p>Without the mask, the formula from above loses its <span class="math inline">\(+ M\)</span>:</p>
+<p><span class="math display">\[
+\operatorname{Attention}(Q,K,V) = \operatorname{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V,\qquad d_k = 64,\quad \sqrt{d_k} = 8
+\]</span></p>
+<p>The score table <span class="math inline">\(QK^{\top}\)</span> is <span class="math inline">\(n \times n\)</span>: every source position against every source position, and no cell is blanked out. Softmax turns each row into shares that add up to <span class="math inline">\(1\)</span>, and those shares mix the rows of <span class="math inline">\(V\)</span>. The eight heads, each <span class="math inline">\(n \times 64\)</span>, are glued side by side and projected once more:</p>
+<p><span class="math display">\[
+\operatorname{MultiHead}(X) = \operatorname{Concat}(h_1,\dots,h_8)\,W_O
+\]</span></p>
+<p>The concatenation is <span class="math inline">\(n \times 512\)</span> again, and <span class="math inline">\(W_O\)</span> is the Out box, <span class="math inline">\(512 \to 512\)</span>. The small-number version of this arithmetic, with three positions and three features, is worked out cell by cell in <a href="../generative/transformer-by-hand.html#attention-weighted-features">Transformer by hand</a>.</p>
+</section>
+<section id="the-same-block-fed-by-the-encoder" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="the-same-block-fed-by-the-encoder">The same block, fed by the encoder</h2>
 
 <div class="no-row-height column-margin column-container"><div class="margin-clear">
 <div class="quarto-figure quarto-figure-center">
@@ -1370,10 +1387,16 @@ Everyday example
 </figure>
 </div>
 <p>Decoder CrossAttention opened. Q comes from the decoder; the line from the left, from the encoder, feeds K and V.</p>
-</div></div></section>
-<section id="the-same-block-fed-by-the-encoder" class="level2 page-columns page-full">
-<h2 class="anchored" data-anchor-id="the-same-block-fed-by-the-encoder">The same block, fed by the encoder</h2>
-<p>Open <strong>CrossAttention</strong> in the decoder and the block is again the same, with one change in where its inputs come from. <span class="math inline">\(Q\)</span> is a projection of the decoder’s own stream, the target written so far. <span class="math inline">\(K\)</span> and <span class="math inline">\(V\)</span> are projections of the <strong>encoder’s output</strong>: that is the line that comes in from the left. The scores are therefore a table with one row per target position and one column per source position: how much each word we are writing looks at each word we read. There is no mask here either, because the whole source is known.</p>
+</div></div><p>Open <strong>CrossAttention</strong> in the decoder and the block is again the same, with one change in where its inputs come from. <span class="math inline">\(Q\)</span> is a projection of the decoder’s own stream, the target written so far. <span class="math inline">\(K\)</span> and <span class="math inline">\(V\)</span> are projections of the <strong>encoder’s output</strong>: that is the line that comes in from the left. The scores are therefore a table with one row per target position and one column per source position: how much each word we are writing looks at each word we read. There is no mask here either, because the whole source is known.</p>
+<p>Give the two streams names. Let <span class="math inline">\(Y\)</span> be the decoder’s stream, <span class="math inline">\(m\)</span> rows for the <span class="math inline">\(m\)</span> target positions written so far, and let <span class="math inline">\(H_{\text{enc}}\)</span> be the encoder’s output, <span class="math inline">\(n\)</span> rows for the <span class="math inline">\(n\)</span> source positions. Both have <span class="math inline">\(512\)</span> columns:</p>
+<p><span class="math display">\[
+Q = Y W_Q,\qquad K = H_{\text{enc}} W_K,\qquad V = H_{\text{enc}} W_V
+\]</span></p>
+<p>Now the score table <span class="math inline">\(QK^{\top}\)</span> is <span class="math inline">\((m \times 512)(512 \times n) = m \times n\)</span>: one row per target position, one column per source position. Mixing the values with those shares gives an output of <span class="math inline">\(m\)</span> rows, one per target position, each with <span class="math inline">\(512\)</span> numbers. So the block hands back a stream shaped like the decoder’s input, filled with information from the source.</p>
+<p>There is no <span class="math inline">\(M\)</span> in the formula here, for the same reason as in the encoder: the source is complete before the decoder starts writing, so every target position may look at every source position.</p>
+</section>
+<section id="the-feed-forward-block" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="the-feed-forward-block">The feed-forward block</h2>
 
 <div class="no-row-height column-margin column-container"><div class="margin-clear">
 <div class="quarto-figure quarto-figure-center">
@@ -1382,16 +1405,23 @@ Everyday example
 </figure>
 </div>
 <p>The FeedForward box opened: Linear 512 → 2048, ReLU, Linear 2048 → 512.</p>
-</div></div></section>
-<section id="the-feed-forward-block" class="level2">
-<h2 class="anchored" data-anchor-id="the-feed-forward-block">The feed-forward block</h2>
-<p>Open <strong>FeedForward</strong> and there is no attention in it. It is two <strong>Linear</strong> layers with a <strong>ReLU</strong> between them:</p>
+</div></div><p>Open <strong>FeedForward</strong> and there is no attention in it. It is two <strong>Linear</strong> layers with a <strong>ReLU</strong> between them:</p>
 <ol type="1">
 <li><strong>Linear, 512 → 2048.</strong> Each position’s vector of 512 numbers is widened to 2048.</li>
 <li><strong>ReLU.</strong> Negative values become 0, the rest pass through. This is the non-linearity.</li>
 <li><strong>Linear, 2048 → 512.</strong> The vector is narrowed back to 512, so the layer can add it to its input in Add &amp; Norm.</li>
 </ol>
 <p>It acts on every position on its own, with the same weights for all positions. The two matrices hold <span class="math inline">\(2 \times 512 \times 2048 = 2{,}097{,}152\)</span> weights, which is why this box is twice the size of an attention block in <a href="#the-real-shapes-counted">the table below</a>.</p>
+<p>In symbols, for one position’s vector <span class="math inline">\(x\)</span> of <span class="math inline">\(512\)</span> numbers:</p>
+<p><span class="math display">\[
+\operatorname{FFN}(x) = \max(0,\, x W_1 + b_1)\, W_2 + b_2
+\]</span></p>
+<p><span class="math inline">\(W_1\)</span> is <span class="math inline">\(512 \times 2048\)</span> and <span class="math inline">\(b_1\)</span> has <span class="math inline">\(2048\)</span> numbers. <span class="math inline">\(W_2\)</span> is <span class="math inline">\(2048 \times 512\)</span> and <span class="math inline">\(b_2\)</span> has <span class="math inline">\(512\)</span> numbers. Count everything, biases included:</p>
+<p><span class="math display">\[
+2 \cdot 512 \cdot 2048 + 2048 + 512 = 2{,}097{,}152 + 2{,}560 = 2{,}099{,}712
+\]</span></p>
+<p>The table below leaves the biases out, so it shows <span class="math inline">\(2{,}097{,}152\)</span>.</p>
+<p><em>Position-wise</em> means the same <span class="math inline">\(W_1\)</span>, <span class="math inline">\(b_1\)</span>, <span class="math inline">\(W_2\)</span> and <span class="math inline">\(b_2\)</span> are applied to every row of the stream. Row 3 never looks at row 4 here; each position only rewrites its own <span class="math inline">\(512\)</span> numbers. The ReLU in the middle is a door that opens one way: <span class="math inline">\(\max(0, -3) = 0\)</span> and <span class="math inline">\(\max(0, 2) = 2\)</span>. The same two-layer network, with toy numbers, is computed by hand in <a href="../generative/transformer-by-hand.html#feed-forward-first-layer">Transformer by hand</a>.</p>
 </section>
 </section>
 <section id="the-real-shapes-counted" class="level1">
