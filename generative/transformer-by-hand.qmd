@@ -81,13 +81,19 @@ From [Lena Voita's NLP Course For You](https://lena-voita.github.io/nlp_course/s
 
 # The setup
 
-**The goal:** push one small sentence through one Transformer block with a pencil, and see what comes out. Three words go in as numbers, and three words come out as numbers, the same shape. The difference is that each word's new numbers now carry something from the other words (attention), reworked on their own (the feed-forward network). That mixing is the whole job of the block.
+> **The goal:** push one small sentence through one Transformer block with a pencil, and see what comes out. Three words go in as numbers, and three words come out as numbers, the same shape. The difference is that each word's new numbers now carry something from the other words (attention), reworked on their own (the feed-forward network). That mixing is the whole job of the block.
 
 We have a three-word sentence, *Riya bought tea*, already turned into numbers. Each word is one **position** (one row). Each position carries three **features** (the columns). Think of three sticky notes on a desk, each with three scores written on it.
 
 We will write matrices with **rows as positions** and **columns as features**, and keep that convention all the way through.
 
 # 1. Input features
+
+::: {.column-margin}
+This is the start of the goal: three words, *Riya bought tea*, written as three rows of numbers. Nothing is mixed yet: each row still holds only its own word. The rest of the page turns these three rows into three new rows of the same shape.
+:::
+
+*Toward the goal: what goes in.*
 
 $$
 X =
@@ -109,6 +115,12 @@ These numbers are a toy. In a real model they would be learned embeddings, plus 
 ![In Tom Yeh's spreadsheet (MIT), which uses its own numbers](/images/transformer-by-hand-sheet/01-inputs.png){#fig-yeh-sheet-inputs fig-alt="Screenshot of the input feature matrix in Tom Yeh's spreadsheet: four positions with five features, labelled X1 to X5, under Features from the Previous Block." .lightbox fig-align="center" width="40%"}
 
 # 2. The attention weight matrix
+
+::: {.column-margin}
+$A$ is the plan for the mixing in the goal. It says how much of each word goes into each new row: *tea* takes half from *bought* and half from itself. Nothing is mixed yet. This step only writes down the shares.
+:::
+
+*Toward the goal: who looks at whom.*
 
 In a real block, the attention weights come from queries, keys and $\operatorname{softmax}(QK^{\top}/\sqrt{d_k})$, as in [The evolution of attention](evolution-of-attention.qmd). On this page we start one step later: the weights are already in our hands, in a matrix $A$. Each row says *where this position looks*, and the shares in a row add up to $1$ — a sum, the [$\Sigma$](/foundations/maths/maths-symbols.qmd#sigma-summation) you already know.
 
@@ -138,6 +150,12 @@ You are at a small table. When your name is said, you look at yourself. When the
 ![In Tom Yeh's spreadsheet (MIT), which uses its own numbers](/images/transformer-by-hand-sheet/02-attention.png){#fig-yeh-sheet-attention fig-alt="Screenshot of the attention weight matrix A in Tom Yeh's spreadsheet, a five-by-five grid of zeros and ones with query and key labels." .lightbox fig-align="center" width="100%"}
 
 # 3. Attention-weighted features
+
+::: {.column-margin}
+Here the first half of the goal happens. Each row becomes a weighted mix of the rows, so *tea* now carries some of *bought*. The shape is still three rows by three features, the same as the input.
+:::
+
+*Toward the goal: mix across words.*
 
 Now we mix the notes. Each new row is a weighted sum of the old rows:
 
@@ -179,6 +197,12 @@ There are still three positions. Attention has not invented new words. It has re
 ![In Tom Yeh's spreadsheet (MIT), which uses its own numbers](/images/transformer-by-hand-sheet/03-attention-weighted-features.png){#fig-yeh-sheet-weighted-features fig-alt="Screenshot of attention-weighted features in Tom Yeh's spreadsheet: the input matrix is mixed by the attention weights A to produce a new four-by-five feature matrix." .lightbox fig-align="center" width="100%"}
 
 # 4. Feed-forward, first layer
+
+::: {.column-margin}
+Now the second half of the goal starts: each word is reworked on its own. The same recipe $W_1, b_1$ turns each row into four numbers. No word looks at another here. Each one only rewrites the mix it got in step 3.
+:::
+
+*Toward the goal: rework each word on its own.*
 
 The feed-forward network is a small multilayer perceptron, applied to **each position with the same weights**. That is what *position-wise* means: the same biscuit cutter, on every piece of dough.
 
@@ -228,6 +252,12 @@ This time the mixing is **across features**, on one note at a time. *Bought* doe
 
 # 5. ReLU
 
+::: {.column-margin}
+ReLU keeps the positive numbers and turns the negative ones into zero. It is the non-linear part of the reworking in the goal. Without it, the two feed-forward layers would fold into one plain linear step.
+:::
+
+*Toward the goal: keep the useful part.*
+
 [ReLU](/ann/ann-activation-functions.qmd) keeps the positive part and silences the rest: $\max(0, x)$. Two of the cells are negative. They become zero.
 
 $$
@@ -254,6 +284,12 @@ ReLU is a door that only opens one way. A positive number is allowed through; a 
 ![In Tom Yeh's spreadsheet (MIT), which uses its own numbers](/images/transformer-by-hand-sheet/05-relu.png){#fig-yeh-sheet-relu fig-alt="Screenshot of a ReLU step in Tom Yeh's spreadsheet. In this example the incoming values are already positive, so the output matches the input." .lightbox fig-align="center" width="80%"}
 
 # 6. Second layer, and the output
+
+::: {.column-margin}
+This is the end of the goal. $Y$ has the same shape as $X$: three rows, one per word, and three features. The attention is no longer a separate matrix. It is inside the numbers of each row, reworked by the FFN. *Tea*'s output row is $[1, -6, 8]$. Had *tea* looked only at itself, it would be $[0, -3, 11]$. The next block takes $Y$ as its input.
+:::
+
+*Toward the goal: what comes out.*
 
 The second layer shrinks the features from 4 back to 3, so the next block can pick them up in the same shape they arrived:
 
@@ -290,6 +326,8 @@ $$
 | Riya | 4 | $-5$ | 7 |
 | bought | 3 | $-7$ | 6 |
 | tea | 1 | $-6$ | 8 |
+
+The output $Y$ has the same shape as the input $X$: three rows for three words, and three features. Where is the attention now? It is not a separate thing any more. It is baked into each row's numbers. *Tea*'s row was built in step 3 from half of *bought* and half of *tea*, $[2, 4, 1]$, and then reshaped by the feed-forward network into $[1, -6, 8]$. If *tea* had looked only at itself, the same feed-forward network would have given $[0, -3, 11]$. The difference is the attention. This $Y$ is what the next block takes as its input.
 
 That is one block. In a real model the next block would start again from $Y$, with a completely separate set of weights.
 
