@@ -1,0 +1,250 @@
+---
+title: "Embeddings"
+subtitle: "Turning meaning into geometry, and searching it at scale"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# How embeddings connect meaning
+
+Type "puppy" into a search box and get back a photo of a golden retriever. The photo's file name is `IMG_4021.jpg`. Its caption is empty. The word "puppy" appears nowhere in it. A keyword engine would return nothing, and yet a modern system finds the dog at once.
+
+The trick is that the system never compares words. It compares **positions**. An *embedding model* places the text "puppy" and the picture of the dog at two nearby points in one shared space, and "nearby" is what we call *similar in meaning*.
+
+::: {.fig-on-white}
+![Text and an image land close together in the same embedding space.](/images/embeddings/01-shared-map.png){fig-alt="A diagram titled 'A shared map of meaning'. The word puppy on the left and a photo of a golden retriever on the right each send an arrow into a small dashed circle of blue dots inside a field of grey dots. The label under the circle reads: same meaning, close vectors." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Keywords match letters. Embeddings match meaning.**
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+A library shelved by title can only help you if you remember the title. A library shelved by *topic* lets you walk to the dog section and find every book about dogs, whatever it is called. An embedding is the shelf position. The model's job is to decide where each thing goes.
+:::
+
+# What is an embedding?
+
+A computer cannot read meaning. It can only do arithmetic. So an embedding model turns its input — a sentence, a block of code, a photo — into a list of numbers of **fixed length**, called a *vector*:
+
+$$
+	ext{embed}(	ext{"puppy"}) = [,0.12,; -0.84,; 0.45,; dots,]
+$$
+
+Whatever the input, the output has the same length. A one-word query and a ten-page document both come out as, say, 768 numbers. That is what lets us compare them.
+
+::: {.fig-on-white}
+![Text, code and images go in. One fixed-length vector comes out.](/images/embeddings/02-what-is-embedding.png){fig-alt="A diagram with three inputs on the left: text, code and image. Arrows lead into a box labelled embedding model. On the right, a vertical list of numbers 0.12, -0.84, 0.45 and so on is labelled vector representation, next to a scatter of dots with one highlighted." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Think of it as a GPS coordinate on a giant map of meaning.**
+:::
+
+The numbers on their own mean nothing to a human. $-0.84$ is not "dogginess". What matters is the *relationship* between vectors: two inputs that mean similar things get vectors that sit close together.
+
+The same idea works for words, sentences, whole passages, code and images. How a language model turns *tokens* into its first vectors is in [Tokenization and embeddings](tokenization-and-embeddings.qmd). This page is about the vectors that represent a whole piece of text or a whole image, and what we do with them.
+
+# The map has many dimensions
+
+A normal map has two numbers per place: latitude and longitude. An embedding has hundreds or thousands: typically **384**, **768** or **1536**, and sometimes more. Each dimension is a hidden trait the model found useful. Nobody named them. Some may loosely track topic, some tone, some shape or style, and most are a mixture.
+
+We cannot draw 768 dimensions, so every picture of an embedding space is a **2D projection**, a flattened shadow of a much bigger object.
+
+::: {.fig-on-white}
+![A 2D sketch of an embedding space. Real models use hundreds of dimensions.](/images/embeddings/03-many-dimensions.png){fig-alt="A two-axis plot with Dim 1 horizontal and Dim 2 vertical. A dashed cluster of dog-related concepts contains puppy, golden retriever and a dog photo. Separate clusters hold cat-related concepts, coding-related concepts with the word SQL, and finance and legal concepts. A note says real models use hundreds of dimensions." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**That is why similar concepts cluster together.**
+:::
+
+Even in the shadow, one pattern survives: related things **cluster**. Dogs sit near puppies and retrievers. Cats form their own group a little way off, since they are still animals. SQL and legal text live far away from both.
+
+::: {.callout-tip}
+# Everyday example
+
+Imagine placing every person in a city by a few numbers: age, income, how far they live from the centre, how many hours they sleep. Nobody drew neighbourhoods, but people with similar numbers end up near each other, and neighbourhoods appear. Embeddings do the same with meaning, using hundreds of numbers the model chose for itself.
+:::
+
+# How models learn the map
+
+Nobody places the points by hand. The model learns the layout from examples, using **contrastive learning**. The training data is made of pairs.
+
+- A **positive pair** belongs together: a caption and its photo, a question and its answer, two paraphrases of one sentence.
+- A **negative pair** does not: the caption "golden retriever" and a photo of a database.
+
+At each step the model is nudged in two ways. Positive pairs are pulled **closer**. Negative pairs are pushed **apart**.
+
+::: {.fig-on-white}
+![Training pulls positive pairs together and pushes negative pairs apart.](/images/embeddings/04-contrastive-learning.png){fig-alt="A contrastive learning diagram. A golden retriever caption and a golden retriever photo go through an embedding model. One output is a matching golden retriever text and another is a database labelled SQL. Below, a positive pair of two dots moves from apart to together, and a negative pair moves from close to apart." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Similar things attract. Unrelated things separate.**
+:::
+
+Written as a loss to minimise, one common form is
+
+$$
+mathcal{L} = -log rac{e^{,	ext{sim}(q,,p^{+})/	au}}{sum_{j} e^{,	ext{sim}(q,,p_j)/	au}}
+$$
+
+where $q$ is an item, $p^{+}$ its true partner, the $p_j$ are the partner plus a batch of mismatched items, and $	au$ is a small "temperature". Read it as a contest: the true partner should out-score every impostor. After millions of such contests, the space has organised itself, and a vector that has never been seen lands in the right neighbourhood.
+
+# Similarity = angle between vectors
+
+Once everything is a vector, "how related are these two?" becomes a geometry question. The usual answer is **cosine similarity**: the cosine of the angle $	heta$ between the vectors.
+
+$$
+cos(	heta) = rac{mathbf{a}cdotmathbf{b}}{|mathbf{a}|,|mathbf{b}|}
+$$
+
+The top is the dot product, $mathbf{a}cdotmathbf{b}=sum_i a_i b_i$. The bottom divides out the two lengths $|mathbf{a}|=sqrt{sum_i a_i^2}$, so only the **direction** is left.
+
+::: {.fig-on-white}
+![Cosine similarity compares the angle, not the length.](/images/embeddings/05-cosine-similarity.png){fig-alt="Two arrows from one point close together are marked about 1.0, very similar. A right angle of 90 degrees is marked about 0.0, unrelated. Two arrows pointing in opposite directions at 180 degrees are marked about minus 1.0, opposite." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Smaller angle, higher similarity.**
+:::
+
+| Angle | Cosine | Reading |
+| --- | --- | --- |
+| $0^circ$ | $approx 1.0$ | Pointing the same way: very similar |
+| $90^circ$ | $approx 0.0$ | At right angles: unrelated |
+| $180^circ$ | $approx -1.0$ | Opposite directions: opposite meaning |
+
+**Why direction beats length.** A long document and a one-line summary about the same topic produce vectors of different length but nearly the same direction. If we compared raw distances, the long one would look "far away". Cosine ignores length, so they match. Many embedding models also return vectors already scaled to length $1$, and then the cosine is just the dot product.
+
+**Try it.** The vectors below are tiny and invented: four made-up traits instead of 768. The real ones are bigger, but the arithmetic is identical. Change a number, or add a word of your own, and press Run.
+
+::::: {.code-unit #ex-emb-1 data-id="Ex#EMB-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Cosine similarity on toy vectors</div>
+<div class="code-unit-tags"><span class="code-unit-tag">embeddings</span> <span class="code-unit-tag">cosine</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#EMB-1](#ex-emb-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# four invented traits: [dog-ness, pet-ness, code-ness, size]
+words = {
+    "puppy":            np.array([0.90, 0.80, 0.00, 0.20]),
+    "golden retriever": np.array([0.95, 0.70, 0.00, 0.60]),
+    "cat":              np.array([0.10, 0.85, 0.00, 0.20]),
+    "SQL":              np.array([0.00, 0.05, 0.95, 0.10]),
+    "puppy x 10":       np.array([9.00, 8.00, 0.00, 2.00]),
+}
+
+def cosine(a, b):
+    return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+
+query = "puppy"
+print(f"Similarity to '{query}':")
+for name, vec in words.items():
+    print(f"  {name:18s} {cosine(words[query], vec):+.3f}")
+
+print()
+print("Opposite direction:", round(cosine(words[query], -words[query]), 3))
+```
+
+:::::
+
+Three things to notice. The retriever scores highest, because it points almost the same way as "puppy". The cat is lower, and SQL is close to $0$. And **"puppy x 10"** scores exactly $1$: ten times the length, same direction, same meaning.
+
+# How search stays fast
+
+You have a million stored vectors and one query. The honest method is to compute the cosine against every one of them and keep the best. That is a **linear scan**, and its cost grows with the size of the collection: $O(N cdot d)$ for $N$ vectors of $d$ dimensions. At a million vectors it is already too slow for a chat box, and at a billion it is hopeless.
+
+::: {.fig-on-white}
+![Scanning every vector is too slow. An ANN index jumps to the right neighbourhood.](/images/embeddings/06-ann-hnsw.png){fig-alt="A street map with many small houses. A query with three dots on the left, and a solid blue path with a few waypoints labelled HNSW ANN index leads quickly to a dashed circle of three houses on the right, labelled: ANN index finds the right neighbourhood fast. A grey note says one million vectors is too slow to scan one by one." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Highways instead of visiting every house in a city.**
+:::
+
+The fix is an **Approximate Nearest Neighbour** (ANN) index. It gives up a guarantee, since it may occasionally miss the true best match, in exchange for a huge speed-up. One popular index is **HNSW**, hierarchical navigable small worlds. It links vectors into a layered graph. The top layers hold a few vectors with long links, like motorways. The lower layers hold more vectors with shorter links, like streets. A search enters at the top, hops toward the query along the long links, and drops down a layer when it can get no closer. The number of hops grows roughly like $log N$ instead of $N$.
+
+::: {.callout-tip}
+# Everyday example
+
+To find one house in a city, you do not knock on every door. You take the motorway to the right district, then a main road, then the street. You may sometimes end up one house away from the very best match. For search, that is almost always good enough.
+:::
+
+How indexes are built and stored for retrieval is in [Indexing for RAG](/rag/rag-indexing.qmd#finding-a-vector-quickly).
+
+# One important catch
+
+Every embedding model builds **its own map**. CLIP's map and BGE's map each have their own axes. Coordinate 17 in one has no relation to coordinate 17 in the other. Even if two models output vectors of the same length, you cannot compare them: the cosine of a CLIP vector and a BGE vector is a number, but it means nothing.
+
+::: {.fig-on-white}
+![Two models, two embedding spaces. Never compare across them.](/images/embeddings/07-different-spaces.png){fig-alt="Two clouds of dots, one labelled CLIP embedding space with a query inside it, one labelled BGE embedding space. A double arrow with a cross between them says: different embedding spaces, do not compare across models. A loop at the bottom reads: re-index or re-embed, switching models requires recomputing all stored vectors." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Same model in, same model out.**
+:::
+
+Two rules follow.
+
+1. **Use one model for both sides.** The query and every stored item must be embedded by the same model, with the same settings.
+2. **Changing models means re-embedding everything.** The old vectors live in the old map. To switch, you recompute every stored vector and rebuild the index. For a large collection that is real time and money, so choose the model early and carefully.
+
+# In one table
+
+| Idea | One line | Keep in mind |
+| --- | --- | --- |
+| Shared map | Text, images and code land near each other if they mean the same | Search by meaning, not by letters |
+| Embedding | A fixed-length vector of numbers | The numbers matter only relative to others |
+| Many dimensions | 384, 768, 1536 or more traits | Pictures are 2D shadows |
+| Contrastive learning | Pull positive pairs together, push negatives apart | This is how the map gets its shape |
+| Cosine similarity | $cos	heta = dfrac{mathbf{a}cdotmathbf{b}}{|mathbf{a}||mathbf{b}|}$ | Direction, not length; about $1$, $0$ or $-1$ |
+| ANN and HNSW | Layered graph, roughly $log N$ hops | Fast, and rarely off by one neighbour |
+| One model | Query and data share a model | Switching means re-embedding all |
+
+# FAQ
+
+**Is an embedding the same as a token embedding inside an LLM?**
+Related, not identical. A language model starts with one vector per token, in its first layer. A *sentence* or *passage* embedding model produces one vector for a whole piece of text, usually to compare, search or cluster. This page is about the second kind.
+
+**Why do the dimensions have no names?**
+Because nobody chose them. The model finds whatever directions help it win the training contest. A trait like "dog-ness" is usually spread across many coordinates rather than sitting in one.
+
+**Higher dimension means better?**
+Not automatically. More dimensions can hold finer distinctions, but they cost memory and make search slower. Many systems use 384 to 1024. Measure on your own data before paying for more.
+
+**Cosine, dot product or Euclidean distance?**
+If the vectors are normalised to length $1$, all three give the same ranking. Otherwise follow what the model's authors trained it for. Cosine is the safe default for text.
+
+**Can I mix an old index with a new model?**
+No. Re-embed everything, as in the catch above. A half-and-half index returns results that look plausible and are wrong.
+
+# See also
+
+- [Tokenization and embeddings](tokenization-and-embeddings.qmd), for the first step inside a language model: bytes to tokens to vectors.
+- [Indexing for RAG](/rag/rag-indexing.qmd), for chunking, contextual retrieval and where the vector index fits.
+- [Retrievers for RAG](/rag/rag-retrieval.qmd), for dense, sparse and hybrid search.
+
+<small>The seven diagrams on this page are from a carousel by [@a_s_k_0_3](https://x.com/a_s_k_0_3){.external target="_blank"}.</small>
