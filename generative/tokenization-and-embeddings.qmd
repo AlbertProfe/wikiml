@@ -1,8 +1,8 @@
 ---
-title: "Tokenization and embeddings"
-subtitle: "Draft"
+title: "Tokenization"
+subtitle: "From raw text to token IDs, and the handoff to embeddings"
 format:
-  html:
+  live-html:
     fontsize: "1.0em"
     theme:
       light: cosmo
@@ -10,50 +10,283 @@ format:
     css: ../styles.css
     toc: true
     toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# From bytes to token IDs
 
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
+A language model never sees text. Inside, it is a stack of matrix multiplications, and a matrix can only multiply numbers. So before anything else, a sentence has to become a list of integers. The component that does this is the **tokenizer**. It cuts the text into pieces called **tokens**, and looks each piece up in a fixed list, the **vocabulary**, to get its number, the **token ID**.
+
+::: {.fig-on-white}
+![The tokenization pipeline: input text, preprocessing, the tokenization algorithm, and the token IDs.](/images/tokenization/llm-tokenization-pipeline.jpg){fig-alt="A diagram titled LLM Tokenization with four boxes in a row, joined by arrows. Input Text holds the string Hello world. Preprocessing says: handle special characters, normalize text. Tokenization Algorithm outputs the two pieces Hello and world. Token IDs shows the list 15496, 995, with a note: tokens are converted to numerical IDs using vocabulary." .lightbox fig-align="center" width="85%"}
 :::
 
+::: {.column-margin}
+**Text in, a list of integers out. Everything after this step is arithmetic.**
+:::
 
-# From bytes to vectors
+Read the diagram from left to right.
 
-A language model does not read letters the way we do. It first cuts the text into a finite list of pieces, called **tokens**, and then looks up a vector for each piece, called an **embedding**. The rest of the network only ever sees those vectors. This page will be the short, plain-language walk through that first step: why we do not feed raw characters or whole words, how a vocabulary is chosen, and what an embedding actually stores.
+1. **Input text.** The raw string, here "Hello world".
+2. **Preprocessing.** Some tokenizers clean the text first: they tidy unusual spaces, unify Unicode variants of the same character, or lower-case everything. Many modern tokenizers skip most of this and work on the raw bytes, so that nothing is lost.
+3. **Tokenization algorithm.** The text is split into tokens: here "Hello" and "world". How the split is decided is the subject of the next sections.
+4. **Token IDs.** Each token is replaced by its position in the vocabulary. In the diagram, "Hello" is $15496$ and "world" is $995$.
 
-# Why we tokenise
+The IDs carry no meaning by themselves. $15496$ is not "bigger" or "more important" than $995$; it is only an address. Meaning arrives one step later, when each ID is exchanged for a vector.
 
-- A model needs a fixed vocabulary. Letters are too small (long sequences, weak meaning); whole words explode the list and leave new spellings unseen.
-- The usual compromise is *subwords*: common words stay one token, rarer words split into familiar pieces. Planned: a short analogy (a child's reading book that already knows "play" and "ing").
-- One sentence, tokenised two ways, is enough to show that "the same text" is not "the same number of tokens".
+::: {.callout-tip}
+# Everyday example
+
+A cloakroom gives every coat a numbered ticket. The number says nothing about the coat: not its colour, not its size. It only tells the attendant which hook to go to. A token ID is that ticket, and the hook is a row in a table, as we will see in [A vocabulary, and then a vector](#a-vocabulary-and-then-a-vector).
+:::
+
+# Why subwords win
+
+The tokenizer needs a rule for where to cut. There are three natural choices, and each one fails in its own way.
+
+**Characters.** The vocabulary is tiny: letters, digits, punctuation, a few hundred symbols in all. But sequences become very long, and a single character carries almost no meaning on its own. The model has to spend many steps just to assemble a word.
+
+**Whole words.** Each word is one token, so each token means something. But the vocabulary explodes: English alone has hundreds of thousands of word forms, and code, names and other languages add more. Worse, any word missing from the vocabulary, a typo, a new product name, an inflected form, becomes an *unknown* token, and its content is lost.
+
+**Subwords.** The compromise used by today's language models. Common words stay whole. Rarer words are split into familiar pieces. A subword vocabulary of roughly $30{,}000$ to $200{,}000$ entries covers almost any text, and because single characters (or single bytes) are in the vocabulary too, nothing is ever unknown.
+
+::: {.column-margin}
+**Subwords: short sequences like words, no unknown words like characters.**
+:::
+
+| Unit | Vocabulary size | Sequence length | Unseen text |
+| --- | --- | --- | --- |
+| Characters | Very small (hundreds) | Very long | Always covered, little meaning per token |
+| Whole words | Very large (hundreds of thousands) | Short | Typos, new words and rare forms become unknown |
+| Subwords | Medium (tens to hundreds of thousands) | Medium | Split into known pieces, down to single characters |
+
+::: {.callout-tip}
+# Everyday example
+
+A child's first reading book does not list every word. It teaches short, common words whole, like "play", and a few endings, like "ing". When the child meets "playing" for the first time, they read it as *play* + *ing* and still understand it. A subword tokenizer works the same way: it keeps the frequent words whole and spells out the rest from pieces it already knows.
+:::
+
+# How a tokenizer sees real text
+
+Real text is messier than "Hello world". The slide below runs a paragraph through the [OpenAI Tokenizer](https://platform.openai.com/tokenizer){.external target="_blank"}. Each coloured chunk is one token, and the list underneath gives the token IDs in the same order.
+
+::: {.fig-on-white}
+![A paragraph split into coloured tokens, with the resulting token IDs below.](/images/tokenization/text-tokenization-openai.webp){fig-alt="A slide titled Text Tokenization. At the top, a paragraph defines tokenization. Below it, the same paragraph is shown with each token highlighted in a different pastel colour. Two red arrows point to the coloured paragraph, labelled Tokenization Visualized, and to a list of token IDs, labelled Resulting Token IDs. The list begins 30642, 1634, 318, 257 and ends with 13. A link at the bottom left reads https://platform.openai.com/tokenizer." .lightbox fig-align="center" width="95%"}
+:::
+
+::: {.column-margin}
+**Most tokens carry their leading space: " tokenization", not "tokenization".**
+:::
+
+Look closely at the colours, and a few habits of real tokenizers appear.
+
+- **Spaces belong to tokens.** In GPT-style tokenizers, the space before a word is part of the word's token. " the" and "the" are different tokens with different IDs. That is why most coloured chunks in the slide start with a space.
+- **Common words stay whole.** "foundational", "preprocessing" and "language" are each one token, even though they are long.
+- **Rare or compound words split.** "Tokenization" is cut into "Token" and "ization", and the model name is split into "L" and "lama". The pieces are frequent, even when the whole is not.
+- **Punctuation is its own token.** Commas, brackets and the final full stop each get a colour of their own.
+- **Numbers and code are cut their own way.** Long numbers are often split into groups of digits, and indentation in code may become tokens made of several spaces.
+
+Because the vocabulary is a choice made when the tokenizer is trained, **the same text gives different token counts under different tokenizers**. A model trained on English prose spends more tokens on code or on languages written in other scripts, because its vocabulary has fewer ready-made pieces for them. As a rough rule for English, one token is about four characters, or three quarters of a word. Try a sentence of your own on the [OpenAI Tokenizer](https://platform.openai.com/tokenizer){.external target="_blank"} to see the chunks and count them.
+
+# How subword vocabularies are built (BPE in brief)
+
+Where do the pieces come from? The most common method is **Byte Pair Encoding** (BPE). It learns the vocabulary from a large corpus of text by counting.
+
+1. **Start small.** Split the corpus into the smallest units: characters, or, in byte-level BPE, the $256$ possible bytes. Every word is now a sequence of these units.
+2. **Count pairs.** Count how often each pair of neighbouring units appears.
+3. **Merge the winner.** Join the most frequent pair into one new unit, and add it to the vocabulary.
+4. **Repeat.** Go back to step 2, until the vocabulary reaches the chosen size $|V|$.
+
+Early merges join single letters into common endings and beginnings, such as "e" + "s" giving "es". Later merges build whole common words. Frequent words end up as single tokens; rare words keep falling back to smaller pieces.
+
+To tokenize new text, the tokenizer applies the learned merges **in the order they were learned**. The same merges, in the same order, always give the same tokens.
+
+Two close relatives are worth knowing. **WordPiece**, used by BERT, also merges pairs, but picks the pair whose parts occur together more often than chance would predict; pieces that continue a word are marked with a prefix, written `##` in BERT. **SentencePiece** learns directly from raw text, treating spaces as ordinary characters (written ▁), so it needs no separate word splitting and works well for languages that do not put spaces between words.
+
+**Try it.** The cell below runs a tiny BPE on four words, prints each merge, builds the vocabulary, encodes a new sentence into token IDs, and finally looks up each ID's row in a toy embedding table. Change the corpus, the number of merges or the sentence, and press Run.
+
+::::: {.code-unit #ex-tok-1 data-id="Ex#TOK-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny BPE tokenizer, from merges to embedding rows</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tokenization</span> <span class="code-unit-tag">bpe</span> <span class="code-unit-tag">embeddings</span></div>
+</div>
+
+[Ex#TOK-1](#ex-tok-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+from collections import Counter
+import numpy as np
+
+# a tiny training corpus: word -> how often it appears
+corpus = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
+num_merges = 10
+
+# 1. start from characters; "</w>" marks the end of a word
+vocab = {tuple(w) + ("</w>",): n for w, n in corpus.items()}
+
+def count_pairs(vocab):
+    pairs = Counter()
+    for symbols, n in vocab.items():
+        for a, b in zip(symbols, symbols[1:]):
+            pairs[(a, b)] += n
+    return pairs
+
+def merge(pair, vocab):
+    a, b = pair
+    new_vocab = {}
+    for symbols, n in vocab.items():
+        out, i = [], 0
+        while i < len(symbols):
+            if i < len(symbols) - 1 and symbols[i] == a and symbols[i + 1] == b:
+                out.append(a + b)
+                i += 2
+            else:
+                out.append(symbols[i])
+                i += 1
+        new_vocab[tuple(out)] = n
+    return new_vocab
+
+# 2. repeatedly merge the most frequent adjacent pair
+merges = []
+for step in range(1, num_merges + 1):
+    pairs = count_pairs(vocab)
+    if not pairs:
+        break
+    best = max(pairs, key=lambda p: (pairs[p], p))
+    if pairs[best] < 2:
+        break
+    merges.append(best)
+    vocab = merge(best, vocab)
+    words = "   ".join(" ".join(s) + f" ({n})" for s, n in vocab.items())
+    print(f"merge {step:2d}: {best[0]!r} + {best[1]!r} ({pairs[best]}x)  ->  {words}")
+
+# 3. the learned vocabulary: every character, plus every merged piece
+units = sorted({u for w in corpus for u in w} | {"</w>"})
+units += [a + b for a, b in merges if a + b not in units]
+token_id = {u: i for i, u in enumerate(units)}
+print(f"\nVocabulary ({len(units)} pieces):")
+print("  " + ",  ".join(f"{i}:{u}" for u, i in token_id.items()))
+
+def encode(word):
+    symbols = list(word) + ["</w>"]
+    for pair in merges:                      # apply merges in learned order
+        symbols = list(merge(pair, {tuple(symbols): 1}))[0]
+    return symbols
+
+# 4. encode a new sentence into tokens and token IDs
+sentence = "lowest newer"
+print(f"\nEncoding {sentence!r}:")
+ids = []
+for word in sentence.split():
+    pieces = encode(word)
+    word_ids = [token_id.get(p) for p in pieces]
+    ids += word_ids
+    shown = [str(i) if i is not None else "?" for i in word_ids]
+    print(f"  {word:8s} -> {' '.join(pieces):18s} ids [{', '.join(shown)}]")
+
+# 5. the handoff: each token ID selects one row of the embedding table
+d = 4                                            # toy embedding size
+rng = np.random.default_rng(0)
+E = rng.normal(0, 1, (len(units), d)).round(2)    # the embedding table
+print(f"\nEmbedding table E has shape {E.shape}  (|V| = {len(units)}, d = {d})")
+for i in ids:
+    if i is None:
+        print("  a piece is not in the vocabulary: add its characters to the corpus")
+    else:
+        print(f"  id {i:2d}  {units[i]:8s} -> E[{i}] = {E[i].tolist()}")
+```
+
+:::::
+
+Follow the output. The first merges build the ending "est</w>" from "t", "s" and "e", because "newest" and "widest" share it. Then "low" is assembled. When the new word "lowest" arrives, it is encoded as two known pieces, `low` and `est</w>`: exactly the child's *play* + *ing*. "newer" was never seen, and the corpus never joined "e" and "r", so it falls back to small pieces. In step 5, each ID simply picks one row of $E$. That is the handoff to embeddings.
 
 # A vocabulary, and then a vector
 
-- Each token id is just an index in a table. The embedding is the row of that table: a learned vector.
-- Nearby vectors tend to play similar roles, but this is not a magic map of meaning; it is a useful starting point the later layers can move.
-- Planned: one paragraph on positional information (the model also needs to know *order*), with a pointer to [The Transformer](generative-transformer.qmd) and [Language model architecture](language-model-architecture.qmd) rather than a second architecture lesson.
+The token IDs are only addresses. The first layer of the model, the **token embedding layer**, turns each address into a vector.
 
-# What this page will not do
+::: {.fig-on-white}
+![Raw text is tokenized, and each token looks up its vector in the token embedding layer, which draws on the vocabulary.](/images/tokenization/token-embedding-layer.png){fig-alt="A diagram. At the top, Raw Text holds the sentence LLMs are cool. An arrow leads down to Tokenized Text, five boxes: LLM, #s, are, cool and a full stop. On the left, a Vocabulary panel lists pieces such as LLM, cool, are, #s, go and me. Dashed lines link the vocabulary to a box labelled Token Embedding Layer, which shows short rows of coloured squares beside pieces such as LLM, me, cool and go. Below, five rows of coloured squares are labelled LLM, #s, are, cool and the full stop." .lightbox fig-align="center" width="90%"}
+:::
 
-- It will not become a survey of every tokenizer (BPE, WordPiece, SentencePiece) or a recipe for training one. A sketch of the idea, and pointers, is enough.
-- Context windows, packing, and serving belong with [Language model inference](language-model-inference.qmd) and, for production, with System Design / MLOps, not here.
+::: {.column-margin}
+**A token ID is a row number. The embedding is the row.**
+:::
 
-# Planned diagrams
+In the diagram, "LLMs are cool." becomes five tokens: `LLM`, `#s`, `are`, `cool` and `.`. The `#s` piece is a continuation piece, the plural ending, marked the WordPiece way. Each token then leaves the embedding layer as its own short row of numbers.
 
-- Light and dark: a short sentence split into subword tokens, then each token looked up in a small embedding table.
-- Optional: the same word, split differently by two vocabularies, to show that "token count" is a choice.
+Formally, the embedding layer is one learned matrix
 
-# Planned references
+$$
+E \in \mathbb{R}^{|V| \times d}
+$$
 
-- The gaps already named on the [Large Language Models](generative-llm.qmd) pointer page.
-- [Language model architecture](language-model-architecture.qmd) and [What is a language model?](what-is-a-language-model.qmd).
-- Standard tokenizer write-ups (Sennrich et al. on BPE; the SentencePiece paper) in References, not as pasted text.
+with one row per vocabulary entry and $d$ columns, the embedding size. A token with ID $i \in \{0, \dots, |V|-1\}$ selects row $i$:
+
+$$
+\mathbf{e}_i = E_{i,:} \in \mathbb{R}^{d}
+$$
+
+This lookup is the same as multiplying $E$ by a one-hot vector that is $1$ at position $i$ and $0$ everywhere else, which is why it fits neatly into the network. In [Transformer by hand II](transformer-by-hand-2.qmd), the table has $37{,}000$ rows of $512$ numbers.
+
+The rows of $E$ are learned during training, together with all the other weights. Pieces used in similar ways tend to end up with similar rows, but a token embedding is only a starting point: the layers above rewrite each vector using its neighbours. What these vectors mean as geometry, and how whole sentences and images are embedded and compared, is the subject of [Embeddings](embeddings.qmd).
+
+**Order matters.** A lookup gives the same vector to a token wherever it appears, so "dog bites man" and "man bites dog" would start from the same three vectors. The model therefore adds **positional information**, a vector or a rotation that depends on the token's place in the sequence. How that is done is explained in [The Transformer](generative-transformer.qmd) and worked through step by step in [Transformer by hand](transformer-by-hand.qmd).
+
+# Practical consequences
+
+Tokenization looks like plumbing, but it shapes what a model can do and what it costs.
+
+- **Context windows are counted in tokens.** A limit of, say, $128{,}000$ tokens is a limit on tokenizer output, not on words. Text that splits into more tokens, such as code or some other languages, fills the window faster.
+- **APIs charge per token.** Input and output are billed by token count, so the tokenizer decides the price of a request. The same paragraph can cost more in one language than in another.
+- **Letters are hidden.** The model sees tokens, not characters. Asked how many "r"s are in "strawberry", it may get it wrong, because "strawberry" can arrive as one or two chunks with no visible letters. Spelling, rhyming and reversing words are hard for the same reason.
+- **Arithmetic depends on digit splits.** If a tokenizer cuts numbers into uneven groups, the same digits land in different pieces depending on their neighbours, and carrying becomes harder to learn. Many newer tokenizers split every digit into its own token.
+- **Special tokens steer the model.** Some vocabulary entries are never text. `<|endoftext|>` marks the boundary between documents; BOS and EOS mark the beginning and end of a sequence; chat models use role tokens to separate the system, user and assistant turns. How generation stops at an end token is covered in [Language model inference](language-model-inference.qmd).
+
+::: {.column-margin}
+**If the tokenizer hides it, the model has to work harder to see it.**
+:::
+
+# In one table
+
+| Stage or choice | What happens | Keep in mind |
+| --- | --- | --- |
+| Preprocessing | Optional cleaning and normalization | Byte-level tokenizers change almost nothing |
+| Characters | One token per character | Tiny vocabulary, very long sequences |
+| Whole words | One token per word | Huge vocabulary, unknown words |
+| Subwords | Common words whole, rare words in pieces | The usual choice; nothing is unknown |
+| BPE | Merge the most frequent neighbouring pair until size $\lvert V \rvert$ | Merges are replayed in learned order |
+| Token IDs | Each token's position in the vocabulary | An address, not a meaning |
+| Embedding lookup | ID $i$ selects row $i$ of $E \in \mathbb{R}^{\lvert V \rvert \times d}$ | Learned with the model; position is added next |
+
+# FAQ
+
+**Is a token a word?**
+Sometimes. A common word is usually one token, but a rare word is several, and a token can also be a space plus a word, a punctuation mark, or part of a number.
+
+**Why not just use characters?**
+It works, but sequences become several times longer, and attention cost grows quickly with length. Subwords keep sequences short without losing any text.
+
+**Can the tokenizer change after the model is trained?**
+Not freely. The embedding table has one row per vocabulary entry, and each row was learned for its token. A different tokenizer would give different IDs, and the rows would no longer match.
+
+**Why do models miscount letters in a word?**
+Because they never see the letters separately when the word is one or two tokens. The information is not lost for good, but it is packed inside the token and has to be recovered indirectly.
+
+**Do two models tokenize the same text the same way?**
+Only if they share a tokenizer. Otherwise token counts, pieces and IDs differ, which is one reason token counts from one provider's pricing page do not carry over to another.
 
 # See also
 
-- [What is a language model?](what-is-a-language-model.qmd)
-- [Language model architecture](language-model-architecture.qmd)
-- [Language model training](language-model-training.qmd)
-- [The Transformer](generative-transformer.qmd)
+- [What is a language model?](what-is-a-language-model.qmd), for what the model does with its tokens: predicting the next one.
+- [Embeddings](embeddings.qmd), for what vectors represent as geometry, similarity and vector search.
+- [Transformer by hand](transformer-by-hand.qmd), for token embeddings and positions worked through with numbers.
+- [Language model architecture](language-model-architecture.qmd), for where the embedding layer sits in the full model.
+- [Language model inference](language-model-inference.qmd), for how tokens are generated, counted and stopped.
