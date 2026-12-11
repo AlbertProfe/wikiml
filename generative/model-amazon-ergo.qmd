@@ -1,0 +1,223 @@
+---
+title: "Amazon Ergo (1.1T-A55B)"
+subtitle: "1.1 trillion parameters, 55B active, and a 3:1 sliding-window + global NoPE attention stack"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**Amazon Ergo** is a text-only model built for software engineering, reasoning and long-running agentic work. It is large, with **1.1 trillion** parameters, but only **55B** (5.0%) are active for any token. Two design choices carry the page. The first is a feed-forward stack of 63 sparse ReLU² Mixture-of-Experts layers with extra care for stability at this size. The second is an attention stack in which three layers out of four look only at a short window, so the long-context cache stays bounded.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | December 1, 2026, by Amazon Frontier Model Research (FMR) |
+| **License** | Amazon Ergo Open-Weights License |
+| **Modality** | Text only |
+| **Parameters** | 1.1T total, 55B active per token (5.0%) |
+| **Checkpoints** | MXFP4 (626 GB), MXFP8 (1.17 TB), BF16 (2.22 TB) |
+| **Context** | 1,048,576 tokens (1M), up to 128K output tokens |
+| **Shape** | 64 layers, hidden size 8,192, vocabulary 262,144 |
+| **Feed-forward** | 1 leading dense ReLU² layer (intermediate 32,768) + 63 sparse MoE layers |
+| **Experts per MoE layer** | 256 routed ReLU² (intermediate 4,096, top-8 active) + 1 shared ReLU² (intermediate 8,192) |
+| **Attention** | GQA: 64 query heads, 8 KV heads, head dim 128, QK-Norm. 48 local sliding-window layers (512 tokens, RoPE) + 16 global layers (NoPE) |
+| **KV cache per token (bf16)** | 256 KiB |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [Amazon-FMR/Ergo on Hugging Face](https://huggingface.co/Amazon-FMR/Ergo){.external target="_blank"}, the model card and weights
+- [Hugging Face Transformers: Ergo docs](https://huggingface.co/docs/transformers/model_doc/ergo){.external target="_blank"}
+- [Sebastian Raschka's LLM Architecture Gallery: Amazon Ergo 1.1T-A55B](https://sebastianraschka.com/llm-architecture-gallery/models/amazon-ergo-1-1t-a55b/){.external target="_blank"}
+:::
+
+::: {.column-margin}
+**1.1T stored, 55B working.** A frontier coding and agent model, with a long-context cache kept in check.
+:::
+
+The big idea is **stability and bounded memory at the same time**. At 1.1T parameters, small numerical problems turn into failed training runs, so Ergo normalises experts, gates its residual connections and keeps the sensitive parts in `float32`. At 1M tokens, a normal attention cache would be enormous, so Ergo caps most layers at a 512-token window. [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd) is a good companion read: a different answer to the same two problems.
+
+# The 3:1 attention stack
+
+All 64 layers use **grouped-query attention (GQA)**: 64 query heads share 8 key/value heads, each of dimension 128, with a QK-Norm on queries and keys. What changes is how far each layer looks.
+
+- **48 local layers** use sliding-window attention over the last **512 tokens**, with RoPE positions.
+- **16 global layers**, every 4th one, attend to the **whole context** and use **NoPE**: no positional embedding at all.
+
+So the stack is one repeating four-layer block, repeated 16 times:
+
+```{mermaid}
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 6, "bottom": 30}}}}%%
+flowchart TD
+  subgraph blk["One block, repeated 16 times (64 layers)"]
+    L1["Layer 1 · Local<br/>sliding window 512 · RoPE<br/>GQA 64 Q / 8 KV"] --> L2["Layer 2 · Local<br/>sliding window 512 · RoPE<br/>GQA 64 Q / 8 KV"]
+    L2 --> L3["Layer 3 · Local<br/>sliding window 512 · RoPE<br/>GQA 64 Q / 8 KV"]
+    L3 --> L4["Layer 4 · Global<br/>whole context · NoPE<br/>GQA 64 Q / 8 KV"]
+  end
+  L4 --> NEXT["Next block<br/>(3 local, then 1 global)"]
+
+  classDef local stroke:#0072B2,stroke-width:3px
+  classDef glob stroke:#AA4499,stroke-width:3px,stroke-dasharray:6 4
+  class L1,L2,L3 local
+  class L4 glob
+```
+
+::: {.column-margin}
+**Three short-sighted layers, then one that sees everything.** 48 local + 16 global = 64.
+:::
+
+The local layers are cheap and keep the nearby text sharp. The global layers carry information across the whole million tokens. Why no positions in the global layers? Without any positional embedding, those layers match on content alone, and they are not tied to the position range seen in training. That is the usual argument for NoPE in the long-range layers, and the local RoPE layers still tell the model what is near what.
+
+The payoff is the KV cache. A local layer never keeps more than 512 positions, however long the text. Only the 16 global layers grow with the context. At short lengths Ergo's cache is large per token (**256 KiB in bf16**, because 64 layers each hold 8 KV heads), but it is **bounded on 48 of the 64 layers** at long context. The cell below shows how much that matters.
+
+::: {.callout-tip}
+# Everyday example
+
+Reading a long novel, you remember the last page word for word, which is your local window. You also keep a short list of the big plot points from the whole book, which is your global view. You do not carry every sentence of chapter 3 in your head to read chapter 30.
+:::
+
+# One dense layer and 63 ReLU² MoE layers
+
+The feed-forward stack is **1 dense layer followed by 63 sparse MoE layers**.
+
+**The dense layer first.** Layer 1 is an ordinary feed-forward block (intermediate size 32,768) that every token goes through. The usual argument, not a quotation from Amazon, is that at the very first layer the vectors are still plain token embeddings with little context, so a router has little to go on. A dense layer starts the work with everything on.
+
+**ReLU².** Each expert is a feed-forward block with the activation
+
+$$
+\text{ReLU}^2(x) = \max(0, x)^2
+$$
+
+Every negative input becomes exactly zero, as in ReLU, and the positive ones are squared, so small activations shrink and large ones stand out. The result is **naturally sparse**: many hidden units are exactly zero for a given token.
+
+**The experts.** Each of the 63 MoE layers has **256 routed experts** (intermediate 4,096) and **1 shared expert** (intermediate 8,192). The router sends each token to its **top-8** routed experts. The shared expert always runs.
+
+**Sigmoid top-k routing.** Each expert gets an independent sigmoid score, not a softmax shared across experts:
+
+$$
+s_i = \sigma(w_i \cdot x), \qquad \mathcal{T} = \text{top-8}\,(s_i + b_i)
+$$
+
+The bias $b_i$ is the **DeepSeek-style load-balancing bias**: it is nudged up for under-used experts and down for over-used ones, and it **only affects which experts are selected**, never the weights used to mix their outputs. The routed output is multiplied by a scaling factor $\approx 2.83 = 2\sqrt{2}$.
+
+::: {.column-margin}
+**The bias picks, the score weighs.** Load balancing without distorting the output.
+:::
+
+**Stability at 1.1T.** Three habits keep a model this large steady:
+
+- a **per-expert output RMSNorm**, so no expert's output can dominate the mix;
+- **gated residual connections**, with pre- and post-norm around attention and the MLP and a learned **per-dimension residual gate**;
+- **float32** for the residual stream, embeddings, norms, residual gates and LM head, while the bulk of the matrix maths stays in lower precision.
+
+::: {.callout-tip}
+# Everyday example
+
+A committee of 256 specialists is too many to hear on every question. A clerk (the router) calls the 8 who fit, and a standing generalist (the shared expert) always attends. A chair (the RMSNorm) makes sure no speaker is so loud that the others are drowned out.
+:::
+
+# Try it: KV-cache growth at 1M context
+
+The cache for one layer stores a key and a value for each remembered token: $2 \times 8 \text{ heads} \times 128 \times 2 \text{ bytes (bf16)} = 4$ KiB per token per layer. Multiply by layers and tokens. A model with **64 global layers** keeps every token in every layer. Ergo keeps every token in only **16** of them and at most 512 tokens in the other **48**. The cell compares the two, assuming the same GQA shape (8 KV heads, head dim 128) for both. Change `WINDOW` or the lengths and press Run.
+
+::::: {.code-unit #ex-mod-2 data-id="Ex#MOD-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">KV cache: all-global vs Ergo's 48 local + 16 global layers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">ergo</span> <span class="code-unit-tag">kv-cache</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-2](#ex-mod-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+LAYERS, GLOBAL, LOCAL = 64, 16, 48
+WINDOW = 512                  # sliding-window size of the local layers
+KV_HEADS, HEAD_DIM, BYTES = 8, 128, 2          # GQA shape, bf16
+
+per_token_per_layer = 2 * KV_HEADS * HEAD_DIM * BYTES      # K and V
+print("KV per token, all 64 layers:", LAYERS * per_token_per_layer / 1024, "KiB")
+
+def gib(n_bytes):
+    return n_bytes / 2 ** 30
+
+def all_global(n):
+    return LAYERS * n * per_token_per_layer
+
+def ergo(n):
+    return (GLOBAL * n + LOCAL * min(n, WINDOW)) * per_token_per_layer
+
+lengths = [4_096, 16_384, 65_536, 262_144, 1_048_576]
+print()
+print(f"{'tokens':>10s} {'all global':>12s} {'Ergo':>10s} {'saving':>8s}")
+for n in lengths:
+    a, e = gib(all_global(n)), gib(ergo(n))
+    print(f"{n:>10,d} {a:>9.1f} GiB {e:>7.2f} GiB {a / e:>7.2f}x")
+```
+
+:::::
+
+At 4K tokens the saving is only about $2.9\times$, because short texts fit inside the window anyway. As the text grows, the 48 local layers stay flat at 512 tokens and the saving climbs toward $64/16 = 4\times$: at 1M tokens, about 256 GiB for an all-global stack against about 64 GiB for Ergo. Capping 75% of the layers at 512 tokens cuts long-context cache memory by nearly four times.
+
+::: {.column-margin}
+**The ceiling is 4×.** 64 layers over the 16 that still grow with the context.
+:::
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Total and active parameters | 1.1T total, 55B active (5.0%) |
+| Attention | GQA, QK-Norm | 64 Q heads, 8 KV heads, head dim 128 |
+| Local layers | Sliding window with RoPE | 48 layers, 512 tokens |
+| Global layers | Whole context, no positions (NoPE) | 16 layers, every 4th |
+| KV cache | Bounded on 48 of 64 layers | 256 KiB per token (bf16) |
+| Dense layer | First feed-forward block, all tokens | 1 layer, intermediate 32,768 |
+| MoE layers | ReLU² experts, sigmoid top-8 | 63 layers, 256 routed + 1 shared |
+| Stability | Expert RMSNorm, gated residuals, float32 | Residual stream, norms, LM head in float32 |
+| Context | Input and output | 1M in, up to 128K out |
+
+# FAQ
+
+**Is Ergo "1.1T" or "55B"?**
+Both. 1.1T is every parameter you must store. 55B is what a single token uses, 5.0% of the total.
+
+**Why are there three checkpoint sizes?**
+They are the same model at different precisions: MXFP4 (626 GB), MXFP8 (1.17 TB) and BF16 (2.22 TB). Lower precision needs less memory at some cost in fidelity.
+
+**If local layers see only 512 tokens, how does Ergo use a 1M context?**
+Through the 16 global layers, which see everything, and through depth: what a local layer learns about a nearby chunk can be carried forward by the residual stream and read by later global layers.
+
+**Why does the KV cache look big at 256 KiB per token?**
+That figure counts all 64 layers at full length. It is the cost per token at short lengths. At long context, 48 layers stop growing, which is what the cell above measures.
+
+**What does the sigmoid router change compared with a softmax router?**
+Each expert is scored on its own, so choosing one expert does not take probability away from another.
+
+**Does the bias change the model's output?**
+No. It only shifts which experts are selected. The mixing weights come from the scores alone.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd), which bounds the cache with sparse attention and linear layers instead.
+- [LLMs: Inference](llm-inference.qmd), for what a KV cache is and how it is served.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.
