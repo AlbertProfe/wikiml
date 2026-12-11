@@ -43,7 +43,7 @@ A library shelved by title can only help you if you remember the title. A librar
 A computer cannot read meaning. It can only do arithmetic. So an embedding model turns its input — a sentence, a block of code, a photo — into a list of numbers of **fixed length**, called a *vector*:
 
 $$
-	ext{embed}(	ext{"puppy"}) = [,0.12,; -0.84,; 0.45,; dots,]
+\text{embed}(\text{"puppy"}) = [\,0.12,; -0.84,; 0.45,; \dots\,]
 $$
 
 Whatever the input, the output has the same length. A one-word query and a ten-page document both come out as, say, 768 numbers. That is what lets us compare them.
@@ -102,20 +102,20 @@ At each step the model is nudged in two ways. Positive pairs are pulled **closer
 Written as a loss to minimise, one common form is
 
 $$
-mathcal{L} = -log rac{e^{,	ext{sim}(q,,p^{+})/	au}}{sum_{j} e^{,	ext{sim}(q,,p_j)/	au}}
+\mathcal{L} = -\log \frac{e^{\,\text{sim}(q,\,p^{+})/\tau}}{\sum_{j} e^{\,\text{sim}(q,\,p_j)/\tau}}
 $$
 
-where $q$ is an item, $p^{+}$ its true partner, the $p_j$ are the partner plus a batch of mismatched items, and $	au$ is a small "temperature". Read it as a contest: the true partner should out-score every impostor. After millions of such contests, the space has organised itself, and a vector that has never been seen lands in the right neighbourhood.
+where $q$ is an item, $p^{+}$ its true partner, the $p_j$ are the partner plus a batch of mismatched items, and $\tau$ is a small "temperature". Read it as a contest: the true partner should out-score every impostor. After millions of such contests, the space has organised itself, and a vector that has never been seen lands in the right neighbourhood.
 
 # Similarity = angle between vectors
 
-Once everything is a vector, "how related are these two?" becomes a geometry question. The usual answer is **cosine similarity**: the cosine of the angle $	heta$ between the vectors.
+Once everything is a vector, "how related are these two?" becomes a geometry question. The usual answer is **cosine similarity**: the cosine of the angle $\theta$ between the vectors.
 
 $$
-cos(	heta) = rac{mathbf{a}cdotmathbf{b}}{|mathbf{a}|,|mathbf{b}|}
+\cos(\theta) = \frac{\mathbf{a}\cdot\mathbf{b}}{\|\mathbf{a}\|\,\|\mathbf{b}\|}
 $$
 
-The top is the dot product, $mathbf{a}cdotmathbf{b}=sum_i a_i b_i$. The bottom divides out the two lengths $|mathbf{a}|=sqrt{sum_i a_i^2}$, so only the **direction** is left.
+The top is the dot product, $\mathbf{a}\cdot\mathbf{b}=\sum_i a_i b_i$. The bottom divides out the two lengths $\|\mathbf{a}\|=\sqrt{\sum_i a_i^2}$, so only the **direction** is left.
 
 ::: {.fig-on-white}
 ![Cosine similarity compares the angle, not the length.](/images/embeddings/05-cosine-similarity.png){fig-alt="Two arrows from one point close together are marked about 1.0, very similar. A right angle of 90 degrees is marked about 0.0, unrelated. Two arrows pointing in opposite directions at 180 degrees are marked about minus 1.0, opposite." .lightbox fig-align="center" width="85%"}
@@ -127,9 +127,9 @@ The top is the dot product, $mathbf{a}cdotmathbf{b}=sum_i a_i b_i$. The bottom d
 
 | Angle | Cosine | Reading |
 | --- | --- | --- |
-| $0^circ$ | $approx 1.0$ | Pointing the same way: very similar |
-| $90^circ$ | $approx 0.0$ | At right angles: unrelated |
-| $180^circ$ | $approx -1.0$ | Opposite directions: opposite meaning |
+| $0^\circ$ | $\approx 1.0$ | Pointing the same way: very similar |
+| $90^\circ$ | $\approx 0.0$ | At right angles: unrelated |
+| $180^\circ$ | $\approx -1.0$ | Opposite directions: opposite meaning |
 
 **Why direction beats length.** A long document and a one-line summary about the same topic produce vectors of different length but nearly the same direction. If we compared raw distances, the long one would look "far away". Cosine ignores length, so they match. Many embedding models also return vectors already scaled to length $1$, and then the cosine is just the dot product.
 
@@ -175,7 +175,7 @@ Three things to notice. Apart from "puppy" itself, the retriever scores highest 
 
 # How search stays fast
 
-You have a million stored vectors and one query. The honest method is to compute the cosine against every one of them and keep the best. That is a **linear scan**, and its cost grows with the size of the collection: $O(N cdot d)$ for $N$ vectors of $d$ dimensions. At a million vectors it is already too slow for a chat box, and at a billion it is hopeless.
+You have a million stored vectors and one query. The honest method is to compute the cosine against every one of them and keep the best. That is a **linear scan**, and its cost grows with the size of the collection: $O(N \cdot d)$ for $N$ vectors of $d$ dimensions. At a million vectors it is already too slow for a chat box, and at a billion it is hopeless.
 
 ::: {.fig-on-white}
 ![Scanning every vector is too slow. An ANN index jumps to the right neighbourhood.](/images/embeddings/06-ann-hnsw.png){fig-alt="A street map with many small houses. A query with three dots on the left, and a solid blue path with a few waypoints labelled HNSW ANN index leads quickly to a dashed circle of three houses on the right, labelled: ANN index finds the right neighbourhood fast. A grey note says one million vectors is too slow to scan one by one." .lightbox fig-align="center" width="85%"}
@@ -185,7 +185,7 @@ You have a million stored vectors and one query. The honest method is to compute
 **Highways instead of visiting every house in a city.**
 :::
 
-The fix is an **Approximate Nearest Neighbour** (ANN) index. It gives up a guarantee, since it may occasionally miss the true best match, in exchange for a huge speed-up. One popular index is **HNSW**, hierarchical navigable small worlds. It links vectors into a layered graph. The top layers hold a few vectors with long links, like motorways. The lower layers hold more vectors with shorter links, like streets. A search enters at the top, hops toward the query along the long links, and drops down a layer when it can get no closer. The number of hops grows roughly like $log N$ instead of $N$.
+The fix is an **Approximate Nearest Neighbour** (ANN) index. It gives up a guarantee, since it may occasionally miss the true best match, in exchange for a huge speed-up. One popular index is **HNSW**, hierarchical navigable small worlds. It links vectors into a layered graph. The top layers hold a few vectors with long links, like motorways. The lower layers hold more vectors with shorter links, like streets. A search enters at the top, hops toward the query along the long links, and drops down a layer when it can get no closer. The number of hops grows roughly like $\log N$ instead of $N$.
 
 ::: {.callout-tip}
 # Everyday example
@@ -220,8 +220,8 @@ Two rules follow.
 | Embedding | A fixed-length vector of numbers | The numbers matter only relative to others |
 | Many dimensions | 384, 768, 1536 or more traits | Pictures are 2D shadows |
 | Contrastive learning | Pull positive pairs together, push negatives apart | This is how the map gets its shape |
-| Cosine similarity | $cos	heta = dfrac{mathbf{a}cdotmathbf{b}}{|mathbf{a}||mathbf{b}|}$ | Direction, not length; about $1$, $0$ or $-1$ |
-| ANN and HNSW | Layered graph, roughly $log N$ hops | Fast, and rarely off by one neighbour |
+| Cosine similarity | $\cos\theta = \dfrac{\mathbf{a}\cdot\mathbf{b}}{\|\mathbf{a}\|\|\mathbf{b}\|}$ | Direction, not length; about $1$, $0$ or $-1$ |
+| ANN and HNSW | Layered graph, roughly $\log N$ hops | Fast, and rarely off by one neighbour |
 | One model | Query and data share a model | Switching means re-embedding all |
 
 # FAQ
@@ -247,4 +247,16 @@ No. Re-embed everything, as in the catch above. A half-and-half index returns re
 - [Indexing for RAG](/rag/rag-indexing.qmd), for chunking, contextual retrieval and where the vector index fits.
 - [Retrievers for RAG](/rag/rag-retrieval.qmd), for dense, sparse and hybrid search.
 
-<small>The seven diagrams on this page are from a carousel by [@a_s_k_0_3](https://x.com/a_s_k_0_3){.external target="_blank"}.</small>
+<small>The seven diagrams on this page are from a carousel by [@a_s_k_0_3](https://x.com/a_s_k_0_3){.external target="_blank"}.</small> The original cards are in the [cards folder on GitHub](https://github.com/AlbertProfe/wikiml/tree/master/images/embeddings/cards){.external target="_blank"}.
+
+::: {.callout-note collapse="true"}
+## Original cards (01–07)
+
+- Card 01: [How embeddings connect meaning](/images/embeddings/cards/card-01.jpg){target="_blank"}
+- Card 02: [What is an embedding?](/images/embeddings/cards/card-02.jpg){target="_blank"}
+- Card 03: [The map has many dimensions](/images/embeddings/cards/card-03.jpg){target="_blank"}
+- Card 04: [How models learn the map](/images/embeddings/cards/card-04.jpg){target="_blank"}
+- Card 05: [Similarity = angle between vectors](/images/embeddings/cards/card-05.jpg){target="_blank"}
+- Card 06: [How search stays fast](/images/embeddings/cards/card-06.jpg){target="_blank"}
+- Card 07: [One important catch](/images/embeddings/cards/card-07.jpg){target="_blank"}
+:::
