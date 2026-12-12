@@ -15,20 +15,321 @@ format:
       - ../tools/fold-long-code.html
       - ../tools/copy-code.html
 number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
 ---
 
 ::: {.labs}
 📘 **Lab#FU02-4: Cross-Entropy Loss**
 
-In this lab you will write cross-entropy loss, the number that says how wrong a classifier is: small when the model gives the true class a high probability, large when it is confidently wrong.
+In this lab you will:
+
+1. See why a plain error, $|y - p|$, is not harsh enough when a classifier is confidently wrong.
+2. Write binary cross-entropy, $L = -\frac{1}{n}\sum_{i=1}^{n}\left[y_i \ln(p_i) + (1 - y_i)\ln(1 - p_i)\right]$, where the true label switches between the two log terms.
+3. Write categorical cross-entropy, $L = -\frac{1}{n}\sum_{i=1}^{n}\sum_{c=1}^{C} y_{i,c} \ln(p_{i,c})$, where a one-hot label picks out the true class.
+4. Clip predictions with $\varepsilon = 10^{-7}$ so that $\ln(0)$ never breaks the computation, and plot how the penalty grows as the model's confidence goes wrong.
 :::
 
-::: {.callout-note}
-This lab is a placeholder and is still in progress.
+![Cross-entropy loss, $\text{Loss} = -\ln(p)$, where $p$ is the model's predicted probability for the correct class. When the model gives the correct class $p = 0.99$, the loss is only $0.01$; when it gives it $p = 0.01$, the loss jumps to $4.6$. The core idea: punish confident wrong predictions.](/images/labs/fu02-4/cross-entropy-hero.png){.lightbox width=85% fig-align="center" fig-alt="Dark-navy graphic titled Core idea: punish confident wrong predictions, with the formula Loss = -ln(p) in yellow and the note where p = model's predicted probability for the correct class. Below, a plot of Loss against predicted probability p: a falling curve, a red dot at the top left labelled p=0.01 : loss = 4.6! and a green dot at the bottom right labelled p=0.99 : loss = 0.01."}
+
+In [Lab#FU02-3](mlab02-3.qmd) softmax turned the model's raw scores into probabilities: its confidence for each class. This lab answers the next question: **how do we tell the model how wrong it was?** Cross-entropy loss compares the predicted distribution with the actual answer and produces a single number, high when the model is confidently wrong and low when it is right. It is the loss function behind almost every classifier, and behind every token prediction in GPT. The lower the loss, the better; a perfect prediction gives a loss of 0. The editors below are live Python in the browser, with no install. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** Solve [Lab#FU02-3: Softmax](mlab02-3.qmd) first. You should be comfortable with three ideas. **Logarithms**: $\ln(x)$ goes to $-\infty$ as $x$ goes to $0$, which is why cross-entropy penalizes confident wrong predictions so heavily. **Sigmoid and softmax** ([Lab#FU02-2](mlab02-2.qmd) and [Lab#FU02-3](mlab02-3.qmd)): they produce the predicted probabilities that cross-entropy evaluates. And **NumPy broadcasting**: element-wise operations on arrays make the loss computation vectorized. For the theory, see [Probability essentials: likelihood, and why cross-entropy is an expectation](maths/maths-probability.qmd#likelihood-and-why-cross-entropy-is-an-expectation).
+
+# The problem
+
+Write two functions that each return a single loss, rounded to 4 decimal places.
+
+1. **Binary cross-entropy**, for two classes. Inputs: `y_true` (true labels, 0 or 1) and `y_pred` (predicted probabilities), both 1D NumPy arrays of type `NDArray[np.float64]`.
+
+$$
+L = -\frac{1}{n}\sum_{i=1}^{n}\left[y_i \ln(p_i) + (1 - y_i)\ln(1 - p_i)\right]
+$$
+
+where $y_i \in \{0, 1\}$ is the true label and $p_i$ is the predicted probability.
+
+2. **Categorical cross-entropy**, for multiple classes. Inputs: `y_true` (one-hot encoded) and `y_pred` (predicted probabilities per class), both 2D arrays.
+
+$$
+L = -\frac{1}{n}\sum_{i=1}^{n}\sum_{c=1}^{C} y_{i,c} \ln(p_{i,c})
+$$
+
+where $y_{i,c}$ is 1 if sample $i$ belongs to class $c$ and $p_{i,c}$ is the predicted probability of that class.
+
+Use NumPy operations, **no Python loops**.
+
+| Example | kind | `y_true` | `y_pred` | output |
+|:--:|:--:|:--:|:--:|:--:|
+| 1 | binary | `[1, 0, 1]` | `[0.9, 0.1, 0.8]` | `0.1446` |
+| 2 | categorical | `[[1, 0, 0], [0, 1, 0]]` | `[[0.9, 0.05, 0.05], [0.1, 0.8, 0.1]]` | `0.1643` |
+
+In Example 1, the true label picks which term applies. Sample 1 ($y = 1$) takes $\ln(0.9)$. Sample 2 ($y = 0$) takes $\ln(1 - 0.1) = \ln(0.9)$. Sample 3 ($y = 1$) takes $\ln(0.8)$. The average loss is $-\frac{1}{3}\left[\ln(0.9) + \ln(0.9) + \ln(0.8)\right] = 0.1446$. The model is confident and correct, so the loss is low.
+
+# Creating the algorithm
+
+We do not start with the formula. We start with the questions that lead to it.
+
+## Why is plain error not harsh enough?
+
+The simplest way to score a prediction is the distance between the answer and the prediction, $|y - p|$. Suppose the true label is $y = 1$. A model that says $p = 0.6$ gets an error of $0.4$, and a model that says $p = 0.01$ gets an error of $0.99$. So far, so good: the wrong model is penalized more.
+
+But look at the size of the penalty. Being almost sure of the wrong answer costs only about two and a half times as much as a mild mistake. And the penalty stops at 1, however wrong the model is. We want something stronger: a loss that grows **slowly** while the model is right, and **explodes** when it is confidently wrong, so that training is pushed hardest exactly where the model is most mistaken.
+
+## Why $-\ln(p)$?
+
+Let $p$ be the probability the model gives to the **correct** class. The function $-\ln(p)$ has exactly the shape we want, as the picture at the top shows.
+
+- If $p = 0.99$, the model is confident and right: $-\ln(0.99) \approx 0.01$, a tiny loss.
+- If $p = 0.5$, the model is unsure: $-\ln(0.5) \approx 0.69$.
+- If $p = 0.01$, the model is confident and wrong: $-\ln(0.01) \approx 4.6$, a huge loss.
+
+As $p$ goes to $0$, $-\ln(p)$ goes to $+\infty$: there is no ceiling. As $p$ goes to $1$, $-\ln(p)$ goes to $0$: a perfect prediction costs nothing. The curve is flat on the right and steep on the left, so the punishment is **asymmetric**. That asymmetry is what drives learning.
+
+![Wrong vs right prediction, true label Cat. On the left the model says Cat 90%, and the loss is only $0.1054$. On the right the model says Cat 10%, and the loss is $2.3026$. The wrong prediction costs about 22 times more.](/images/labs/fu02-4/wrong-vs-right.png){.lightbox width=95% fig-align="center" fig-alt="Wide dark-navy comparison card titled Wrong vs Right Prediction, True label: Cat. Left, in green: Model says Cat 90%, a short bar, Loss = 0.1054, Low loss! Right, in red: Model says Cat 10%, a tall bar, Loss = 2.3026, High loss! Footer in yellow: Wrong prediction costs 22x more!"}
+
+The same true label, Cat, with two predictions. Saying Cat with 90% costs $-\ln(0.9) \approx 0.1054$. Saying Cat with only 10% costs $-\ln(0.1) \approx 2.3026$, about 22 times more. Both predictions miss by the same distance from certainty, but the confident miss is punished far more.
+
+## Why does binary cross-entropy have two terms?
+
+For a yes/no problem the model outputs one probability $p_i$, the probability that the label is 1 (for example, from a sigmoid). The true label can be 1 or 0, and in each case "the probability of the correct class" is different:
+
+- If $y_i = 1$, the correct class has probability $p_i$, so the loss is $-\ln(p_i)$.
+- If $y_i = 0$, the correct class has probability $1 - p_i$, so the loss is $-\ln(1 - p_i)$.
+
+Instead of writing an if-statement, we write both terms and let the label switch one of them off:
+
+$$
+-\left[y_i \ln(p_i) + (1 - y_i)\ln(1 - p_i)\right]
+$$
+
+When $y_i = 1$, the factor $(1 - y_i)$ is 0 and only $-\ln(p_i)$ survives. When $y_i = 0$, the factor $y_i$ is 0 and only $-\ln(1 - p_i)$ survives. Finally we average over the $n$ samples and get the binary cross-entropy above.
+
+## How does categorical cross-entropy pick the true class?
+
+With more than two classes, the model outputs a whole row of probabilities per sample (for example, from a softmax), and the true label is written as a **one-hot** row: a 1 in the position of the true class and 0 everywhere else.
+
+When we multiply $y_{i,c} \ln(p_{i,c})$ class by class, every class with $y_{i,c} = 0$ becomes 0, and only the true class, where $y_{i,c} = 1$, keeps its $\ln(p_{i,c})$. So the inner sum $\sum_{c=1}^{C} y_{i,c} \ln(p_{i,c})$ is simply the log-probability of the true class. In NumPy, summing over the classes means summing along `axis=1`, one result per sample. Then we average over the $n$ samples and change the sign.
+
+So categorical cross-entropy is the same idea as the binary one: look only at the probability the model gave to the correct class, and take $-\ln$ of it.
+
+## Why clip with $\varepsilon = 10^{-7}$?
+
+A confident model can output a probability of exactly 0 for the correct class, especially after rounding. Then $\ln(0) = -\infty$, the loss becomes `inf`, and any gradient computed from it becomes `nan`: training breaks.
+
+The fix is to **clip** every predicted probability into $[\varepsilon,\ 1 - \varepsilon]$ with a small $\varepsilon = 10^{-7}$:
+
+$$
+p \leftarrow \min\bigl(\max(p,\ \varepsilon),\ 1 - \varepsilon\bigr)
+$$
+
+A 0 becomes $10^{-7}$, whose $-\ln$ is about 16.1: still a very large penalty, but a finite one. A 1 becomes $1 - 10^{-7}$, so $\ln(1 - p)$ is safe too. PyTorch's built-in cross-entropy handles this need automatically.
+
+That is the whole algorithm. Four steps: clip, take the logs, pick the term for the true label (or the true class), average and change the sign.
+
+# By hand first
+
+**Binary.** Take $y_\text{true} = [1,\ 0,\ 1]$ and $y_\text{pred} = [0.9,\ 0.1,\ 0.8]$.
+
+| Sample | $y$ | $p$ | Loss term |
+|:--:|:--:|:--:|:--:|
+| 1 | 1 | 0.9 | $-\ln(0.9) = 0.10536$ |
+| 2 | 0 | 0.1 | $-\ln(1 - 0.1) = -\ln(0.9) = 0.10536$ |
+| 3 | 1 | 0.8 | $-\ln(0.8) = 0.22314$ |
+
+Average: $(0.10536 + 0.10536 + 0.22314) / 3 = 0.14462$, which rounds to $0.1446$. Every sample is confident and right, so every term is small.
+
+**Categorical.** Take $y_\text{true} = [[1, 0, 0],\ [0, 1, 0]]$ and $y_\text{pred} = [[0.7, 0.2, 0.1],\ [0.1, 0.8, 0.1]]$.
+
+| Sample | True class | Predicted probability | Loss term |
+|:--:|:--:|:--:|:--:|
+| 1 | class 0 | 0.7 | $-\ln(0.7) = 0.35667$ |
+| 2 | class 1 | 0.8 | $-\ln(0.8) = 0.22314$ |
+
+Average: $(0.35667 + 0.22314) / 2 = 0.28991$, which rounds to $0.2899$. The other probabilities in each row, 0.2, 0.1 and 0.1, are multiplied by 0 and do not appear.
+
+In Example 2 the first sample gives the true class 0.9 instead of 0.7, so the loss is lower: $(-\ln(0.9) - \ln(0.8)) / 2 = (0.10536 + 0.22314) / 2 = 0.16425$, which rounds to $0.1643$.
+
+# Code it
+
+Now we write it. NumPy applies each operation to the whole array at once: `np.clip` clips every prediction, `np.log` takes the logarithm of every element, and `np.mean` averages. In the categorical version, `np.sum(..., axis=1)` adds up the classes of each sample and leaves one number per sample.
+
+::: {.callout-tip}
+# Try it
+
+Change the arrays in the checks and press Run. Try making one prediction confidently wrong, for example `y_pred = [0.01, 0.1, 0.8]` in Example 1: the loss jumps. Then try `y_pred = [1.0, 0.0, 1.0]`, a perfect prediction: the loss is 0.0 (up to rounding).
 :::
+
+::: {.code-unit #lab-fu02-4 data-id="Lab#FU02-4" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Binary and categorical cross-entropy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">loss</span> <span class="code-unit-tag">cross-entropy</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Lab#FU02-4](#lab-fu02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from numpy.typing import NDArray
+
+
+class Solution:
+    def binary_cross_entropy(self, y_true: NDArray[np.float64], y_pred: NDArray[np.float64]) -> float:
+        epsilon = 1e-7
+        y_pred = np.clip(y_pred, epsilon, 1 - epsilon)   # keep predictions away from 0 and 1
+        loss = -np.mean(y_true * np.log(y_pred) + (1 - y_true) * np.log(1 - y_pred))
+        return round(loss, 4)
+
+    def categorical_cross_entropy(self, y_true: NDArray[np.float64], y_pred: NDArray[np.float64]) -> float:
+        epsilon = 1e-7
+        y_pred = np.clip(y_pred, epsilon, 1 - epsilon)
+        loss = -np.mean(np.sum(y_true * np.log(y_pred), axis=1))   # sum over classes, then average over samples
+        return round(loss, 4)
+
+
+s = Solution()
+
+# Example 1: binary, confident and correct
+y_true_b = np.array([1.0, 0.0, 1.0])
+y_pred_b = np.array([0.9, 0.1, 0.8])
+print("Example 1, binary:     ", s.binary_cross_entropy(y_true_b, y_pred_b), "(expected 0.1446)")
+
+# Example 2: categorical, one-hot labels
+y_true_c = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+y_pred_c = np.array([[0.9, 0.05, 0.05], [0.1, 0.8, 0.1]])
+print("Example 2, categorical:", s.categorical_cross_entropy(y_true_c, y_pred_c), "(expected 0.1643)")
+
+# The categorical walkthrough from the page
+y_pred_w = np.array([[0.7, 0.2, 0.1], [0.1, 0.8, 0.1]])
+print("Walkthrough, categorical:", s.categorical_cross_entropy(y_true_c, y_pred_w), "(expected 0.2899)")
+
+# The asymmetric penalty: confident and right vs confident and wrong, true label 1
+print("p = 0.99, true label 1:", s.binary_cross_entropy(np.array([1.0]), np.array([0.99])), "(small)")
+print("p = 0.01, true label 1:", s.binary_cross_entropy(np.array([1.0]), np.array([0.01])), "(huge)")
+
+# Wrong vs right from the picture: true label Cat
+print("Cat 90%:", s.binary_cross_entropy(np.array([1.0]), np.array([0.9])), " Cat 10%:", s.binary_cross_entropy(np.array([1.0]), np.array([0.1])))
+
+# Edge case: a prediction of exactly 0 is safe thanks to the epsilon clipping
+print("p = 0.0, true label 1: ", s.binary_cross_entropy(np.array([1.0]), np.array([0.0])), "(finite, about -ln(1e-7))")
+with np.errstate(divide="ignore"):
+    print("Without clipping:      ", -np.log(0.0), "<- undefined")
+
+# A perfect prediction gives a loss of 0
+print("Perfect, binary:       ", s.binary_cross_entropy(y_true_b, y_true_b), "(expected 0.0)")
+```
+:::
+
+A prediction of exactly 0 for the true label gives about $16.1181$, which is $-\ln(10^{-7})$: the clipping turned the 0 into $10^{-7}$. Without clipping, `np.log(0.0)` gives `-inf`.
+
+# The penalty curve, live
+
+The next card draws the loss of one sample against the predicted probability $p$. The blue curve is the loss when the true label is 1, $-\ln(p)$: it is small on the right and shoots up on the left. The orange curve is the loss when the true label is 0, $-\ln(1 - p)$: its mirror image. The dashed grey line is the plain error $|y - p|$ for $y = 1$, which never goes above 1.
+
+The dots mark your own guess, `p_guess`. Edit it and run the card again. Move it from 0.9 down to 0.5, then to 0.1 and 0.01, and watch how the penalty grows when the true label is 1.
+
+::: {.code-unit #ex-fu02-4 data-id="Ex#FU02-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Cross-entropy penalty: -ln(p) vs plain error</div>
+<div class="code-unit-tags"><span class="code-unit-tag">loss</span> <span class="code-unit-tag">cross-entropy</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU02-4](#ex-fu02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 4.5
+import numpy as np
+import matplotlib.pyplot as plt
+
+p_guess = 0.1                     # edit me: the model's predicted probability that the label is 1
+
+eps = 1e-7
+p = np.linspace(0.001, 0.999, 500)
+loss_y1 = -np.log(p)              # true label 1: the correct class has probability p
+loss_y0 = -np.log(1 - p)          # true label 0: the correct class has probability 1 - p
+
+g = np.clip(p_guess, eps, 1 - eps)
+g_y1 = -np.log(g)
+g_y0 = -np.log(1 - g)
+
+fig, ax = plt.subplots(figsize=(9, 4.5))
+ax.plot(p, loss_y1, linewidth=2, label="true label 1:  -ln(p)")
+ax.plot(p, loss_y0, linewidth=2, label="true label 0:  -ln(1 - p)")
+ax.plot(p, 1 - p, linewidth=1.5, linestyle="--", color="gray", label="plain error |1 - p| (true label 1)")
+ax.scatter([p_guess], [g_y1], s=70, zorder=5, color="tab:blue")
+ax.scatter([p_guess], [g_y0], s=70, zorder=5, color="tab:orange")
+ax.annotate(f"p = {p_guess}: loss = {g_y1:.4f}", (p_guess, g_y1), xytext=(8, 8), textcoords="offset points")
+ax.annotate(f"p = {p_guess}: loss = {g_y0:.4f}", (p_guess, g_y0), xytext=(8, 8), textcoords="offset points")
+ax.axvline(p_guess, color="gray", linewidth=0.8, linestyle=":")
+ax.set_ylim(0, 7)
+ax.set_xlabel("predicted probability p")
+ax.set_ylabel("loss")
+ax.set_title("Cross-entropy loss of one sample")
+ax.legend(fontsize=8)
+ax.grid(True, color="#dddddd")
+fig.tight_layout()
+plt.show()
+
+print(f"your guess p = {p_guess}")
+print(f"  true label 1: loss = {g_y1:.4f}   plain error = {abs(1 - p_guess):.4f}")
+print(f"  true label 0: loss = {g_y0:.4f}   plain error = {abs(0 - p_guess):.4f}")
+for v in [0.99, 0.9, 0.5, 0.1, 0.01]:
+    print(f"p = {v:4}:  -ln(p) = {-np.log(v):.4f}   plain error |1 - p| = {1 - v:.4f}")
+```
+:::
+
+With `p_guess = 0.1` and true label 1, the cross-entropy loss is about 2.3026, while the plain error is 0.9. At $p = 0.01$ the loss is about 4.6052, but the plain error is only 0.99. At $p = 0.99$ the loss is about 0.0101, almost nothing. The plain error treats a confident mistake as just a little worse than a small one; cross-entropy does not.
+
+# Complexity
+
+- **Time:** $O(N \cdot C)$, where $N$ is the number of samples and $C$ is the number of classes ($C = 1$ stored probability per sample in the binary case).
+- **Space:** $O(N \cdot C)$, for the intermediate arrays.
+
+# Common pitfalls
+
+**Forgetting to clip predictions.** Without epsilon clipping, $\ln(0)$ produces $-\infty$ and breaks training.
+
+```python
+# Wrong: log(0) is undefined
+loss = -np.mean(y_true * np.log(y_pred))
+
+# Correct: clip away from 0 and 1
+y_pred = np.clip(y_pred, 1e-7, 1 - 1e-7)
+loss = -np.mean(y_true * np.log(y_pred))
+```
+
+**Mixing up binary and categorical.** Binary cross-entropy expects 1D arrays, one probability per sample. Categorical cross-entropy expects 2D arrays, one probability per class per sample, and must sum over the classes (`axis=1`) before averaging over samples.
+
+```python
+# Wrong: using the BCE formula on one-hot encoded multi-class data
+loss = -np.mean(y_true * np.log(y_pred) + (1 - y_true) * np.log(1 - y_pred))
+
+# Correct: for multi-class, sum over classes first, then average over samples
+loss = -np.mean(np.sum(y_true * np.log(y_pred), axis=1))
+```
+
+**Forgetting the minus sign.** Every logarithm of a probability is 0 or negative, so without the minus sign the loss comes out negative.
+
+**Averaging over the wrong axis.** With `np.mean` over the whole 2D array, the loss is also divided by the number of classes. Sum over classes first, then average over samples.
+
+# In the GPT project
+
+This lab becomes `foundations/loss.py`. Cross-entropy loss is what the GPT training loop minimizes. At each position, the model predicts a distribution over the vocabulary, and cross-entropy measures how well that distribution matches the actual next token.
+
+# Key takeaways
+
+- Cross-entropy loss is the standard for classification because it heavily penalizes confident wrong predictions via the $-\ln$ function.
+- Epsilon clipping prevents $\ln(0)$ errors. This is such a common need that PyTorch's built-in `cross_entropy` handles it automatically.
+- Binary cross-entropy handles two classes; categorical cross-entropy generalizes to any number of classes using one-hot labels.
+- The lower the loss, the better; a perfect prediction gives a loss of 0.
 
 # See also
 
-- [Probability and statistics essentials](maths/maths-probability.qmd#likelihood-and-why-cross-entropy-is-an-expectation) — likelihood, and why cross-entropy is an expectation
 - [Lab#FU02-3: Softmax](mlab02-3.qmd)
+- [Lab#FU02-2: Sigmoid & ReLU](mlab02-2.qmd)
+- [Probability and statistics essentials](maths/maths-probability.qmd#likelihood-and-why-cross-entropy-is-an-expectation) — likelihood, and why cross-entropy is an expectation
 - [Foundations: Labs](labs.qmd)
