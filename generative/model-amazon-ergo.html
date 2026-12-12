@@ -30,6 +30,7 @@ ul.task-list li input[type="checkbox"] {
 <script src="../site_libs/quarto-search/fuse.min.js"></script>
 <script src="../site_libs/quarto-search/quarto-search.js"></script>
 <meta name="quarto:offset" content="../">
+<link href="../generative/model-kimi-k3-1.html" rel="next">
 <link href="../generative/model-qwen4-35b-a3b.html" rel="prev">
 <link href="..//images/home/favicon.ico" rel="icon">
 <script src="../site_libs/quarto-html/quarto.js"></script>
@@ -45,6 +46,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
 <script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
 <link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
+<script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -233,6 +237,10 @@ window.Quarto = {
         <li>
     <a class="dropdown-item" href="../foundations/maths/maths-markov-chains.html">
  <span class="dropdown-text">Markov Chains</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../foundations/maths/maths-self-attention.html">
+ <span class="dropdown-text">Self-attention: the maths, step by step</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../foundations/maths/maths-optimization.html">
@@ -706,6 +714,10 @@ window.Quarto = {
     <a class="dropdown-item" href="../generative/model-amazon-ergo.html">
  <span class="dropdown-text">Amazon Ergo (1.1T-A55B)</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/model-kimi-k3-1.html">
+ <span class="dropdown-text">Kimi K3.1 Pro (2.8T)</span></a>
+  </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Labs</li>
         <li>
@@ -1151,6 +1163,12 @@ window.Quarto = {
  <span class="menu-text">Amazon Ergo (1.1T-A55B)</span></a>
   </div>
 </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../generative/model-kimi-k3-1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Kimi K3.1 Pro (2.8T)</span></a>
+  </div>
+</li>
       </ul>
   </li>
         <li class="px-0"><hr class="sidebar-divider hi "></li>
@@ -1212,9 +1230,11 @@ window.Quarto = {
    
   <ul>
   <li><a href="#fact-card-and-the-big-idea" id="toc-fact-card-and-the-big-idea" class="nav-link active" data-scroll-target="#fact-card-and-the-big-idea">Fact card and the big idea</a></li>
+  <li><a href="#the-architecture-at-a-glance" id="toc-the-architecture-at-a-glance" class="nav-link" data-scroll-target="#the-architecture-at-a-glance">The architecture at a glance</a></li>
   <li><a href="#the-31-attention-stack" id="toc-the-31-attention-stack" class="nav-link" data-scroll-target="#the-31-attention-stack">The 3:1 attention stack</a></li>
   <li><a href="#one-dense-layer-and-63-relu²-moe-layers" id="toc-one-dense-layer-and-63-relu²-moe-layers" class="nav-link" data-scroll-target="#one-dense-layer-and-63-relu²-moe-layers">One dense layer and 63 ReLU² MoE layers</a></li>
   <li><a href="#try-it-kv-cache-growth-at-1m-context" id="toc-try-it-kv-cache-growth-at-1m-context" class="nav-link" data-scroll-target="#try-it-kv-cache-growth-at-1m-context">Try it: KV-cache growth at 1M context</a></li>
+  <li><a href="#benchmarks" id="toc-benchmarks" class="nav-link" data-scroll-target="#benchmarks">Benchmarks</a></li>
   <li><a href="#in-one-table" id="toc-in-one-table" class="nav-link" data-scroll-target="#in-one-table">In one table</a></li>
   <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
   <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also">See also</a></li>
@@ -1301,7 +1321,7 @@ Fact card
 </tr>
 <tr class="even">
 <td><strong>Attention</strong></td>
-<td>GQA: 64 query heads, 8 KV heads, head dim 128, QK-Norm. 48 local sliding-window layers (512 tokens, RoPE) + 16 global layers (NoPE)</td>
+<td>GQA: 64 query heads, 8 KV heads, head dim 128, learned Q/K RMSNorm. 48 local sliding-window layers (512 tokens, RoPE) + 16 global layers (NoPE)</td>
 </tr>
 <tr class="odd">
 <td><strong>KV cache per token (bf16)</strong></td>
@@ -1332,6 +1352,33 @@ Official links
 <div class="no-row-height column-margin column-container"><div class="">
 <p><strong>1.1T stored, 55B working.</strong> A frontier coding and agent model, with a long-context cache kept in check.</p>
 </div></div><p>The big idea is <strong>stability and bounded memory at the same time</strong>. At 1.1T parameters, small numerical problems turn into failed training runs, so Ergo normalises experts, gates its residual connections and keeps the sensitive parts in <code>float32</code>. At 1M tokens, a normal attention cache would be enormous, so Ergo caps most layers at a 512-token window. <a href="../generative/model-qwen4-35b-a3b.html">Qwen4 (35B-A3B)</a> is a good companion read: a different answer to the same two problems.</p>
+</section>
+<section id="the-architecture-at-a-glance" class="level1 page-columns page-full">
+<h1>The architecture at a glance</h1>
+<p>Sebastian Raschka’s diagram shows one decoder block, repeated 64 times, with the details of the feed-forward part zoomed in on the right. Read it from the bottom up.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/models/ergo/ergo-architecture.png" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Amazon Ergo (1.1T-A55B) architecture diagram by Sebastian Raschka."><img src="../images/models/ergo/ergo-architecture.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%" alt="Architecture diagram on a dark background titled Amazon Ergo (1.1T-A55B). Sample input text goes into Tokenized text, a Token embedding layer (embedding width 8,192), then a block repeated 64 times, then a Final RMSNorm and a Linear output layer (vocabulary size 262,144). Inside the block: Pre-RMSNorm 1, then GQA and SWA in a 3 to 1 ratio with Q/K RMSNorm and RoPE/NoPE, then Post-RMSNorm 1 and a Gated blend; then Pre-RMSNorm 2, Dense FFN or MoE, Post-RMSNorm 2 and a second Gated blend. Left notes: attention pattern, 3 local layers then 1 global, 48 local plus 16 global layers, 512-token sliding window, local RoPE and global NoPE; attention heads, 64 query heads, 8 KV heads, 128 dimensions per head, learned Q/K RMSNorm, learned residual gates; native context 1M tokens; block 1 uses a dense ReLU squared FFN of width 32,768. A dotted box shows the feed-forward ReLU squared module (Linear, ReLU squared, Linear, Output RMSNorm; routed FFN width 4,096, shared FFN width 8,192). A second dotted box shows the MoE layer: a Router sends each token to feed-forward experts numbered 1 to 256 plus 1 shared expert, and the outputs are summed. Active parameters: 55B of 1.1T per token (5.0%), 8 of 256 routed experts and 1 shared expert in blocks 2 to 64, router input width 8,192."></a></p>
+</figure>
+</div>
+<figcaption>Amazon Ergo (1.1T-A55B) architecture diagram by Sebastian Raschka.</figcaption>
+</figure>
+</div>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<p><strong>One block, 64 times.</strong> Attention (3 local : 1 global), then a dense FFN in block 1 or a MoE in blocks 2 to 64, each wrapped in norms and a gated blend.</p>
+</div></div><p><em>Diagram: Sebastian Raschka, <a href="https://sebastianraschka.com/llm-architecture-gallery/models/amazon-ergo-1-1t-a55b/" class="external" target="_blank">LLM Architecture Gallery</a>.</em></p>
+<p>What the picture says, step by step:</p>
+<ol type="1">
+<li><strong>Tokenized text</strong> goes through a <strong>token embedding layer</strong> of width <strong>8,192</strong>.</li>
+<li>Each of the <strong>64 blocks</strong> has an <strong>attention part</strong> (Pre-RMSNorm 1, then GQA with sliding-window attention (SWA) and global layers in a 3:1 ratio, with learned Q/K RMSNorm, then Post-RMSNorm 1) and a <strong>feed-forward part</strong> (Pre-RMSNorm 2, then a dense FFN or a MoE, then Post-RMSNorm 2).</li>
+<li>Each part is added back through a <strong>gated blend</strong>: the residual connection has <strong>learned gates</strong> instead of a plain sum.</li>
+<li>After block 64 come a final RMSNorm and a linear output layer over <strong>262,144</strong> tokens.</li>
+<li><strong>Block 1</strong> uses a dense ReLU² FFN of width 32,768. <strong>Blocks 2 to 64</strong> use the MoE on the right: a router picks <strong>8 of 256</strong> routed experts (width 4,096) and <strong>1 shared expert</strong> (width 8,192) always runs. That is <strong>55B of 1.1T</strong> parameters per token, or 5.0%.</li>
+</ol>
+<p>The next section takes the attention stack apart with a simpler diagram of the same 3:1 pattern.</p>
 </section>
 <section id="the-31-attention-stack" class="level1 page-columns page-full">
 <h1>The 3:1 attention stack</h1>
@@ -1449,6 +1496,69 @@ eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiTEFZ
 <div class="no-row-height column-margin column-container"><div class="">
 <p><strong>The ceiling is 4×.</strong> 64 layers over the 16 that still grow with the context.</p>
 </div></div></section>
+<section id="benchmarks" class="level1 page-columns page-full">
+<h1>Benchmarks</h1>
+<p>Amazon’s model card compares Ergo with other open-weight models. The chart below shows the five rows that matter for software engineering. <strong>FMR-Bench</strong> is Amazon’s own internal benchmark of real engineering tasks, so those three scores come from the model’s authors.</p>
+<div class="fig-on-white">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/models/ergo/ergo-benchmarks.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Ergo against seven other open-weight models on five coding benchmarks."><img src="../images/models/ergo/ergo-benchmarks.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:95.0%" alt="Five bar charts of coding benchmarks, each ranking Ergo against Kimi K3.1 Pro, GLM 5.3, Mistral Large 4, Inkling 2 Small, Muse Spark Open, Beam and Nemotron 3 Ultra. AI SWE (FMR-Bench, pass@1): Ergo 65.4 first, then Kimi K3.1 Pro 58.6. Ultra Long Horizon (FMR-Bench, pass@1): Ergo 20.5, then Kimi K3.1 Pro 13.1. Code Quality (FMR-Bench, rubric score): Ergo 32.1, then Kimi K3.1 Pro 28.1. FrontierSWE v2 (score): Ergo 31.5, then GLM 5.3 30.2 and Kimi K3.1 Pro 29.3. DeepSWE (pass@1): Kimi K3.1 Pro 77.9 first, then Ergo 74.2 and GLM 5.3 69.5."></a></p>
+</figure>
+</div>
+<figcaption>Ergo against seven other open-weight models on five coding benchmarks.</figcaption>
+</figure>
+</div>
+</div>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<p><strong>First on four of five, second on DeepSWE.</strong> Chart as published in Amazon’s model card.</p>
+</div></div><table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Benchmark</th>
+<th>Metric</th>
+<th>Ergo</th>
+<th>Kimi K3.1 Pro</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>AI SWE (FMR-Bench, internal)</td>
+<td>pass@1</td>
+<td><strong>65.4</strong></td>
+<td>58.6</td>
+</tr>
+<tr class="even">
+<td>Ultra Long Horizon (FMR-Bench, internal)</td>
+<td>pass@1</td>
+<td><strong>20.5</strong></td>
+<td>13.1</td>
+</tr>
+<tr class="odd">
+<td>Code Quality (FMR-Bench, internal)</td>
+<td>rubric score</td>
+<td><strong>32.1</strong></td>
+<td>28.1</td>
+</tr>
+<tr class="even">
+<td>FrontierSWE v2</td>
+<td>score</td>
+<td><strong>31.5</strong></td>
+<td>29.3</td>
+</tr>
+<tr class="odd">
+<td>DeepSWE</td>
+<td>pass@1</td>
+<td>74.2</td>
+<td><strong>77.9</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Ergo’s own card lists more rows than the chart, and not all favour it: for example, on Terminal-Bench 4.0 it reports 46.2 for Ergo and 63.3 for Kimi K3.1 Pro. The chart is a selection. Read all rows in the <a href="https://huggingface.co/Amazon-FMR/Ergo" class="external" target="_blank">model card</a> before drawing a conclusion, and remember that each lab uses its own harness and settings.</p>
+<p><em>Chart: Amazon Ergo model card on Hugging Face.</em></p>
+</section>
 <section id="in-one-table" class="level1">
 <h1>In one table</h1>
 <table class="caption-top table">
@@ -1510,6 +1620,11 @@ eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiTEFZ
 <td>Input and output</td>
 <td>1M in, up to 128K out</td>
 </tr>
+<tr class="even">
+<td>Benchmarks</td>
+<td>Chart from Amazon’s card</td>
+<td>AI SWE 65.4, DeepSWE 74.2</td>
+</tr>
 </tbody>
 </table>
 </section>
@@ -1527,6 +1642,7 @@ eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiTEFZ
 <ul>
 <li><a href="../generative/models-index.html">Models</a>, the section landing page and the side-by-side table.</li>
 <li><a href="../generative/model-qwen4-35b-a3b.html">Qwen4 (35B-A3B)</a>, which bounds the cache with sparse attention and linear layers instead.</li>
+<li><a href="../generative/model-kimi-k3-1.html">Kimi K3.1 Pro (2.8T)</a>, which does the same with a fixed-size recurrent memory in three layers out of four.</li>
 <li><a href="../generative/llm-inference.html">LLMs: Inference</a>, for what a KV cache is and how it is served.</li>
 <li><a href="../generative/evolution-of-llm-architecture.html">Evolution of LLM Architecture</a>, for how dense, sparse and hybrid designs got here.</li>
 </ul>
@@ -3097,6 +3213,9 @@ window.document.addEventListener("DOMContentLoaded", function (event) {
       </a>          
   </div>
   <div class="nav-page nav-page-next">
+      <a href="../generative/model-kimi-k3-1.html" class="pagination-link" aria-label="Kimi K3.1 Pro (2.8T)">
+        <span class="nav-page-text">Kimi K3.1 Pro (2.8T)</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
   </div>
 </nav>
 </div> <!-- /content -->
@@ -3120,6 +3239,38 @@ window.document.addEventListener("DOMContentLoaded", function (event) {
     </div>
   </div>
 </footer>
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
 
 
 
