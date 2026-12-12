@@ -88,6 +88,27 @@ $$
 
 Queries, keys and values are packed into matrices. The scaling $1/\sqrt{d_k}$ stops the dot products growing with the key size and flattening the softmax. The paper contrasts this with Bahdanau's additive attention: the scores are similar in spirit, but a dot product is a much better fit for fast matrix multiplication on a GPU.
 
+The equation behind transformers, read in four steps:
+
+1. $QK^{\top}$: how well each query matches each key.
+2. $\div \sqrt{d_k}$: keeps the variance near 1, so softmax doesn't saturate.
+3. Softmax, after a causal mask ($-\infty$ above the diagonal).
+4. $\times V$: a weighted mix of the values.
+
+::: {.fig-on-white}
+![How to read the attention formula, from the scores $QK^{\top}$ to the combined context vectors.](/images/attention/attention-formula-vizuara.webp){#fig-attention-formula fig-alt="Infographic titled How to read this formula from the Attention is all you need paper. At the top, Attention(Q, K, V) equals softmax of Q K transpose over the square root of d sub k, times V, with coloured boxes around softmax, Q K transpose, the square root of d sub k, and V. Four numbered steps: 1. Instead of dot product of input (X) with itself, take dot product of Q with K. 2. Scale this dot product to make the variance about 1. 3. Take Softmax after applying -infinity upper triangular mask [not shown in the equation]. 4. Then multiply these attention weights with Values to get the context vector. Below, a purple banner reads Q, K, V: Input X transformed to Query, Key and Value space. Inputs X pass through weight matrices Wq1 and Wq2, Wk1 and Wk2, Wv1 and Wv2 to give queries Q1 and Q2, keys K1 and K2, and values V1 and V2. Q and K give attention scores, shown as small grids with a black upper triangle where the mask is applied. Softmax of the masked, scaled attention scores gives the attention weights. After dropout, some weights are randomly dropped and the remaining ones are scaled up. The weights are multiplied by the values to give context vectors Z1 and Z2, which are joined into the combined context vectors Z. Credit @mathemetica and vision-transformer.vizuara.ai." .lightbox fig-align="center" width="80%"}
+:::
+
+::: {.column-margin}
+**Read it left to right.** $Q$ and $K$ set the scores, the scores become weights, and the weights mix $V$. Two heads, $Z_1$ and $Z_2$, end up side by side in $Z$.
+:::
+
+*Diagram: [@mathemetica](https://x.com/mathemetica){.external target="_blank"}, [vision-transformer.vizuara.ai](https://vision-transformer.vizuara.ai){.external target="_blank"}.*
+
+The diagram follows the same four steps and shows what happens around them. The input $X$ is turned into queries, keys and values by learned weight matrices. The attention scores carry the causal mask: the black upper triangle is where scores are set to $-\infty$, so after the softmax those positions get weight zero (see [Masking](#masking) below). During training, attention dropout randomly drops some weights and scales up the rest. The picture also shows two heads: each head produces its own context vectors, $Z_1$ and $Z_2$, and the heads are joined into the combined context vectors $Z$.
+
+For the same formula worked step by step, with small numbers and a runnable cell, see [Self-attention: the maths, step by step](../foundations/maths/maths-self-attention.qmd).
+
 ## Multi-head attention
 
 One attention can focus on one kind of relationship. The paper runs $h$ attentions in parallel — the **heads** — each with its own learned projections of $Q$, $K$ and $V$. The heads are concatenated and projected back to $d_{\text{model}}$.
@@ -247,6 +268,7 @@ The abstract and Table 2 report 41.8. The paragraph in §6.1 writes 41.0. We hav
 # See also
 
 - [The evolution of attention](evolution-of-attention.qmd) — the path from Bahdanau to the Transformer, and then to cheaper attention.
+- [Self-attention: the maths, step by step](../foundations/maths/maths-self-attention.qmd) — the attention formula worked through with small numbers.
 - [Transformer by hand](transformer-by-hand.qmd) — one block, with small integer matrices, that you can also run in the page.
 - [Language model architecture](language-model-architecture.qmd) — a builder's overview, from n-grams to decoder-only models and mixed attention.
 - [Language model training](language-model-training.qmd) — the modern training recipe around the same next-token loss.
