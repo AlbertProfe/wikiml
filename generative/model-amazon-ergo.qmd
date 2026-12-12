@@ -37,7 +37,7 @@ pyodide:
 | **Shape** | 64 layers, hidden size 8,192, vocabulary 262,144 |
 | **Feed-forward** | 1 leading dense ReLU² layer (intermediate 32,768) + 63 sparse MoE layers |
 | **Experts per MoE layer** | 256 routed ReLU² (intermediate 4,096, top-8 active) + 1 shared ReLU² (intermediate 8,192) |
-| **Attention** | GQA: 64 query heads, 8 KV heads, head dim 128, QK-Norm. 48 local sliding-window layers (512 tokens, RoPE) + 16 global layers (NoPE) |
+| **Attention** | GQA: 64 query heads, 8 KV heads, head dim 128, learned Q/K RMSNorm. 48 local sliding-window layers (512 tokens, RoPE) + 16 global layers (NoPE) |
 | **KV cache per token (bf16)** | 256 KiB |
 :::
 
@@ -54,6 +54,28 @@ pyodide:
 :::
 
 The big idea is **stability and bounded memory at the same time**. At 1.1T parameters, small numerical problems turn into failed training runs, so Ergo normalises experts, gates its residual connections and keeps the sensitive parts in `float32`. At 1M tokens, a normal attention cache would be enormous, so Ergo caps most layers at a 512-token window. [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd) is a good companion read: a different answer to the same two problems.
+
+# The architecture at a glance
+
+Sebastian Raschka's diagram shows one decoder block, repeated 64 times, with the details of the feed-forward part zoomed in on the right. Read it from the bottom up.
+
+![Amazon Ergo (1.1T-A55B) architecture diagram by Sebastian Raschka.](/images/models/ergo/ergo-architecture.png){fig-alt="Architecture diagram on a dark background titled Amazon Ergo (1.1T-A55B). Sample input text goes into Tokenized text, a Token embedding layer (embedding width 8,192), then a block repeated 64 times, then a Final RMSNorm and a Linear output layer (vocabulary size 262,144). Inside the block: Pre-RMSNorm 1, then GQA and SWA in a 3 to 1 ratio with Q/K RMSNorm and RoPE/NoPE, then Post-RMSNorm 1 and a Gated blend; then Pre-RMSNorm 2, Dense FFN or MoE, Post-RMSNorm 2 and a second Gated blend. Left notes: attention pattern, 3 local layers then 1 global, 48 local plus 16 global layers, 512-token sliding window, local RoPE and global NoPE; attention heads, 64 query heads, 8 KV heads, 128 dimensions per head, learned Q/K RMSNorm, learned residual gates; native context 1M tokens; block 1 uses a dense ReLU squared FFN of width 32,768. A dotted box shows the feed-forward ReLU squared module (Linear, ReLU squared, Linear, Output RMSNorm; routed FFN width 4,096, shared FFN width 8,192). A second dotted box shows the MoE layer: a Router sends each token to feed-forward experts numbered 1 to 256 plus 1 shared expert, and the outputs are summed. Active parameters: 55B of 1.1T per token (5.0%), 8 of 256 routed experts and 1 shared expert in blocks 2 to 64, router input width 8,192." .lightbox fig-align="center" width="95%"}
+
+::: {.column-margin}
+**One block, 64 times.** Attention (3 local : 1 global), then a dense FFN in block 1 or a MoE in blocks 2 to 64, each wrapped in norms and a gated blend.
+:::
+
+*Diagram: Sebastian Raschka, [LLM Architecture Gallery](https://sebastianraschka.com/llm-architecture-gallery/models/amazon-ergo-1-1t-a55b/){.external target="_blank"}.*
+
+What the picture says, step by step:
+
+1. **Tokenized text** goes through a **token embedding layer** of width **8,192**.
+2. Each of the **64 blocks** has an **attention part** (Pre-RMSNorm 1, then GQA with sliding-window attention (SWA) and global layers in a 3:1 ratio, with learned Q/K RMSNorm, then Post-RMSNorm 1) and a **feed-forward part** (Pre-RMSNorm 2, then a dense FFN or a MoE, then Post-RMSNorm 2).
+3. Each part is added back through a **gated blend**: the residual connection has **learned gates** instead of a plain sum.
+4. After block 64 come a final RMSNorm and a linear output layer over **262,144** tokens.
+5. **Block 1** uses a dense ReLU² FFN of width 32,768. **Blocks 2 to 64** use the MoE on the right: a router picks **8 of 256** routed experts (width 4,096) and **1 shared expert** (width 8,192) always runs. That is **55B of 1.1T** parameters per token, or 5.0%.
+
+The next section takes the attention stack apart with a simpler diagram of the same 3:1 pattern.
 
 # The 3:1 attention stack
 
@@ -181,6 +203,30 @@ At 4K tokens the saving is only about $2.9\times$, because short texts fit insid
 **The ceiling is 4×.** 64 layers over the 16 that still grow with the context.
 :::
 
+# Benchmarks
+
+Amazon's model card compares Ergo with other open-weight models. The chart below shows the five rows that matter for software engineering. **FMR-Bench** is Amazon's own internal benchmark of real engineering tasks, so those three scores come from the model's authors.
+
+::: {.fig-on-white}
+![Ergo against seven other open-weight models on five coding benchmarks.](/images/models/ergo/ergo-benchmarks.webp){fig-alt="Five bar charts of coding benchmarks, each ranking Ergo against Kimi K3.1 Pro, GLM 5.3, Mistral Large 4, Inkling 2 Small, Muse Spark Open, Beam and Nemotron 3 Ultra. AI SWE (FMR-Bench, pass@1): Ergo 65.4 first, then Kimi K3.1 Pro 58.6. Ultra Long Horizon (FMR-Bench, pass@1): Ergo 20.5, then Kimi K3.1 Pro 13.1. Code Quality (FMR-Bench, rubric score): Ergo 32.1, then Kimi K3.1 Pro 28.1. FrontierSWE v2 (score): Ergo 31.5, then GLM 5.3 30.2 and Kimi K3.1 Pro 29.3. DeepSWE (pass@1): Kimi K3.1 Pro 77.9 first, then Ergo 74.2 and GLM 5.3 69.5." .lightbox fig-align="center" width="95%"}
+:::
+
+::: {.column-margin}
+**First on four of five, second on DeepSWE.** Chart as published in Amazon's model card.
+:::
+
+| Benchmark | Metric | Ergo | Kimi K3.1 Pro |
+| --- | --- | --- | --- |
+| AI SWE (FMR-Bench, internal) | pass@1 | **65.4** | 58.6 |
+| Ultra Long Horizon (FMR-Bench, internal) | pass@1 | **20.5** | 13.1 |
+| Code Quality (FMR-Bench, internal) | rubric score | **32.1** | 28.1 |
+| FrontierSWE v2 | score | **31.5** | 29.3 |
+| DeepSWE | pass@1 | 74.2 | **77.9** |
+
+Ergo's own card lists more rows than the chart, and not all favour it: for example, on Terminal-Bench 4.0 it reports 46.2 for Ergo and 63.3 for Kimi K3.1 Pro. The chart is a selection. Read all rows in the [model card](https://huggingface.co/Amazon-FMR/Ergo){.external target="_blank"} before drawing a conclusion, and remember that each lab uses its own harness and settings.
+
+*Chart: Amazon Ergo model card on Hugging Face.*
+
 # In one table
 
 | Piece | What it does | Number to remember |
@@ -194,6 +240,7 @@ At 4K tokens the saving is only about $2.9\times$, because short texts fit insid
 | MoE layers | ReLU² experts, sigmoid top-8 | 63 layers, 256 routed + 1 shared |
 | Stability | Expert RMSNorm, gated residuals, float32 | Residual stream, norms, LM head in float32 |
 | Context | Input and output | 1M in, up to 128K out |
+| Benchmarks | Chart from Amazon's card | AI SWE 65.4, DeepSWE 74.2 |
 
 # FAQ
 
@@ -219,5 +266,6 @@ No. It only shifts which experts are selected. The mixing weights come from the 
 
 - [Models](models-index.qmd), the section landing page and the side-by-side table.
 - [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd), which bounds the cache with sparse attention and linear layers instead.
+- [Kimi K3.1 Pro (2.8T)](model-kimi-k3-1.qmd), which does the same with a fixed-size recurrent memory in three layers out of four.
 - [LLMs: Inference](llm-inference.qmd), for what a KV cache is and how it is served.
 - [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.

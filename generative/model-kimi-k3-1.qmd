@@ -1,0 +1,296 @@
+---
+title: "Kimi K3.1 Pro (2.8T)"
+subtitle: "2.8T parameters, 104B active, 3 linear layers for every sparse one, and residuals that attend over depth"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**Kimi K3.1 Pro** is Moonshot AI's open-weight, natively multimodal model for coding, 3D creation, financial research and long agentic runs. It has **2.8 trillion** parameters, of which **104B** (3.7%) work on any one token. It is a post-trained version of Kimi K3, so the architecture is K3's, with one change: the periodic full-attention layers are replaced by sparse ones. Three ideas carry the page, one for each direction a signal can travel: along the **sequence**, down the **depth**, and across the **width**.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | November 2026 by Moonshot AI (date in Raschka's gallery: 2026-11-04). Post-trained from Kimi K3 |
+| **License** | Kimi K3.1 Pro License |
+| **Parameters** | 2.8T total, 104B active per token (3.7%) |
+| **Shape** | 93 layers, attention hidden dimension 7,168, 96 attention heads, vocabulary 160K (163,840 in the gallery) |
+| **Attention mix** | 69 Kimi Delta Attention (KDA) + 24 Gated DeepSeek Sparse Attention (Gated DSA) layers. No positional encoding (NoPE) in the sparse layers |
+| **DSA indexer** | 32 heads of 128 dimensions, keeps the top 2,048 tokens |
+| **Feed-forward** | Layer 1 dense, layers 2 to 93 Stable LatentMoE: 896 routed experts (16 selected per token) + 2 shared experts. Latent width 3,584, expert hidden size 3,072, SiTU-GLU activation |
+| **Depth connections** | Block Attention Residuals: 8 blocks (7 × 12 layers + one 9-layer block) |
+| **Context** | 1,048,576 tokens (1M) |
+| **KV cache per token (bf16)** | 33 KiB (gallery figure) |
+| **Modalities** | Text and image input. The MoonViT-V2 vision encoder (401M parameters) is not part of the text-decoder diagram |
+| **Precision** | MXFP4 weights and MXFP8 activations (quantization-aware training) |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [moonshotai/Kimi-K3.1-Pro on Hugging Face](https://huggingface.co/moonshotai/Kimi-K3.1-Pro){.external target="_blank"}, the model card and weights
+- [Moonshot AI on Hugging Face](https://huggingface.co/moonshotai){.external target="_blank"}, the organisation page with the Kimi K3 collection
+- [Kimi K3.1 Pro tech blog](https://www.kimi.ai/blog/kimi-k3-1-pro){.external target="_blank"} and the [Kimi API quickstart](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart){.external target="_blank"} (model name `kimi-k3.1-pro`)
+- [Kimi K3: Open Frontier Intelligence](https://arxiv.org/abs/2607.24653){.external target="_blank"}, the technical report of the base model, with KDA, Attention Residuals and Stable LatentMoE
+- [Kimi Linear](https://arxiv.org/abs/2510.26692){.external target="_blank"}, the paper that introduced Kimi Delta Attention
+- [Sebastian Raschka's LLM Architecture Gallery: Kimi K3.1 Pro](https://sebastianraschka.com/llm-architecture-gallery/models/kimi-k3-1-pro/){.external target="_blank"}
+:::
+
+::: {.column-margin}
+**2.8T stored, 104B working.** Open weights, a 1M-token window, and three separate fixes for how information flows.
+:::
+
+The big idea, in the words of the K3 report, is to improve **information flow across sequence length and model depth**. Along the sequence, most layers keep a fixed-size memory instead of a growing cache. Along the depth, each layer chooses which earlier layers to read instead of receiving one running sum. Across the width, a very large pool of experts is made affordable by working in a compressed space. [Amazon Ergo](model-amazon-ergo.qmd) and [Qwen4](model-qwen4-35b-a3b.qmd) are the natural companions: other answers to the same long-context problem.
+
+# The architecture at a glance
+
+Sebastian Raschka's diagram shows the **text backbone** of the model. Read it from the bottom up.
+
+![Kimi K3.1 Pro (2.8T) architecture diagram by Sebastian Raschka.](/images/models/kimi-k3-1/kimi-k3-1-pro-architecture.png){fig-alt="Architecture diagram on a dark background titled Kimi K3.1 Pro (2.8T). Sample input text goes into Tokenized text, then a Token embedding layer, then 93 repeated layers, then a Final Block AttnRes, a Final RMSNorm and a Linear output layer. Each layer has an Attn sublayer (RMSNorm 1, then Kimi Delta Attn or Gated sparse attn, with NoPE) and an FFN or MoE sublayer (RMSNorm 2, then FFN or LatentMoE), each followed by a sum into a group sum. Green arrows from Depth sources, the Embedding and Earlier block summaries, go through learned weights w and alpha into each sublayer. Labels: Native context 1M tokens; Layer 1 dense, layers 2 to 93 LatentMoE; 93 times; 8 AttnRes blocks, 7 times 12 layers plus one 9-layer block. Two dotted boxes zoom into Gated DeepSeek Sparse Attention (DSA) and Kimi Delta Attention (KDA). A text panel reads 69 KDA plus 24 DSA layers, Layer 1 KDA then dense FFN, Layers 2 to 3 KDA then LatentMoE, Layer 4 Gated DSA then LatentMoE, Layers 92 to 93 Gated DSA then LatentMoE, and DSA indexer selects up to 2048 tokens with 32 index heads of 128 dimensions each. A note says the vision component is not shown." .lightbox fig-align="center" width="95%"}
+
+::: {.column-margin}
+**Two attention types, one MoE.** 69 KDA + 24 DSA layers, each followed by a feed-forward block. The green arrows are the depth connections.
+:::
+
+*Diagram: Sebastian Raschka, [LLM Architecture Gallery](https://sebastianraschka.com/llm-architecture-gallery/models/kimi-k3-1-pro/){.external target="_blank"}.*
+
+What the picture says, step by step:
+
+1. **Tokenized text** goes through a **token embedding layer**. The vision component, which turns images into tokens for the same backbone, is not drawn.
+2. The embedding enters a stack of **93 layers**. Each layer is two sublayers: an **attention sublayer** (RMSNorm, then either Kimi Delta Attention or Gated sparse attention, with no positional encoding) and a **feed-forward sublayer** (RMSNorm, then a dense FFN in layer 1 or a LatentMoE in layers 2 to 93).
+3. Before each sublayer, the **depth sources** (the embedding and the summaries of earlier blocks) are blended with learned weights. That is the green part of the diagram, and it has its own section below.
+4. After the 93 layers come a **Final Block AttnRes** read, a final RMSNorm and the linear output layer.
+
+The text panel at the bottom right gives the layer pattern: layers 1 to 3 are KDA, layer 4 is Gated DSA, and so on, ending with DSA in layers 92 and 93. Layer 1 is the only one followed by a dense feed-forward block.
+
+# Along the sequence: 3 KDA layers for every sparse one
+
+Every block of four layers is **three Kimi Delta Attention layers and one sparse-attention layer**, a 3:1 mix. That gives 23 full blocks (92 layers) plus one extra sparse layer at the very end, so that the final layer always looks at the whole context. Counting: $23 \times 3 = 69$ KDA layers and $23 + 1 = 24$ sparse layers, $93$ in total.
+
+| Layers | Attention | Then |
+| --- | --- | --- |
+| 1 | KDA | dense FFN |
+| 2, 3 | KDA | LatentMoE |
+| 4 | Gated DSA | LatentMoE |
+| 5, 6, 7 | KDA | LatentMoE |
+| 8 | Gated DSA | LatentMoE |
+| ... | the same 3 + 1 pattern | LatentMoE |
+| 92, 93 | Gated DSA | LatentMoE |
+
+## Kimi Delta Attention (KDA)
+
+KDA is a **linear-attention** layer. It does not keep every past key and value. It keeps a fixed-size matrix $S$, a running memory, and updates it token by token:
+
+$$
+S_t = \left(I - \beta_t k_t k_t^{\top}\right)\text{Diag}(\alpha_t)\,S_{t-1} + \beta_t k_t v_t^{\top},
+\qquad
+o_t = S_t^{\top} q_t
+$$
+
+Read it in three moves, using the K3 report's definitions:
+
+- $\text{Diag}(\alpha_t)\,S_{t-1}$ **forgets a little**. $\alpha_t$ holds one retention factor between 0 and 1 for each key channel, so some channels fade faster than others.
+- $\left(I - \beta_t k_t k_t^{\top}\right)$ **erases what the memory already holds for the key $k_t$**. This is the *delta rule*: correct the memory instead of piling up.
+- $\beta_t k_t v_t^{\top}$ **writes the new value**. $\beta_t$, between 0 and 1, sets how strongly.
+
+The output $o_t = S_t^{\top} q_t$ reads the memory with the query. Around this core, the diagram shows the inputs and outputs of the layer: queries and keys go through a short **convolution**, a **Swish/SiLU** activation and an **L2 norm**. Values go through a convolution and SiLU. The decay $\alpha$ and the write strength $\beta$ are computed from the token. The result is normalised with an **RMSNorm** and multiplied by a **sigmoid gate** before the final linear layer.
+
+::: {.column-margin}
+**A memory that edits itself.** Forget a bit, erase the old value for this key, write the new one. Its size never grows with the context.
+:::
+
+K3 also changes how the decay is computed: a scaled sigmoid bounds the log-decay from below at $-5$, so every retention factor stays above $e^{-5} \approx 0.0067$. The report says this keeps the arithmetic in a range that dense Tensor Core kernels can handle in BF16.
+
+::: {.callout-tip}
+# Everyday example
+
+You keep one page of notes while a meeting runs on for hours. After each speaker, you cross out a bit of old notes (decay), rub out the line about the topic that just changed (the delta rule), and write the new line. The page never gets longer. You only ever carry one page.
+:::
+
+## Gated DeepSeek Sparse Attention (DSA)
+
+A fixed-size memory is lossy, so one layer in four does real attention over the past. In Kimi K3 these were **Gated MLA** layers (Multi-head Latent Attention, which caches one small latent vector per token and rebuilds keys and values from it). Kimi K3.1 Pro **converts those 24 layers to Gated DeepSeek Sparse Attention**, which the model card describes as being "for more efficient long-context modeling". Full attention over a million tokens is the expensive part of a long context. Sparse attention makes it cheap.
+
+The zoomed box in the diagram shows how it works:
+
+- An **indexer** with **32 heads of 128 dimensions** scores the earlier tokens and **selects up to 2,048 of them**.
+- **Sparse MLA** then attends only to those 2,048 tokens. Keys and values are rebuilt from a small **latent** vector (Linear, RMSNorm, Latent, Linear), and the query and key are normalised (**QK-Norm**).
+- A **sigmoid gate** computed from the input multiplies the result before the output projection.
+- There is **no positional encoding (NoPE)** in these layers.
+
+At a 1M-token context, 2,048 tokens is $2{,}048 / 1{,}048{,}576 \approx 0.2\%$ of the past. Why no positions? The K3 report explains that the KDA layers in between already give the model position-sensitive, recency-aware mixing, so the global layers can work on content alone. It also means no positional-encoding parameters need retuning when the context is extended.
+
+::: {.callout-tip}
+# Everyday example
+
+KDA is the page of notes. DSA is the index of a thick book: instead of rereading 1,000 pages, you look up the 2,048 entries that matter in the index and open the book at those places only.
+:::
+
+# Down the depth: Block Attention Residuals
+
+In an ordinary Transformer, each layer adds its output to a **single running sum**, the residual stream. Every later layer receives the same mixture of everything before it, in equal parts. The K3 report compares this to an RNN over depth: all earlier information is squeezed into one state.
+
+**Attention Residuals (AttnRes)** apply the idea of attention to depth. Each layer has a learned **pseudo-query** $w_l$ and, instead of adding up the earlier outputs with weight 1, it **chooses** how much of each to read:
+
+$$
+\alpha_{i \to l} = \frac{\exp\!\big(w_l^{\top}\,\text{RMSNorm}(k_i)\big)}{\sum_{j}\exp\!\big(w_l^{\top}\,\text{RMSNorm}(k_j)\big)},
+\qquad
+h_l = \sum_i \alpha_{i \to l}\, v_i
+$$
+
+The RMSNorm on the keys stops a layer with a large output from drowning out the others. Doing this over all 93 layers keeps every layer output alive, so Kimi K3 uses the **block** version: the 93 layers are grouped into **8 blocks**, the outputs inside a block are summed into one **block summary**, and layers attend only over the summaries. In the diagram, that is "7 × 12 layers + one 9-layer block", with $7 \times 12 + 9 = 93$.
+
+The depth sources a sublayer can read, shown at the left of the diagram, are the **token embedding** and the **summaries of earlier blocks** (and, inside a block, the partial sum so far). A learned weight $w$ and a blending factor $\alpha$ sit before each attention and each feed-forward sublayer, and a **Final Block AttnRes** read gathers all the block representations at the end. The report states the gain: memory and communication fall from $O(Ld)$ to $O(Nd)$, with $N \approx 8$ blocks recovering most of the benefit.
+
+::: {.column-margin}
+**Attention, turned 90 degrees.** The same softmax trick that mixes tokens along the sequence now mixes layers along the depth.
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+In a relay race where every runner receives one big bundle that mixes the notes of all earlier legs, the bundle gets heavy and muddled. Here each runner may ask for the notes of the embedding and of the earlier legs separately, and takes a lot from one and little from another. The runner's own learned question decides the mix.
+:::
+
+# Across the width: Stable LatentMoE
+
+Every layer from 2 to 93 ends in a **LatentMoE**. Layer 1 is a plain dense feed-forward block: the very first layer sees little context, so every token goes through all of it.
+
+An ordinary Mixture of Experts sends the full $d$-dimensional token vector to each chosen expert, so the traffic grows with the number of experts picked. **LatentMoE** separates the two widths:
+
+- **2 shared experts** read the full-width vector and handle what every token needs.
+- A **down-projection** squeezes the vector into a compact latent width (**3,584** here, against the 7,168 attention hidden dimension). The **routed experts** work in that space: **16 of 896** are selected per token, each with hidden size 3,072.
+- An **up-projection** brings the aggregated result back to full width, and it is added to the shared output.
+
+In the K3 report this gives a sparsity of $896 / 16 = 56$. "Stable" refers to three fixes at that scale: an **RMSNorm before the up-projection**, the **SiTU-GLU** activation (bounded gate and up branches, which suppress exploding activations), and **Quantile Balancing** to keep the load across about a thousand experts even.
+
+Two parameter counts, both true: all 2.8T must be stored, and about 104B are used per token (3.7%).
+
+# Try it: choosing among depth sources
+
+The cell builds the block layout and then runs **one AttnRes layer** over 8 depth sources: the embedding and 7 earlier block summaries. **All the numbers are a toy** (6 dimensions, random sources, a hand-made query). What is real is the arithmetic: RMSNorm on the keys, a softmax over the sources, and a weighted sum. First the query is zero, so every source gets the same weight. Then the query leans towards block 3. Block 5 has an output 50 times larger, so you can see that the RMSNorm keeps it from dominating. Press Run, then change the 0.5 or the seed.
+
+::::: {.code-unit #ex-mod-3 data-id="Ex#MOD-3"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Block Attention Residuals: a layer chooses among depth sources</div>
+<div class="code-unit-tags"><span class="code-unit-tag">kimi-k3-1</span> <span class="code-unit-tag">attnres</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-3](#ex-mod-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# 1. How 93 layers split into AttnRes blocks (from the diagram)
+LAYERS, BLOCK = 93, 12
+sizes = [BLOCK] * 7 + [LAYERS - 7 * BLOCK]
+print("AttnRes block sizes:", sizes, "-> total", sum(sizes), "layers")
+
+# 2. One toy layer choosing among 8 depth sources (toy numbers, d = 6)
+D = 6
+rng = random.Random(3)
+# source 0 = token embedding, sources 1..7 = summaries of the 7 earlier blocks
+sources = [[rng.gauss(0, 1) for _ in range(D)] for _ in range(8)]
+sources[5] = [50 * x for x in sources[5]]      # one block with a huge output scale
+
+def rmsnorm(v, eps=1e-6):
+    r = math.sqrt(sum(x * x for x in v) / len(v) + eps)
+    return [x / r for x in v]
+
+def attn_res(query, srcs):
+    # weight_i = softmax_i( query . RMSNorm(source_i) ); output = sum_i weight_i * source_i
+    scores = [sum(q * k for q, k in zip(query, rmsnorm(s))) for s in srcs]
+    m = max(scores)
+    exps = [math.exp(s - m) for s in scores]
+    weights = [e / sum(exps) for e in exps]
+    out = [sum(w * s[j] for w, s in zip(weights, srcs)) for j in range(D)]
+    return weights, out
+
+names = ["embed"] + [f"block{i}" for i in range(1, 8)]
+# a pseudo-query that leans toward the direction of block 3's summary
+# (in the real model each layer learns its own pseudo-query)
+target = rmsnorm(sources[3])
+queries = {
+    "query = 0 (no preference)": [0.0] * D,
+    "query leans to block3":     [0.5 * x for x in target],
+}
+for label, q in queries.items():
+    w, out = attn_res(q, sources)
+    print()
+    print(label)
+    for n, wi in zip(names, w):
+        print(f"  {n:>7s} {wi:5.3f} " + "#" * int(round(wi * 40)))
+    print("  sum of weights:", round(sum(w), 6))
+
+# 3. The usual residual stream adds every source with weight 1
+sizes_norm = [math.sqrt(sum(x * x for x in s)) for s in sources]
+share = sizes_norm[5] / sum(sizes_norm)
+w5 = attn_res(queries["query leans to block3"], sources)[0][5]
+print()
+print(f"block5 share of the plain sum's size : {share:5.1%}  (its output is 50x larger)")
+print(f"block5 weight in AttnRes             : {w5:5.1%}  (keys are RMSNorm-ed first)")
+```
+
+:::::
+
+With no preference, each of the 8 sources gets $1/8 = 0.125$. With a query that leans towards block 3, most of the weight (about 64%) moves to it, and its neighbour block 4 gets some. The last two lines compare the *plain* residual sum, where block 5's large output is about 93% of the total size, with AttnRes, where block 5 gets about 3% of the weight. The values $v_i$ are not normalised, only the keys are, so the weights follow the *direction* of a block, not how loud it is.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Total and active parameters | 2.8T total, 104B active (3.7%) |
+| KDA | Linear attention with a delta-rule memory of fixed size | 69 layers, 3 of every 4 |
+| Gated DSA | Sparse attention with an indexer, latent keys/values, NoPE | 24 layers, top 2,048 tokens |
+| Context | Native window | 1,048,576 tokens |
+| Block AttnRes | Layers pick among embedding and earlier block summaries | 8 blocks: 7 × 12 + 9 layers |
+| Dense layer | First feed-forward block | 1 layer |
+| Stable LatentMoE | Routed experts in a latent width, shared experts at full width | 16 of 896 routed + 2 shared, 92 layers |
+| Vision | MoonViT-V2 encoder, not in the text diagram | 401M parameters |
+
+# FAQ
+
+**Is Kimi K3.1 Pro a new model or a K3 update?**
+It is the first model of the K3.1 series and is **post-trained from Kimi K3** with more post-training compute and large-scale joint reinforcement learning across hundreds of domains. Per the model card, the architectural change is that the 24 full-attention Gated MLA layers are replaced by Gated DSA layers.
+
+**Why not use sparse attention in every layer?**
+The 69 KDA layers are cheaper still: their memory is a fixed-size matrix. The 24 sparse layers are there so the model can look up an exact token from far away, which a lossy memory cannot always do.
+
+**Where do the positions come from if there is no positional encoding?**
+The K3 report says the KDA layers, with their convolutions and decay, provide the position-sensitive, recency-aware mixing. The global layers can then work on content.
+
+**How is this different from Amazon Ergo's long-context trick?**
+[Ergo](model-amazon-ergo.qmd) keeps ordinary attention in every layer and bounds the cache with a 512-token window in three layers out of four. Kimi replaces three layers out of four with a fixed-size recurrent memory, and makes the fourth sparse.
+
+**Are the benchmark numbers on this page and on the Ergo page the same?**
+Not always. Each lab uses its own harness. For instance, the Kimi K3.1 Pro model card reports 65.7 on Terminal-Bench 4.0 and 75.5 on DeepSWE v1.1 with its own settings. [Ergo's card](model-amazon-ergo.qmd#benchmarks) lists 63.3 and 77.9 for Kimi in its table. Compare numbers only inside one table.
+
+**Can I run it?**
+The weights are on Hugging Face. At 2.8T parameters they need a multi-GPU cluster, and the model card recommends vLLM, SGLang or TokenSpeed. It is also available through the Kimi API as `kimi-k3.1-pro`.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Amazon Ergo (1.1T-A55B)](model-amazon-ergo.qmd), which bounds the cache with 512-token windows.
+- [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd), another 3:1 hybrid of linear and sparse attention.
+- [LLMs: Inference](llm-inference.qmd), for what a KV cache is and how it is served.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.
