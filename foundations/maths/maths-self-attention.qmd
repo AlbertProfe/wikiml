@@ -1,0 +1,264 @@
+---
+title: "Self-attention: the maths, step by step"
+subtitle: "Six steps from a table of embeddings to a context-aware vector for every token"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# One formula, six steps
+
+Every Transformer, from the original paper to the models in [Models](/generative/models-index.qmd), is built around one line:
+
+$$
+\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+$$
+
+<mark>Self-attention lets every token look at every other token in the same sentence and take a weighted mix of what it finds.</mark> The formula looks short, but it packs six small steps. This page walks through them in order, with the same toy sentence as the infographic below: **"The cat sat on the mat"**. The matrices come from [linear algebra](maths-linear-algebra.qmd): shapes, a product, a transpose. The story of why the idea appeared is in [The evolution of attention](/generative/evolution-of-attention.qmd), and a full block with every number written out is in [Transformer by hand](/generative/transformer-by-hand.qmd).
+
+::: {.fig-on-white}
+![The six steps of self-attention, from input tokens to contextualised output.](/images/foundations/mathematics-behind-self-attention.jpg){fig-alt="An infographic titled Mathematics Behind Self-Attention, by ML Tut. A top row shows the pipeline: the input tokens The, cat, sat, on, the, mat go into Token Embeddings (X in R n by d_model), which feed three boxes Query Q equals X W_Q, Key K equals X W_K and Value V equals X W_V. Q and K give Attention Scores Q K transpose over square root of d_k, then Softmax turns scores into probabilities, then a Weighted Sum multiplies by V, giving Attention(Q, K, V) equals softmax of Q K transpose over square root of d_k, times V. Below, six numbered panels. 1 Input Embeddings: a table of six tokens with four-number embeddings, d_model equals 4. 2 Create Q, K and V: Q equals X W_Q, K equals X W_K, V equals X W_V, with W_Q and W_K in R d_model by d_k and W_V in R d_model by d_v. 3 Calculate Attention Scores: Q K transpose over square root of d_k, with a six by six illustrative heat map. 4 Apply Softmax: A equals softmax of the scores, each row sums to 1, with a second heat map. 5 Multiply by Value Vectors: the weights multiply V, giving an output in R n by d_v. 6 Final Output, Contextualized Representations: the token cat becomes an illustrative four-number vector 0.42, 0.18, 0.27, 0.35." .lightbox fig-align="center" width="85%"}
+:::
+
+::: {.column-margin}
+**Six boxes, one pipeline.** Embed, project, score, normalise, mix, output. The heat maps in the picture are illustrative.
+:::
+
+*Infographic: [ML Tut](https://www.mltut.com/){.external target="_blank"}.*
+
+# Step 1: input embeddings
+
+Each token is turned into a vector of $d_{\text{model}}$ numbers (see [Embeddings](/generative/embeddings.qmd)). Stack the $n$ token vectors as rows and you get the matrix
+
+$$
+X \in \mathbb{R}^{n \times d_{\text{model}}}, \qquad n = \text{number of tokens}
+$$
+
+The infographic uses $d_{\text{model}} = 4$ and these toy embeddings (real models use thousands of dimensions):
+
+| Token | Embedding ($d_{\text{model}} = 4$) |
+| --- | --- |
+| The | $[0.1,\ 0.2,\ 0.3,\ 0.4]$ |
+| cat | $[0.5,\ 0.1,\ 0.0,\ 0.3]$ |
+| sat | $[0.2,\ 0.4,\ 0.1,\ 0.2]$ |
+| on | $[0.0,\ 0.3,\ 0.5,\ 0.1]$ |
+| the | $[0.1,\ 0.2,\ 0.2,\ 0.4]$ |
+| mat | $[0.3,\ 0.0,\ 0.4,\ 0.2]$ |
+
+Here $n = 6$, so $X$ is a $6 \times 4$ table.
+
+::: {.callout-tip}
+# Everyday example
+
+A class register: one row per student, one column per measurement (height, age, shoe size, test score). $X$ is that register, but with a row per token and columns that the model has learned to fill with meaning.
+:::
+
+# Step 2: three projections, Q, K and V
+
+The same $X$ is multiplied by three different weight matrices, to get three different views of every token:
+
+$$
+Q = X W_Q, \qquad K = X W_K, \qquad V = X W_V
+$$
+
+The shapes must line up for the products to exist:
+
+$$
+W_Q,\ W_K \in \mathbb{R}^{d_{\text{model}} \times d_k}, \qquad
+W_V \in \mathbb{R}^{d_{\text{model}} \times d_v}
+$$
+
+so that
+
+$$
+Q,\ K \in \mathbb{R}^{n \times d_k}, \qquad V \in \mathbb{R}^{n \times d_v}
+$$
+
+$d_k$ is the size of the query and key vectors, $d_v$ the size of the value vectors. Each row of $Q$ is the **query** of one token (*what am I looking for?*), each row of $K$ its **key** (*what do I offer?*), and each row of $V$ its **value** (*what do I hand over if you pick me?*). The weights $W_Q$, $W_K$ and $W_V$ are the learned part of the layer.
+
+::: {.column-margin}
+**Same input, three roles.** Q asks, K answers "I match", V is the content that gets passed on.
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+A library. Your query is the question in your head ("books about cats"). Each book's key is its label on the spine. The value is what is inside the book. You compare your question with every label, and then you read the books that matched.
+:::
+
+# Step 3: scaled dot-product scores
+
+To see how well token $i$ matches token $j$, take the dot product of the query of $i$ with the key of $j$. For all pairs at once, that is one matrix product:
+
+$$
+S = \frac{QK^{\top}}{\sqrt{d_k}} \in \mathbb{R}^{n \times n}
+$$
+
+Entry $S_{ij}$ is the raw score of token $i$ looking at token $j$, so row $i$ holds everything token $i$ thinks of the sentence. With six tokens, $S$ is a $6 \times 6$ grid, the heat map in the infographic.
+
+**Why divide by $\sqrt{d_k}$?** A dot product adds $d_k$ products. If the entries of a query and a key are random numbers with variance 1, the sum has variance $d_k$, so its typical size grows like $\sqrt{d_k}$. Dividing by $\sqrt{d_k}$ puts the scores back at a typical size of about 1, whatever the width. Without it, a wide model produces huge scores, and the softmax in the next step would put nearly all the weight on one token. In that saturated region, its gradient is almost zero, and learning stalls. The cell at the end of the page shows this with numbers.
+
+# Step 4: softmax, one row at a time
+
+Raw scores can be negative or huge. The **softmax** turns each row into positive weights that add up to 1:
+
+$$
+A = \text{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right), \qquad
+A_{ij} = \frac{e^{S_{ij}}}{\sum_{m=1}^{n} e^{S_{im}}}, \qquad \sum_{j} A_{ij} = 1
+$$
+
+Row $i$ of $A$ is a recipe: *how much of each token should token $i$ take?* A big score gets a big share. The same weights are what the infographic shows as the second heat map.
+
+::: {.column-margin}
+**Rows, not columns.** Each row of A sums to 1. Each token has its own recipe.
+:::
+
+# Step 5: a weighted sum of the values
+
+Now the weights are used. Multiply $A$ by $V$:
+
+$$
+\text{Attention}(Q, K, V) = A\,V \in \mathbb{R}^{n \times d_v}
+$$
+
+Row $i$ of the result is $\sum_j A_{ij}\, v_j$: the value vectors of all the tokens, each scaled by the weight that token $i$ gave it, added up. This is where information moves **between** tokens. Steps 1 to 4 only decided how much; step 5 does the moving.
+
+# Step 6: contextualised representations
+
+The output has one row per input token, and every row is now a blend. The infographic shows the idea with the token *cat*: before attention, its vector only describes "cat". After attention, it also carries a share of *The*, *sat* and *mat*, weighted by the attention weights. The four numbers in the infographic's last box are illustrative, not computed from the table above.
+
+The word is the same, but the vector now depends on the sentence. "bank" in "river bank" and "bank account" would start from the same embedding and end with different outputs. A real Transformer repeats this with many heads in parallel, and in many layers, with other pieces around it, as in [Transformer by hand](/generative/transformer-by-hand.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+Writing a summary of a meeting. For each person's sentence, you rewrite it using a little of what was said by others, more from those who spoke about the same topic. Every sentence ends up with context. The weights are how much of each other sentence you borrow.
+:::
+
+# Try it: all six steps on the toy sentence
+
+The cell runs the six steps on the exact $6 \times 4$ embedding table above. **$W_Q$, $W_K$ and $W_V$ are toy matrices**, made by hand with small numbers (with $d_k = 3$ and $d_v = 4$), and not learned. A multiplier, `SHARP`, makes the toy scores big enough to see differences. So the weights show the arithmetic, **not what a trained model would pay attention to**. Look for three things: each row of $A$ sums to 1.0, the vector for *cat* changes after the mix, and the last lines show what $\sqrt{d_k}$ does. Press Run, then change a number in `W_Q` or the value of `SHARP`.
+
+::: {.code-unit #ex-fu-0002 data-id="Ex#FU-0002"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Self-attention in six steps on "The cat sat on the mat"</div>
+<div class="code-unit-tags"><span class="code-unit-tag">self-attention</span> <span class="code-unit-tag">softmax</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#FU-0002](#ex-fu-0002){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+tokens = ["The", "cat", "sat", "on", "the", "mat"]
+
+# Step 1: input embeddings X (n x d_model) -- the toy table from the graphic
+X = np.array([
+    [0.1, 0.2, 0.3, 0.4],   # The
+    [0.5, 0.1, 0.0, 0.3],   # cat
+    [0.2, 0.4, 0.1, 0.2],   # sat
+    [0.0, 0.3, 0.5, 0.1],   # on
+    [0.1, 0.2, 0.2, 0.4],   # the
+    [0.3, 0.0, 0.4, 0.2],   # mat
+])
+n, d_model = X.shape
+d_k, d_v = 3, 4
+
+# Step 2: TOY projection matrices. In a real model these are learned;
+# here they are small hand-made numbers so you can follow the arithmetic.
+W_Q = np.array([[1.0, 0.0, 0.5], [0.0, 1.0, 0.5], [0.5, 0.0, 1.0], [0.0, 0.5, 0.0]])  # d_model x d_k
+W_K = np.array([[0.5, 1.0, 0.0], [1.0, 0.0, 0.5], [0.0, 0.5, 1.0], [0.5, 0.0, 0.5]])  # d_model x d_k
+W_V = np.array([[1.0, 0.0, 0.0, 0.5], [0.0, 1.0, 0.0, 0.5],
+                [0.0, 0.0, 1.0, 0.5], [0.5, 0.5, 0.5, 0.0]])                          # d_model x d_v
+SHARP = 25.0   # toy knob: bigger numbers in W_Q make the attention more peaked
+Q, K, V = X @ (SHARP * W_Q), X @ W_K, X @ W_V
+print("shapes: X", X.shape, " Q", Q.shape, " K", K.shape, " V", V.shape)
+
+# Step 3: scaled dot-product scores, n x n
+scores = Q @ K.T / np.sqrt(d_k)
+
+# Step 4: row-wise softmax (subtract the row max first, for safe exponentials)
+def softmax_rows(S):
+    E = np.exp(S - S.max(axis=1, keepdims=True))
+    return E / E.sum(axis=1, keepdims=True)
+A = softmax_rows(scores)
+
+print("\nattention weights A (row = the token that looks, column = the token it looks at)")
+print(" " * 5 + "".join(f"{t:>7s}" for t in tokens) + "   row sum")
+for t, row in zip(tokens, A):
+    print(f"{t:>5s}" + "".join(f"{w:7.3f}" for w in row) + f"   {row.sum():.1f}")
+
+# Step 5: weighted sum of the value vectors
+Out = A @ V            # n x d_v
+
+# Step 6: the new, contextualised vector for each token
+i = tokens.index("cat")
+print("\nvalue vector of 'cat' alone :", np.round(V[i], 3))
+print("contextualised 'cat' (A @ V):", np.round(Out[i], 3))
+mix = ", ".join(f"{w:.2f} x {t}" for t, w in zip(tokens, A[i]))
+print("'cat' is now the mix:", mix)
+
+# Why divide by sqrt(d_k)? Dot products of random vectors grow with d_k.
+rng = np.random.default_rng(0)
+for dk in (4, 64, 1024):
+    q = rng.normal(size=dk)
+    ks = rng.normal(size=(6, dk))
+    raw, scaled = ks @ q, ks @ q / np.sqrt(dk)
+    e1 = np.exp(raw - raw.max()); e2 = np.exp(scaled - scaled.max())
+    print(f"d_k={dk:5d}  biggest weight  unscaled: {(e1 / e1.sum()).max():.3f}   scaled: {(e2 / e2.sum()).max():.3f}")
+```
+
+:::
+
+In the table, every row adds up to 1.0, as the softmax promises. The contextualised vector for *cat* is a different vector from its own value vector, because it is now a mix of all six values. The last three lines compare, for 6 random keys, the largest weight with and without scaling. At $d_k = 1024$ the unscaled softmax gives almost all of the weight to one token, and the scaled version stays spread out. That is the difference between a softmax that can still learn and one that is stuck.
+
+# In one table
+
+| Step | What happens | Formula | Shape |
+| --- | --- | --- | --- |
+| 1 | Tokens become vectors | $X$ | $n \times d_{\text{model}}$ |
+| 2 | Three projections | $Q = XW_Q,\ K = XW_K,\ V = XW_V$ | $n \times d_k,\ n \times d_k,\ n \times d_v$ |
+| 3 | Scores for every pair | $S = QK^{\top} / \sqrt{d_k}$ | $n \times n$ |
+| 4 | Softmax per row | $A = \text{softmax}(S)$ | $n \times n$, rows sum to 1 |
+| 5 | Weighted sum of values | $AV$ | $n \times d_v$ |
+| 6 | One context-aware vector per token | $\text{Attention}(Q,K,V)$ | $n \times d_v$ |
+
+# FAQ
+
+**Why three matrices and not just $X$?**
+If queries, keys and values were all $X$, a token would always match itself best, and the model could not learn separate roles for "asking", "being found" and "being passed on". Three learned projections give it that freedom.
+
+**Does the order of the tokens matter?**
+Not in this formula. Shuffling the rows of $X$ shuffles the rows of the output in the same way. Position has to be added separately, with positional encodings. That is why some models use RoPE, and some use none at all (NoPE), as in [Amazon Ergo](/generative/model-amazon-ergo.qmd).
+
+**What is the cost?**
+The score matrix is $n \times n$, so time and memory grow with the square of the length. Making that cheaper is the subject of [Qwen4](/generative/model-qwen4-35b-a3b.qmd), [Amazon Ergo](/generative/model-amazon-ergo.qmd) and [Kimi K3.1 Pro](/generative/model-kimi-k3-1.qmd).
+
+**Is the heat map in the infographic from a real model?**
+No. The infographic labels its heat maps and the output vector as illustrative. The toy cell above is also not trained.
+
+**What does "self" mean?**
+Queries, keys and values all come from the same sequence. In cross-attention, the queries come from one sequence and the keys and values from another.
+
+# See also
+
+- [Maths for machine learning](maths-index.qmd) and [Linear algebra essentials](maths-linear-algebra.qmd), for the matrix shapes and products used here.
+- [Attention Is All You Need](/generative/attention-is-all-you-need.qmd), the paper that put this formula at the centre.
+- [Transformer by hand](/generative/transformer-by-hand.qmd), one whole block computed with small numbers.
+- [The evolution of attention](/generative/evolution-of-attention.qmd), the story from the seq2seq bottleneck to self-attention.
+- [Models](/generative/models-index.qmd), for real models built on this formula.
