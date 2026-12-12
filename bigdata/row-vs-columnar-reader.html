@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Row (CSV) vs. columnar (Parquet) reader · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive row vs. columnar reader: run the same SQL query over a row-oriented CSV file and a columnar Parquet file, watch which bytes each one reads, and see projection pushdown and min/max row-group pruning at work.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--accent:#2780e3;--accent-fg:#ffffff;--rd:rgba(39,128,227,.16);--rd-b:rgba(39,128,227,.55);--cur:#e07b00;--cur-a:rgba(224,123,0,.30);--skip:#adb5bd;--skip-a:rgba(173,181,189,.16);--hit:#2b9a3e;--hit-a:rgba(43,154,62,.18);--danger:#d6003a;--ok:#2b9a3e;--meta:#6f42c1;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--accent:#3e8fb0;--accent-fg:#ffffff;--rd:rgba(156,207,216,.16);--rd-b:rgba(156,207,216,.60);--cur:#f6c177;--cur-a:rgba(246,193,119,.30);--skip:#6e6a86;--skip-a:rgba(110,106,134,.18);--hit:#a6da95;--hit-a:rgba(166,218,149,.20);--danger:#eb6f92;--ok:#a6da95;--meta:#c4a7e7;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 6px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+.controls{display:flex;flex-direction:column;gap:8px}
+.qrow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+select{font:inherit;font-size:.85rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px;max-width:100%}
+.sql{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px;overflow-x:auto;white-space:nowrap;flex:1;min-width:0}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+.tog{display:inline-flex;align-items:center;gap:6px;font-size:.85rem;cursor:pointer;user-select:none}
+.tog input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+.sl{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted)}
+input[type=range]{width:110px;accent-color:var(--accent)}
+.hint{color:var(--muted);font-size:.78rem}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.pill.good b{color:var(--ok)}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.bad b{color:var(--danger)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:12px}
+.bar{height:8px;border-radius:4px;background:var(--surface);border:1px solid var(--line);overflow:hidden;margin:2px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .12s}
+.side-meta{display:flex;justify-content:space-between;gap:8px;font-size:.8rem;color:var(--muted);flex-wrap:wrap}
+.side-meta span b{color:var(--fg);font-weight:600}
+/* CSV */
+.csv{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem;overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:4px 0}
+.ln{display:flex;white-space:nowrap;padding:1px 6px;border-left:3px solid transparent}
+.ln .off{color:var(--muted);width:3.4em;flex-shrink:0;text-align:right;margin-right:8px;opacity:.8}
+.ln.hd .c{font-weight:700}
+.ln.hit{border-left-color:var(--hit);background:var(--hit-a)}
+.c{border-radius:3px;padding:0 1px;transition:background .1s}
+.c.rd{background:var(--rd);box-shadow:inset 0 -2px 0 var(--rd-b)}
+.c.cur{background:var(--cur-a);box-shadow:inset 0 0 0 1px var(--cur)}
+.c.na{color:var(--skip)}
+.sep{color:var(--muted)}
+/* Parquet */
+.pq{display:flex;flex-direction:column;gap:6px}
+.rg{border:1px solid var(--line);border-radius:6px;padding:5px 6px;background:var(--surface);position:relative}
+.rg-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;font-size:.78rem;margin-bottom:4px}
+.rg-head b{font-weight:600}
+.zm{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.72rem;color:var(--meta)}
+.zm span{white-space:nowrap}
+.zm span.use{font-weight:700;text-decoration:underline}
+.tag{font-size:.72rem;border-radius:999px;padding:0 7px;border:1px solid var(--line);color:var(--muted)}
+.tag.pr{border-color:var(--danger);color:var(--danger);font-weight:600}
+.tag.ok{border-color:var(--ok);color:var(--ok);font-weight:600}
+.chunks{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.ch{border:1px solid var(--line);border-radius:5px;background:var(--card);padding:2px 3px;min-width:0;transition:opacity .15s}
+.ch .nm{font-size:.72rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .en{font-size:.64rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.7rem;padding:0 2px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .v.rd{background:var(--rd);box-shadow:inset 0 -2px 0 var(--rd-b)}
+.ch .v.cur{background:var(--cur-a);box-shadow:inset 0 0 0 1px var(--cur)}
+.ch .v.hit{background:var(--hit-a);box-shadow:inset 0 -2px 0 var(--hit)}
+.ch.skip{opacity:.38;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--skip-a) 5px 10px)}
+.rg.pruned .chunks{opacity:.3}
+.rg.pruned{background:repeating-linear-gradient(135deg,var(--surface) 0 6px,var(--skip-a) 6px 12px)}
+.foot{border:1px dashed var(--meta);border-radius:6px;padding:4px 8px;font-size:.78rem;color:var(--meta)}
+.foot.rd{background:var(--rd);border-style:solid}
+.foot.cur{box-shadow:inset 0 0 0 1px var(--cur)}
+.result{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;white-space:pre-wrap;margin:0}
+.story{font-size:.88rem}
+.story p{margin:.2rem 0}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.78rem;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px}
+@media (max-width:820px){.grid,.two{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:460px){.chunks{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Row (CSV) vs. columnar (Parquet) reader</h1>
+    <span class="sub">one table, two layouts on disk, the same query: which bytes does each reader touch?</span>
+    <span class="sp"></span>
+    <a class="ghost standalone-only" href="formats-arrow-parquet.html#interactive-row-vs-columnar">← Formats: Arrow &amp; Parquet</a>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="card controls">
+    <div class="qrow">
+      <select id="sQuery" aria-label="Query">
+        <option value="avg" selected>AVG(price) WHERE city = 'Barcelona'</option>
+        <option value="sum">category, SUM(amount) GROUP BY category</option>
+        <option value="limit">SELECT * LIMIT 3</option>
+        <option value="count">COUNT(*) WHERE price &gt; 200</option>
+      </select>
+      <div class="sql" id="sqlText"></div>
+    </div>
+    <div class="qrow">
+      <div class="btns">
+        <button class="btn" id="bPlay" type="button">Play</button>
+        <button class="btn alt" id="bStep" type="button">Step</button>
+        <button class="btn alt" id="bReset" type="button">Reset</button>
+      </div>
+      <div class="seg" id="modes"><button type="button" data-m="anim" class="on">Animate</button><button type="button" data-m="instant">Instant</button></div>
+      <label class="tog"><input type="checkbox" id="cZone" checked> Parquet zone maps (min/max row-group pruning)</label>
+      <label class="sl">speed <input type="range" id="sSpeed" min="1" max="10" value="6" aria-label="Animation speed"></label>
+    </div>
+  </div>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>CSV bytes read</b><span id="mCsvB">0</span></div>
+    <div class="pill"><b>Parquet bytes read</b><span id="mPqB">0</span></div>
+    <div class="pill"><b>columns scanned</b><span id="mCols">CSV 6 · Parquet 0</span></div>
+    <div class="pill"><b>row groups pruned</b><span id="mRG">0 / 3</span></div>
+    <div class="pill"><b>values touched</b><span id="mVals">CSV 0 · Parquet 0</span></div>
+    <div class="pill good" id="pRatio"><b>I/O reduction</b><span id="mRatio">–</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Row-oriented CSV <small>sales.csv · text, one row after another</small></h2>
+      <div class="side-meta"><span>file <b id="csvSize">0 B</b></span><span>read <b id="csvPct">0%</b></span></div>
+      <div class="bar"><i id="csvBar"></i></div>
+      <div class="csv" id="csvView"></div>
+      <div class="hint" style="margin-top:4px">A CSV reader cannot jump to a column: to find <code>price</code> on a line it must read and split every byte before it. Offsets on the left are byte positions.</div>
+    </div>
+    <div class="card">
+      <h2>Columnar Parquet <small>sales.parquet · 3 row groups × 6 column chunks</small></h2>
+      <div class="side-meta"><span>file <b id="pqSize">0 B</b></span><span>read <b id="pqPct">0%</b></span></div>
+      <div class="bar"><i id="pqBar"></i></div>
+      <div class="pq" id="pqView"></div>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="card">
+      <h2>Query result <small>identical for both readers</small></h2>
+      <pre class="result" id="result">Press Play, Step or Instant.</pre>
+    </div>
+    <div class="card story" id="story"></div>
+  </div>
+
+  <div class="legend">
+    <span><i style="background:var(--cur-a);box-shadow:inset 0 0 0 1px var(--cur)"></i>reading now</span>
+    <span><i style="background:var(--rd);box-shadow:inset 0 -2px 0 var(--rd-b)"></i>read from disk</span>
+    <span><i style="background:var(--hit-a);box-shadow:inset 0 -2px 0 var(--hit)"></i>row passes the filter</span>
+    <span><i style="background:repeating-linear-gradient(135deg,transparent 0 3px,var(--skip) 3px 5px)"></i>column chunk never read (projection)</span>
+    <span><i style="background:var(--danger);opacity:.5"></i>row group pruned by its min/max stats</span>
+    <span>Byte counts are illustrative for a 12-row toy file; the ratios grow with real data.</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- data: 12 sales rows, written sorted by city ----------
+  var COLS = [
+    { k: "id", enc: "delta", pv: 1, num: true },
+    { k: "date", enc: "delta", pv: 2 },
+    { k: "city", enc: "dict + RLE", pv: 1, dict: true },
+    { k: "category", enc: "dict + RLE", pv: 1, dict: true },
+    { k: "price", enc: "plain float", pv: 4, num: true },
+    { k: "amount", enc: "bit-packed", pv: 1, num: true }
+  ];
+  var ROWS = [
+    [1, "2026-01-03", "Barcelona", "books", "45.00", 2],
+    [2, "2026-01-04", "Barcelona", "garden", "180.00", 1],
+    [3, "2026-01-07", "Barcelona", "tech", "120.50", 1],
+    [4, "2026-01-09", "Bilbao", "books", "38.90", 3],
+    [5, "2026-01-10", "Girona", "tech", "249.00", 1],
+    [6, "2026-01-12", "Madrid", "garden", "95.00", 2],
+    [7, "2026-01-15", "Madrid", "books", "22.50", 4],
+    [8, "2026-01-16", "Madrid", "tech", "310.00", 1],
+    [9, "2026-01-18", "Sevilla", "garden", "210.00", 1],
+    [10, "2026-01-21", "Sevilla", "tech", "455.00", 1],
+    [11, "2026-01-22", "Valencia", "books", "29.90", 2],
+    [12, "2026-01-25", "Valencia", "garden", "140.00", 3]
+  ];
+  var NG = 3, RGN = 4, FOOTER = 96, CHUNK_HDR = 6;
+  var CI = {}; COLS.forEach(function (c, j) { CI[c.k] = j; });
+
+  // zone maps: min / max of every column chunk
+  var STATS = [];
+  for (var g = 0; g < NG; g++) {
+    var st = {};
+    COLS.forEach(function (c, j) {
+      var vals = ROWS.slice(g * RGN, g * RGN + RGN).map(function (r) { return c.num ? +r[j] : String(r[j]); });
+      var mn = vals[0], mx = vals[0];
+      vals.forEach(function (v) { if (v < mn) mn = v; if (v > mx) mx = v; });
+      st[c.k] = { min: mn, max: mx };
+    });
+    STATS.push(st);
+  }
+  function chunkHead(g, j) {
+    var b = CHUNK_HDR;
+    if (COLS[j].dict) {
+      var seen = {};
+      ROWS.slice(g * RGN, g * RGN + RGN).forEach(function (r) { var s = String(r[j]); if (!seen[s]) { seen[s] = 1; b += s.length + 1; } });
+    }
+    return b;
+  }
+  var CSV_TOTAL = 0;
+  var HEADER = COLS.map(function (c) { return c.k; });
+  var LINES = [HEADER].concat(ROWS);
+  LINES.forEach(function (ln) { ln.forEach(function (v) { CSV_TOTAL += String(v).length + 1; }); });
+  var PQ_TOTAL = FOOTER;
+  for (g = 0; g < NG; g++) for (var j = 0; j < COLS.length; j++) PQ_TOTAL += chunkHead(g, j) + RGN * COLS[j].pv;
+
+  // ---------- queries ----------
+  function fmt2(x) { return (Math.round(x * 100) / 100).toFixed(2); }
+  var Q = {
+    avg: {
+      sql: "SELECT AVG(price) FROM sales WHERE city = 'Barcelona';",
+      cols: ["city", "price"], use: ["city"],
+      pred: function (r) { return r[2] === "Barcelona"; },
+      prune: function (s) { return !(s.city.min <= "Barcelona" && "Barcelona" <= s.city.max); },
+      result: function () { var p = ROWS.filter(function (r) { return r[2] === "Barcelona"; }).map(function (r) { return +r[4]; }); return "avg(price)\n----------\n" + fmt2(p.reduce(function (a, b) { return a + b; }, 0) / p.length) + "   (" + p.length + " rows matched)"; },
+      why: "Projection: only <b>city</b> and <b>price</b> are needed, so Parquet never opens the other four column chunks. Predicate pushdown: the footer says row group 2 holds cities from Girona to Madrid and row group 3 from Sevilla to Valencia, so 'Barcelona' cannot be there and both groups are skipped unread."
+    },
+    sum: {
+      sql: "SELECT category, SUM(amount) FROM sales GROUP BY category;",
+      cols: ["category", "amount"], use: [],
+      pred: null, prune: null,
+      result: function () { var m = {}; ROWS.forEach(function (r) { m[r[3]] = (m[r[3]] || 0) + r[5]; }); return "category  sum(amount)\n--------  -----------\n" + Object.keys(m).sort().map(function (k) { return (k + "        ").slice(0, 10) + m[k]; }).join("\n"); },
+      why: "No filter, so no row group can be pruned: every row counts. Parquet still wins by <b>projection</b>: it reads two narrow column chunks per group, and <b>category</b> is dictionary-encoded, so each value costs one small integer instead of a word."
+    },
+    limit: {
+      sql: "SELECT * FROM sales LIMIT 3;",
+      cols: HEADER.slice(), use: [], limit: 3,
+      pred: null, prune: null,
+      result: function () { return HEADER.join(",") + "\n" + ROWS.slice(0, 3).map(function (r) { return r.join(","); }).join("\n"); },
+      why: "The honest case: whole rows, first few only. The CSV reader stops after three lines. Parquet must read the footer plus every column chunk of row group 1, because a chunk is read as a unit. For “give me complete records” a row format is already good; columnar formats shine on analytical queries over a few columns."
+    },
+    count: {
+      sql: "SELECT COUNT(*) FROM sales WHERE price > 200;",
+      cols: ["price"], use: ["price"],
+      pred: function (r) { return +r[4] > 200; },
+      prune: function (s) { return s.price.max <= 200; },
+      result: function () { var n = ROWS.filter(function (r) { return +r[4] > 200; }).length; return "count_star()\n------------\n" + n; },
+      why: "One column is enough. The footer says row group 1 has a maximum price of 180.00, so no row there can be above 200 and the group is pruned. The other two groups overlap the filter and must be read: zone maps prune only when the min/max range rules a group out."
+    }
+  };
+
+  // ---------- state ----------
+  var S = { q: "avg", zone: true, mode: "anim", csv: [], pq: [], ci: 0, pi: 0, timer: null };
+
+  function buildPlans() {
+    var q = Q[S.q];
+    var lines = q.limit ? q.limit + 1 : LINES.length;
+    S.csv = [];
+    for (var i = 0; i < lines; i++) for (var j = 0; j < COLS.length; j++) S.csv.push({ line: i, col: j, bytes: String(LINES[i][j]).length + 1 });
+    S.pq = [{ t: "footer", bytes: FOOTER }];
+    var need = q.cols.map(function (k) { return CI[k]; }).sort(function (a, b) { return a - b; });
+    for (var g = 0; g < NG; g++) {
+      if (S.zone && q.prune && q.prune(STATS[g])) { S.pq.push({ t: "prune", g: g, bytes: 0 }); continue; }
+      if (q.limit && g * RGN >= q.limit) { S.pq.push({ t: "limit", g: g, bytes: 0 }); continue; }
+      need.forEach(function (j) { for (var v = 0; v < RGN; v++) S.pq.push({ t: "val", g: g, col: j, v: v, bytes: (v === 0 ? chunkHead(g, j) : 0) + COLS[j].pv }); });
+    }
+    S.need = need; S.ci = 0; S.pi = 0;
+  }
+
+  // ---------- DOM ----------
+  var csvCells = [], csvLines = [], pqVals = [], pqChunks = [], rgEls = [], rgTags = [], footEl = null, zmSpans = [];
+  function buildDom() {
+    var cv = $("csvView"); cv.innerHTML = ""; csvCells = []; csvLines = [];
+    var off = 0;
+    LINES.forEach(function (ln, i) {
+      var d = document.createElement("div"); d.className = "ln" + (i === 0 ? " hd" : "");
+      var o = document.createElement("span"); o.className = "off"; o.textContent = off; d.appendChild(o);
+      var row = [];
+      ln.forEach(function (v, j) {
+        var s = document.createElement("span"); s.className = "c"; s.textContent = String(v); d.appendChild(s); row.push(s);
+        if (j < ln.length - 1) { var sp = document.createElement("span"); sp.className = "sep"; sp.textContent = ","; d.appendChild(sp); }
+        off += String(v).length + 1;
+      });
+      var nl = document.createElement("span"); nl.className = "sep"; nl.textContent = "↵"; d.appendChild(nl);
+      cv.appendChild(d); csvCells.push(row); csvLines.push(d);
+    });
+    var pv = $("pqView"); pv.innerHTML = ""; pqVals = []; pqChunks = []; rgEls = []; rgTags = []; zmSpans = [];
+    for (var g = 0; g < NG; g++) {
+      var rg = document.createElement("div"); rg.className = "rg";
+      var h = document.createElement("div"); h.className = "rg-head";
+      h.innerHTML = "<b>Row group " + (g + 1) + "</b><span class='hint'>rows " + (g * RGN + 1) + "–" + (g * RGN + RGN) + "</span>";
+      var zm = document.createElement("span"); zm.className = "zm"; var zs = {};
+      ["city", "price"].forEach(function (k, idx) {
+        var s = document.createElement("span");
+        var a = STATS[g][k];
+        s.textContent = (idx ? " · " : "min/max ") + k + " " + (k === "price" ? fmt2(a.min) : a.min) + "…" + (k === "price" ? fmt2(a.max) : a.max);
+        zm.appendChild(s); zs[k] = s;
+      });
+      h.appendChild(zm);
+      var tg = document.createElement("span"); tg.className = "tag"; tg.textContent = ""; h.appendChild(tg);
+      rg.appendChild(h);
+      var ch = document.createElement("div"); ch.className = "chunks";
+      var gv = [], gc = [];
+      COLS.forEach(function (c, j) {
+        var b = document.createElement("div"); b.className = "ch";
+        b.innerHTML = "<div class='nm'>" + c.k + "</div><div class='en'>" + c.enc + "</div>";
+        var vs = [];
+        for (var v = 0; v < RGN; v++) { var e = document.createElement("div"); e.className = "v"; e.textContent = String(ROWS[g * RGN + v][j]); b.appendChild(e); vs.push(e); }
+        ch.appendChild(b); gv.push(vs); gc.push(b);
+      });
+      rg.appendChild(ch); pv.appendChild(rg);
+      pqVals.push(gv); pqChunks.push(gc); rgEls.push(rg); rgTags.push(tg); zmSpans.push(zs);
+    }
+    footEl = document.createElement("div"); footEl.className = "foot";
+    footEl.textContent = "Footer: schema + min/max statistics of every column chunk (" + FOOTER + " B). Read first, it is the map of the file.";
+    pv.appendChild(footEl);
+    $("csvSize").textContent = CSV_TOTAL + " B";
+    $("pqSize").textContent = PQ_TOTAL + " B";
+  }
+
+  function render() {
+    var q = Q[S.q], i, st;
+    $("sqlText").textContent = q.sql;
+    // CSV
+    csvCells.forEach(function (row) { row.forEach(function (c) { c.className = "c"; }); });
+    csvLines.forEach(function (d) { d.classList.remove("hit"); });
+    var csvB = 0;
+    for (i = 0; i < S.ci; i++) { st = S.csv[i]; csvB += st.bytes; csvCells[st.line][st.col].className = "c rd" + (i === S.ci - 1 && S.ci < S.csv.length ? " cur" : ""); }
+    var maxLine = S.csv.length ? S.csv[S.csv.length - 1].line : 0;
+    for (var L = 1; L < LINES.length; L++) {
+      var done = S.ci >= (L + 1) * COLS.length;
+      if (done && (q.pred ? q.pred(ROWS[L - 1]) : q.limit ? L <= q.limit : false)) csvLines[L].classList.add("hit");
+      if (L > maxLine) csvCells[L].forEach(function (c) { c.classList.add("na"); });
+    }
+    // Parquet
+    var pqB = 0, pruned = 0, vals = 0;
+    for (var g = 0; g < NG; g++) {
+      rgEls[g].classList.remove("pruned"); rgTags[g].className = "tag"; rgTags[g].textContent = "";
+      ["city", "price"].forEach(function (k) { zmSpans[g][k].classList.toggle("use", q.use.indexOf(k) >= 0 && S.zone); });
+      for (var j = 0; j < COLS.length; j++) {
+        pqChunks[g][j].classList.toggle("skip", S.need.indexOf(j) < 0);
+        for (var v = 0; v < RGN; v++) pqVals[g][j][v].className = "v";
+      }
+    }
+    footEl.className = "foot";
+    for (i = 0; i < S.pi; i++) {
+      st = S.pq[i]; pqB += st.bytes;
+      var cur = i === S.pi - 1 && S.pi < S.pq.length;
+      if (st.t === "footer") footEl.className = "foot rd" + (cur ? " cur" : "");
+      else if (st.t === "prune") { pruned++; rgEls[st.g].classList.add("pruned"); rgTags[st.g].className = "tag pr"; rgTags[st.g].textContent = "pruned: min/max rules it out"; }
+      else if (st.t === "limit") { rgEls[st.g].classList.add("pruned"); rgTags[st.g].className = "tag"; rgTags[st.g].textContent = "not needed: LIMIT reached"; }
+      else {
+        vals++;
+        var row = ROWS[st.g * RGN + st.v];
+        var hit = q.pred && q.use.indexOf(COLS[st.col].k) >= 0 && q.pred(row);
+        pqVals[st.g][st.col][st.v].className = "v rd" + (hit ? " hit" : "") + (cur ? " cur" : "");
+        if (st.v === RGN - 1 && S.need[S.need.length - 1] === st.col) { rgTags[st.g].className = "tag ok"; rgTags[st.g].textContent = "read"; }
+      }
+    }
+    // metrics
+    var fin = S.ci >= S.csv.length && S.pi >= S.pq.length;
+    $("mCsvB").textContent = csvB + " B";
+    $("mPqB").textContent = pqB + " B";
+    $("mCols").textContent = "CSV 6 / 6 · Parquet " + S.need.length + " / 6";
+    $("mRG").textContent = pruned + " / " + NG;
+    $("mVals").textContent = "CSV " + S.ci + " · Parquet " + vals;
+    var pr = $("pRatio");
+    if (pqB > 0 && csvB > 0) {
+      var r = csvB / pqB;
+      $("mRatio").textContent = r >= 1 ? "×" + r.toFixed(1) + " fewer bytes in Parquet" : "×" + (1 / r).toFixed(1) + " more bytes in Parquet (CSV wins)";
+      pr.className = "pill " + (r >= 1 ? "good" : "bad");
+    } else { $("mRatio").textContent = "–"; pr.className = "pill"; }
+    $("csvBar").style.width = (100 * csvB / CSV_TOTAL).toFixed(1) + "%";
+    $("pqBar").style.width = (100 * pqB / PQ_TOTAL).toFixed(1) + "%";
+    $("csvPct").textContent = Math.round(100 * csvB / CSV_TOTAL) + "%";
+    $("pqPct").textContent = Math.round(100 * pqB / PQ_TOTAL) + "%";
+    $("result").textContent = fin ? q.result() : (S.ci || S.pi ? "Scanning…" : "Press Play, Step or Instant.");
+    // story
+    var tCsv = 0, tPq = 0; S.csv.forEach(function (s) { tCsv += s.bytes; }); S.pq.forEach(function (s) { tPq += s.bytes; });
+    var tPr = S.pq.filter(function (s) { return s.t === "prune"; }).length;
+    var html = "<p><b>" + q.sql.replace(/</g, "&lt;") + "</b></p><p>" + q.why + "</p>";
+    html += "<p>Full run: CSV reads <b>" + tCsv + " B</b> (" + Math.round(100 * tCsv / CSV_TOTAL) + "% of its file), Parquet reads <b>" + tPq + " B</b> (" + Math.round(100 * tPq / PQ_TOTAL) + "% of its file)" + (q.prune ? ", pruning " + tPr + " of " + NG + " row groups." : ".") + "</p>";
+    if (q.prune && !S.zone) html += "<p class='hint'>Zone maps are off: Parquet still skips unused columns, but must read every row group. Switch them on and compare.</p>";
+    else if (q.prune) html += "<p class='hint'>Pruning works so well here because the file was written sorted by city. Untick the zone maps to see the cost without them.</p>";
+    $("story").innerHTML = html;
+    $("bPlay").textContent = S.timer ? "Pause" : (fin ? "Replay" : "Play");
+    $("bStep").disabled = fin;
+  }
+
+  // ---------- playback ----------
+  function step() {
+    if (S.ci < S.csv.length) S.ci++;
+    if (S.pi < S.pq.length) S.pi++;
+    if (S.ci >= S.csv.length && S.pi >= S.pq.length) stop();
+    render();
+  }
+  function delay() { return Math.round(420 / (+$("sSpeed").value)); }
+  function stop() { if (S.timer) { clearInterval(S.timer); S.timer = null; } }
+  function play() {
+    if (S.timer) { stop(); render(); return; }
+    if (S.ci >= S.csv.length && S.pi >= S.pq.length) { S.ci = 0; S.pi = 0; }
+    if (S.mode === "instant") { S.ci = S.csv.length; S.pi = S.pq.length; render(); return; }
+    S.timer = setInterval(step, delay()); render();
+  }
+  function reset() { stop(); buildPlans(); render(); }
+  $("bPlay").addEventListener("click", play);
+  $("bStep").addEventListener("click", function () { stop(); step(); });
+  $("bReset").addEventListener("click", reset);
+  $("sQuery").addEventListener("change", function () { S.q = this.value; reset(); if (S.mode === "instant") play(); });
+  $("cZone").addEventListener("change", function () { S.zone = this.checked; var wasDone = S.ci > 0 || S.pi > 0; reset(); if (S.mode === "instant" && wasDone) play(); });
+  $("sSpeed").addEventListener("input", function () { if (S.timer) { clearInterval(S.timer); S.timer = setInterval(step, delay()); } });
+  Array.prototype.forEach.call(document.querySelectorAll("#modes button"), function (b) {
+    b.addEventListener("click", function () {
+      S.mode = b.getAttribute("data-m");
+      Array.prototype.forEach.call(document.querySelectorAll("#modes button"), function (o) { o.classList.toggle("on", o === b); });
+      if (S.mode === "instant") { stop(); S.ci = S.csv.length; S.pi = S.pq.length; render(); }
+    });
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  var themeBtn = $("themeBtn");
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded) document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    themeBtn.textContent = dark ? "Light" : "Dark";
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  themeBtn.addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height, so there is no inner scrollbar
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height);
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  buildDom(); buildPlans(); render();
+  window.__rvc = { state: S, plans: function () { return { csv: S.csv, pq: S.pq }; }, totals: { csv: CSV_TOTAL, pq: PQ_TOTAL }, play: play, step: step, reset: reset };
+})();
+</script>
+</body>
+</html>
