@@ -1,0 +1,214 @@
+---
+title: "LLaDA (8B)"
+subtitle: "A diffusion language model: no causal mask, no KV cache, and text written by unmasking many tokens in parallel"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+Every other model in this subsection writes text **left to right**, one token at a time, each token conditioned on the ones before it. **LLaDA** (Large Language Diffusion with mAsking) does not. It starts from an answer made entirely of **[MASK]** tokens and **fills them in over several steps**, predicting all the masked positions at once and keeping the ones it is most sure about. Its network is an ordinary Transformer of the Llama kind, with one decisive change: **there is no causal mask**, so every position can see every other position, before and after it.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | February 2025 (arXiv 2502.09992), by the Gaoling School of Artificial Intelligence, Renmin University of China, with Ant Group |
+| **License** | MIT |
+| **Checkpoints** | LLaDA-8B-Base (after pre-training) and LLaDA-8B-Instruct (after SFT) |
+| **Parameters** | 8.02B, dense; 6.98B without the embeddings |
+| **Layers and width** | 32 layers, model dimension 4,096, FFN dimension 12,288 (SwiGLU) |
+| **Attention** | Plain multi-head attention: 32 heads, 32 key/value heads. **Bidirectional**: no causal mask |
+| **Positions** | RoPE, $\theta = 500{,}000$ |
+| **Vocabulary** | 126,464, including a special mask token |
+| **Context** | 4,096 tokens (`max_sequence_length` in `config.json`) |
+| **KV cache** | Not applicable: the model is not autoregressive, and every step recomputes the whole sequence |
+| **Training** | Pre-trained from scratch on 2.3T tokens with 0.13M H800 GPU hours, then SFT on 4.5M pairs |
+| **Modalities** | Text in, text out |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [GSAI-ML/LLaDA-8B-Instruct](https://huggingface.co/GSAI-ML/LLaDA-8B-Instruct){.external target="_blank"} and [GSAI-ML/LLaDA-8B-Base](https://huggingface.co/GSAI-ML/LLaDA-8B-Base){.external target="_blank"} on Hugging Face
+- [Large Language Diffusion Models](https://arxiv.org/abs/2502.09992){.external target="_blank"}, the paper
+- [LLaDA on GitHub](https://github.com/ML-GSAI/LLaDA){.external target="_blank"}, code for sampling and evaluation
+- [LLaDA project page](https://ml-gsai.github.io/LLaDA-demo/){.external target="_blank"}, with animations of the unmasking process
+:::
+
+::: {.column-margin}
+**Same Transformer, different question.** Not "what comes next?" but "what goes in each blank?"
+:::
+
+The big idea is a challenge, in the paper's own words, to "the common assumption that core LLM capabilities ... inherently depend on" autoregressive models. Trained the same way as a modern LLM (pre-training, then supervised fine-tuning), an 8B diffusion model reaches results comparable to the authors' own autoregressive baselines and is competitive with LLaMA3 8B on in-context learning. Compare with [Llama 3.1 (70B)](model-llama-3-1-70b.qmd): the blocks are almost the same, but the attention mask, the training objective and the way text is produced are all different.
+
+# The architecture at a glance
+
+The network inside LLaDA is a stack of 32 standard blocks. What changes is the loop around it.
+
+```{mermaid}
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 6, "bottom": 30}}}}%%
+flowchart TD
+  P["Prompt + answer of L [MASK] tokens"] --> NET
+  subgraph NET["32 blocks, no causal mask"]
+    B["RMSNorm → multi-head attention (32 heads, RoPE, sees all positions)<br/>RMSNorm → SwiGLU FFN 4,096 → 12,288 → 4,096"]
+  end
+  NET --> PRED["Predict a token for every [MASK] at once"]
+  PRED --> KEEP["Keep the most confident predictions"]
+  KEEP --> REM["Put [MASK] back on the least confident ones"]
+  REM -->|"next step, fewer masks"| NET
+  REM -->|"no masks left"| OUT["Finished answer"]
+
+  classDef net stroke:#0072B2,stroke-width:3px
+  classDef loop stroke:#E69F00,stroke-width:3px,stroke-dasharray:6 4
+  class B net
+  class PRED,KEEP,REM loop
+```
+
+::: {.column-margin}
+**One network, called many times.** Each pass sees the whole sequence and removes some of the blanks.
+:::
+
+Inside each block nothing is exotic: RMSNorm, attention with RoPE, a SwiGLU feed-forward network. The paper keeps the hyperparameters close to LLaMA3 8B, with two changes. It uses **plain multi-head attention instead of GQA**, because "LLaDA is incompatible with KV caching", so there is no cache to shrink. And it reduces the FFN width from 14,336 to 12,288 to keep the size comparable.
+
+# No causal mask
+
+In an autoregressive model, token 5 may look at tokens 1 to 5 and never at token 6. That rule, the **causal mask**, is what lets a model generate left to right and reuse the keys and values of earlier tokens (the KV cache).
+
+LLaDA removes the rule. The paper: "LLaDA does not use a causal mask, as its formulation allows it to see the entire input for predictions." A blank in the middle of a sentence can use the words on **both** sides of it. The cost is that nothing can be cached: when a blank is filled in, every other position's view of the sequence changes, so each step runs the whole network over the whole sequence again.
+
+::: {.callout-tip}
+# Everyday example
+
+Writing an essay with a typewriter, you can only add words at the end. Filling in a crossword, you can write any square, in any order, and every letter you add helps with the words that cross it. Autoregressive models type; LLaDA does crosswords.
+:::
+
+# Training: learn to fill in blanks at every noise level
+
+The **forward process** destroys text: pick a number $t$ uniformly between 0 and 1, and replace each token by [MASK] independently with probability $t$. At $t = 0$ the text is untouched; at $t = 1$ everything is masked. The network $p_\theta$ is trained to recover the original tokens at the masked positions:
+
+$$
+\mathcal{L}(\theta) = -\,\mathbb{E}_{t,\,x_0,\,x_t}\!\left[\frac{1}{t}\sum_{i=1}^{L} \mathbf{1}[x_t^i = \text{M}]\,\log p_\theta\big(x_0^i \mid x_t\big)\right].
+$$
+
+The indicator $\mathbf{1}[\cdot]$ counts only masked positions, and the factor $1/t$ balances light and heavy masking. The paper notes that this loss is an upper bound on the model's negative log-likelihood, so it is a principled generative objective, not a heuristic. The difference from BERT, which also fills in masks, is the random ratio: BERT always masks about 15%, LLaDA learns every ratio from 0 to 100%, which is what lets it generate from a fully masked answer. For **SFT**, the prompt is left intact and only the response tokens are masked.
+
+::: {.callout-tip}
+# Everyday example
+
+A teacher prepares cloze exercises at every difficulty: some sheets with one word missing per paragraph, some with almost every word missing. A student who can do all of them can also start from a blank sheet and fill it in step by step.
+:::
+
+# Generation: unmask in parallel, remask the doubtful
+
+To answer a prompt, LLaDA appends an answer of a chosen length made only of [MASK] tokens and runs the **reverse process** for a chosen number of steps, going from $t = 1$ down to $t = 0$:
+
+1. The network predicts a token for **every** masked position at once.
+2. Most of those predictions are kept. The paper's default **low-confidence remasking** puts [MASK] back on the predictions the model is least sure of, in the proportion the schedule asks for at that step.
+3. Repeat with fewer masks, until none are left.
+
+More steps means more network calls and usually better text; fewer steps means faster but rougher text. Because the model was trained on every masking ratio, the same weights also support **block diffusion** (semi-autoregressive) sampling, where the answer is filled block by block from left to right, and even plain autoregressive sampling, with no retraining.
+
+One result is worth knowing: the **reversal curse**. Autoregressive models trained on "A is B" often fail on "B is A". LLaDA, which never learned a left-to-right direction, does much better; the paper reports it surpassing GPT-4o on a task of completing the previous line of a poem.
+
+# Try it: a causal mask, and a toy unmasking loop
+
+**Part 1** prints the two attention masks for five tokens: the causal mask of an autoregressive model and the full mask of LLaDA. **Part 2** is a **toy**, not the real model: a pretend predictor that "knows" the target sentence and gives each masked position a random confidence. With low-confidence remasking, the loop keeps the surest guesses at each step and fills the sentence in, not left to right but in the order of confidence. Change `STEPS` or the seed.
+
+::::: {.code-unit #ex-mod-8 data-id="Ex#MOD-8"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Diffusion LLM: bidirectional mask and a toy unmasking loop</div>
+<div class="code-unit-tags"><span class="code-unit-tag">llada</span> <span class="code-unit-tag">diffusion</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-8](#ex-mod-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Part 1: who may look at whom (1 = allowed), 5 tokens
+n = 5
+causal = np.tril(np.ones((n, n), dtype=int))   # autoregressive: only the past
+full = np.ones((n, n), dtype=int)               # LLaDA: every position
+print("causal mask (Llama)        full mask (LLaDA)")
+for a, b in zip(causal, full):
+    print(" ", " ".join(map(str, a)), "             ", " ".join(map(str, b)))
+
+# Part 2: toy reverse process with low-confidence remasking
+target = "the cat sat on the warm mat today".split()
+L, STEPS = len(target), 4
+rng = np.random.default_rng(7)
+answer = ["[M]"] * L
+print()
+print("step 0:", " ".join(answer))
+for step in range(1, STEPS + 1):
+    masked = [i for i, w in enumerate(answer) if w == "[M]"]
+    # pretend predictor: proposes a word for every blank, with a confidence
+    conf = {i: rng.random() for i in masked}
+    # how many blanks should remain after this step (linear schedule)
+    remain = round(L * (1 - step / STEPS))
+    keep = sorted(masked, key=lambda i: -conf[i])[: len(masked) - remain]
+    for i in keep:
+        answer[i] = target[i]                      # keep the confident guesses
+    # the rest stay [M]: they are "remasked" and predicted again next step
+    print(f"step {step}:", " ".join(answer))
+```
+
+:::::
+
+In Part 1 the causal mask is a triangle and LLaDA's mask is a full square: that single difference is why LLaDA can use the right-hand context and why it cannot cache keys and values. In Part 2 the eight words appear two at a time and in no particular left-to-right order, because the toy keeps whichever blanks it is most confident about. The real model works the same way, except its confidences come from the network, and a later step can still benefit from words fixed earlier on **both** sides of a blank.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Dense mask predictor | 8.02B (6.98B non-embedding) |
+| Blocks | Llama-style blocks, no causal mask | 32 layers, width 4,096 |
+| Attention | Plain multi-head, bidirectional | 32 heads, 32 KV heads |
+| FFN | SwiGLU | 4,096 → 12,288 → 4,096 |
+| Training | Random masking ratio $t \sim U[0,1]$, loss on masked tokens | 2.3T tokens, SFT on 4.5M pairs |
+| Generation | Predict all blanks, remask the least confident | number of steps is a choice |
+| KV cache | None: every step recomputes the sequence | not applicable |
+| Context | Training window | 4,096 tokens |
+
+# FAQ
+
+**Is LLaDA related to image diffusion models?**
+In spirit, yes: a forward process adds noise and a network learns to reverse it. But the noise here is **discrete**: tokens are replaced by [MASK], not blurred with Gaussian noise. See [Generative models](../deep/gans.qmd) for the image side.
+
+**Is it faster than an autoregressive model?**
+Not automatically. It can write many tokens per step, but each step runs the full network over the full sequence with no cache. The paper makes the number of sampling steps a hyperparameter that trades efficiency against sample quality.
+
+**How does it know how long the answer should be?**
+The answer length is a hyperparameter chosen before sampling. During SFT, short answers were padded with end-of-text tokens treated as normal tokens; at sampling time everything after the first end-of-text token is discarded. The paper reports that results are insensitive to the length setting.
+
+**Is LLaDA the same as BERT?**
+Both are bidirectional Transformers that predict masked tokens. BERT masks a fixed small fraction and is used for understanding tasks; LLaDA trains on every masking ratio, which turns it into a full generative model.
+
+**Can I run it?**
+Yes. The weights are on Hugging Face under MIT and load with `trust_remote_code=True`. In bf16 the 8B weights take about 16 GB, so one large consumer or workstation GPU is enough; the GitHub repository has the sampling code.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Llama 3.1 (70B)](model-llama-3-1-70b.qmd), the autoregressive block LLaDA reuses without its causal mask.
+- [What is a language model?](what-is-a-language-model.qmd), for the next-token view LLaDA departs from.
+- [Mathematics behind self-attention](../foundations/maths/maths-self-attention.qmd), for how the attention mask enters the softmax.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.

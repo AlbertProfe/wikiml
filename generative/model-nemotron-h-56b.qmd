@@ -1,0 +1,208 @@
+---
+title: "Nemotron-H (56B)"
+subtitle: "A hybrid Mamba-Transformer: 54 Mamba-2 layers, 54 feed-forward layers and only 10 attention layers"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**Nemotron-H-56B** is NVIDIA's hybrid of **state-space** layers and attention. Of its **118 layers**, **54 are Mamba-2**, **54 are feed-forward (FFN)** and only **10 are self-attention**, about 8% of the stack. A Mamba-2 layer reads the sequence like a recurrent network: it carries a **fixed-size state** from token to token, so its memory and its work per generated token stay constant however long the text gets. The few attention layers keep the ability to look back exactly at any earlier token.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | April 14, 2025 (model card), by NVIDIA |
+| **License** | NVIDIA Internal Scientific Research and Development Model License: for research and development only |
+| **Parameters** | 56B, dense (no Mixture of Experts) |
+| **Layers** | 118: 54 Mamba-2 + 10 self-attention + 54 FFN. The first layer is Mamba-2, the last is an FFN, and every attention layer is followed by an FFN |
+| **Width** | Model dimension 8,192, FFN dimension 32,768 with squared ReLU, vocabulary 131,072 |
+| **Mamba-2** | 256 heads of dimension 64 (expansion 2), state dimension 256, 8 groups, convolution window 4 |
+| **Attention** | GQA: 64 query heads, 8 KV heads, head dimension 128 |
+| **Positions** | No position embeddings at all |
+| **Context** | 8K tokens (the "8K" in `Nemotron-H-56B-Base-8K`) |
+| **KV cache per token (bf16)** | 40 KiB, only the 10 attention layers keep one. The Mamba-2 state is fixed in size |
+| **Training** | Family pre-trained on up to 20T tokens. The first Nemotron model fully pre-trained with an FP8 recipe |
+| **Modalities** | Text in, text out (base completion model) |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [nvidia/Nemotron-H-56B-Base-8K on Hugging Face](https://huggingface.co/nvidia/Nemotron-H-56B-Base-8K){.external target="_blank"}, the model card, `config.json` and weights
+- [Nemotron-H: A Family of Accurate and Efficient Hybrid Mamba-Transformer Models](https://arxiv.org/abs/2504.03624){.external target="_blank"}, the technical report
+- [Nemotron-H project page](https://research.nvidia.com/labs/adlr/nemotronh/){.external target="_blank"} at NVIDIA Research
+:::
+
+::: {.column-margin}
+**56B, 118 layers, 10 of them attention.** Most of the sequence mixing is done by a recurrent state that never grows.
+:::
+
+The big idea is stated in the report's abstract: replace "the majority of self-attention layers in the common Transformer model architecture with Mamba layers that perform constant computation and require constant memory per generated token". NVIDIA reports accuracy on par with or better than similar-sized Transformers such as Qwen-2.5-72B and Llama-3.1-70B, while being up to 3 times faster at inference. Compare with the dense [Llama 3.1 (70B)](model-llama-3-1-70b.qmd), where all 80 layers attend, and with the linear-attention hybrids [Qwen4](model-qwen4-35b-a3b.qmd) and [Kimi K3.1 Pro](model-kimi-k3-1.qmd), which follow the same "mostly fixed-size memory, a little real attention" plan with different layers.
+
+# The architecture at a glance
+
+The layer pattern is written out in `config.json` as one string, `hybrid_override_pattern`, with **M** for Mamba-2, **\*** for attention and **-** for FFN. It starts `M-M-M-M*-M-M-M-M-M*-` and ends `M-M-M-M-M-`. It is a first group of 9 layers, then 9 groups of 11 layers, then a tail of 10, for $9 + 9 \times 11 + 10 = 118$. One of the 11-layer groups looks like this:
+
+```{mermaid}
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 6, "bottom": 30}}}}%%
+flowchart TD
+  subgraph grp["One group of 11 layers, repeated 9 times"]
+    M1["Mamba-2"] --> F1["FFN"] --> M2["Mamba-2"] --> F2["FFN"] --> M3["Mamba-2"] --> F3["FFN"]
+    F3 --> M4["Mamba-2"] --> F4["FFN"] --> M5["Mamba-2"]
+    M5 --> A["Self-attention<br/>GQA 64 Q / 8 KV · no positions"] --> F5["FFN"]
+  end
+  F5 --> NEXT["Next group"]
+
+  classDef ssm stroke:#0072B2,stroke-width:3px
+  classDef attn stroke:#AA4499,stroke-width:3px,stroke-dasharray:6 4
+  classDef ffn stroke:#009E73,stroke-width:3px
+  class M1,M2,M3,M4,M5 ssm
+  class A attn
+  class F1,F2,F3,F4,F5 ffn
+```
+
+::: {.column-margin}
+**Five Mamba-2 layers and one attention layer per group,** each mixer followed by its own FFN.
+:::
+
+Unlike a Llama block, where attention and FFN always come as a pair, here each layer is **one** thing: a Mamba-2 mixer, an attention mixer, or an FFN. Each has its own residual connection. The report keeps a few rules: start with Mamba-2, end with an FFN, put an FFN right after every attention layer, and spread the attention layers evenly through the depth.
+
+# Mamba-2: a memory that does not grow
+
+A Mamba-2 layer is a **selective state-space model**. Per head it keeps a state matrix $h$ and updates it with every token:
+
+$$
+h_t = a_t\, h_{t-1} + B_t\, x_t^{\top}, \qquad y_t = h_t^{\top} C_t .
+$$
+
+- $a_t$, between 0 and 1, decides **how much of the old state to keep**. It is computed from the current token, which is what "selective" means: the layer chooses to remember or to forget depending on what it reads.
+- $B_t$ decides **where to write** the current input $x_t$ into the state.
+- $C_t$ decides **what to read out**.
+
+The size of $h$ is set by the configuration, not by the text: 256 heads, each a $64 \times 256$ matrix, so $256 \times 64 \times 256 = 4{,}194{,}304$ numbers per Mamba-2 layer. Reading token 10 or token 8,000 costs the same. Training does not have to run the recurrence one token at a time: Mamba-2's formulation lets the same computation run in parallel chunks on matrix units, which is how it trains at Transformer speed.
+
+::: {.callout-tip}
+# Everyday example
+
+A Transformer layer keeps the whole transcript of a meeting and rereads it for every new sentence. A Mamba-2 layer keeps a single whiteboard: after each sentence it wipes some of the old notes (the decay $a_t$) and writes the new point in the right corner ($B_t$). The whiteboard never gets bigger.
+:::
+
+# Why keep any attention at all?
+
+A fixed-size state is a summary, and a summary loses detail. Copying an exact phone number from 5,000 tokens back, or matching a name to a definition far away, is easy with attention and hard for a pure recurrent state. Following earlier work cited in the report, Nemotron-H keeps **about 8%** of its layers as attention, spread evenly: 10 attention layers among 118.
+
+Those 10 layers are the only ones with a KV cache:
+
+$$
+\underbrace{2}_{K,\,V} \times \underbrace{10}_{\text{attn layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head dim}} \times \underbrace{2\ \text{bytes}}_{\text{bf16}} = 40{,}960\ \text{bytes} = 40\ \text{KiB per token},
+$$
+
+an eighth of [Llama 3.1 (70B)](model-llama-3-1-70b.qmd)'s 320 KiB. The attention layers use **no position embeddings**: the Mamba-2 layers, which read the text in order, already tell the model what came before what.
+
+::: {.callout-tip}
+# Everyday example
+
+The whiteboard is enough for most of the meeting. But every so often someone asks "what exactly did Maria say at 10:05?", and for that you keep a recording. Ten attention layers are the recording.
+:::
+
+# Training and the 47B sibling
+
+The 56B model was trained with an **FP8** recipe: whole tensors are quantized to 8-bit floating point with one scaling factor each, while the first and last 4 matrix multiplications stay in BF16 for stability. NVIDIA then built **Nemotron-H-47B-Base** from the 56B model by pruning and distillation (a method the report calls MiniPuzzle), reporting similar accuracy and about 20% faster inference. The 8B member of the family uses the same plan with 52 layers, 4 of them attention.
+
+# Try it: memory per sequence, attention vs Mamba-2
+
+The cell reads the layer pattern from `config.json`, counts the layer types, and compares the memory one sequence needs at inference: the growing KV cache of the dense Llama 3.1 (70B) against Nemotron-H's small KV cache **plus** its fixed Mamba-2 state. The state size is counted in bf16 for a fair comparison; implementations may keep it in higher precision. Nemotron-H-56B-Base-8K supports 8K tokens, so the longer rows are arithmetic only.
+
+::::: {.code-unit #ex-mod-7 data-id="Ex#MOD-7"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Hybrid Mamba-Transformer: layer mix and memory per sequence</div>
+<div class="code-unit-tags"><span class="code-unit-tag">nemotron-h</span> <span class="code-unit-tag">mamba-2</span> <span class="code-unit-tag">kv-cache</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-7](#ex-mod-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# hybrid_override_pattern from Nemotron-H-56B-Base-8K config.json
+pattern = ("M-M-M-M*-" + "M-M-M-M-M*-" * 9 + "M-M-M-M-M-")
+print("layers:", len(pattern),
+      "| Mamba-2:", pattern.count("M"),
+      "| attention:", pattern.count("*"),
+      "| FFN:", pattern.count("-"))
+
+BF16 = 2
+# KV cache per token: K and V, layers x KV heads x head dim
+llama_kv = 2 * 80 * 8 * 128 * BF16          # Llama 3.1 70B: all 80 layers attend
+nemo_kv = 2 * pattern.count("*") * 8 * 128 * BF16
+# Mamba-2 state per layer: heads x head dim x state dim, fixed size
+nemo_state = pattern.count("M") * 256 * 64 * 256 * BF16
+
+print(f"\nKV per token: Llama {llama_kv // 1024} KiB, Nemotron-H {nemo_kv // 1024} KiB")
+print(f"Nemotron-H fixed Mamba-2 state: {nemo_state / 2**20:.0f} MiB per sequence\n")
+print(f"{'tokens':>8} | {'Llama 3.1 70B':>14} | {'Nemotron-H 56B':>15}")
+for ctx in (1_024, 8_192, 32_768, 131_072):
+    a = llama_kv * ctx / 2**30
+    b = (nemo_kv * ctx + nemo_state) / 2**30
+    note = "" if ctx <= 8_192 else "   (beyond the 8K window)"
+    print(f"{ctx:>8,} | {a:11.2f} GiB | {b:12.2f} GiB{note}")
+```
+
+:::::
+
+The pattern string gives 54 + 10 + 54 = 118. At 1K tokens the hybrid needs *more* memory than the dense model, because the 432 MiB of Mamba-2 state is paid up front. By 8K tokens the picture flips: about 0.73 GiB for Nemotron-H against 2.5 GiB for Llama, and the gap keeps widening because only 10 layers grow with the text. That is the hybrid trade: a fixed cost now for a much smaller cost per token later.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Dense hybrid | 56B |
+| Layer mix | Mamba-2, attention and FFN layers, one job each | 54 + 10 + 54 = 118 |
+| Mamba-2 | Selective state-space mixer with a fixed-size state | 256 heads × 64, state 256 |
+| Attention | GQA, no positions, about 8% of layers | 10 layers, 64 Q / 8 KV heads |
+| FFN | Squared ReLU | 8,192 → 32,768 → 8,192 |
+| KV cache | Only the attention layers grow | 40 KiB per token (bf16) |
+| Context | Base model window | 8K tokens |
+| Training | FP8 recipe, family data | up to 20T tokens |
+
+# FAQ
+
+**Is Mamba-2 the same as linear attention?**
+They are close relatives. The Mamba-2 paper shows that this kind of state-space model and a form of linear attention compute the same thing in different ways. [Kimi Delta Attention](model-kimi-k3-1.qmd) and Gated DeltaNet in [Qwen4](model-qwen4-35b-a3b.qmd) are other members of the same family of fixed-size-memory layers.
+
+**Why only 8K context, if Mamba-2 is good at long text?**
+This checkpoint was trained with an 8K window, as its name says. The architecture does not prevent longer contexts; the published weights simply were not trained for them.
+
+**Why is the hybrid more memory-hungry at very short contexts?**
+Because the Mamba-2 state is paid in full from the first token. The saving appears as the text gets longer and the attention cache of a dense model keeps growing.
+
+**Can I use it commercially?**
+No. The model card's license is for research and development only. Other Mamba-2 hybrids, such as IBM's Granite 4.0-H models, are released under Apache 2.0.
+
+**Can I run it?**
+The weights are on Hugging Face and load with `trust_remote_code=True`. In bf16 the 56B weights need about 112 GB, so it needs several GPUs; the card lists H100-80GB and A100.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Llama 3.1 (70B)](model-llama-3-1-70b.qmd), the dense baseline where every layer attends.
+- [Kimi K3.1 Pro (2.8T)](model-kimi-k3-1.qmd) and [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd), hybrids built on linear-attention layers instead of Mamba-2.
+- [LLMs: Inference](llm-inference.qmd), for what a KV cache is and how it is served.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.

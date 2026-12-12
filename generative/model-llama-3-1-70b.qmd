@@ -1,0 +1,227 @@
+---
+title: "Llama 3.1 (70B)"
+subtitle: "The dense baseline: 80 identical blocks of grouped-query attention, RoPE, SwiGLU and RMSNorm"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**Llama 3.1 (70B)** is the reference point for every other page in this subsection. It is a **dense** decoder-only Transformer: every token goes through every one of its 70B parameters, in **80 identical blocks**. There are no experts, no sliding windows, no linear-attention layers and no loops. Each block is the recipe that most open models settled on by 2024: **RMSNorm**, **grouped-query attention (GQA)** with **RoPE** positions, and a **SwiGLU** feed-forward network.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | July 23, 2024, by Meta |
+| **License** | Llama 3.1 Community License, a custom commercial license |
+| **Parameters** | 70B, all active for every token (dense). Counting the weights in `config.json` gives about 70.55B |
+| **Layers and width** | 80 layers, model dimension 8,192, FFN dimension 28,672 |
+| **Attention** | GQA: 64 query heads share 8 key/value heads, head dimension 128 |
+| **Positions** | RoPE with base frequency $\theta = 500{,}000$, stretched by a factor of 8 from an original 8,192 positions |
+| **Context** | 128K tokens (131,072 in `config.json`) |
+| **Vocabulary** | 128K tokens (128,256 entries in `config.json`) |
+| **Feed-forward** | SwiGLU in every layer, no Mixture of Experts |
+| **KV cache per token (bf16)** | 320 KiB, every layer keeps every past token |
+| **Training data** | 15T+ tokens, data cutoff December 2023 (model card) |
+| **Modalities** | Multilingual text in, text and code out |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [meta-llama/Llama-3.1-70B on Hugging Face](https://huggingface.co/meta-llama/Llama-3.1-70B){.external target="_blank"}, the base model (gated, accept the license to download) and the [Instruct version](https://huggingface.co/meta-llama/Llama-3.1-70B-Instruct){.external target="_blank"}
+- [Llama 3.1 model card](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md){.external target="_blank"} on GitHub
+- [The Llama 3 Herd of Models](https://arxiv.org/abs/2407.21783){.external target="_blank"}, the technical report, with the hyperparameters of the 8B, 70B and 405B models
+- [Introducing Llama 3.1](https://ai.meta.com/blog/meta-llama-3-1/){.external target="_blank"}, Meta's announcement
+:::
+
+::: {.column-margin}
+**70B stored, 70B working.** The plain Transformer recipe at scale: the baseline the other seven models change.
+:::
+
+The big idea is that there is **no trick**, and that is the point. Llama 3's report says the team opted for "a standard dense Transformer model architecture (Vaswani et al., 2017) with minor adaptations, rather than for a mixture-of-experts model", in order "to maximize training stability". So this page is the control group. When [DeepSeek-V3](model-deepseek-v3.qmd) compresses the cache, [Nemotron-H](model-nemotron-h-56b.qmd) swaps attention for Mamba-2, or [LLaDA](model-llada-8b.qmd) drops the causal mask, the change is easiest to see against this block. If a term is new, [Transformer by hand](transformer-by-hand.qmd) walks through one ordinary block.
+
+# The architecture at a glance
+
+One block, repeated 80 times. Read it from the top down.
+
+```{mermaid}
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 6, "bottom": 30}}}}%%
+flowchart TD
+  IN["Tokens<br/>vocabulary 128,256"] --> EMB["Token embedding<br/>width 8,192"]
+  EMB --> N1
+  subgraph blk["One block, repeated 80 times"]
+    N1["RMSNorm"] --> ATT["Grouped-query attention<br/>64 Q heads / 8 KV heads · head dim 128<br/>RoPE, causal mask"]
+    ATT --> R1(("+"))
+    R1 --> N2["RMSNorm"]
+    N2 --> FFN["SwiGLU feed-forward<br/>8,192 → 28,672 → 8,192"]
+    FFN --> R2(("+"))
+  end
+  R2 --> FN["Final RMSNorm"]
+  FN --> OUT["Linear output layer<br/>128,256 next-token scores"]
+
+  classDef attn stroke:#0072B2,stroke-width:3px
+  classDef ffn stroke:#009E73,stroke-width:3px
+  class ATT attn
+  class FFN ffn
+```
+
+::: {.column-margin}
+**Two sublayers, two residual adds.** Normalise, attend, add back. Normalise, transform, add back. Eighty times.
+:::
+
+What the picture says:
+
+1. Each token ID becomes a vector of **8,192** numbers.
+2. In every block, an **RMSNorm** rescales the vector, **attention** mixes in information from earlier tokens, and the result is **added back** to the residual stream.
+3. A second RMSNorm, then a **SwiGLU feed-forward network** works on each token on its own, and its output is added back too.
+4. After block 80, a final RMSNorm and a linear layer turn the vector into **128,256 scores**, one per vocabulary entry.
+
+Every block is the same shape. Every block keeps keys and values for every earlier token. That is what makes the model simple, and also what makes its cache large.
+
+# Grouped-query attention and RoPE
+
+Classic multi-head attention gives every query head its own key and value head. Llama 3.1 (70B) keeps **64 query heads** but only **8 key/value heads**: each group of 8 query heads shares one pair of keys and values. The report says GQA was used "to improve inference speed and to reduce the size of key-value caches during decoding".
+
+The cache arithmetic is short. For every token, every layer stores one key and one value vector per KV head:
+
+$$
+\underbrace{2}_{K,\,V} \times \underbrace{80}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head dim}} \times \underbrace{2\ \text{bytes}}_{\text{bf16}} = 327{,}680\ \text{bytes} = 320\ \text{KiB per token}.
+$$
+
+With 64 KV heads it would be 8 times more, 2.5 MiB per token. At the full 128K context, 320 KiB per token is already 40 GiB for one sequence. That number is the problem the other models attack.
+
+**RoPE** (rotary position embedding) rotates each query and key by an angle that depends on the token's position, so the attention score depends on how far apart two tokens are. Llama 3 raised the base frequency to $\theta = 500{,}000$ to support longer contexts, and Llama 3.1 stretches the rotation by a factor of 8 to reach 128K tokens.
+
+::: {.callout-tip}
+# Everyday example
+
+A class of 64 students (query heads) works in 8 tables. Each table shares one textbook (a key/value head) instead of every student carrying their own. The questions stay just as varied; the pile of books on the desks is eight times smaller.
+:::
+
+# SwiGLU feed-forward and RMSNorm
+
+The feed-forward network is where most of the parameters live. **SwiGLU** uses three matrices instead of two: one projection goes through a SiLU activation and acts as a **gate** on a second projection, and a third matrix brings the result back down:
+
+$$
+\text{FFN}(x) = W_{\text{down}}\big(\text{SiLU}(W_{\text{gate}}\,x) \odot W_{\text{up}}\,x\big).
+$$
+
+With width 8,192 and FFN dimension 28,672, that is $3 \times 8{,}192 \times 28{,}672 \approx 705$M parameters per layer, against about 151M for attention. Over 80 layers the feed-forward networks hold roughly 80% of the model.
+
+**RMSNorm** divides each vector by its root mean square and multiplies by a learned scale. It is a cheaper relative of LayerNorm (no mean subtraction), placed **before** each sublayer ("pre-norm"), which keeps deep stacks stable.
+
+::: {.callout-tip}
+# Everyday example
+
+The gate in SwiGLU works like a mixing desk: one hand sets the volume of each channel (the SiLU gate), the other hand provides the sound (the up projection). The output is the product of the two.
+:::
+
+# Why a dense baseline matters
+
+Each of the other seven models changes one or two parts of this block and keeps the rest:
+
+| Model | What it changes in the Llama block |
+| --- | --- |
+| [DeepSeek-V3](model-deepseek-v3.qmd) | Attention becomes MLA, which caches a small latent; the FFN becomes a Mixture of Experts |
+| [Nemotron-H](model-nemotron-h-56b.qmd) | Most attention layers become Mamba-2 layers with a fixed-size state |
+| [LLaDA](model-llada-8b.qmd) | The causal mask is removed and the model learns to unmask, not to predict the next token |
+| [Qwen4](model-qwen4-35b-a3b.qmd) | Linear and sparse attention, MoE, and a 20B n-gram memory |
+| [Amazon Ergo](model-amazon-ergo.qmd) | Three attention layers in four see only a 512-token window; MoE |
+| [Kimi K3.1 Pro](model-kimi-k3-1.qmd) | Linear and sparse attention, MoE, and residuals that attend over depth |
+| [Inkling 2 Mini](model-inkling-2-mini.qmd) | Middle layers run three times; MoE; residuals that attend over depth |
+
+# Try it: parameters and cache from config.json
+
+The cell counts the weights of Llama 3.1 (70B) from the numbers in its `config.json`, then shows how the KV cache grows with the context. Change `KV_HEADS` to 64 to see what plain multi-head attention would cost.
+
+::::: {.code-unit #ex-mod-5 data-id="Ex#MOD-5"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Dense Transformer: parameter count and KV cache from config.json</div>
+<div class="code-unit-tags"><span class="code-unit-tag">llama-3-1</span> <span class="code-unit-tag">kv-cache</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-5](#ex-mod-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Numbers from Llama 3.1 70B config.json
+VOCAB, D, LAYERS, FFN = 128_256, 8_192, 80, 28_672
+Q_HEADS, KV_HEADS = 64, 8
+HEAD_DIM = D // Q_HEADS                  # 128
+
+attn = D * D + 2 * D * (KV_HEADS * HEAD_DIM) + D * D   # Wq, Wk, Wv, Wo
+ffn = 3 * D * FFN                                       # gate, up, down (SwiGLU)
+norms = 2 * D                                           # two RMSNorm scales
+per_layer = attn + ffn + norms
+total = VOCAB * D * 2 + LAYERS * per_layer + D          # embeddings, blocks, final norm
+
+print(f"attention per layer : {attn / 1e6:8.1f} M")
+print(f"SwiGLU per layer    : {ffn / 1e6:8.1f} M")
+print(f"all 80 layers       : {LAYERS * per_layer / 1e9:8.2f} B")
+print(f"total               : {total / 1e9:8.2f} B  (share in FFNs: {LAYERS * ffn / total:.0%})")
+
+kv_bytes = 2 * LAYERS * KV_HEADS * HEAD_DIM * 2         # K and V, bf16
+print(f"\nKV cache per token  : {kv_bytes / 1024:.0f} KiB")
+for ctx in (1_024, 8_192, 32_768, 131_072):
+    print(f"  {ctx:>7,} tokens -> {kv_bytes * ctx / 2**30:6.2f} GiB")
+```
+
+:::::
+
+The count lands at about 70.55B, which is why the model is called "70B". Most of it sits in the SwiGLU layers. The cache is 320 KiB per token: about 2.5 GiB at 8K tokens and 40 GiB at the full 128K, for **one** sequence. Set `KV_HEADS = 64` and the cache grows eight times; that is the saving GQA buys.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Dense: every parameter works on every token | 70B (about 70.55B counted) |
+| Blocks | Identical pre-norm Transformer blocks | 80 |
+| Attention | GQA with a causal mask | 64 Q heads, 8 KV heads, head dim 128 |
+| Positions | RoPE, stretched for long context | $\theta = 500{,}000$, factor 8 |
+| Feed-forward | SwiGLU in every layer | 8,192 → 28,672 → 8,192 |
+| Normalisation | RMSNorm before each sublayer | 2 per block |
+| KV cache | Grows with every token in every layer | 320 KiB per token (bf16) |
+| Context | Native window | 128K tokens |
+
+# FAQ
+
+**Why is a 2024 model in a page set about newer designs?**
+Because it is the cleanest example of the standard block. Every other page here is easier to read as "Llama, but with this part changed".
+
+**Is "dense" the same as "small"?**
+No. Dense means every parameter is used for every token. Llama 3.1 (70B) is dense and large; [DeepSeek-V3](model-deepseek-v3.qmd) is sparse and much larger, yet it uses only 37B parameters per token.
+
+**Why 8 KV heads and not 1?**
+One shared key/value head (multi-query attention) saves even more cache but can cost quality. GQA with 8 heads is a middle point; the Llama 3 report uses 8 KV heads for the 8B, 70B and 405B models alike.
+
+**Where does the vocabulary of 128,256 come from, when the report says 128,000?**
+The report's table rounds to the 128K regular tokens. `config.json` also counts reserved special tokens.
+
+**Can I run it?**
+The weights are on Hugging Face behind a license form. In bf16 the 70B weights alone take about 141 GB, so it needs several GPUs or a quantized build.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [DeepSeek-V3 (671B-A37B)](model-deepseek-v3.qmd), which keeps attention but compresses its cache.
+- [Nemotron-H (56B)](model-nemotron-h-56b.qmd), which replaces most attention layers with Mamba-2.
+- [Transformer by hand](transformer-by-hand.qmd), for one ordinary block worked out on paper.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.

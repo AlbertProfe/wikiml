@@ -1,0 +1,233 @@
+---
+title: "DeepSeek-V3 (671B-A37B)"
+subtitle: "Multi-head Latent Attention, 256 fine-grained experts balanced without an auxiliary loss, and Multi-Token Prediction"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**DeepSeek-V3** is the model whose template much of the later open Mixture-of-Experts wave followed. It stores **671B** parameters but uses only **37B** (5.5%) for any one token. Three ideas carry the page. **Multi-head Latent Attention (MLA)** caches one small compressed vector per token instead of full keys and values. **DeepSeekMoE** splits the feed-forward network into 256 small routed experts plus one shared expert, and keeps them evenly used **without an auxiliary loss**. And a **Multi-Token Prediction (MTP)** objective trains the model to predict one extra token ahead.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | December 26, 2024, by DeepSeek-AI |
+| **License** | Code under MIT; weights under the DeepSeek Model License Agreement |
+| **Parameters** | 671B total, 37B active per token (5.5%). The Hugging Face checkpoint is 685B: 671B main model + 14B MTP module |
+| **Layers and width** | 61 layers, hidden dimension 7,168, vocabulary 129,280 |
+| **Attention** | MLA: 128 heads, per-head dimension 128. Keys and values compressed to a 512-dim latent, queries to 1,536. Decoupled RoPE key of 64 dims |
+| **Feed-forward** | First 3 layers dense (intermediate 18,432). The other 58 layers are MoE: 1 shared + 256 routed experts (intermediate 2,048 each) |
+| **Experts per token** | 8 routed + 1 shared, sigmoid affinity scores, each token sent to at most 4 nodes |
+| **Load balancing** | Auxiliary-loss-free: a per-expert bias used only for routing |
+| **Multi-Token Prediction** | Depth 1: besides the next token, each position predicts one more |
+| **Context** | 128K tokens, extended with YaRN from 4K to 32K to 128K |
+| **KV cache per token (bf16)** | 68.6 KiB (512 + 64 numbers per layer × 61 layers) |
+| **Training** | 14.8T tokens, FP8 mixed precision, 2.788M H800 GPU hours in total |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [deepseek-ai/DeepSeek-V3 on Hugging Face](https://huggingface.co/deepseek-ai/DeepSeek-V3){.external target="_blank"}, the model card, `config.json` and weights
+- [DeepSeek-V3 on GitHub](https://github.com/deepseek-ai/DeepSeek-V3){.external target="_blank"}, with the inference code and licenses
+- [DeepSeek-V3 Technical Report](https://arxiv.org/abs/2412.19437){.external target="_blank"}, MLA, DeepSeekMoE, auxiliary-loss-free balancing and MTP in detail
+- [Sebastian Raschka's LLM Architecture Gallery: DeepSeek V3](https://sebastianraschka.com/llm-architecture-gallery/models/deepseek-v3/){.external target="_blank"}
+:::
+
+::: {.column-margin}
+**671B stored, 37B working.** A small cache per token, many small experts, and one extra token of foresight in training.
+:::
+
+The big idea is **to keep a very large model cheap at both ends**. At inference, the KV cache is what limits long contexts and batch size, so MLA shrinks it. In training, a huge MoE is only efficient if the experts are used evenly, so DeepSeek-V3 balances them with a bias instead of a loss that fights the main objective. Compare with the dense [Llama 3.1 (70B)](model-llama-3-1-70b.qmd): DeepSeek-V3 stores almost ten times more parameters, uses about half as many per token, and caches about a fifth as much per token.
+
+# The architecture at a glance
+
+Sebastian Raschka's diagram shows one decoder block, repeated 61 times, with the feed-forward module and the MoE layer zoomed in on the right.
+
+::: {.fig-on-white}
+![DeepSeek-V3 (671B) architecture diagram by Sebastian Raschka.](/images/models/deepseek-v3/deepseek-v3-architecture.png){fig-alt="Architecture diagram titled DeepSeek-V3 (671B). Sample input text goes into tokenized text, a token embedding layer with embedding dimension 7,168, then a block repeated 61 times: RMSNorm 1, multi-head latent attention with 128 heads and partial RoPE, a residual add, RMSNorm 2, a MoE layer and a second residual add. After the blocks come a final RMSNorm and a linear output layer with a vocabulary of 129k. Notes say YaRN context of 128k tokens on a 4k RoPE base, and that the first 3 blocks use a dense FFN with hidden size 18,432 instead of MoE. A zoomed box shows the SwiGLU feed-forward module with an intermediate hidden dimension of 2,048. A second box shows the MoE layer: a router sends each token to feed-forward experts numbered 1 to 256 and 1 shared expert, summed at the top. Resource savings: model size 671B, only 1 shared and 8 routed experts active per token, only 37B parameters active per inference step." .lightbox fig-align="center" width="95%"}
+:::
+
+::: {.column-margin}
+**One block, 61 times.** MLA for attention, then a dense FFN in blocks 1 to 3 or a MoE in blocks 4 to 61.
+:::
+
+*Diagram: Sebastian Raschka, [LLM Architecture Gallery](https://sebastianraschka.com/llm-architecture-gallery/models/deepseek-v3/){.external target="_blank"}.*
+
+What the picture says, step by step:
+
+1. Tokens become vectors of width **7,168**.
+2. Each of the **61 blocks** has an attention part (RMSNorm 1, then **multi-head latent attention** with 128 heads and a partial RoPE) and a feed-forward part (RMSNorm 2, then a MoE), each added back to the residual stream.
+3. **Blocks 1 to 3** use a dense SwiGLU FFN of width 18,432. **Blocks 4 to 61** use the MoE: a router picks **8 of 256** routed experts, each a SwiGLU of width 2,048, and **1 shared expert** always runs.
+4. A final RMSNorm and a linear layer produce scores over the **129K** vocabulary.
+
+# Multi-head Latent Attention: cache a summary, not the keys
+
+In ordinary attention every layer caches a key and a value vector for every head and every past token. MLA instead **compresses** the token's hidden state $h_t$ into one small latent vector and rebuilds keys and values from it when needed:
+
+$$
+c_t^{KV} = W^{DKV} h_t, \qquad k_t^{C} = W^{UK} c_t^{KV}, \qquad v_t^{C} = W^{UV} c_t^{KV}.
+$$
+
+The latent $c_t^{KV}$ has only **512** numbers. Position needs separate care, because RoPE rotations cannot pass through the compression, so MLA adds a small **decoupled key** $k_t^R$ of **64** numbers that carries RoPE. The technical report is explicit: only these two vectors "need to be cached during generation".
+
+$$
+\underbrace{(512 + 64)}_{\text{latent + RoPE key}} \times \underbrace{61}_{\text{layers}} \times \underbrace{2\ \text{bytes}}_{\text{bf16}} = 70{,}272\ \text{bytes} \approx 68.6\ \text{KiB per token}.
+$$
+
+Plain multi-head attention with 128 heads of 128 dimensions would need $2 \times 128 \times 128 = 32{,}768$ numbers per layer per token, about 57 times more. The queries are compressed too (to 1,536), which saves activation memory in training.
+
+```{mermaid}
+flowchart LR
+  H["Hidden state h_t<br/>7,168 numbers"] --> C["Latent c_t^KV<br/>512 numbers"]
+  H --> KR["RoPE key k_t^R<br/>64 numbers"]
+  C --> CACHE[("KV cache<br/>576 numbers per layer")]
+  KR --> CACHE
+  CACHE --> K["Keys for 128 heads<br/>rebuilt by W^UK"]
+  CACHE --> V["Values for 128 heads<br/>rebuilt by W^UV"]
+
+  classDef keep stroke:#0072B2,stroke-width:3px
+  classDef rebuilt stroke:#AA4499,stroke-width:3px,stroke-dasharray:6 4
+  class C,KR,CACHE keep
+  class K,V rebuilt
+```
+
+::: {.column-margin}
+**Solid boxes are stored, dashed boxes are recomputed.** The cache holds 576 numbers per layer, not 32,768.
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+Instead of photocopying every page of every book you read, you write a short summary card for each page, plus its page number. When you need the details, you rebuild them from the card. The shelf of cards is much smaller than the pile of copies.
+:::
+
+# DeepSeekMoE without an auxiliary loss
+
+Each MoE layer has **256 routed experts** and **1 shared expert**. The experts are small (intermediate size 2,048), so the router can combine 8 of them in many ways, and the shared expert holds knowledge every token needs.
+
+A router must use its experts evenly, or a few experts get all the work. Most MoE models add an **auxiliary loss** that punishes imbalance, but that loss pulls against the language-modelling objective. DeepSeek-V3 instead gives every expert a **bias** $b_i$ that is added to its score **only to choose** the top 8:
+
+$$
+g'_{i,t} = \begin{cases} s_{i,t}, & s_{i,t} + b_i \in \text{TopK}\big(\{s_{j,t} + b_j\},\, 8\big) \\ 0, & \text{otherwise.} \end{cases}
+$$
+
+The mixing weight still comes from the raw score $s_{i,t}$. After each training step, the bias of an overloaded expert goes **down** by a small amount $\gamma$ and the bias of an underloaded expert goes **up** by $\gamma$. The report keeps a very small sequence-wise balance loss as a safety net, and routes each token to at most 4 nodes to limit communication.
+
+::: {.callout-tip}
+# Everyday example
+
+A help desk with 256 clerks. Customers pick the clerk who looks most suited. If one clerk's queue gets too long, a manager quietly makes that clerk look a little less attractive to the next customers, without changing how well the clerk actually helps.
+:::
+
+# Multi-Token Prediction
+
+During training, DeepSeek-V3 also predicts the token **after** the next one. An extra MTP module (one Transformer block, a projection, and the main model's shared embedding and output head) takes the main model's representation and the embedding of the next token and predicts one step further. The report says it predicts the extra tokens **sequentially** and keeps "the complete causal chain at each prediction depth", with depth $D = 1$.
+
+The MTP module is used for training and can be dropped at inference, or reused for **speculative decoding**: draft the extra token cheaply, then let the main model confirm it. That is the 14B difference between 671B and the 685B checkpoint.
+
+# Try it: three ways to cache attention, and a bias that balances experts
+
+**Part 1** compares the KV cache per token for 61 layers under three designs: plain multi-head attention (128 KV heads), a GQA variant with 8 KV heads, and MLA. Only the MLA row is DeepSeek-V3; the other two are what-ifs with the same layer count. **Part 2** is a toy router: 16 experts, 2 chosen per token, with a built-in preference for a few experts. Watch the bias update even out the load.
+
+::::: {.code-unit #ex-mod-6 data-id="Ex#MOD-6"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">MLA cache size and auxiliary-loss-free expert balancing</div>
+<div class="code-unit-tags"><span class="code-unit-tag">deepseek-v3</span> <span class="code-unit-tag">mla</span> <span class="code-unit-tag">moe</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-6](#ex-mod-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Part 1: KV cache per token, 61 layers, bf16 (2 bytes)
+LAYERS, BYTES = 61, 2
+designs = {
+    "MHA, 128 KV heads x 128 (what-if)": 2 * 128 * 128,
+    "GQA, 8 KV heads x 128 (what-if)":   2 * 8 * 128,
+    "MLA, latent 512 + RoPE key 64":    512 + 64,
+}
+for name, per_layer in designs.items():
+    kib = per_layer * LAYERS * BYTES / 1024
+    print(f"{name:36s} {kib:8.1f} KiB per token")
+
+# Part 2: toy auxiliary-loss-free balancing (not the real router)
+rng = np.random.default_rng(0)
+E, K, TOKENS, GAMMA = 16, 2, 8192, 0.002
+preference = np.linspace(0.6, 0.0, E)      # experts 0, 1, 2... are favoured
+bias = np.zeros(E)
+
+def route(bias):
+    scores = 1 / (1 + np.exp(-(rng.normal(size=(TOKENS, E)) + preference)))  # sigmoid scores
+    chosen = np.argsort(-(scores + bias), axis=1)[:, :K]                      # bias only picks
+    return np.bincount(chosen.ravel(), minlength=E)
+
+fair = TOKENS * K / E
+for step in range(301):
+    load = route(bias)
+    if step in (0, 100, 300):
+        print(f"\nstep {step:3d}: busiest/fair = {load.max() / fair:.2f}, quietest/fair = {load.min() / fair:.2f}")
+    bias -= GAMMA * np.sign(load - fair)    # overloaded down, underloaded up
+```
+
+:::::
+
+Part 1 gives about 3,904 KiB per token for plain multi-head attention, 244 KiB for 8 KV heads and **68.6 KiB for MLA**, the figure in the fact card. In Part 2, at step 0 the busiest expert gets about 1.5 times its fair share and the quietest less than 0.6 times. After 100 small bias steps every expert is within about 0.1 of 1.00, and it stays there. No loss term was added: only which experts are picked changed, not how their outputs are weighted.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Total and active parameters | 671B total, 37B active (5.5%) |
+| MLA | Caches a compressed latent and a small RoPE key | 512 + 64 per layer, 68.6 KiB per token |
+| Dense prefix | First feed-forward blocks | 3 layers, intermediate 18,432 |
+| DeepSeekMoE | Fine-grained routed experts plus a shared one | 8 of 256 routed + 1 shared, 58 layers |
+| Balancing | Bias on routing scores, no auxiliary loss | bias step $\gamma$ per training step |
+| MTP | Predicts one extra token in training | depth 1, 14B module |
+| Context | Extended with YaRN | 4K → 32K → 128K |
+| Training | FP8 mixed precision | 14.8T tokens, 2.788M H800 GPU hours |
+
+# FAQ
+
+**Is DeepSeek-V3 "671B" or "37B"?**
+Both. 671B must be stored; 37B are used for one token. Every expert must stay in memory, because any token may choose any expert.
+
+**Why can't RoPE go through the latent?**
+RoPE rotates keys by position. If keys were rebuilt from a latent after rotation, the rebuild matrix could no longer be folded into the query side, and the cache trick would break. So a small separate key carries the position.
+
+**Is MLA the same as GQA?**
+No. GQA shares full key/value heads between query heads. MLA keeps 128 distinct heads but stores one shared compressed vector from which all of them are rebuilt.
+
+**Does MTP make the model generate two tokens at once?**
+Not by itself. It is a training objective. At inference the MTP module can be dropped, or used to draft a token for speculative decoding.
+
+**Where did DeepSeek-V3 lead?**
+Its MLA and fine-grained MoE design reappears in later open models, including [Kimi K3.1 Pro](model-kimi-k3-1.qmd), whose sparse layers rebuild keys and values from a latent in the same way.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Llama 3.1 (70B)](model-llama-3-1-70b.qmd), the dense baseline with an ordinary GQA cache.
+- [Kimi K3.1 Pro (2.8T)](model-kimi-k3-1.qmd), which builds sparse attention on top of MLA.
+- [LLMs: Inference](llm-inference.qmd), for what a KV cache is and how it is served.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse and hybrid designs got here.
