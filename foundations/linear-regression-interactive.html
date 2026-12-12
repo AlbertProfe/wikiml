@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Linear regression, interactive · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive linear regression: drag the data points, fit the line by hand, see residuals and squared errors, and watch batch gradient descent roll down the MSE loss landscape.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--res:#ff0039;--sq:rgba(255,0,57,.12);--sq-line:rgba(255,0,57,.45);--opt:#495057;--star:#f0ad4e;--trail:#373a3c;--iso:rgba(55,58,60,.32);--loss:#2780e3;--danger:#ff0039;--ok:#3fb618;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--res:#eb6f92;--sq:rgba(235,111,146,.16);--sq-line:rgba(235,111,146,.5);--opt:#e0def4;--star:#f6c177;--trail:#e0def4;--iso:rgba(224,222,244,.26);--loss:#9ccfd8;--danger:#eb6f92;--ok:#9ccfd8;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.opt{color:var(--muted)}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#cData{aspect-ratio:1.25/1;cursor:copy}
+#cLand{aspect-ratio:1.5/1;cursor:crosshair}
+#cLoss{aspect-ratio:3/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+label.tg{display:inline-flex;gap:5px;align-items:center;font-size:.85rem;cursor:pointer;padding:2px 4px;border-radius:6px}
+label.tg input{accent-color:var(--accent);margin:0}
+.hint{color:var(--muted);font-size:.78rem}
+.controls{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px 18px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;min-width:66px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;font-size:.82rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+.sl .lab em{font-style:normal;font-size:.78rem}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.hide{display:none!important}
+@media (max-width:980px){.controls{grid-template-columns:repeat(3,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}.controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.btns{grid-column:1/-1}}
+@media (max-width:420px){.controls{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Linear regression: fit the line</h1>
+    <span class="sub">ŷ = w·x + b, trained by batch gradient descent on the MSE</span>
+    <span class="sp"></span>
+    <a class="ghost standalone-only" href="mlab02-6.html#interactive-linear-regression">← Lab#FU02-6</a>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>Step</b><span id="rStep">0</span></div>
+    <div class="pill"><b>w</b><span id="rW">0</span></div>
+    <div class="pill"><b>b</b><span id="rB">0</span></div>
+    <div class="pill"><b>MSE</b><span id="rM">0</span></div>
+    <div class="pill" title="2/N · Σ (ŷᵢ − yᵢ) · xᵢ"><b>∂L/∂w</b><span id="rGw">0</span></div>
+    <div class="pill" title="2/N · Σ (ŷᵢ − yᵢ)"><b>∂L/∂b</b><span id="rGb">0</span></div>
+    <div class="pill opt" title="Closed-form least squares (OLS) solution"><b>optimum</b><span id="rOpt">w* = 0, b* = 0</span></div>
+    <div class="pill bad hide" id="badDiv">Diverged! Lower η and Reset</div>
+    <div class="pill good hide" id="badConv">Converged</div>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Data, fitted line and residuals <small class="hint">click: add · drag: move · shift-click or right-click: remove</small></h2>
+        <canvas id="cData" aria-label="Scatter plot of the data with the fitted line and residuals"></canvas>
+        <div class="row">
+          <span class="hint">Dataset</span>
+          <div class="seg" id="presets">
+            <button type="button" data-p="clean" class="on">Clean</button><button type="button" data-p="noisy">Noisy</button><button type="button" data-p="outlier">Outlier</button>
+          </div>
+          <label class="tg"><input type="checkbox" id="tRes" checked> Residuals</label>
+          <label class="tg"><input type="checkbox" id="tSq"> Error squares</label>
+          <label class="tg"><input type="checkbox" id="tOpt"> Exact optimum</label>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Loss landscape MSE(w, b) <small class="hint">click or drag to drop w and b anywhere</small></h2>
+        <canvas id="cLand" aria-label="Contour map of the mean squared error over w and b, with the gradient descent trail"></canvas>
+      </div>
+      <div class="card">
+        <h2>MSE vs. step</h2>
+        <canvas id="cLoss" aria-label="Training curve: mean squared error per step"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <div class="btns">
+      <button class="btn" id="bPlay" type="button">Play</button>
+      <button class="btn alt" id="bStep" type="button">Step</button>
+      <button class="btn alt" id="bReset" type="button">Reset</button>
+      <select id="sSpeed" aria-label="Speed" title="Steps per second">
+        <option value="12" selected>12 steps/s</option>
+        <option value="60">60 steps/s</option>
+        <option value="300">300 steps/s</option>
+      </select>
+    </div>
+    <div class="sl">
+      <div class="lab">learning rate η <em id="lReg">settles</em><span id="lEta">0.010</span></div>
+      <input type="range" id="sEta" min="0.001" max="0.04" step="0.001" value="0.01" aria-label="Learning rate">
+    </div>
+    <div class="sl">
+      <div class="lab">w (slope)<span id="lW">0.00</span></div>
+      <input type="range" id="sW" min="-3" max="4" step="0.01" value="0" aria-label="Slope w">
+    </div>
+    <div class="sl">
+      <div class="lab">b (intercept)<span id="lB">0.00</span></div>
+      <input type="range" id="sB" min="-8" max="12" step="0.01" value="0" aria-label="Intercept b">
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var X0 = 0, X1 = 10, Y0 = 0, Y1 = 12;
+  var W_START = 0, B_START = 0, MAX_TRAIL = 20000, DIVERGE = 1e6;
+  var NOISE_S = [0.12, -0.18, 0.08, -0.05, 0.16, -0.11, 0.04, -0.14, 0.1, -0.07, 0.13];
+  var NOISE_L = [0.9, -1.3, 0.5, 1.4, -0.8, -1.5, 1.1, 0.2, -1.2, 1.3, -0.4, 0.7];
+
+  function $(id) { return document.getElementById(id); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function clampX(x) { return clamp(x, X0, X1); }
+  function clampY(y) { return clamp(y, Y0, Y1); }
+
+  function makePreset(name) {
+    var p = [], i, x;
+    if (name === "noisy") {
+      for (i = 0; i < 12; i++) { x = 0.6 + i * 0.8; p.push({ x: x, y: clampY(0.85 * x + 1.5 + NOISE_L[i]) }); }
+    } else if (name === "outlier") {
+      for (i = 0; i < 10; i++) { x = 0.7 + i * 0.85; p.push({ x: x, y: 0.85 * x + 1.5 + NOISE_S[i] * 1.5 }); }
+      p.push({ x: 9.5, y: 1.2 });
+    } else {
+      for (i = 0; i < 11; i++) { x = 0.8 + i * 0.84; p.push({ x: x, y: 0.85 * x + 1.5 + NOISE_S[i] }); }
+    }
+    return p;
+  }
+
+  // ---------- state ----------
+  var pts = makePreset("clean");
+  var S = { w: W_START, b: B_START, eta: 0.01, speed: 12, step: 0, trail: [[W_START, B_START, 0]],
+            playing: false, diverged: false, converged: false, showRes: true, showSq: false, showOpt: false };
+  var st = {};
+  var rng = { w0: -1, w1: 2, b0: -2, b1: 4 };
+  var C = {};
+
+  // ---------- maths ----------
+  function computeStats() {
+    var n = pts.length, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, i, p;
+    for (i = 0; i < n; i++) { p = pts[i]; sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; syy += p.y * p.y; }
+    st.n = n; st.Sx = sx / n; st.Sy = sy / n; st.Sxx = sxx / n; st.Sxy = sxy / n; st.Syy = syy / n;
+    var vx = st.Sxx - st.Sx * st.Sx;
+    if (vx > 1e-9) { st.ws = (st.Sxy - st.Sx * st.Sy) / vx; st.bs = st.Sy - st.ws * st.Sx; }
+    else { st.ws = 0; st.bs = st.Sy; }
+    st.ms = Math.max(0, direct(st.ws, st.bs).mse);
+    // Hessian of the MSE is 2*M, M = [[Sxx, Sx], [Sx, 1]]
+    var a = st.Sxx, c = st.Sx, d = 1, tr = a + d, disc = Math.sqrt((a - d) * (a - d) / 4 + c * c);
+    st.l1 = tr / 2 + disc; st.l2 = Math.max(0, tr / 2 - disc);
+    var vx1, vy1;
+    if (Math.abs(c) > 1e-12) { vx1 = st.l1 - d; vy1 = c; } else if (a >= d) { vx1 = 1; vy1 = 0; } else { vx1 = 0; vy1 = 1; }
+    var nn = Math.hypot(vx1, vy1); st.v1 = [vx1 / nn, vy1 / nn]; st.v2 = [-st.v1[1], st.v1[0]];
+    st.etaCrit = 2 / (2 * st.l1); // GD on a quadratic with Hessian H diverges when eta > 2 / lambda_max(H)
+  }
+  function mse(w, b) { return w * w * st.Sxx + 2 * w * b * st.Sx + b * b - 2 * w * st.Sxy - 2 * b * st.Sy + st.Syy; }
+  function direct(w, b) {
+    var n = pts.length, s = 0, gw = 0, gb = 0, i, e;
+    for (i = 0; i < n; i++) { e = w * pts[i].x + b - pts[i].y; s += e * e; gw += e * pts[i].x; gb += e; }
+    return { mse: s / n, gw: 2 * gw / n, gb: 2 * gb / n };
+  }
+  function regime(eta) {
+    var lmax = 2 * st.l1;
+    if (eta >= 2 / lmax) return "blows up";
+    if (eta > 1 / lmax) return "bounces";
+    if (eta < 0.004) return "crawls";
+    return "settles";
+  }
+
+  function computeRange() {
+    var ws = [W_START, st.ws], bs = [B_START, st.bs];
+    if (isFinite(S.w) && Math.abs(S.w) < 20) ws.push(S.w);
+    if (isFinite(S.b) && Math.abs(S.b) < 40) bs.push(S.b);
+    var a = Math.min.apply(null, ws), z = Math.max.apply(null, ws), span = Math.max(z - a, 1.2), pad = span * 0.32, mid;
+    if (z - a < 1.2) { mid = (a + z) / 2; a = mid - 0.6; z = mid + 0.6; }
+    rng.w0 = a - pad; rng.w1 = z + pad;
+    a = Math.min.apply(null, bs); z = Math.max.apply(null, bs); span = Math.max(z - a, 4); pad = span * 0.32;
+    if (z - a < 4) { mid = (a + z) / 2; a = mid - 2; z = mid + 2; }
+    rng.b0 = a - pad; rng.b1 = z + pad;
+    heatKey = "";
+  }
+
+  // ---------- training ----------
+  function doStep() {
+    if (S.diverged) return;
+    var g = direct(S.w, S.b);
+    S.w -= S.eta * g.gw; S.b -= S.eta * g.gb; S.step++;
+    S.trail.push([S.w, S.b, S.step]);
+    if (S.trail.length > MAX_TRAIL) {
+      var t = [S.trail[0]];
+      for (var i = 1; i < S.trail.length - 1; i += 2) t.push(S.trail[i]);
+      t.push(S.trail[S.trail.length - 1]); S.trail = t;
+    }
+    var m = direct(S.w, S.b);
+    if (!isFinite(m.mse) || m.mse > DIVERGE || !isFinite(S.w) || !isFinite(S.b)) { S.diverged = true; S.playing = false; }
+    else if (Math.hypot(m.gw, m.gb) < 1e-5 && S.step > 1) { S.converged = true; S.playing = false; }
+  }
+  function setWB(w, b) {
+    S.w = w; S.b = b; S.step = 0; S.trail = [[w, b, 0]]; S.diverged = false; S.converged = false;
+    requestRender();
+  }
+  function reset() {
+    S.playing = false; setWB(W_START, B_START); computeRange(); requestRender();
+  }
+  var lastT = 0, acc = 0;
+  function tick(t) {
+    if (!S.playing) return;
+    if (!lastT) lastT = t;
+    var dt = Math.min(250, t - lastT); lastT = t;
+    acc += dt * S.speed / 1000;
+    var n = Math.min(500, Math.floor(acc)); acc -= n;
+    for (var i = 0; i < n && S.playing; i++) doStep();
+    render();
+    if (S.playing) requestAnimationFrame(tick);
+  }
+  function play() {
+    if (S.diverged) return;
+    S.converged = false; S.playing = true; lastT = 0; acc = 1;
+    requestAnimationFrame(tick); requestRender();
+  }
+  function pause() { S.playing = false; requestRender(); }
+
+  // ---------- canvases ----------
+  function Plot(id, m) { this.c = $(id); this.ctx = this.c.getContext("2d"); this.w = 0; this.h = 0; this.d = 0; this.m = m; }
+  Plot.prototype.fit = function () {
+    var r = this.c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    var w = Math.max(20, Math.round(r.width)), h = Math.max(20, Math.round(r.height));
+    if (w !== this.w || h !== this.h || d !== this.d) {
+      this.w = w; this.h = h; this.d = d; this.c.width = Math.round(w * d); this.c.height = Math.round(h * d);
+    }
+    this.ctx.setTransform(d, 0, 0, d, 0, 0);
+    this.L = this.m[0]; this.T = this.m[1]; this.pw = w - this.m[0] - this.m[2]; this.ph = h - this.m[1] - this.m[3];
+    this.ctx.clearRect(0, 0, w, h);
+  };
+  var pData = new Plot("cData", [38, 10, 12, 30]);
+  var pLand = new Plot("cLand", [44, 10, 12, 30]);
+  var pLoss = new Plot("cLoss", [48, 8, 12, 24]);
+
+  function readColors() {
+    var cs = getComputedStyle(document.documentElement);
+    ["bg", "card", "fg", "muted", "line", "grid", "axis", "pt", "pt-stroke", "fit", "res", "sq", "sq-line", "opt", "star", "trail", "iso", "loss", "danger"].forEach(function (k) {
+      C[k] = cs.getPropertyValue("--" + k).trim();
+    });
+  }
+  function niceStep(span, n) {
+    var raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+  }
+  function fmtTick(v, step) {
+    var dec = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+    var s = v.toFixed(dec); return parseFloat(s) === 0 ? "0" : s;
+  }
+  function fmt(v, dec) {
+    if (!isFinite(v)) return v > 0 ? "∞" : (v < 0 ? "−∞" : "NaN");
+    if (Math.abs(v) >= 1e5) return v.toExponential(2);
+    var s = v.toFixed(dec); if (/^-0\.?0*$/.test(s)) s = s.slice(1);
+    return s.replace("-", "−");
+  }
+  function axes(p, x0, x1, y0, y1, xl, yl, nx, ny) {
+    var c = p.ctx, sx = niceStep(x1 - x0, nx), sy = niceStep(y1 - y0, ny), v, X, Y;
+    c.lineWidth = 1; c.font = "11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";
+    c.strokeStyle = C.grid; c.fillStyle = C.muted;
+    c.textAlign = "center"; c.textBaseline = "top";
+    for (v = Math.ceil(x0 / sx) * sx; v <= x1 + 1e-9; v += sx) {
+      X = Math.round(p.L + (v - x0) / (x1 - x0) * p.pw) + 0.5;
+      c.beginPath(); c.moveTo(X, p.T); c.lineTo(X, p.T + p.ph); c.stroke();
+      c.fillText(fmtTick(v, sx), X, p.T + p.ph + 4);
+    }
+    c.textAlign = "right"; c.textBaseline = "middle";
+    for (v = Math.ceil(y0 / sy) * sy; v <= y1 + 1e-9; v += sy) {
+      Y = Math.round(p.T + (y1 - v) / (y1 - y0) * p.ph) + 0.5;
+      c.beginPath(); c.moveTo(p.L, Y); c.lineTo(p.L + p.pw, Y); c.stroke();
+      c.fillText(fmtTick(v, sy), p.L - 5, Y);
+    }
+    c.strokeStyle = C.axis; c.strokeRect(p.L + 0.5, p.T + 0.5, p.pw - 1, p.ph - 1);
+    c.fillStyle = C.muted; c.textAlign = "right"; c.textBaseline = "bottom";
+    c.fillText(xl, p.L + p.pw, p.h - 1);
+    c.save(); c.translate(10, p.T); c.rotate(-Math.PI / 2); c.textAlign = "right"; c.textBaseline = "middle";
+    c.fillText(yl, 0, 0); c.restore();
+  }
+  function clipPlot(p) { var c = p.ctx; c.save(); c.beginPath(); c.rect(p.L, p.T, p.pw, p.ph); c.clip(); }
+
+  // ----- left: data -----
+  function dX(p, x) { return p.L + (x - X0) / (X1 - X0) * p.pw; }
+  function dY(p, y) { return p.T + (Y1 - y) / (Y1 - Y0) * p.ph; }
+  function drawData() {
+    var p = pData; p.fit(); var c = p.ctx, i, q, yh, X, Y, Yh;
+    axes(p, X0, X1, Y0, Y1, "x", "y", 10, 6);
+    var unit = p.ph / (Y1 - Y0);
+    clipPlot(p);
+    if (S.showSq) {
+      for (i = 0; i < pts.length; i++) {
+        q = pts[i]; yh = S.w * q.x + S.b; if (!isFinite(yh)) continue;
+        var side = Math.abs(q.y - yh) * unit; X = dX(p, q.x); Y = dY(p, q.y); Yh = dY(p, yh);
+        var top = Math.min(Y, Yh), left = (X + side <= p.L + p.pw) ? X : X - side;
+        c.fillStyle = C.sq; c.fillRect(left, top, side, side);
+        c.strokeStyle = C["sq-line"]; c.lineWidth = 1; c.strokeRect(left + 0.5, top + 0.5, side, side);
+      }
+    }
+    if (S.showRes) {
+      c.strokeStyle = C.res; c.lineWidth = 1.6; c.setLineDash([]);
+      for (i = 0; i < pts.length; i++) {
+        q = pts[i]; yh = S.w * q.x + S.b; if (!isFinite(yh)) continue;
+        X = Math.round(dX(p, q.x)) + 0.5;
+        c.beginPath(); c.moveTo(X, dY(p, q.y)); c.lineTo(X, clamp(dY(p, yh), -1e5, 1e5)); c.stroke();
+      }
+    }
+    if (S.showOpt) {
+      c.strokeStyle = C.opt; c.lineWidth = 1.6; c.setLineDash([6, 5]); c.globalAlpha = 0.75;
+      c.beginPath(); c.moveTo(dX(p, X0), dY(p, st.bs + st.ws * X0)); c.lineTo(dX(p, X1), dY(p, st.bs + st.ws * X1)); c.stroke();
+      c.setLineDash([]); c.globalAlpha = 1;
+      c.fillStyle = C.opt; c.font = "11px system-ui,sans-serif"; c.textAlign = "left"; c.textBaseline = "bottom";
+      c.fillText("OLS optimum", p.L + 6, p.T + 14);
+    }
+    if (isFinite(S.w) && isFinite(S.b)) {
+      c.strokeStyle = C.fit; c.lineWidth = 2.6;
+      c.beginPath(); c.moveTo(dX(p, X0), clamp(dY(p, S.b + S.w * X0), -1e5, 1e5)); c.lineTo(dX(p, X1), clamp(dY(p, S.b + S.w * X1), -1e5, 1e5)); c.stroke();
+    }
+    for (i = 0; i < pts.length; i++) {
+      q = pts[i];
+      c.beginPath(); c.arc(dX(p, q.x), dY(p, q.y), (i === dragIdx || i === hoverIdx) ? 7 : 5.5, 0, Math.PI * 2);
+      c.fillStyle = C.pt; c.fill(); c.lineWidth = 1.6; c.strokeStyle = C["pt-stroke"]; c.stroke();
+    }
+    c.restore();
+    c.fillStyle = C.fit; c.font = "600 12px system-ui,sans-serif"; c.textAlign = "right"; c.textBaseline = "top";
+    c.fillText("ŷ = " + fmt(S.w, 2) + "·x " + (S.b < 0 ? "− " : "+ ") + fmt(Math.abs(S.b), 2), p.L + p.pw - 6, p.T + 6);
+    if (S.showSq) {
+      c.fillStyle = C.muted; c.font = "11px system-ui,sans-serif"; c.textAlign = "right";
+      c.fillText("MSE = average square area", p.L + p.pw - 6, p.T + 22);
+    }
+  }
+
+  // ----- right top: landscape -----
+  var heat = document.createElement("canvas"), heatKey = "";
+  var PAL = {
+    light: [[234, 246, 243], [196, 230, 219], [244, 231, 186], [241, 184, 128], [222, 116, 92]],
+    dark: [[42, 58, 80], [40, 82, 104], [90, 80, 118], [140, 82, 114], [182, 92, 112]]
+  };
+  function palette(t, pal) {
+    t = clamp(t, 0, 1) * (pal.length - 1); var i = Math.min(pal.length - 2, Math.floor(t)), f = t - i, a = pal[i], b = pal[i + 1];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  }
+  function buildHeat() {
+    var key = [rng.w0, rng.w1, rng.b0, rng.b1, st.Sx, st.Sy, st.Sxx, st.Sxy, st.Syy, document.documentElement.getAttribute("data-theme")].join("|");
+    if (key === heatKey) return; heatKey = key;
+    var GW = 120, GH = 80, i, j, k = 0; heat.width = GW; heat.height = GH;
+    var hc = heat.getContext("2d"), img = hc.createImageData(GW, GH), vals = new Float64Array(GW * GH), vmax = 1e-12;
+    for (j = 0; j < GH; j++) for (i = 0; i < GW; i++) {
+      var w = rng.w0 + (i + 0.5) / GW * (rng.w1 - rng.w0), b = rng.b1 - (j + 0.5) / GH * (rng.b1 - rng.b0);
+      var v = Math.log(1 + Math.max(0, mse(w, b) - st.ms)); vals[k++] = v; if (v > vmax) vmax = v;
+    }
+    var pal = document.documentElement.getAttribute("data-theme") === "dark" ? PAL.dark : PAL.light;
+    for (k = 0; k < vals.length; k++) {
+      var col = palette(Math.pow(vals[k] / vmax, 0.9), pal);
+      img.data[4 * k] = col[0]; img.data[4 * k + 1] = col[1]; img.data[4 * k + 2] = col[2]; img.data[4 * k + 3] = 255;
+    }
+    hc.putImageData(img, 0, 0);
+  }
+  function lX(p, w) { return p.L + (w - rng.w0) / (rng.w1 - rng.w0) * p.pw; }
+  function lY(p, b) { return p.T + (rng.b1 - b) / (rng.b1 - rng.b0) * p.ph; }
+  function star(c, x, y, r) {
+    c.beginPath();
+    for (var i = 0; i < 10; i++) { var a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; c.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); }
+    c.closePath();
+  }
+  function drawLand() {
+    var p = pLand; p.fit(); var c = p.ctx, i;
+    buildHeat();
+    c.imageSmoothingEnabled = true; c.drawImage(heat, p.L, p.T, p.pw, p.ph);
+    axes(p, rng.w0, rng.w1, rng.b0, rng.b1, "w (slope)", "b (intercept)", 6, 5);
+    clipPlot(p);
+    // iso-lines: the MSE is quadratic in (w, b), so every level set is an exact ellipse around (w*, b*)
+    if (st.l2 > 1e-10) {
+      var corners = [[rng.w0, rng.b0], [rng.w0, rng.b1], [rng.w1, rng.b0], [rng.w1, rng.b1]], emax = 0;
+      corners.forEach(function (q) { emax = Math.max(emax, mse(q[0], q[1]) - st.ms); });
+      c.strokeStyle = C.iso; c.lineWidth = 1;
+      for (var lev = emax * 0.75, n = 0; n < 12 && lev > 1e-4; n++, lev *= 0.5) {
+        var r = Math.sqrt(lev), a1 = r / Math.sqrt(st.l1), a2 = r / Math.sqrt(st.l2);
+        c.beginPath();
+        for (i = 0; i <= 120; i++) {
+          var t = i / 120 * Math.PI * 2, ct = Math.cos(t) * a1, sn = Math.sin(t) * a2;
+          var w = st.ws + ct * st.v1[0] + sn * st.v2[0], b = st.bs + ct * st.v1[1] + sn * st.v2[1];
+          if (i) c.lineTo(lX(p, w), lY(p, b)); else c.moveTo(lX(p, w), lY(p, b));
+        }
+        c.stroke();
+      }
+    }
+    // trail
+    var tr = S.trail;
+    c.strokeStyle = C.trail; c.lineWidth = 1.5; c.globalAlpha = 0.85; c.beginPath();
+    var started = false;
+    for (i = 0; i < tr.length; i++) {
+      if (!isFinite(tr[i][0]) || !isFinite(tr[i][1])) break;
+      var X = clamp(lX(p, tr[i][0]), -1e5, 1e5), Y = clamp(lY(p, tr[i][1]), -1e5, 1e5);
+      if (started) c.lineTo(X, Y); else { c.moveTo(X, Y); started = true; }
+    }
+    c.stroke(); c.globalAlpha = 1;
+    if (tr.length < 300) {
+      c.fillStyle = C.trail;
+      for (i = 1; i < tr.length - 1; i++) { c.beginPath(); c.arc(lX(p, tr[i][0]), lY(p, tr[i][1]), 1.8, 0, Math.PI * 2); c.fill(); }
+    }
+    c.beginPath(); c.arc(lX(p, tr[0][0]), lY(p, tr[0][1]), 4.5, 0, Math.PI * 2); c.lineWidth = 1.5; c.strokeStyle = C.trail; c.stroke();
+    // optimum
+    star(c, lX(p, st.ws), lY(p, st.bs), 9); c.fillStyle = C.star; c.fill(); c.lineWidth = 1.2; c.strokeStyle = C.bg; c.stroke();
+    // current
+    if (isFinite(S.w) && isFinite(S.b)) {
+      c.beginPath(); c.arc(lX(p, S.w), lY(p, S.b), 6, 0, Math.PI * 2); c.fillStyle = C.fit; c.fill(); c.lineWidth = 2; c.strokeStyle = C.bg; c.stroke();
+    }
+    c.restore();
+    c.font = "11px system-ui,sans-serif"; c.textAlign = "left"; c.textBaseline = "top"; c.fillStyle = C.fg;
+    c.fillText("★ (w*, b*)   ● current   ○ start", p.L + 6, p.T + 5);
+  }
+
+  // ----- right bottom: loss -----
+  function drawLoss() {
+    var p = pLoss; p.fit(); var c = p.ctx, tr = S.trail, i;
+    var xmax = Math.max(50, S.step), ymax = 0, hist = new Array(tr.length);
+    for (i = 0; i < tr.length; i++) { var m = mse(tr[i][0], tr[i][1]); hist[i] = m; if (isFinite(m) && m < DIVERGE * 10 && m > ymax) ymax = m; }
+    ymax = Math.max(ymax * 1.08, st.ms * 1.5, 0.5);
+    axes(p, 0, xmax, 0, ymax, "step", "MSE", 6, 3);
+    clipPlot(p);
+    var fy = function (v) { return p.T + (ymax - v) / ymax * p.ph; }, fx = function (s) { return p.L + s / xmax * p.pw; };
+    c.strokeStyle = C.star; c.setLineDash([5, 4]); c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(p.L, fy(st.ms)); c.lineTo(p.L + p.pw, fy(st.ms)); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = C.loss; c.lineWidth = 2; c.beginPath();
+    for (i = 0; i < tr.length; i++) {
+      var yy = isFinite(hist[i]) ? clamp(fy(hist[i]), -1e5, 1e5) : -1e5;
+      if (i) c.lineTo(fx(tr[i][2]), yy); else c.moveTo(fx(tr[i][2]), yy);
+    }
+    c.stroke();
+    var last = hist[hist.length - 1];
+    if (isFinite(last)) {
+      var lx = fx(tr[tr.length - 1][2]), ly = clamp(fy(last), p.T, p.T + p.ph);
+      c.beginPath(); c.arc(lx, ly, 4, 0, Math.PI * 2); c.fillStyle = C.loss; c.fill();
+    }
+    c.restore();
+    c.font = "11px system-ui,sans-serif"; c.textBaseline = "top"; c.textAlign = "right";
+    c.fillStyle = C.fg; c.fillText("MSE = " + fmt(last, 4), p.L + p.pw - 6, p.T + 4);
+    c.fillStyle = C.muted; c.fillText("floor MSE* = " + fmt(st.ms, 4), p.L + p.pw - 6, p.T + 18);
+  }
+
+  // ---------- readouts & controls ----------
+  var el = { step: $("rStep"), w: $("rW"), b: $("rB"), m: $("rM"), gw: $("rGw"), gb: $("rGb"), opt: $("rOpt"),
+             div: $("badDiv"), conv: $("badConv"), play: $("bPlay"), stepB: $("bStep"), reset: $("bReset"),
+             sEta: $("sEta"), sW: $("sW"), sB: $("sB"), lEta: $("lEta"), lW: $("lW"), lB: $("lB"), lReg: $("lReg"),
+             speed: $("sSpeed"), themeBtn: $("themeBtn") };
+  function readouts() {
+    var d = direct(S.w, S.b);
+    el.step.textContent = S.step;
+    el.w.textContent = fmt(S.w, 4); el.b.textContent = fmt(S.b, 4); el.m.textContent = fmt(d.mse, 4);
+    el.gw.textContent = fmt(d.gw, 4); el.gb.textContent = fmt(d.gb, 4);
+    el.opt.textContent = "w* = " + fmt(st.ws, 3) + ", b* = " + fmt(st.bs, 3);
+    el.div.classList.toggle("hide", !S.diverged); el.conv.classList.toggle("hide", !S.converged);
+    el.play.textContent = S.playing ? "Pause" : "Play";
+    el.play.disabled = S.diverged; el.stepB.disabled = S.diverged || S.playing;
+    if (document.activeElement !== el.sW && isFinite(S.w)) el.sW.value = clamp(S.w, -3, 4);
+    if (document.activeElement !== el.sB && isFinite(S.b)) el.sB.value = clamp(S.b, -8, 12);
+    el.lW.textContent = fmt(S.w, 2); el.lB.textContent = fmt(S.b, 2);
+    el.lEta.textContent = S.eta.toFixed(3);
+    var rg = regime(S.eta); el.lReg.textContent = rg;
+    el.lReg.style.color = rg === "blows up" ? C.danger : (rg === "bounces" ? C.star : C.muted);
+  }
+  function render() { renderQueued = false; drawData(); drawLand(); drawLoss(); readouts(); }
+  var renderQueued = false;
+  function requestRender() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(render); } }
+
+  function dataChanged(rescale) { computeStats(); S.converged = false; if (rescale) computeRange(); heatKey = ""; requestRender(); }
+
+  el.play.addEventListener("click", function () { if (S.playing) pause(); else play(); });
+  el.stepB.addEventListener("click", function () { S.converged = false; doStep(); requestRender(); });
+  el.reset.addEventListener("click", reset);
+  el.speed.addEventListener("change", function () { S.speed = +el.speed.value; });
+  el.sEta.addEventListener("input", function () { S.eta = +el.sEta.value; requestRender(); });
+  el.sW.addEventListener("input", function () { setWB(+el.sW.value, S.b); });
+  el.sB.addEventListener("input", function () { setWB(S.w, +el.sB.value); });
+  el.sW.addEventListener("change", function () { computeRange(); requestRender(); });
+  el.sB.addEventListener("change", function () { computeRange(); requestRender(); });
+  $("tRes").addEventListener("change", function (e) { S.showRes = e.target.checked; requestRender(); });
+  $("tSq").addEventListener("change", function (e) { S.showSq = e.target.checked; requestRender(); });
+  $("tOpt").addEventListener("change", function (e) { S.showOpt = e.target.checked; requestRender(); });
+  Array.prototype.forEach.call(document.querySelectorAll("#presets button"), function (btn) {
+    btn.addEventListener("click", function () {
+      Array.prototype.forEach.call(document.querySelectorAll("#presets button"), function (b) { b.classList.toggle("on", b === btn); });
+      pts = makePreset(btn.getAttribute("data-p")); computeStats(); reset();
+    });
+  });
+  document.addEventListener("keydown", function (e) {
+    var tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " " && tag !== "BUTTON") { e.preventDefault(); if (S.playing) pause(); else play(); }
+    else if (e.key === "s" || e.key === "ArrowRight") { if (!S.playing) { S.converged = false; doStep(); requestRender(); } }
+    else if (e.key === "r") reset();
+  });
+
+  // ----- pointer: data canvas -----
+  var dragIdx = -1, hoverIdx = -1;
+  function local(p, e) { var r = p.c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function hit(e) {
+    var q = local(pData, e), best = -1, bd = e.pointerType === "touch" ? 16 : 10;
+    for (var i = 0; i < pts.length; i++) {
+      var dd = Math.hypot(dX(pData, pts[i].x) - q.x, dY(pData, pts[i].y) - q.y);
+      if (dd <= bd) { bd = dd; best = i; }
+    }
+    return best;
+  }
+  function toData(e) {
+    var q = local(pData, e);
+    return { x: clampX(X0 + (q.x - pData.L) / pData.pw * (X1 - X0)), y: clampY(Y1 - (q.y - pData.T) / pData.ph * (Y1 - Y0)) };
+  }
+  pData.c.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  pData.c.addEventListener("pointerdown", function (e) {
+    var h = hit(e);
+    if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      if (h >= 0 && pts.length > 2) { pts.splice(h, 1); hoverIdx = -1; dataChanged(true); }
+      e.preventDefault(); return;
+    }
+    if (e.button !== 0) return;
+    if (h < 0) {
+      var q = local(pData, e);
+      if (q.x < pData.L || q.x > pData.L + pData.pw || q.y < pData.T || q.y > pData.T + pData.ph) return;
+      pts.push(toData(e)); h = pts.length - 1; dataChanged(true);
+    }
+    dragIdx = h; pData.c.setPointerCapture(e.pointerId); e.preventDefault(); requestRender();
+  });
+  pData.c.addEventListener("pointermove", function (e) {
+    if (dragIdx >= 0) { pts[dragIdx] = toData(e); dataChanged(false); return; }
+    var h = hit(e);
+    if (h !== hoverIdx) { hoverIdx = h; pData.c.style.cursor = h >= 0 ? (e.shiftKey ? "not-allowed" : "grab") : "copy"; requestRender(); }
+  });
+  function endDrag() { if (dragIdx >= 0) { dragIdx = -1; computeRange(); requestRender(); } }
+  pData.c.addEventListener("pointerup", endDrag);
+  pData.c.addEventListener("pointercancel", endDrag);
+  pData.c.addEventListener("pointerleave", function () { if (hoverIdx >= 0 && dragIdx < 0) { hoverIdx = -1; requestRender(); } });
+
+  // ----- pointer: landscape -----
+  var landDrag = false;
+  function landSet(e) {
+    var q = local(pLand, e);
+    var w = rng.w0 + clamp((q.x - pLand.L) / pLand.pw, 0, 1) * (rng.w1 - rng.w0);
+    var b = rng.b1 - clamp((q.y - pLand.T) / pLand.ph, 0, 1) * (rng.b1 - rng.b0);
+    setWB(w, b);
+  }
+  pLand.c.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
+    var q = local(pLand, e);
+    if (q.x < pLand.L || q.x > pLand.L + pLand.pw || q.y < pLand.T || q.y > pLand.T + pLand.ph) return;
+    landDrag = true; pLand.c.setPointerCapture(e.pointerId); landSet(e); e.preventDefault();
+  });
+  pLand.c.addEventListener("pointermove", function (e) { if (landDrag) landSet(e); });
+  pLand.c.addEventListener("pointerup", function () { landDrag = false; });
+  pLand.c.addEventListener("pointercancel", function () { landDrag = false; });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded) document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    el.themeBtn.textContent = dark ? "Light" : "Dark";
+    readColors(); heatKey = ""; requestRender();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  el.themeBtn.addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height, so there is no inner scrollbar
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height);
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(function () { requestRender(); });
+    [pData.c, pLand.c, pLoss.c].forEach(function (cv) { ro.observe(cv); });
+  } else { window.addEventListener("resize", requestRender); }
+  computeStats(); computeRange(); readColors(); requestRender();
+  window.__linreg = { state: S, stats: st, points: function () { return pts; } };
+})();
+</script>
+</body>
+</html>
