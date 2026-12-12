@@ -15,21 +15,328 @@ format:
       - ../tools/fold-long-code.html
       - ../tools/copy-code.html
 number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
 ---
 
 ::: {.labs}
 📘 **Lab#FU02-3: Softmax**
 
-In this lab you will write softmax, which turns a list of raw scores into positive numbers that add up to 1, so they can be read as probabilities. You will also see why subtracting the largest score first keeps the exponentials safe.
+In this lab you will:
+
+1. See why a network's raw scores (the **logits**) are not probabilities, and why simply dividing by their sum does not fix it.
+2. Write softmax, $\operatorname{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}$, which turns a list of logits into positive numbers that add up to 1.
+3. Make it safe for large logits with the **subtract-the-max** trick, and see why the result does not change.
+4. Compare softmax with the sigmoid of [Lab#FU02-2](mlab02-2.qmd), and see how a temperature $T$ makes the output sharper or flatter.
 :::
 
-::: {.callout-note}
-This lab is a placeholder and is still in progress.
+![Softmax: $\operatorname{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}$ turns the raw logits Cat $2.0$, Dog $1.0$ and Bird $0.1$ into probabilities $65.9\%$, $24.2\%$ and $9.9\%$, which add up to $100\%$.](/images/labs/fu02-3/softmax-hero.png){.lightbox width=85% fig-align="center" fig-alt="Dark-navy graphic with the formula softmax(z)_i = e^(z_i) / sum_j e^(z_j) at the top. On the left, Raw Logits as three bars: Cat 2.0, Dog 1.0, Bird 0.1. A yellow arrow labelled e^(z_i) / sum e^(z_j) points to the right, Probabilities: Cat 65.9%, Dog 24.2%, Bird 9.9%. At the bottom: 65.9% + 24.2% + 9.9% = 100%."}
+
+In [Lab#FU02-2](mlab02-2.qmd) the sigmoid turned **one** score into a number between 0 and 1: a yes/no confidence. This lab answers the next question: what if the model has to choose **one option out of many**, such as which of the 50 000 words in its vocabulary comes next? We need a whole list of probabilities, one per option, that add up to 1. That is what softmax does. It is the last step of a language model such as GPT, and it also turns the attention scores of a transformer into weights. The editors below are live Python in the browser, with no install. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** Solve [Lab#FU02-2: Sigmoid & ReLU](mlab02-2.qmd) first. You should be comfortable with two ideas. **Exponentials**: $e^x$ is always positive, and it amplifies differences between numbers, which is what makes softmax work. And **probability distributions**: a list of values in $[0, 1]$ that add up to 1. For the theory, see [Probability essentials](maths/maths-probability.qmd); for softmax inside attention, see [Self-attention: the maths, step by step](maths/maths-self-attention.qmd#step-4-softmax-one-row-at-a-time).
+
+# The problem
+
+Write a function `softmax(z)` that takes a 1D NumPy array `z` of logits, of type `NDArray[np.float64]`, and returns the softmax of `z`, rounded to 4 decimal places with `np.round(..., 4)`. Use NumPy operations, **no Python loops**.
+
+$$
+\operatorname{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}
+$$
+
+| Example | `z` | output |
+|:--:|:--:|:--:|
+| 1 | `[1, 2, 3]` | `[0.09, 0.2447, 0.6652]` |
+| 2 | `[1, 1, 1]` | `[0.3333, 0.3333, 0.3333]` |
+
+In Example 1, $e^1 \approx 2.718$, $e^2 \approx 7.389$ and $e^3 \approx 20.086$. The sum is about $30.193$, so the softmax is $[2.718 / 30.193,\ 7.389 / 30.193,\ 20.086 / 30.193]$. The largest logit, 3, gets the largest share, 0.6652.
+
+In Example 2 the inputs are equal, so every option gets the same share: a **uniform** distribution, $\frac{1}{3}$ each.
+
+# Creating the algorithm
+
+We do not start with the formula. We start with the questions that lead to it.
+
+## Why are logits not probabilities?
+
+The last layer of a classifier, or of a language model, outputs one raw score for every possible class or token. These scores are called **logits**. A logit can be any real number: positive, negative, small or huge. Probabilities cannot: each must be between 0 and 1, and together they must add up to 1.
+
+The picture at the top shows three candidate classes with logits Cat $2.0$, Dog $1.0$ and Bird $0.1$. Cat is clearly the favourite, but 2.0 is not a probability, and the three numbers add up to 3.1, not 1.
+
+## Why not just divide by the sum?
+
+The simplest idea is to divide each score by the total, $z_i / \sum_j z_j$. For $[2.0,\ 1.0,\ 0.1]$ this gives about $[0.645,\ 0.323,\ 0.032]$, which is positive and adds up to 1. It looks fine, until a logit is negative.
+
+```python
+z = np.array([2.0, 1.0, -3.0])
+z / z.sum()      # array([-200., -100.,  300.])  <- negative "probabilities", and one above 1
+```
+
+A negative share makes no sense as a probability. And if the scores happen to add up to 0, we divide by zero. Plain normalisation fails because it keeps the sign of the logits.
+
+## Why the exponential?
+
+We need a step that makes every value positive **before** we normalise, and that keeps the order: a bigger logit must get a bigger share. The exponential does both.
+
+- $e^{z_i}$ is always positive, for any real $z_i$, positive or negative.
+- $e^z$ is increasing, so the largest logit still gets the largest value.
+
+Then we divide by the sum of all the exponentials, so the shares add up to 1:
+
+$$
+\operatorname{softmax}(z)_i = \frac{e^{z_i}}{\sum_{j=1}^{K} e^{z_j}}
+$$
+
+for a vector $z$ of length $K$. Every output is in $(0, 1)$, and the outputs add up to 1. For the logits in the picture this gives Cat $0.659$, Dog $0.242$ and Bird $0.099$: the bars on the right, $65.9\% + 24.2\% + 9.9\% = 100\%$.
+
+## Why "soft" max?
+
+The exponential does more than fix the sign: it **amplifies differences**. Add 1 to a logit and its exponential is multiplied by $e \approx 2.718$. So if one logit is a little bigger than the rest, its share grows much more than a little. Cat is only 1 above Dog and 1.9 above Bird, yet it takes almost two thirds of the total. If one logit is much bigger than the rest, softmax pushes its probability close to 1 and the others close to 0, almost like choosing the maximum. But unlike `argmax`, which returns one hard winner and throws away the rest, softmax keeps a smooth share for every option, and that smoothness is what lets gradients flow back during training. This "winner-take-more" behaviour is why it is called a **soft** argmax.
+
+## Why subtract the maximum?
+
+::: {.column-margin .margin-clear}
+![](/images/labs/fu02-3/numerical-stability.png){fig-alt="Portrait card titled Numerical Stability. Problem: z = [1000, 1000, 1000], e^1000 = infinity (overflow!). Solution: subtract the max first, z - max(z) = [0, 0, 0], e^0 = 1 (safe!). At the bottom, a yellow-outlined box with the formula softmax(z)_i = e^(z_i - max(z)) / sum_j e^(z_j - max(z))." .lightbox width="100%" fig-align="center"}
+
+Numerical stability. With logits of 1000, $e^{1000}$ overflows to infinity. Subtract the largest logit first and every exponent is 0 or less, so the largest exponential is $e^0 = 1$: safe, and the answer is the same.
 :::
+
+The exponential grows very fast. NumPy stores floats in 64 bits, and $e^{710}$ is already too big to store: it becomes `inf`. A logit of 1000 is not unusual in a badly scaled layer, and then the naive formula computes $\infty / \infty$, which is `nan`.
+
+The fix is to subtract the largest logit, $c = \max(z)$, from **every** element before exponentiating:
+
+$$
+\operatorname{softmax}(z)_i = \frac{e^{z_i - \max(z)}}{\sum_j e^{z_j - \max(z)}}
+$$
+
+**Why does this not change the answer?** Subtracting $c$ inside the exponential is the same as dividing by $e^c$, and $e^c$ appears in every term, top and bottom:
+
+$$
+\frac{e^{z_i - c}}{\sum_j e^{z_j - c}} = \frac{e^{z_i} / e^{c}}{\sum_j e^{z_j} / e^{c}} = \frac{e^{z_i}}{\sum_j e^{z_j}}
+$$
+
+The constant cancels out, so the result is identical. But now the largest shifted logit is $0$, and its exponential is $e^0 = 1$. Every other shifted logit is $0$ or negative, so every exponential is at most $1$. Nothing can overflow, however large the logits are.
+
+That is the whole algorithm. Four steps: shift by the maximum, exponentiate, add up, divide.
+
+# By hand first
+
+Take $z = [1.0,\ 2.0,\ 3.0]$. The largest logit is 3.0.
+
+| Step | Computation | Result |
+|:--:|:--:|:--:|
+| Shift | $z - \max(z) = [1 - 3,\ 2 - 3,\ 3 - 3]$ | $[-2.0,\ -1.0,\ 0.0]$ |
+| Exponentiate | $[e^{-2},\ e^{-1},\ e^{0}]$ | $[0.1353,\ 0.3679,\ 1.0]$ |
+| Sum | $0.1353 + 0.3679 + 1.0$ | $1.5032$ |
+| Normalize | $[0.1353,\ 0.3679,\ 1.0] / 1.5032$ | $[0.0900,\ 0.2447,\ 0.6652]$ |
+
+The largest logit, 3.0, gets the highest probability, 0.6652, and the three values add up to 1.0. Notice that the gaps between the logits are 1, but the shares are not evenly spaced: the top option gets more than twice the middle one, and the middle one almost three times the bottom one. That is the exponential amplifying differences.
+
+# Code it
+
+Now we write it. NumPy applies each operation to the whole array at once: `z - np.max(z)` subtracts one number from every element, and `np.exp(...)` exponentiates every element. Three lines, no loops.
+
+::: {.callout-tip}
+# Try it
+
+Change the arrays in the checks and press Run. Try `z = [5.0, 5.0, 5.0]`: equal logits give equal shares, as in Example 2. Then add the same number, say 100, to every logit of Example 1: the output does not change, because softmax only cares about the **differences** between logits.
+:::
+
+::: {.code-unit #lab-fu02-3 data-id="Lab#FU02-3" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Softmax with the subtract-the-max trick</div>
+<div class="code-unit-tags"><span class="code-unit-tag">softmax</span> <span class="code-unit-tag">probability</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Lab#FU02-3](#lab-fu02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from numpy.typing import NDArray
+
+
+class Solution:
+    def softmax(self, z: NDArray[np.float64]) -> NDArray[np.float64]:
+        shifted = z - np.max(z)             # largest logit becomes 0: no overflow
+        exps = np.exp(shifted)              # every value positive, differences amplified
+        return np.round(exps / np.sum(exps), 4)   # shares that add up to 1
+
+
+s = Solution()
+
+# Example 1: the largest logit gets the largest share
+z1 = np.array([1.0, 2.0, 3.0])
+print("Example 1, softmax([1, 2, 3]):", s.softmax(z1), "(expected [0.09   0.2447 0.6652])")
+
+# Example 2: equal logits give a uniform distribution
+z2 = np.array([1.0, 1.0, 1.0])
+print("Example 2, softmax([1, 1, 1]):", s.softmax(z2), "(expected [0.3333 0.3333 0.3333])")
+
+# The logits from the picture at the top: Cat 2.0, Dog 1.0, Bird 0.1
+z3 = np.array([2.0, 1.0, 0.1])
+print("Picture, [2.0, 1.0, 0.1]:     ", s.softmax(z3), "(expected [0.659  0.2424 0.0986])")
+
+# Negative logits: the output is still positive and adds up to 1
+z4 = np.array([2.0, 1.0, -3.0])
+print("Negative logits [2, 1, -3]:   ", s.softmax(z4), "sum =", round(float(s.softmax(z4).sum()), 4))
+
+# Large logits: the shift keeps every exponential at most 1
+z5 = np.array([1000.0, 1000.0, 1000.0])
+print("Large logits [1000, 1000, 1000]:", s.softmax(z5), "(expected [0.3333 0.3333 0.3333])")
+
+# The naive version, without the shift, overflows
+with np.errstate(over="ignore", invalid="ignore"):
+    naive = np.exp(z5) / np.sum(np.exp(z5))
+print("Naive, no shift:               ", naive, "<- overflow")
+
+# Every output adds up to 1 (up to rounding)
+for z in [z1, z2, z3, z4, z5]:
+    print("sum of softmax =", round(float(s.softmax(z).sum()), 4))
+```
+:::
+
+The large logits `[1000, 1000, 1000]` from the stability card give equal shares, `[0.3333, 0.3333, 0.3333]`, because the shift turns them into `[0, 0, 0]`. The naive version prints `nan`: each $e^{1000}$ overflows to `inf`, and `inf / inf` is not a number.
+
+# Softmax vs sigmoid, and temperature, live
+
+Softmax looks at **all** the logits together: each share depends on every other logit, and the shares compete for a total of 1. The sigmoid looks at each logit **on its own**: it answers a separate yes/no question for every element, so its outputs do not add up to 1.
+
+A second knob is the **temperature** $T$. Divide the logits by $T$ before the softmax:
+
+$$
+\operatorname{softmax}(z / T)_i = \frac{e^{z_i / T}}{\sum_j e^{z_j / T}}
+$$
+
+- A small $T$ (below 1) stretches the differences between logits, so the distribution gets **sharper**: the favourite takes almost everything.
+- A large $T$ (above 1) shrinks the differences, so the distribution gets **flatter**: the options become more alike.
+- At $T = 1$ we get the usual softmax.
+
+Language models use this when they sample the next token: a low temperature gives safe, predictable text, a high temperature gives more varied, surprising text.
+
+![Temperature scaling: the same logits, Cat $2.0$, Dog $1.0$ and Bird $0.1$, at three temperatures. At $T = 0.5$ the choice is sharp (Cat $86\%$), at $T = 1.0$ it is the usual softmax (Cat $66\%$), and at $T = 2.0$ it is flat (Cat $50\%$).](/images/labs/fu02-3/temperature-scaling.png){.lightbox width=95% fig-align="center" fig-alt="Wide dark-navy diagram titled Temperature Scaling, softmax(z/T), with three groups of bars for Cat, Dog and Bird. T = 0.5 (sharp): Cat 86%, Dog 12%, Bird 2%. T = 1.0 (normal): Cat 66%, Dog 24%, Bird 10%. T = 2.0 (flat): Cat 50%, Dog 30%, Bird 19%. Footer: Low T -> confident, High T -> explores more."}
+
+The same three logits at three temperatures. A low $T$ makes the model confident: Cat takes $86\%$. A high $T$ makes it explore more: the three shares move closer together, and Bird rises from $2\%$ to $19\%$.
+
+The next card draws the sigmoid and the softmax of the same three logits, then the softmax at three temperatures. Edit the logits and run it again. What happens when all three logits are equal? And when one is much larger than the others?
+
+::: {.code-unit #ex-fu02-3 data-id="Ex#FU02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Softmax vs sigmoid, and temperature</div>
+<div class="code-unit-tags"><span class="code-unit-tag">softmax</span> <span class="code-unit-tag">sigmoid</span> <span class="code-unit-tag">temperature</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU02-3](#ex-fu02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 4
+import numpy as np
+import matplotlib.pyplot as plt
+
+z = np.array([2.0, 1.0, 0.1])     # edit me: three logits, as in the picture at the top
+labels = ["Cat", "Dog", "Bird"]
+
+
+def softmax(v):
+    shifted = v - np.max(v)       # the same safe recipe as Lab#FU02-3
+    exps = np.exp(shifted)
+    return exps / np.sum(exps)
+
+
+sigmoid = 1 / (1 + np.exp(-z))
+probs = softmax(z)
+temperatures = [0.5, 1.0, 2.0]
+by_temp = {T: softmax(z / T) for T in temperatures}
+
+print("logits:  ", z)
+print("sigmoid: ", np.round(sigmoid, 4), "sum =", round(float(sigmoid.sum()), 4), "<- not a distribution")
+print("softmax: ", np.round(probs, 4), "sum =", round(float(probs.sum()), 4))
+for T in temperatures:
+    print(f"softmax with T = {T}: ", np.round(by_temp[T], 4))
+
+x = np.arange(len(z))
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 4))
+
+ax1.bar(x - 0.2, sigmoid, width=0.4, label="sigmoid (each on its own)")
+ax1.bar(x + 0.2, probs, width=0.4, label="softmax (all together)")
+ax1.set_xticks(x, labels)
+ax1.set_ylim(0, 1)
+ax1.set_title("Sigmoid vs softmax")
+ax1.legend(fontsize=8)
+ax1.grid(True, axis="y", color="#dddddd")
+
+width = 0.25
+for k, T in enumerate(temperatures):
+    ax2.bar(x + (k - 1) * width, by_temp[T], width=width, label=f"T = {T}")
+ax2.set_xticks(x, labels)
+ax2.set_ylim(0, 1)
+ax2.set_title("Softmax at three temperatures")
+ax2.legend(fontsize=8)
+ax2.grid(True, axis="y", color="#dddddd")
+
+fig.tight_layout()
+plt.show()
+```
+:::
+
+For $z = [2.0,\ 1.0,\ 0.1]$, the sigmoid gives about $[0.8808,\ 0.7311,\ 0.5250]$. Each value says "how sure am I, on its own", and together they add up to about 2.14, not 1. The softmax gives about $[0.6590,\ 0.2424,\ 0.0986]$, the shares in the picture at the top: the three options share one total of 1, so the favourite's lead costs the others.
+
+On the right, $T = 0.5$ sharpens the softmax to about $[0.8638,\ 0.1169,\ 0.0193]$, and $T = 2.0$ flattens it to about $[0.5017,\ 0.3043,\ 0.1940]$. The order never changes: the temperature only decides how decisive the choice is.
+
+# Complexity
+
+- **Time:** $O(n)$, where $n$ is the length of the input vector. One pass to find the maximum, one to exponentiate, one to add up, and one to divide.
+- **Space:** $O(n)$, for the shifted, exponential and output arrays.
+
+# Common pitfalls
+
+**Forgetting the numerical stability trick.** Without subtracting the max, large logits overflow to `inf`, and the division gives `nan`.
+
+```python
+# Wrong: overflows for large z values
+exps = np.exp(z)
+return exps / np.sum(exps)
+
+# Correct: subtract max first
+shifted = z - np.max(z)
+exps = np.exp(shifted)
+return exps / np.sum(exps)
+```
+
+**Confusing softmax with sigmoid.** The sigmoid maps each element independently into $(0, 1)$. Softmax builds a distribution that adds up to 1 across all elements. They are not interchangeable: the sigmoid is for one yes/no answer, softmax for one choice among many.
+
+```python
+# Wrong for multi-class: outputs don't add up to 1
+probs = 1 / (1 + np.exp(-z))
+
+# Correct for multi-class: a proper probability distribution
+probs = np.exp(z - np.max(z)) / np.sum(np.exp(z - np.max(z)))
+```
+
+**Dividing by the sum of the logits.** As we saw above, negative logits give negative "probabilities". The exponential must come first.
+
+**Confusing `np.max` with `np.maximum`.** Here we want `np.max(z)`, a single number, the largest logit. `np.maximum` compares two arrays element by element and is the tool for ReLU, not for this shift.
+
+# In the GPT project
+
+This lab becomes `foundations/softmax.py`. Softmax is the final operation in the GPT model's forward pass: the model outputs one raw logit for every token in its vocabulary, and softmax turns those logits into a probability distribution over the next token. The same function appears inside attention, where it turns each row of scores into weights that add up to 1; see [Self-attention: the maths, step by step](maths/maths-self-attention.qmd#step-4-softmax-one-row-at-a-time). The next lab, [Lab#FU02-4: Cross-Entropy Loss](mlab02-4.qmd), measures how wrong those probabilities are.
+
+# Key takeaways
+
+- Softmax converts arbitrary real-valued logits into a proper probability distribution: every value is in $(0, 1)$ and they add up to 1.
+- Subtracting the maximum value before exponentiation prevents numerical overflow without changing the result, because the constant $e^c$ cancels out.
+- The exponential function amplifies differences between logits, making softmax act as a "soft" version of argmax.
+- Softmax depends on the differences between logits, not on their size. A temperature $T$ scales those differences: low $T$ sharpens, high $T$ flattens.
 
 # See also
 
-- [Self-attention: the maths, step by step](maths/maths-self-attention.qmd#step-4-softmax-one-row-at-a-time) — softmax, one row at a time
 - [Lab#FU02-2: Sigmoid & ReLU](mlab02-2.qmd)
 - [Lab#FU02-4: Cross-Entropy Loss](mlab02-4.qmd)
+- [Self-attention: the maths, step by step](maths/maths-self-attention.qmd#step-4-softmax-one-row-at-a-time)
+- [Probability essentials](maths/maths-probability.qmd)
+- [ANN: Activation Functions](/ann/ann-activation-functions.qmd)
 - [Foundations: Labs](labs.qmd)
