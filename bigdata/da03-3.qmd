@@ -1,7 +1,29 @@
 ---
 title: "Lab#DA03-3: First PySpark job"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
+
+::: {.labs}
+📘 **Lab#DA03-3: First PySpark job**
+
+In this lab you will:
+
+1. Start a **local SparkSession** and read a folder of Parquet files lazily.
+2. Inspect **partitions** and the plan of a **narrow** query.
+3. Add a **wide** step, find the **shuffle** in the plan, and control it.
+4. Rank results with a **window**, then write **partitioned Parquet**.
+:::
 
 # The question
 
@@ -25,7 +47,16 @@ This lab runs in **Google Colab** or in local Python with Java 17 or newer insta
 
 # Setup
 
-```python
+::: {.code-unit #ex-da03-44 data-id="Ex#DA03-44"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Setup: a local Spark session</div>
+<div class="code-unit-tags"><span class="code-unit-tag">colab</span> <span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">setup</span></div>
+</div>
+
+[Ex#DA03-44](#ex-da03-44){.code-unit-id}
+
+``` py
 !pip install -q pyspark pandas pyarrow numpy
 
 import os, time
@@ -41,6 +72,7 @@ spark = (SparkSession.builder
 spark.sparkContext.setLogLevel("WARN")
 print("Spark", spark.version, "| cores", os.cpu_count())
 ```
+:::
 
 The `spark` object is the **driver**'s entry point. `local[*]` means "use every core as an executor slot". We lower `spark.sql.shuffle.partitions` because the default of 200 is tuned for clusters; on a laptop 200 tiny partitions cost more in overhead than they save.
 
@@ -48,7 +80,16 @@ The `spark` object is the **driver**'s entry point. `local[*]` means "use every 
 
 Big data rarely arrives as one file. It arrives as a **folder of many files**, each written by a different process or day. We imitate that: two million orders written as twelve monthly Parquet files.
 
-```python
+::: {.code-unit #ex-da03-45 data-id="Ex#DA03-45"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Two million orders as twelve Parquet files</div>
+<div class="code-unit-tags"><span class="code-unit-tag">synthetic-data</span> <span class="code-unit-tag">parquet</span> <span class="code-unit-tag">partitions</span></div>
+</div>
+
+[Ex#DA03-45](#ex-da03-45){.code-unit-id}
+
+``` py
 rng = np.random.default_rng(3)
 N = 2_000_000
 cities = np.array(["Barcelona", "Madrid", "Valencia", "Sevilla", "Bilbao", "Girona", "Zaragoza"])
@@ -69,15 +110,26 @@ for m, part in orders.groupby(orders.ts.dt.month):
 del orders
 print(sorted(os.listdir("orders"))[:3], "...")
 ```
+:::
 
 Now load the whole folder. Watch how long it takes:
 
-```python
+::: {.code-unit #ex-da03-46 data-id="Ex#DA03-46"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Read the folder: nothing runs yet</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">lazy</span> <span class="code-unit-tag">read-parquet</span></div>
+</div>
+
+[Ex#DA03-46](#ex-da03-46){.code-unit-id}
+
+``` py
 t0 = time.perf_counter()
 sales = spark.read.parquet("orders")
 print(f"read.parquet returned in {time.perf_counter() - t0:.2f} s")
 sales.printSchema()
 ```
+:::
 
 It returned almost instantly, because **nothing was read** except the schema in the file footers. `sales` is not data: it is a plan that says "these files, these columns". Spark is lazy, like Polars' `scan_parquet`.
 
@@ -85,24 +137,44 @@ It returned almost instantly, because **nothing was read** except the schema in 
 
 How has Spark split the work?
 
-```python
+::: {.code-unit #ex-da03-47 data-id="Ex#DA03-47"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Count the partitions</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">partitions</span> <span class="code-unit-tag">spark-partition-id</span></div>
+</div>
+
+[Ex#DA03-47](#ex-da03-47){.code-unit-id}
+
+``` py
 print("partitions:", sales.rdd.getNumPartitions())
 
 (sales.groupBy(F.spark_partition_id().alias("partition"))
       .count().orderBy("partition").show())
 ```
+:::
 
 Each partition is one task's worth of rows. Spark decides the number from the file sizes and `spark.sql.files.maxPartitionBytes` (128 MB by default) and the number of cores. Every core works on a different partition at the same time.
 
 Now a query made only of **narrow** transformations: each output partition depends on one input partition, so no data moves between executors.
 
-```python
+::: {.code-unit #ex-da03-48 data-id="Ex#DA03-48"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A narrow query and its plan</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">narrow</span> <span class="code-unit-tag">explain</span></div>
+</div>
+
+[Ex#DA03-48](#ex-da03-48){.code-unit-id}
+
+``` py
 big = (sales
        .filter(F.col("price") > 100)                              # narrow
        .withColumn("revenue", F.col("price") * F.col("amount"))   # narrow
        .select("order_id", "city", "category", "revenue"))        # narrow
 big.explain()
 ```
+:::
 
 Read the physical plan from the bottom up. At the bottom, `FileScan parquet` shows:
 
@@ -111,29 +183,59 @@ Read the physical plan from the bottom up. At the bottom, `FileScan parquet` sho
 
 And there is **no `Exchange`** anywhere. Nothing has run yet. An **action** runs it:
 
-```python
+::: {.code-unit #ex-da03-49 data-id="Ex#DA03-49"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">An action runs the plan</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">action</span> <span class="code-unit-tag">count</span></div>
+</div>
+
+[Ex#DA03-49](#ex-da03-49){.code-unit-id}
+
+``` py
 t0 = time.perf_counter()
 print(big.count(), f"rows, {time.perf_counter() - t0:.2f} s")
 ```
+:::
 
 # Step 3: a wide step and its shuffle
 
 Now ask a question that needs rows from **every** partition: total revenue per city and category. All Barcelona/books rows, wherever they are, must meet in one place.
 
-```python
+::: {.code-unit #ex-da03-50 data-id="Ex#DA03-50"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A wide step and its shuffle</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">groupby</span> <span class="code-unit-tag">shuffle</span></div>
+</div>
+
+[Ex#DA03-50](#ex-da03-50){.code-unit-id}
+
+``` py
 per_city = (big
             .groupBy("city", "category")                          # wide
             .agg(F.round(F.sum("revenue"), 2).alias("revenue"),
                  F.count("*").alias("orders")))
 per_city.explain()
 ```
+:::
 
 Now the plan has an **`Exchange hashpartitioning(city, category, 8)`**: the shuffle. Above and below it you will also see `HashAggregate` twice. Spark first adds up revenue **inside each partition** (a partial aggregate, narrow and cheap), then shuffles only those small partial sums, then adds them up again. That is why a `groupBy` with `sum` is cheaper than it sounds: the shuffle carries a few hundred partial rows, not hundreds of thousands of orders.
 
-```python
+::: {.code-unit #ex-da03-51 data-id="Ex#DA03-51"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Partitions after the shuffle</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">shuffle</span> <span class="code-unit-tag">partitions</span></div>
+</div>
+
+[Ex#DA03-51](#ex-da03-51){.code-unit-id}
+
+``` py
 per_city.orderBy(F.desc("revenue")).show(10)
 print("partitions after the shuffle:", per_city.rdd.getNumPartitions())
 ```
+:::
 
 The number of partitions after the shuffle is the `spark.sql.shuffle.partitions` we set (adaptive query execution may merge small ones). Try it: set it to 200 with `spark.conf.set("spark.sql.shuffle.partitions", "200")`, rerun the `show`, and time it. Then set it back to 8.
 
@@ -141,7 +243,16 @@ The number of partitions after the shuffle is the `spark.sql.shuffle.partitions`
 
 Which **category earns the most in each city**, and what share of the city's revenue does each category take? A window function computes over a group of rows but keeps every row, like `.over()` in Polars.
 
-```python
+::: {.code-unit #ex-da03-52 data-id="Ex#DA03-52"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A window: rank within each city</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">window</span> <span class="code-unit-tag">row-number</span></div>
+</div>
+
+[Ex#DA03-52](#ex-da03-52){.code-unit-id}
+
+``` py
 by_city = Window.partitionBy("city")
 ranked = (per_city
           .withColumn("rank", F.row_number().over(by_city.orderBy(F.desc("revenue"))))
@@ -150,12 +261,22 @@ ranked = (per_city
 ranked.filter("rank <= 2").orderBy("city", "rank").show()
 ranked.explain()
 ```
+:::
 
 In the plan, the window adds a `Window` operator. Does it add a new `Exchange`? It partitions by `city` only, while the data was shuffled by `(city, category)`, so usually yes: rows must be regrouped by city. Count the `Exchange` lines: each one is a stage boundary, and on a cluster each one is network traffic.
 
 The same question in **Spark SQL** gives the same plan:
 
-```python
+::: {.code-unit #ex-da03-53 data-id="Ex#DA03-53"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The same ranking in Spark SQL</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">spark-sql</span> <span class="code-unit-tag">window</span></div>
+</div>
+
+[Ex#DA03-53](#ex-da03-53){.code-unit-id}
+
+``` py
 big.createOrReplaceTempView("big")
 spark.sql("""
     WITH per_city AS (
@@ -169,6 +290,7 @@ spark.sql("""
     ORDER BY city, rank
 """).show()
 ```
+:::
 
 If your Spark version does not support `QUALIFY`, wrap the query and filter `rank <= 2` in an outer `SELECT`.
 
@@ -176,7 +298,16 @@ If your Spark version does not support `QUALIFY`, wrap the query and filter `ran
 
 The result of a Spark job is usually written back to storage, not collected to the driver. Writing **partitioned by a column** creates one folder per value, so later queries that filter on that column skip whole folders.
 
-```python
+::: {.code-unit #ex-da03-54 data-id="Ex#DA03-54"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Write partitioned Parquet and read one folder back</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">partition-by</span> <span class="code-unit-tag">idempotent</span></div>
+</div>
+
+[Ex#DA03-54](#ex-da03-54){.code-unit-id}
+
+``` py
 (ranked.write
        .mode("overwrite")               # idempotent: running the cell twice gives the same output
        .partitionBy("city")
@@ -191,6 +322,7 @@ back = spark.read.parquet("gold/category_by_city").filter(F.col("city") == "Giro
 back.explain()                          # look for PartitionFilters: [city = Girona]
 back.show()
 ```
+:::
 
 In the plan of the read-back, `PartitionFilters` shows that Spark will open **only** the `city=Girona` folder. That is the folder-level version of the row-group pruning from [Lab#DA03-1](da03-1.qmd). And `mode("overwrite")` makes the write idempotent, which matters for the backfills on the [Data pipelines](data-pipelines.qmd) page.
 
@@ -204,17 +336,34 @@ Build, as one DataFrame chain:
 
 Then count the `Exchange` operators in `.explain()` and write the result partitioned by `city` to `gold/monthly_trend`.
 
-```python
+::: {.code-unit #ex-da03-55 data-id="Ex#DA03-55"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: monthly trend per city</div>
+<div class="code-unit-tags"><span class="code-unit-tag">challenge</span> <span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">window</span></div>
+</div>
+
+[Ex#DA03-55](#ex-da03-55){.code-unit-id}
+
+``` py
 # YOUR TURN
 monthly = (sales
     # ...
 )
 ```
+:::
 
-::: {.callout-tip collapse="true"}
+:::: {.callout-tip collapse="true"}
 ## One possible solution
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Solution: month-over-month change</div>
+<div class="code-unit-tags"><span class="code-unit-tag">solution</span> <span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">window</span></div>
+</div>
+
+``` py
 monthly = (sales
     .withColumn("month", F.month("ts"))
     .withColumn("revenue", F.col("price") * F.col("amount"))
@@ -234,13 +383,14 @@ trend.explain()      # typically two Exchanges: one for groupBy(city, month), on
 
 trend.write.mode("overwrite").partitionBy("city").parquet("gold/monthly_trend")
 ```
+:::
 
 Things to notice:
 
 - `F.lag` returns null for January, so `mom_change` is null there: there is no previous month to compare with.
 - Both windows use `partitionBy("city")`, so Spark can reuse one shuffle for both.
 - A free bonus: try `.groupBy("city", "month")` after first doing `sales.repartition("city")`. Does the plan change? Spark notices the data is already grouped by city, but it still needs `(city, month)` together, so read the plan to see what it decided.
-:::
+::::
 
 When you finish, stop the session to free the memory: `spark.stop()`.
 

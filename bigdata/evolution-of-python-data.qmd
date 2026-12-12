@@ -1,6 +1,17 @@
 ---
 title: "The evolution of Python data tools"
 subtitle: "From a CSV file to a cluster, one wall at a time"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # Every tool fixed the wall before it
@@ -26,7 +37,14 @@ Seeing the data is part of the story too, so a short last era covers the plots t
 
 Every data story starts with a file. A comma-separated file is the most humble format there is: plain text, one row per line, commas between the values. Any program can write it, any person can open it, and Python reads it with the standard library:
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Plain Python and CSV</div>
+<div class="code-unit-tags"><span class="code-unit-tag">csv</span> <span class="code-unit-tag">standard-library</span></div>
+</div>
+
+``` py
 import csv
 
 total = 0.0
@@ -34,6 +52,7 @@ with open("trips.csv") as f:
     for row in csv.DictReader(f):
         total += float(row["fare"])
 ```
+:::
 
 This is readable and universal, and for a few hundred rows it is perfect. Lists and dicts are flexible: a row can hold a string, a date, a number and a missing value side by side.
 
@@ -59,12 +78,20 @@ The fix was to stop asking Python to touch every number. **NumPy** (Travis Oliph
 
 An array is a single block of memory with one type for every element. A million float64 values are exactly eight million bytes, side by side, like the cells of a C array. Operations are written once for the whole array and run in compiled C loops:
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">NumPy: one call, one compiled loop</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">vectorization</span></div>
+</div>
+
+``` py
 import numpy as np
 
 fares = np.array(fares_list)   # one typed block of memory
 total = fares.sum()            # one call, one compiled loop
 ```
+:::
 
 This style is called **vectorization**: you describe what to do with the whole column, and the loop happens below Python, where it is fast and friendly to the CPU cache. Broadcasting lets arrays of different shapes combine without copying. For simple numeric work the speedup over a pure Python loop is often tens of times, and around 50× is common. NumPy became the floor that almost every scientific library in Python stands on, from SciPy to scikit-learn [2]. The details are in [NumPy for data](numpy-for-data.qmd), and [Lab#DA01-1](da01-1.qmd) times the loop against the array.
 
@@ -92,12 +119,20 @@ Analysts wanted spreadsheets that could compute. NumPy gave them a very fast gri
 
 Suddenly the everyday work of an analyst became one line each: read a CSV, select rows, handle missing values, `groupby` a category and aggregate, `merge` two tables on a key, reshape from wide to long, resample a time series.
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">pandas: groupby in one line</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">groupby</span></div>
+</div>
+
+``` py
 import pandas as pd
 
 trips = pd.read_csv("trips.csv", parse_dates=["pickup"])
 by_zone = trips.groupby("zone")["fare"].mean()
 ```
+:::
 
 Together with Jupyter notebooks and Matplotlib, pandas made Python the default language for data analysis on a laptop. It is still the most widely used table library in Python, and almost every newer tool can hand a result back to it. The essentials are in [pandas fundamentals](pandas-fundamentals.qmd) and [Lab#DA01-2](da01-2.qmd).
 
@@ -154,7 +189,14 @@ That engine arrived twice, in two flavours.
 
 **Polars** (Ritchie Vink, 2020) is a DataFrame library written in Rust on top of the Arrow memory model. Its expression API feels familiar to a pandas user, but it is multi-threaded by default, and it has a **lazy** mode: you describe the whole query, and Polars optimises it before running it, pushing filters down to the file, reading only the columns it needs, and streaming through data larger than RAM.
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Polars: a lazy query</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span></div>
+</div>
+
+``` py
 import polars as pl
 
 by_zone = (
@@ -165,6 +207,7 @@ by_zone = (
       .collect()                            # optimise, then run
 )
 ```
+:::
 
 The result surprised many people: on a single modern laptop, these engines handle **tens of gigabytes**, sometimes a hundred or more, in seconds or minutes, with no cluster at all. Much of what used to be called "big data" turned out to be medium data with the wrong tools. See [Polars](polars.qmd), [DuckDB](duckdb.qmd) and [Lab#DA03-2](da03-2.qmd).
 

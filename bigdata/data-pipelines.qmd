@@ -1,6 +1,17 @@
 ---
 title: "Data pipelines & quality"
 subtitle: "Moving data from the source to the model, the same way every time"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # A water supply, not a bucket
@@ -58,7 +69,16 @@ Two words separate a pipeline you can trust from one you are afraid to touch.
 
 **Idempotent** means that running the same step twice gives the same result as running it once. A pipeline that **appends** "yesterday's orders" every time it runs will double them if it runs twice after a failure. An idempotent one **replaces** the partition for that day:
 
-```python
+::: {.code-unit #ex-da03-19 data-id="Ex#DA03-19"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">An idempotent Silver step</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pipelines</span> <span class="code-unit-tag">idempotent</span> <span class="code-unit-tag">duckdb</span></div>
+</div>
+
+[Ex#DA03-19](#ex-da03-19){.code-unit-id}
+
+``` py
 import duckdb
 
 def build_daily_sales(day: str) -> None:
@@ -73,15 +93,26 @@ def build_daily_sales(day: str) -> None:
         TO 'silver/sales/day={day}.parquet' (FORMAT parquet)
     """)   # overwrites the file for that day: never appends twice
 ```
+:::
 
 **Backfill** means re-running a pipeline for past periods, because a bug was fixed, a new column was added, or historic data arrived late. If every step is **partitioned by time and idempotent**, a backfill is just a loop:
 
-```python
+::: {.code-unit #ex-da03-20 data-id="Ex#DA03-20"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A backfill is a loop</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pipelines</span> <span class="code-unit-tag">backfill</span> <span class="code-unit-tag">pandas</span></div>
+</div>
+
+[Ex#DA03-20](#ex-da03-20){.code-unit-id}
+
+``` py
 import pandas as pd
 
 for day in pd.date_range("2026-11-01", "2026-11-30").strftime("%Y-%m-%d"):
     build_daily_sales(day)
 ```
+:::
 
 The day is a value the pipeline generates itself, never user input, which is why formatting it into the SQL text is safe here; for values that come from outside, use parameters (see [SQLite in Python](sqlite-in-python.qmd)).
 
@@ -104,7 +135,16 @@ A **schema contract** is an agreement, written down and checked in code, about w
 | Volume | today's row count is within 30% of the 7-day average |
 | Freshness | the newest row is less than 2 hours old |
 
-```python
+::: {.code-unit #ex-da03-21 data-id="Ex#DA03-21"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Quality checks as assertions</div>
+<div class="code-unit-tags"><span class="code-unit-tag">data-quality</span> <span class="code-unit-tag">polars</span> <span class="code-unit-tag">schema</span></div>
+</div>
+
+[Ex#DA03-21](#ex-da03-21){.code-unit-id}
+
+``` py
 import polars as pl
 
 def check_silver_sales(df: pl.DataFrame) -> None:
@@ -118,6 +158,7 @@ def check_silver_sales(df: pl.DataFrame) -> None:
     assert df["price"].is_between(0, 10_000).all(), "price out of range"
     assert df.height > 0, "no rows today"
 ```
+:::
 
 Libraries such as **Pandera** (schemas for pandas and Polars frames), **Great Expectations** and **dbt tests** turn these assertions into reusable, documented rules with readable reports. Start with plain asserts; adopt a library when the list grows.
 
@@ -146,7 +187,16 @@ flowchart LR
 | **Dagster** | Declare the **data assets** (tables, files, models) and how each is built | Data-aware pipelines, lineage, testing, partitions and backfills |
 | **Apache Airflow** | DAGs of tasks, a scheduler and many integrations | Large organizations, many teams and systems |
 
-```python
+::: {.code-unit #ex-da03-22 data-id="Ex#DA03-22"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A Prefect flow: Bronze, Silver, Gold</div>
+<div class="code-unit-tags"><span class="code-unit-tag">prefect</span> <span class="code-unit-tag">orchestration</span> <span class="code-unit-tag">medallion</span></div>
+</div>
+
+[Ex#DA03-22](#ex-da03-22){.code-unit-id}
+
+``` py
 from prefect import flow, task
 
 @task(retries=3, retry_delay_seconds=60)
@@ -162,6 +212,7 @@ def gold(day): ...            # aggregates and features
 def daily_pipeline(day: str):
     gold(silver(bronze(day)))
 ```
+:::
 
 # Keep it simple first
 

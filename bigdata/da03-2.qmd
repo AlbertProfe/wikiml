@@ -1,7 +1,29 @@
 ---
 title: "Lab#DA03-2: pandas vs. Polars lazy queries"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
+
+::: {.labs}
+📘 **Lab#DA03-2: pandas vs. Polars lazy queries**
+
+In this lab you will:
+
+1. Ask the same question of five million rides in **pandas**, **Polars eager** and **Polars lazy**, and check that the answers agree.
+2. Read the optimized plan with `.explain()` and find the **projection** and **predicate pushdown**.
+3. Write idiomatic Polars **expressions** and a **window function** with `.over()`.
+4. Build a driver leaderboard in one lazy query as a challenge.
+:::
 
 # The question
 
@@ -21,7 +43,16 @@ This lab runs in **Google Colab** or in local Python (3.10 or newer), not in the
 
 # Setup
 
-```python
+::: {.code-unit #ex-da03-32 data-id="Ex#DA03-32"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Setup: libraries and a timing helper</div>
+<div class="code-unit-tags"><span class="code-unit-tag">colab</span> <span class="code-unit-tag">setup</span> <span class="code-unit-tag">polars</span></div>
+</div>
+
+[Ex#DA03-32](#ex-da03-32){.code-unit-id}
+
+``` py
 !pip install -q polars pyarrow pandas numpy
 
 import time, os
@@ -39,12 +70,22 @@ def timed(label, fn, repeat=3):
     print(f"{label:<34} {best * 1000:9.1f} ms")
     return out
 ```
+:::
 
 # Step 1: a wide table of five million rides
 
 Think about what makes the comparison honest. A real table has **more columns than any single question uses**, so we generate twelve columns and ask about four. That is where projection pushdown can matter. We write Parquet once, and every engine starts from the same file.
 
-```python
+::: {.code-unit #ex-da03-33 data-id="Ex#DA03-33"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Five million rides, written as Parquet</div>
+<div class="code-unit-tags"><span class="code-unit-tag">synthetic-data</span> <span class="code-unit-tag">parquet</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#DA03-33](#ex-da03-33){.code-unit-id}
+
+``` py
 rng = np.random.default_rng(7)
 N = 5_000_000
 
@@ -70,6 +111,7 @@ rides.to_parquet("rides.parquet", index=False, row_group_size=250_000)
 print(rides.shape, f"{os.path.getsize('rides.parquet') / 1e6:.0f} MB")
 del rides                                                         # free the RAM: every engine reads the file
 ```
+:::
 
 # Step 2: the same question, three engines
 
@@ -77,7 +119,16 @@ The question: **for card-paid rides longer than 5 km, what is the average fare a
 
 **pandas**, written the way most of us would:
 
-```python
+::: {.code-unit #ex-da03-34 data-id="Ex#DA03-34"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The question in pandas</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">eager</span> <span class="code-unit-tag">groupby</span></div>
+</div>
+
+[Ex#DA03-34](#ex-da03-34){.code-unit-id}
+
+``` py
 def with_pandas():
     df = pd.read_parquet("rides.parquet")                         # all 13 columns
     df = df[df["paid_card"] & (df["distance_km"] > 5)]
@@ -88,10 +139,20 @@ def with_pandas():
 
 res_pd = timed("pandas", with_pandas)
 ```
+:::
 
 **Polars eager**: the same steps, one after another, but in Polars:
 
-```python
+::: {.code-unit #ex-da03-35 data-id="Ex#DA03-35"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The question in Polars, eager</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">eager</span> <span class="code-unit-tag">group-by</span></div>
+</div>
+
+[Ex#DA03-35](#ex-da03-35){.code-unit-id}
+
+``` py
 def with_polars_eager():
     df = pl.read_parquet("rides.parquet")                         # still all 13 columns
     return (df.filter(pl.col("paid_card") & (pl.col("distance_km") > 5))
@@ -103,10 +164,20 @@ def with_polars_eager():
 
 res_eager = timed("Polars eager", with_polars_eager)
 ```
+:::
 
 **Polars lazy**: change one word, `read_parquet` to `scan_parquet`, and add `.collect()` at the end:
 
-```python
+::: {.code-unit #ex-da03-36 data-id="Ex#DA03-36"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The question in Polars, lazy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span> <span class="code-unit-tag">scan-parquet</span></div>
+</div>
+
+[Ex#DA03-36](#ex-da03-36){.code-unit-id}
+
+``` py
 lazy_query = (
     pl.scan_parquet("rides.parquet")                              # nothing read yet
       .filter(pl.col("paid_card") & (pl.col("distance_km") > 5))
@@ -118,15 +189,26 @@ lazy_query = (
 )
 res_lazy = timed("Polars lazy", lambda: lazy_query.collect())
 ```
+:::
 
 Before comparing speeds, compare **answers**. Group-by output order is not guaranteed in Polars, so sort both before checking:
 
-```python
+::: {.code-unit #ex-da03-37 data-id="Ex#DA03-37"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Check that the answers agree</div>
+<div class="code-unit-tags"><span class="code-unit-tag">validation</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">polars</span></div>
+</div>
+
+[Ex#DA03-37](#ex-da03-37){.code-unit-id}
+
+``` py
 a = res_pd.sort_values(["vehicle", "month"]).reset_index(drop=True)
 b = res_lazy.sort(["vehicle", "month"]).to_pandas()
 print(np.allclose(a["avg_fare"], b["avg_fare"]), np.allclose(a["total_tip"], b["total_tip"]),
       (a["rides"].values == b["rides"].values).all())
 ```
+:::
 
 Typically pandas is slowest, Polars eager is several times faster, and Polars lazy is faster again, mostly because it never read the seven columns the question does not use.
 
@@ -134,9 +216,19 @@ Typically pandas is slowest, Polars eager is several times faster, and Polars la
 
 Why was lazy faster? Ask it. `.explain()` prints the plan **after** optimization:
 
-```python
+::: {.code-unit #ex-da03-38 data-id="Ex#DA03-38"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Read the optimized plan</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">explain</span> <span class="code-unit-tag">pushdown</span></div>
+</div>
+
+[Ex#DA03-38](#ex-da03-38){.code-unit-id}
+
+``` py
 print(lazy_query.explain())
 ```
+:::
 
 Read it from the bottom up, because the scan comes first. The exact wording changes between Polars versions, but look for:
 
@@ -146,20 +238,40 @@ Read it from the bottom up, because the scan comes first. The exact wording chan
 
 Compare with the plan **without** the optimizer:
 
-```python
+::: {.code-unit #ex-da03-39 data-id="Ex#DA03-39"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The plan without the optimizer</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">explain</span> <span class="code-unit-tag">optimizer</span></div>
+</div>
+
+[Ex#DA03-39](#ex-da03-39){.code-unit-id}
+
+``` py
 print(lazy_query.explain(optimized=False))
 ```
+:::
 
 The unoptimized plan scans all thirteen columns and filters afterwards, like our eager code did. The optimizer rewrote our query into a cheaper one with the same answer. That is the head chef from the [Polars](polars.qmd) page reading the whole order before cooking.
 
 One more experiment: a query that filters on time. Because the file is sorted by `pickup_ts`, row-group statistics let Polars skip most of the file for a single week:
 
-```python
+::: {.code-unit #ex-da03-40 data-id="Ex#DA03-40"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A one-week filter on sorted data</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span> <span class="code-unit-tag">row-groups</span></div>
+</div>
+
+[Ex#DA03-40](#ex-da03-40){.code-unit-id}
+
+``` py
 one_week = (pl.scan_parquet("rides.parquet")
               .filter(pl.col("pickup_ts").is_between(pl.datetime(2026, 3, 2), pl.datetime(2026, 3, 9)))
               .select(pl.len(), pl.col("fare").mean()))
 _ = timed("Polars lazy, one week", lambda: one_week.collect())
 ```
+:::
 
 # Step 4: idiomatic expressions and window functions
 
@@ -167,7 +279,16 @@ Speed is half the story; the other half is **how you write**. In Polars you desc
 
 The question: **for each ride, how does its fare compare with the average fare of its zone, and what is its rank among that driver's rides by tip?**
 
-```python
+::: {.code-unit #ex-da03-41 data-id="Ex#DA03-41"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Expressions and window functions</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">with-columns</span> <span class="code-unit-tag">over</span></div>
+</div>
+
+[Ex#DA03-41](#ex-da03-41){.code-unit-id}
+
+``` py
 features = (
     pl.scan_parquet("rides.parquet")
       .select("ride_id", "driver_id", "zone", "fare", "tip", "distance_km")
@@ -184,10 +305,20 @@ features = (
 )
 features.head()
 ```
+:::
 
 Notice what is **not** there: no `groupby(...).transform(...)`, no `merge` back onto the original table, no index to reset. The same in pandas would be:
 
-```python
+::: {.code-unit #ex-da03-42 data-id="Ex#DA03-42"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The same features in pandas</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">transform</span> <span class="code-unit-tag">rank</span></div>
+</div>
+
+[Ex#DA03-42](#ex-da03-42){.code-unit-id}
+
+``` py
 p = pd.read_parquet("rides.parquet", columns=["ride_id", "driver_id", "zone", "fare", "tip", "distance_km"])
 p["fare_per_km"] = p["fare"] / p["distance_km"].clip(lower=0.5)
 p["zone_avg_fare"] = p.groupby("zone")["fare"].transform("mean")
@@ -195,6 +326,7 @@ p["tip_rank_for_driver"] = p.groupby("driver_id")["tip"].rank(method="first", as
 p["fare_vs_zone"] = p["fare"] / p["zone_avg_fare"] - 1
 p = p[p["tip_rank_for_driver"] <= 3]
 ```
+:::
 
 Time both if you like. More useful: read them side by side and translate each line with the table on the [Polars](polars.qmd#pandas-to-polars-side-by-side) page.
 
@@ -208,18 +340,35 @@ Using **one lazy query**, build a table with one row per **zone** and **month** 
 
 Then print the `.explain()` plan and check how many columns are scanned.
 
-```python
+::: {.code-unit #ex-da03-43 data-id="Ex#DA03-43"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: a driver leaderboard</div>
+<div class="code-unit-tags"><span class="code-unit-tag">challenge</span> <span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span></div>
+</div>
+
+[Ex#DA03-43](#ex-da03-43){.code-unit-id}
+
+``` py
 # YOUR TURN
 leaderboard = (
     pl.scan_parquet("rides.parquet")
       # ...
 )
 ```
+:::
 
-::: {.callout-tip collapse="true"}
+:::: {.callout-tip collapse="true"}
 ## One possible solution
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Solution: a lazy leaderboard</div>
+<div class="code-unit-tags"><span class="code-unit-tag">solution</span> <span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span></div>
+</div>
+
+``` py
 leaderboard = (
     pl.scan_parquet("rides.parquet")
       .with_columns(
@@ -245,13 +394,14 @@ print(leaderboard.explain())       # the scan reads only pickup_ts, fare, tip, z
 out = timed("leaderboard", lambda: leaderboard.collect())
 out.head(10)
 ```
+:::
 
 Things to notice:
 
 - The plan scans **5 of 13 columns**, even though we never wrote a `select`: the optimizer worked out which columns the query uses.
 - Two `group_by` steps in a row are normal: first per driver, then per zone. `sort_by(...).first()` inside `agg` picks the top driver without a join.
 - The shares of each month add up to 1: check with `out.group_by("month").agg(pl.col("share_of_month").sum())`.
-:::
+::::
 
 # What we learned
 

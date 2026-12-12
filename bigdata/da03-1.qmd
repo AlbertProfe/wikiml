@@ -1,7 +1,29 @@
 ---
 title: "Lab#DA03-1: CSV vs. Parquet & DuckDB SQL"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
+
+::: {.labs}
+📘 **Lab#DA03-1: CSV vs. Parquet & DuckDB SQL**
+
+In this lab you will:
+
+1. Generate one million realistic sales rows and save them as **CSV** and as **Parquet**, then compare file size.
+2. Compare **load time**, with all columns and with only the columns a question needs.
+3. Run the same analytical **SQL with DuckDB** over both files and read the query plan.
+4. Open the Parquet **footer** and see which row groups its min/max statistics can skip.
+:::
 
 # The question
 
@@ -24,7 +46,16 @@ This lab runs in **Google Colab** or in local Python (3.10 or newer), not in the
 
 Colab already has pandas and NumPy; the first line makes sure DuckDB and PyArrow are recent.
 
-```python
+::: {.code-unit #ex-da03-23 data-id="Ex#DA03-23"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Setup: libraries and a timing helper</div>
+<div class="code-unit-tags"><span class="code-unit-tag">colab</span> <span class="code-unit-tag">setup</span> <span class="code-unit-tag">duckdb</span></div>
+</div>
+
+[Ex#DA03-23](#ex-da03-23){.code-unit-id}
+
+``` py
 !pip install -q duckdb pyarrow pandas numpy
 
 import time, os
@@ -46,6 +77,7 @@ def timed(label, fn, repeat=3):
 def mb(path):
     return os.path.getsize(path) / 1e6
 ```
+:::
 
 We take the **best** of three runs, not the first: the first run also pays for warming the disk cache and importing code, and we want to compare the formats, not the cold start.
 
@@ -57,7 +89,16 @@ Before any code, decide what "realistic" means, because the shape of the data de
 - **Skewed numbers**: many cheap orders, a few expensive ones. A log-normal distribution gives that.
 - **Time order**: shops write orders as they happen, so the file is naturally sorted by date. Keep that in mind for Step 4.
 
-```python
+::: {.code-unit #ex-da03-24 data-id="Ex#DA03-24"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">One million synthetic sales</div>
+<div class="code-unit-tags"><span class="code-unit-tag">synthetic-data</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">pandas</span></div>
+</div>
+
+[Ex#DA03-24](#ex-da03-24){.code-unit-id}
+
+``` py
 rng = np.random.default_rng(42)
 N = 1_000_000
 
@@ -81,16 +122,27 @@ df = pd.DataFrame({
 print(df.shape)
 df.head()
 ```
+:::
 
 Now write the same table twice. For Parquet we ask for row groups of 100,000 rows, so the file has 10 of them and we can see skipping later.
 
-```python
+::: {.code-unit #ex-da03-25 data-id="Ex#DA03-25"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Write CSV and Parquet, compare sizes</div>
+<div class="code-unit-tags"><span class="code-unit-tag">csv</span> <span class="code-unit-tag">parquet</span> <span class="code-unit-tag">file-size</span></div>
+</div>
+
+[Ex#DA03-25](#ex-da03-25){.code-unit-id}
+
+``` py
 timed("write CSV", lambda: df.to_csv("sales.csv", index=False), repeat=1)
 timed("write Parquet (snappy)", lambda: df.to_parquet("sales.parquet", index=False,
                                                       row_group_size=100_000), repeat=1)
 print(f"CSV     {mb('sales.csv'):7.1f} MB")
 print(f"Parquet {mb('sales.parquet'):7.1f} MB   ratio x{mb('sales.csv') / mb('sales.parquet'):.1f}")
 ```
+:::
 
 **Look at the ratio.** Ask yourself which columns make the CSV big: every timestamp is 19 characters of text, every city a whole word. In Parquet, the city becomes a small dictionary index and the sorted timestamps become small deltas.
 
@@ -102,7 +154,16 @@ Three ways to load:
 - the whole Parquet (typed, compressed columns);
 - Parquet with only the two columns a question needs (projection pushdown).
 
-```python
+::: {.code-unit #ex-da03-26 data-id="Ex#DA03-26"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Load time: all columns or only the ones you need</div>
+<div class="code-unit-tags"><span class="code-unit-tag">read-csv</span> <span class="code-unit-tag">read-parquet</span> <span class="code-unit-tag">projection</span></div>
+</div>
+
+[Ex#DA03-26](#ex-da03-26){.code-unit-id}
+
+``` py
 _ = timed("pandas read_csv (all columns)", lambda: pd.read_csv("sales.csv", parse_dates=["ts"]))
 _ = timed("pandas read_parquet (all columns)", lambda: pd.read_parquet("sales.parquet"))
 _ = timed("pandas read_parquet (city, price)", lambda: pd.read_parquet("sales.parquet",
@@ -110,6 +171,7 @@ _ = timed("pandas read_parquet (city, price)", lambda: pd.read_parquet("sales.pa
 _ = timed("pandas read_csv (usecols city, price)", lambda: pd.read_csv("sales.csv",
                                                                       usecols=["city", "price"]))
 ```
+:::
 
 The last line is a fair test of a common belief: "`usecols` makes CSV as good as Parquet". It helps a little, because pandas builds fewer columns, but the reader still has to scan and split every line of the file to find those two fields. Compare it with the Parquet line just above it.
 
@@ -119,7 +181,16 @@ Also check the **types**. Run `pd.read_csv("sales.csv").dtypes` without `parse_d
 
 The question: **average order value and number of orders per city, for orders above 20 euros, in the second half of the year.** In SQL it reads almost like the sentence.
 
-```python
+::: {.code-unit #ex-da03-27 data-id="Ex#DA03-27"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The same SQL over both files</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">sql</span> <span class="code-unit-tag">parquet</span></div>
+</div>
+
+[Ex#DA03-27](#ex-da03-27){.code-unit-id}
+
+``` py
 SQL = """
 SELECT city,
        COUNT(*)                     AS orders,
@@ -138,14 +209,25 @@ res_csv = timed("DuckDB SQL over CSV", lambda: con.sql(q_csv).df())
 res_pq  = timed("DuckDB SQL over Parquet", lambda: con.sql(q_pq).df())
 res_pq
 ```
+:::
 
 Notice two things. First, there is **no loading step**: DuckDB read the files in place. Second, check that both results are identical (`res_csv.equals(res_pq)`) before trusting the timings. A faster wrong answer is worthless.
 
 Even the CSV query is fast, because DuckDB parses in parallel on every core. The Parquet query is faster still, because it reads only three columns (`city`, `price`, `amount`, plus `ts` for the filter) and skips row groups. Let us **see** that, instead of believing it. `EXPLAIN ANALYZE` runs the query and shows each operator with the rows it produced:
 
-```python
+::: {.code-unit #ex-da03-28 data-id="Ex#DA03-28"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Read the query plan</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">explain-analyze</span> <span class="code-unit-tag">pushdown</span></div>
+</div>
+
+[Ex#DA03-28](#ex-da03-28){.code-unit-id}
+
+``` py
 print(con.sql("EXPLAIN ANALYZE " + q_pq).fetchall()[0][1])
 ```
+:::
 
 In the plan, find the scan operator at the bottom (`PARQUET_SCAN` or `TABLE_SCAN`, depending on the version). Look for:
 
@@ -160,7 +242,16 @@ Do the same for `q_csv` and compare: the CSV scan has to produce every row befor
 
 Every Parquet file ends with a footer that describes each row group. DuckDB can read it as a table:
 
-```python
+::: {.code-unit #ex-da03-29 data-id="Ex#DA03-29"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Open the footer: a sorted column</div>
+<div class="code-unit-tags"><span class="code-unit-tag">parquet-metadata</span> <span class="code-unit-tag">zone-maps</span> <span class="code-unit-tag">row-groups</span></div>
+</div>
+
+[Ex#DA03-29](#ex-da03-29){.code-unit-id}
+
+``` py
 con.sql("""
 SELECT row_group_id, row_group_num_rows,
        stats_min_value AS min_ts, stats_max_value AS max_ts
@@ -169,12 +260,22 @@ WHERE path_in_schema = 'ts'
 ORDER BY row_group_id
 """).df()
 ```
+:::
 
 Because the file is sorted by time, each row group covers about five weeks, and the ranges do not overlap. A filter like `ts >= TIMESTAMP '2026-07-01'` can therefore skip the first half of the row groups **without reading them**: their maximum is before July.
 
 Now look at a column that is **not** sorted:
 
-```python
+::: {.code-unit #ex-da03-30 data-id="Ex#DA03-30"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Open the footer: a column that is not sorted</div>
+<div class="code-unit-tags"><span class="code-unit-tag">parquet-metadata</span> <span class="code-unit-tag">min-max</span> <span class="code-unit-tag">pruning</span></div>
+</div>
+
+[Ex#DA03-30](#ex-da03-30){.code-unit-id}
+
+``` py
 con.sql("""
 SELECT row_group_id, stats_min_value AS min_price, stats_max_value AS max_price
 FROM parquet_metadata('sales.parquet')
@@ -182,6 +283,7 @@ WHERE path_in_schema = 'price'
 ORDER BY row_group_id
 """).df()
 ```
+:::
 
 Every row group holds both cheap and expensive orders, so every range covers "price > 20". The zone maps cannot skip anything for that filter. Same file, same feature, very different effect: **pruning depends on how the data is laid out**, which is exactly what the [row vs. columnar reader](formats-arrow-parquet.qmd#interactive-row-vs-columnar) shows on 12 rows.
 
@@ -193,18 +295,35 @@ Write a second Parquet file with the **same rows in random order**, then measure
 2. How long does the Step 3 query take on the shuffled file, compared with the sorted one?
 3. Bonus: write the table **sorted by city** and time a query with `WHERE city = 'Girona'` on both versions.
 
-```python
+::: {.code-unit #ex-da03-31 data-id="Ex#DA03-31"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: does sorting really matter?</div>
+<div class="code-unit-tags"><span class="code-unit-tag">challenge</span> <span class="code-unit-tag">row-groups</span> <span class="code-unit-tag">sorting</span></div>
+</div>
+
+[Ex#DA03-31](#ex-da03-31){.code-unit-id}
+
+``` py
 # YOUR TURN
 shuffled = df.sample(frac=1.0, random_state=0)
 # 1. write it as 'sales_shuffled.parquet' with row_group_size=100_000
 # 2. count row groups whose max ts >= 2026-07-01, using parquet_metadata
 # 3. time SQL.format(src="'sales_shuffled.parquet'") and compare
 ```
+:::
 
-::: {.callout-tip collapse="true"}
+:::: {.callout-tip collapse="true"}
 ## One possible solution
 
-```python
+::: {.code-unit}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Solution: sorted, shuffled and city-sorted files</div>
+<div class="code-unit-tags"><span class="code-unit-tag">solution</span> <span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">parquet</span></div>
+</div>
+
+``` py
 shuffled.to_parquet("sales_shuffled.parquet", index=False, row_group_size=100_000)
 
 for f in ["sales.parquet", "sales_shuffled.parquet"]:
@@ -224,13 +343,14 @@ q = "SELECT COUNT(*), AVG(price) FROM {src} WHERE city = 'Girona'"
 timed("city filter, time-sorted file", lambda: con.sql(q.format(src="'sales.parquet'")).fetchall())
 timed("city filter, city-sorted file", lambda: con.sql(q.format(src="'sales_by_city.parquet'")).fetchall())
 ```
+:::
 
 What you should see:
 
 1. The sorted file must read about **half** of its row groups for the second half of the year (5 or 6: the group that straddles 1 July counts too); the shuffled file must read **all 10**, because every random slice spans the whole year.
 2. The shuffled query reads more data for the same rows and the same answer. At one million rows on a fast disk the time gap can be small; the row-group count is the reliable signal, and the gap grows with the size of the file and the speed of the storage (it is large over a network or from cloud storage).
 3. Sorted by city, Girona's rows sit in one or two row groups, so the city query reads a small fraction of the file (check it with `EXPLAIN ANALYZE` and the *Row Groups Scanned* line). Sort by the column you filter on most; on a time-ordered log that is usually time already.
-:::
+::::
 
 # What we learned
 

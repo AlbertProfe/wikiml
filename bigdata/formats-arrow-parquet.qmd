@@ -3,6 +3,17 @@ title: "Formats: Apache Arrow & Parquet"
 subtitle: "Why the layout of a file decides how much a query costs"
 resources:
   - row-vs-columnar-reader.html
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # The same table, two bookshelves
@@ -136,7 +147,16 @@ Table formats built on top of Parquet, such as **Delta Lake**, **Apache Iceberg*
 
 Build a table, write Parquet, look at the footer:
 
-```python
+::: {.code-unit #ex-da03-1 data-id="Ex#DA03-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Build a table, write Parquet, read the footer</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyarrow</span> <span class="code-unit-tag">parquet</span> <span class="code-unit-tag">row-groups</span></div>
+</div>
+
+[Ex#DA03-1](#ex-da03-1){.code-unit-id}
+
+``` py
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -157,10 +177,20 @@ print(meta.num_row_groups, meta.num_rows)
 col = meta.row_group(0).column(3)          # the price chunk of row group 0
 print(col.path_in_schema, col.statistics.min, col.statistics.max)
 ```
+:::
 
 Read only what you need. `columns=` is projection pushdown; `filters=` is predicate pushdown, using the row-group statistics:
 
-```python
+::: {.code-unit #ex-da03-2 data-id="Ex#DA03-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Read only what you need</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyarrow</span> <span class="code-unit-tag">projection</span> <span class="code-unit-tag">predicate-pushdown</span></div>
+</div>
+
+[Ex#DA03-2](#ex-da03-2){.code-unit-id}
+
+``` py
 t = pq.read_table(
     "sales.parquet",
     columns=["city", "price"],
@@ -168,10 +198,20 @@ t = pq.read_table(
 )
 print(t.num_rows, t.column_names)
 ```
+:::
 
 Move between Arrow and pandas, and write a **partitioned dataset**, one folder per value of a column, so a filter on that column skips whole folders:
 
-```python
+::: {.code-unit #ex-da03-3 data-id="Ex#DA03-3"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Arrow to pandas, and a partitioned dataset</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyarrow</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">partitioning</span></div>
+</div>
+
+[Ex#DA03-3](#ex-da03-3){.code-unit-id}
+
+``` py
 import pyarrow.dataset as ds
 
 df = t.to_pandas()                     # Arrow -> pandas
@@ -185,6 +225,7 @@ pq.write_to_dataset(table, root_path="sales_by_city",
 dataset = ds.dataset("sales_by_city", format="parquet", partitioning="hive")
 print(dataset.to_table(filter=ds.field("city") == "Madrid").num_rows)
 ```
+:::
 
 With pandas alone it is one line each way: `df.to_parquet("sales.parquet")` and `pd.read_parquet("sales.parquet", columns=["price"])`.
 

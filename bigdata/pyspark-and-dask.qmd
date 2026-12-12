@@ -1,6 +1,17 @@
 ---
 title: "PySpark & Dask"
 subtitle: "When one machine is no longer enough"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # Moving house with friends
@@ -80,7 +91,16 @@ Spark (2014, from UC Berkeley's AMPLab, now an Apache project) is the standard e
 
 ## The DataFrame API
 
-```python
+::: {.code-unit #ex-da03-15 data-id="Ex#DA03-15"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A first PySpark DataFrame job</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">dataframe</span> <span class="code-unit-tag">window</span></div>
+</div>
+
+[Ex#DA03-15](#ex-da03-15){.code-unit-id}
+
+``` py
 from pyspark.sql import SparkSession, functions as F, Window
 
 spark = (SparkSession.builder
@@ -104,12 +124,22 @@ monthly = monthly.withColumn("prev", F.lag("revenue").over(w))
 monthly.explain()                                      # the physical plan
 monthly.write.mode("overwrite").partitionBy("city").parquet("s3://shop-lake/gold/monthly/")
 ```
+:::
 
 ## Spark SQL
 
 Any DataFrame can be registered as a view and queried with SQL; both routes produce the same plan.
 
-```python
+::: {.code-unit #ex-da03-16 data-id="Ex#DA03-16"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The same query in Spark SQL</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pyspark</span> <span class="code-unit-tag">spark-sql</span> <span class="code-unit-tag">sql</span></div>
+</div>
+
+[Ex#DA03-16](#ex-da03-16){.code-unit-id}
+
+``` py
 sales.createOrReplaceTempView("sales")
 spark.sql("""
     SELECT city, COUNT(*) AS orders, AVG(price) AS avg_price
@@ -118,6 +148,7 @@ spark.sql("""
     GROUP BY city
 """).show()
 ```
+:::
 
 Things to know early: avoid Python UDFs (row-by-row Python functions) when a built-in function in `pyspark.sql.functions` exists; never `collect()` a big DataFrame to the driver; and use `toPandas()` only on small results. The **pandas API on Spark** (`import pyspark.pandas as ps`) offers pandas-style syntax on top of Spark for teams moving existing code.
 
@@ -130,7 +161,16 @@ Things to know early: avoid Python UDFs (row-by-row Python functions) when a bui
 - `dask.delayed`: wrap any Python function to build your own task graph.
 - A **scheduler** runs the graph on threads, processes, or a cluster with `dask.distributed`, with a live dashboard.
 
-```python
+::: {.code-unit #ex-da03-17 data-id="Ex#DA03-17"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Dask DataFrame</div>
+<div class="code-unit-tags"><span class="code-unit-tag">dask</span> <span class="code-unit-tag">dataframe</span> <span class="code-unit-tag">lazy</span></div>
+</div>
+
+[Ex#DA03-17](#ex-da03-17){.code-unit-id}
+
+``` py
 import dask.dataframe as dd
 
 sales = dd.read_parquet("sales/*.parquet", columns=["city", "price", "amount"])
@@ -142,8 +182,18 @@ revenue = (sales[sales.price > 50]
 
 result = revenue.compute()        # now it runs, and returns a pandas Series
 ```
+:::
 
-```python
+::: {.code-unit #ex-da03-18 data-id="Ex#DA03-18"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Dask array and delayed</div>
+<div class="code-unit-tags"><span class="code-unit-tag">dask</span> <span class="code-unit-tag">array</span> <span class="code-unit-tag">delayed</span></div>
+</div>
+
+[Ex#DA03-18](#ex-da03-18){.code-unit-id}
+
+``` py
 import dask.array as da
 from dask import delayed
 
@@ -157,6 +207,7 @@ def clean(df): ...
 parts = [clean(load(p)) for p in ["a.csv", "b.csv", "c.csv"]]
 total = delayed(sum)(parts)       # a custom graph; total.compute() runs it
 ```
+:::
 
 Dask feels natural to a pandas user and fits scientific Python (arrays, custom algorithms). Spark has the more mature SQL optimizer and the larger enterprise ecosystem.
 

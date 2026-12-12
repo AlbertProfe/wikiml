@@ -1,6 +1,17 @@
 ---
 title: "Polars"
 subtitle: "A DataFrame engine that plans before it works"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # A kitchen with a head chef
@@ -36,7 +47,16 @@ Polars has two modes, and the difference is the most important idea on this page
 
 **Eager** works like pandas: every line runs immediately and returns a `DataFrame`.
 
-```python
+::: {.code-unit #ex-da03-4 data-id="Ex#DA03-4"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Eager: read, filter, group</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">eager</span> <span class="code-unit-tag">dataframe</span></div>
+</div>
+
+[Ex#DA03-4](#ex-da03-4){.code-unit-id}
+
+``` py
 import polars as pl
 
 df = pl.read_parquet("sales.parquet")          # loads every column, every row
@@ -44,10 +64,20 @@ out = (df.filter(pl.col("city") == "Barcelona")
          .group_by("category")
          .agg(pl.col("price").mean()))
 ```
+:::
 
 **Lazy** builds a plan and runs nothing until you ask. You start from `pl.scan_parquet` (or `scan_csv`), or turn an eager frame lazy with `.lazy()`, and you finish with `.collect()`.
 
-```python
+::: {.code-unit #ex-da03-5 data-id="Ex#DA03-5"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Lazy: scan, explain, collect</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">lazy</span> <span class="code-unit-tag">explain</span></div>
+</div>
+
+[Ex#DA03-5](#ex-da03-5){.code-unit-id}
+
+``` py
 lf = (pl.scan_parquet("sales.parquet")         # nothing is read yet
         .filter(pl.col("city") == "Barcelona")
         .group_by("category")
@@ -56,10 +86,20 @@ lf = (pl.scan_parquet("sales.parquet")         # nothing is read yet
 print(lf.explain())   # the optimized plan, as text
 out = lf.collect()    # now the work happens
 ```
+:::
 
 In the lazy version Polars knows, before reading a byte, that the query needs only three columns (`city`, `category`, `price`) and only the Barcelona rows. It passes both facts down to the Parquet reader. The `explain()` output shows them:
 
-```text
+::: {.code-unit #ex-da03-6 data-id="Ex#DA03-6"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The optimized plan, with pushdowns</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">query-plan</span> <span class="code-unit-tag">pushdown</span></div>
+</div>
+
+[Ex#DA03-6](#ex-da03-6){.code-unit-id}
+
+``` yaml
 AGGREGATE
   [col("price").mean()] BY [col("category")]
   FROM
@@ -67,6 +107,7 @@ AGGREGATE
   PROJECT 3/6 COLUMNS
   SELECTION: [(col("city")) == (String(Barcelona))]
 ```
+:::
 
 `PROJECT 3/6 COLUMNS` is **projection pushdown** and `SELECTION` inside the scan is **predicate pushdown**, the same two tricks you can watch in the [row vs. columnar reader](formats-arrow-parquet.qmd#interactive-row-vs-columnar).
 
@@ -85,7 +126,16 @@ In pandas, you often pull a column out (`df["price"]`), transform it, and put it
 
 Because the expressions in one context are independent, Polars runs them **in parallel**.
 
-```python
+::: {.code-unit #ex-da03-7 data-id="Ex#DA03-7"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Expressions in one lazy query</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">expressions</span> <span class="code-unit-tag">group-by</span></div>
+</div>
+
+[Ex#DA03-7](#ex-da03-7){.code-unit-id}
+
+``` py
 out = (
     pl.scan_parquet("sales.parquet")
       .with_columns(
@@ -104,18 +154,29 @@ out = (
       .collect()
 )
 ```
+:::
 
 ## Window functions with `.over()`
 
 A window function computes a value **per group** but keeps **every row**, like a group-by whose result is written back next to each row. In pandas this is `groupby(...).transform(...)`; in Polars it is `.over()` on any expression.
 
-```python
+::: {.code-unit #ex-da03-8 data-id="Ex#DA03-8"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A window function with over()</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polars</span> <span class="code-unit-tag">window</span> <span class="code-unit-tag">over</span></div>
+</div>
+
+[Ex#DA03-8](#ex-da03-8){.code-unit-id}
+
+``` py
 out = df.with_columns(
     pl.col("price").mean().over("city").alias("city_avg_price"),
     (pl.col("price") / pl.col("price").sum().over("city")).alias("share_of_city"),
     pl.col("price").rank(descending=True).over("category").alias("rank_in_category"),
 )
 ```
+:::
 
 Everyday version: each student keeps their own mark, and next to it you write the average of their class.
 

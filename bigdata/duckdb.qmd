@@ -1,6 +1,17 @@
 ---
 title: "DuckDB"
 subtitle: "SQLite for analytics: SQL straight over your files"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
 ---
 
 # A calculator, not a warehouse
@@ -44,7 +55,16 @@ Inside, DuckDB is built like the large analytical databases, scaled down to a la
 
 With most databases you first `CREATE TABLE`, then load the data, then query. With DuckDB, a file path **is** a table:
 
-```python
+::: {.code-unit #ex-da03-9 data-id="Ex#DA03-9"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">SQL straight over a Parquet file</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">sql</span> <span class="code-unit-tag">parquet</span></div>
+</div>
+
+[Ex#DA03-9](#ex-da03-9){.code-unit-id}
+
+``` py
 import duckdb
 
 duckdb.sql("""
@@ -55,10 +75,20 @@ duckdb.sql("""
     ORDER BY avg_price DESC
 """).show()
 ```
+:::
 
 Globs read a whole folder of files as one table, and CSV works the same way, with the types detected for you:
 
-```sql
+::: {.code-unit #ex-da03-10 data-id="Ex#DA03-10"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Globs, CSV and DESCRIBE</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">sql</span> <span class="code-unit-tag">csv</span></div>
+</div>
+
+[Ex#DA03-10](#ex-da03-10){.code-unit-id}
+
+``` sql
 SELECT date_trunc('month', date) AS month, SUM(price * amount) AS revenue
 FROM 'data/sales_2026_*.parquet'
 GROUP BY month
@@ -67,10 +97,20 @@ ORDER BY month;
 SELECT * FROM read_csv('raw/sales.csv') LIMIT 5;
 DESCRIBE SELECT * FROM 'sales.parquet';     -- column names and types
 ```
+:::
 
 The same trick works on **DataFrames in memory**. DuckDB finds a pandas, Polars or Arrow object by its Python variable name, and reads it without copying where it can:
 
-```python
+::: {.code-unit #ex-da03-11 data-id="Ex#DA03-11"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Join a pandas frame with a Polars frame</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">polars</span></div>
+</div>
+
+[Ex#DA03-11](#ex-da03-11){.code-unit-id}
+
+``` py
 import pandas as pd
 import polars as pl
 
@@ -84,6 +124,7 @@ duckdb.sql("""
     GROUP BY c.segment
 """).pl()           # result as a Polars DataFrame
 ```
+:::
 
 # The Python API
 
@@ -101,7 +142,16 @@ The pieces you will use most:
 
 A **relation** is lazy, like a Polars `LazyFrame`: it describes a query and runs when you ask for the result. Relations can be chained, and a relation can be used inside the next SQL by name:
 
-```python
+::: {.code-unit #ex-da03-12 data-id="Ex#DA03-12"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Relations, export and parameters</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">relations</span> <span class="code-unit-tag">parameters</span></div>
+</div>
+
+[Ex#DA03-12](#ex-da03-12){.code-unit-id}
+
+``` py
 con = duckdb.connect("shop.duckdb")          # or duckdb.connect() for in-memory
 
 big = con.sql("SELECT * FROM 'sales.parquet' WHERE price > 200")
@@ -118,16 +168,27 @@ con.sql("""
 # parameters: the value travels separately from the SQL text
 con.execute("SELECT COUNT(*) FROM 'sales.parquet' WHERE city = ?", ["Bilbao"]).fetchall()
 ```
+:::
 
 # Larger than RAM
 
 DuckDB does not need the data to fit in memory. Scans stream through files, and operators that must hold a lot of state (big joins, big `GROUP BY`s, `ORDER BY` on everything) **spill** intermediate results to a temporary folder on disk when they run out of room. You can set the limits:
 
-```python
+::: {.code-unit #ex-da03-13 data-id="Ex#DA03-13"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Memory limit and spilling</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">spilling</span> <span class="code-unit-tag">larger-than-ram</span></div>
+</div>
+
+[Ex#DA03-13](#ex-da03-13){.code-unit-id}
+
+``` py
 con.sql("SET memory_limit = '4GB'")
 con.sql("SET temp_directory = '/tmp/duckdb_spill'")
 con.sql("SET threads = 4")
 ```
+:::
 
 So a 50 GB folder of Parquet files on a laptop with 16 GB of RAM is a normal DuckDB job. It is slower than if it fitted, but it finishes. That is a large part of why many projects never need a cluster.
 
@@ -161,7 +222,16 @@ flowchart LR
 - Method chains are clearer for long column transformations and window features: **Polars**.
 - The final small table goes into a plot or a scikit-learn model: **pandas** or NumPy.
 
-```python
+::: {.code-unit #ex-da03-14 data-id="Ex#DA03-14"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">DuckDB for the query, Polars for the features</div>
+<div class="code-unit-tags"><span class="code-unit-tag">duckdb</span> <span class="code-unit-tag">polars</span> <span class="code-unit-tag">features</span></div>
+</div>
+
+[Ex#DA03-14](#ex-da03-14){.code-unit-id}
+
+``` py
 features = (
     duckdb.sql("""
         SELECT customer_id, date, price * amount AS revenue
@@ -172,6 +242,7 @@ features = (
 )
 X = features.select("revenue", "customer_total").to_numpy()
 ```
+:::
 
 # Summary
 
