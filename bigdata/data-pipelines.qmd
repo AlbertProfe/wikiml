@@ -1,18 +1,221 @@
 ---
 title: "Data pipelines & quality"
+subtitle: "Moving data from the source to the model, the same way every time"
 ---
 
-::: {.callout-warning}
-# Draft
+# A water supply, not a bucket
 
-This page is a placeholder: the planned outline, not the article yet.
-:::
+You can carry water from the river in a bucket. It works once. A town needs a **water supply**: pipes from the source, a treatment plant, tests at each stage, a tank, and taps that give the same clean water every morning, even after a storm or a burst pipe.
 
-# What this page will cover
+A **data pipeline** is the water supply of a machine learning project. The notebook where you first cleaned a CSV is the bucket. A pipeline takes data from its sources, checks it, cleans it, shapes it, and delivers it to the model or the dashboard **automatically, repeatably, and with a way to recover when something breaks**.
 
-Moving data from the source to the model, repeatably.
+This page closes the [Data](bigdata-index.qmd) section. It assumes the cleaning ideas of [Data cleaning & missing values](data-cleaning.qmd) and the engines of the Medium and Big Data rungs ([Polars](polars.qmd), [DuckDB](duckdb.qmd), [PySpark & Dask](pyspark-and-dask.qmd)). What happens after the data reaches the model, training, deployment and monitoring, belongs to [MLOps](/mlops/mlops-index.qmd).
 
-- ETL versus ELT.
-- Schema validation and data-quality checks.
-- Versioning data.
-- Hand-off to [MLOps](/mlops/mlops-index.qmd) and [System Design](/sysdesign/sysdesign-index.qmd).
+# ETL and ELT
+
+Every pipeline does three things: **Extract** data from sources (databases, APIs, files, event streams), **Transform** it (clean, join, aggregate, compute features), and **Load** it somewhere useful. The order of the last two names the two styles.
+
+```{mermaid}
+flowchart LR
+  subgraph ETL["ETL: transform before loading"]
+    direction LR
+    A1["sources"] --> B1["transform<br/>on a separate server"] --> C1["warehouse<br/>clean tables only"]
+  end
+  subgraph ELT["ELT: load raw, transform inside"]
+    direction LR
+    A2["sources"] --> C2["lake / warehouse<br/>raw copy"] --> B2["transform<br/>with SQL, in place"]
+  end
+```
+
+- **ETL** was the rule when storage and warehouse compute were expensive: only clean, shaped data was allowed in.
+- **ELT** became the norm with cheap cloud storage and powerful engines (BigQuery, Snowflake, Databricks, and on a laptop DuckDB): load a **raw copy** first, then transform it with SQL where it lives. Tools like **dbt** organize those SQL transformations as versioned, tested models.
+
+The big advantage of ELT: because the raw data is kept, a bug in a transformation can be fixed and **re-run from the raw copy**. Nothing is lost.
+
+# Bronze, Silver, Gold: the medallion layers
+
+A common way to organize an ELT lake is in three layers, each one built only from the layer before it:
+
+```{mermaid}
+flowchart LR
+  S["sources<br/>apps, APIs, files"] --> BR["Bronze<br/>raw, as received<br/>append only"]
+  BR --> SI["Silver<br/>cleaned, typed<br/>deduplicated, joined"]
+  SI --> GO["Gold<br/>business tables<br/>features, aggregates"]
+  GO --> M["models<br/>dashboards, reports"]
+```
+
+| Layer | Contains | Rules |
+|---|---|---|
+| **Bronze** | Raw data exactly as received, plus load time and source | Never edited; only appended. It is the safety copy |
+| **Silver** | Cleaned and conformed data: correct types, deduplicated, invalid rows quarantined, keys joined | One trusted version of each entity (orders, customers) |
+| **Gold** | Tables shaped for one use: monthly revenue, a feature table for a churn model | Small, documented, what people and models read |
+
+Everyday version: Bronze is the shopping as it came out of the bags, Silver is the washed and sorted food in the fridge, Gold is the prepared dish. In practice each layer is a folder (or schema) of Parquet files or tables, and on a lakehouse platform usually a Delta Lake or Iceberg table.
+
+# Idempotency and backfills
+
+Two words separate a pipeline you can trust from one you are afraid to touch.
+
+**Idempotent** means that running the same step twice gives the same result as running it once. A pipeline that **appends** "yesterday's orders" every time it runs will double them if it runs twice after a failure. An idempotent one **replaces** the partition for that day:
+
+```python
+import duckdb
+
+def build_daily_sales(day: str) -> None:
+    """Rebuild one day of Silver sales. Safe to run any number of times."""
+    duckdb.sql(f"""
+        COPY (
+            SELECT DISTINCT order_id, customer_id, CAST(price AS DOUBLE) AS price,
+                   CAST(amount AS INTEGER) AS amount, CAST(ts AS TIMESTAMP) AS ts
+            FROM read_json('bronze/orders/day={day}/*.json')
+            WHERE price IS NOT NULL AND price >= 0
+        )
+        TO 'silver/sales/day={day}.parquet' (FORMAT parquet)
+    """)   # overwrites the file for that day: never appends twice
+```
+
+**Backfill** means re-running a pipeline for past periods, because a bug was fixed, a new column was added, or historic data arrived late. If every step is **partitioned by time and idempotent**, a backfill is just a loop:
+
+```python
+import pandas as pd
+
+for day in pd.date_range("2026-11-01", "2026-11-30").strftime("%Y-%m-%d"):
+    build_daily_sales(day)
+```
+
+The day is a value the pipeline generates itself, never user input, which is why formatting it into the SQL text is safe here; for values that come from outside, use parameters (see [SQLite in Python](sqlite-in-python.qmd)).
+
+# Schema contracts and data quality checks
+
+The worst pipeline failures are not crashes. They are silent: the job runs green and the numbers are wrong because a source renamed a column, sent prices in cents, or started sending empty IDs. Two defences catch these.
+
+A **schema contract** is an agreement, written down and checked in code, about what a dataset looks like: column names, types, which ones may be null, allowed values. A producer who wants to change it must say so (see [schema evolution](formats-arrow-parquet.qmd#schema-evolution)).
+
+**Data quality checks** test the content every run, at the boundary between layers, and **stop the pipeline** (or quarantine the bad rows) when a check fails:
+
+| Check | Example |
+|---|---|
+| Schema | `order_id` is an integer, `ts` a timestamp, no missing columns |
+| Not null | `customer_id` is never empty |
+| Unique | `order_id` appears once |
+| Range | `0 <= price < 10000` |
+| Allowed values | `status` in {paid, refunded, cancelled} |
+| Referential | every `customer_id` exists in the customers table |
+| Volume | today's row count is within 30% of the 7-day average |
+| Freshness | the newest row is less than 2 hours old |
+
+```python
+import polars as pl
+
+def check_silver_sales(df: pl.DataFrame) -> None:
+    expected = {"order_id": pl.Int64, "customer_id": pl.Int64,
+                "price": pl.Float64, "amount": pl.Int32, "ts": pl.Datetime}
+    for col, dtype in expected.items():
+        assert col in df.columns, f"missing column {col}"
+        assert df.schema[col] == dtype, f"{col} is {df.schema[col]}, expected {dtype}"
+    assert df["order_id"].is_unique().all(), "duplicate order_id"
+    assert df["customer_id"].null_count() == 0, "empty customer_id"
+    assert df["price"].is_between(0, 10_000).all(), "price out of range"
+    assert df.height > 0, "no rows today"
+```
+
+Libraries such as **Pandera** (schemas for pandas and Polars frames), **Great Expectations** and **dbt tests** turn these assertions into reusable, documented rules with readable reports. Start with plain asserts; adopt a library when the list grows.
+
+# Batch and streaming
+
+- **Batch**: process a bounded chunk of data on a schedule: every night, every hour. Simple to reason about, easy to re-run, enough for most reports and for training most models.
+- **Streaming**: process each event within seconds of its arrival, from a log like **Apache Kafka**, with engines such as Spark Structured Streaming or Apache Flink. Needed for fraud detection, live recommendations, monitoring.
+
+Streaming adds real difficulty: events arrive late and out of order, state must survive restarts, and "exactly once" is hard. A useful middle ground is **micro-batch**: run the batch job every few minutes. Choose streaming when a decision is genuinely worth more in seconds than in an hour.
+
+# Orchestration: from cron to Airflow
+
+A pipeline is a set of steps with **dependencies** (Silver after Bronze, Gold after Silver), a **schedule**, and the need to **retry**, **alert** and **backfill**. That is the job of an **orchestrator**.
+
+```{mermaid}
+flowchart LR
+  A["cron + a script<br/>one machine, one job"] --> B["Prefect<br/>Python functions as flows"]
+  B --> C["Dagster<br/>data assets, lineage"]
+  C --> D["Airflow<br/>DAGs at company scale"]
+```
+
+| Tool | Idea | Fits |
+|---|---|---|
+| **cron** (or a scheduled CI job) | Run a command at a time | One script, one machine; no retries or dependencies |
+| **Prefect** | Decorate Python functions as `@flow` and `@task`; retries, schedules, a UI | Python teams that want orchestration with little ceremony |
+| **Dagster** | Declare the **data assets** (tables, files, models) and how each is built | Data-aware pipelines, lineage, testing, partitions and backfills |
+| **Apache Airflow** | DAGs of tasks, a scheduler and many integrations | Large organizations, many teams and systems |
+
+```python
+from prefect import flow, task
+
+@task(retries=3, retry_delay_seconds=60)
+def bronze(day): ...          # copy raw files for the day
+
+@task
+def silver(day): ...          # clean + check_silver_sales
+
+@task
+def gold(day): ...            # aggregates and features
+
+@flow
+def daily_pipeline(day: str):
+    gold(silver(bronze(day)))
+```
+
+# Keep it simple first
+
+Big companies use big tools because they have big problems: hundreds of sources, dozens of teams, petabytes. A student project, a course lab or a small company does not. The order that works:
+
+1. **A script** that goes from raw files to a clean Parquet file, with the checks above, run by hand.
+2. **Make it idempotent and partitioned by date**, so re-running and backfilling are safe.
+3. **Schedule it** with cron or a scheduled GitHub Actions workflow, and send yourself an alert when it fails.
+4. **Version the code** in Git, and keep the raw data (Bronze) so everything can be rebuilt.
+5. Only when there are many dependent jobs, retries and people involved, adopt **Prefect or Dagster**. Reach for Airflow, Kafka and Spark when the scale truly demands them.
+
+A DuckDB or Polars script on one machine, writing Parquet in three folders called `bronze`, `silver` and `gold`, is a real medallion pipeline. It is also often the right one.
+
+# Summary
+
+| Idea | In one line |
+|---|---|
+| ETL / ELT | Transform before loading, or load raw and transform in place |
+| Medallion | Bronze (raw) → Silver (clean) → Gold (business-ready) |
+| Idempotent | Running twice gives the same result; overwrite partitions, do not append blindly |
+| Backfill | Re-run past periods; easy when steps are idempotent and partitioned |
+| Schema contract | Agreed columns, types and nullability, checked in code |
+| Quality checks | Not null, unique, range, volume, freshness; fail loudly |
+| Batch / streaming | Scheduled chunks, or events within seconds |
+| Orchestrator | Schedules, dependencies, retries: cron → Prefect / Dagster / Airflow |
+
+# FAQ
+
+## Is a pipeline the same as a scikit-learn Pipeline?
+
+No. A scikit-learn `Pipeline` chains preprocessing and a model inside one training run, to avoid [data leakage](splits-and-leakage.qmd). A data pipeline moves and prepares data across systems, on a schedule, before training even starts. A good project has both.
+
+## Where does data versioning fit?
+
+Keeping Bronze immutable already gives you a history. For datasets used to train models, tools like DVC or the time travel of Delta Lake and Iceberg let you record exactly which version of the data trained which model, which is an [MLOps](/mlops/mlops-index.qmd) concern.
+
+## Do I need Kafka to be "real-time"?
+
+Usually not. If an hourly or five-minute batch answers the business question, it is far simpler to build and run. Streaming is worth its cost when seconds change the decision.
+
+## Should checks stop the pipeline or just warn?
+
+Stop for anything that would make the output wrong (missing columns, duplicate keys, empty loads). Warn, and log, for softer signals (volume a little lower than usual). A pipeline that never stops will one day deliver wrong numbers with a green tick.
+
+# References
+
+- [Databricks: what is a medallion architecture?](https://www.databricks.com/glossary/medallion-architecture){.external target="_blank"}
+- [Prefect documentation](https://docs.prefect.io/){.external target="_blank"}
+- [Dagster documentation](https://docs.dagster.io/){.external target="_blank"}
+- [Apache Airflow documentation](https://airflow.apache.org/docs/){.external target="_blank"}
+- [Pandera documentation](https://pandera.readthedocs.io/){.external target="_blank"}
+
+# See also
+
+- [Data cleaning & missing values](data-cleaning.qmd), the transformations inside the Silver layer
+- [DuckDB](duckdb.qmd) and [Polars](polars.qmd), the engines of a simple pipeline
+- [MLOps](/mlops/mlops-index.qmd) and [System Design](/sysdesign/sysdesign-index.qmd), what comes after the data is ready

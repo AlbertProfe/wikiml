@@ -3,25 +3,266 @@ title: "Lab#DA03-2: pandas vs. Polars lazy queries"
 subtitle: Lab
 ---
 
-::: {.callout-warning}
-# Draft
+# The question
 
-This page is a placeholder: the planned outline, not the lab yet.
+The [Polars](polars.qmd) page says three things: Polars is faster than pandas, **lazy** mode is faster than eager, and the reason is a query optimizer that reads only what the query needs. In this lab we put the same question to three engines on five million rows and check each claim:
+
+1. **pandas**: eager, one core.
+2. **Polars eager**: same steps, Rust engine, all cores.
+3. **Polars lazy**: the whole query planned first, then run.
+
+Then we read the optimized plan with `.explain()`, and practise the expression style that makes Polars code short: `with_columns`, `group_by` and window functions with `.over()`.
+
+::: {.callout-note}
+# Where this lab runs
+
+This lab runs in **Google Colab** or in local Python (3.10 or newer), not in the browser: Polars is a compiled library and five million rows is a laptop-sized job, not a browser-sized one. Copy each block into a Colab cell, top to bottom. On the free Colab machine (2 cores) the gap between pandas and Polars is smaller than on an 8-core laptop; that is itself a lesson about multi-threading.
 :::
 
-# Goal
+# Setup
 
-Run the same query in pandas and in Polars lazy mode, and compare the time and the query plan.
+```python
+!pip install -q polars pyarrow pandas numpy
 
-This lab will run in Colab, with the code on GitHub in [AlbertProfe/wikiml-data](https://github.com/AlbertProfe/wikiml-data){.external target="_blank"}.
+import time, os
+import numpy as np
+import pandas as pd
+import polars as pl
+print("polars", pl.__version__, "| pandas", pd.__version__, "| cores", os.cpu_count())
 
-# Steps
+def timed(label, fn, repeat=3):
+    best = float("inf")
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        out = fn()
+        best = min(best, time.perf_counter() - t0)
+    print(f"{label:<34} {best * 1000:9.1f} ms")
+    return out
+```
 
-1. The query in pandas.
-2. The query in Polars lazy.
-3. Read the optimized plan.
+# Step 1: a wide table of five million rides
+
+Think about what makes the comparison honest. A real table has **more columns than any single question uses**, so we generate twelve columns and ask about four. That is where projection pushdown can matter. We write Parquet once, and every engine starts from the same file.
+
+```python
+rng = np.random.default_rng(7)
+N = 5_000_000
+
+zones = np.array([f"Z{i:02d}" for i in range(1, 41)])            # 40 pickup zones
+start = np.datetime64("2026-01-01T00:00:00")
+
+rides = pd.DataFrame({
+    "ride_id":     np.arange(N),
+    "pickup_ts":   start + np.sort(rng.integers(0, 365 * 86400, N)).astype("timedelta64[s]"),
+    "driver_id":   rng.integers(1, 8_001, N),
+    "zone":        rng.choice(zones, N),
+    "vehicle":     rng.choice(["standard", "xl", "green", "lux"], N, p=[0.6, 0.15, 0.2, 0.05]),
+    "distance_km": np.round(rng.gamma(2.0, 2.5, N), 2),
+    "minutes":     np.round(rng.gamma(3.0, 5.0, N), 1),
+    "passengers":  rng.integers(1, 5, N),
+    "tip":         np.round(np.maximum(0, rng.normal(1.5, 1.5, N)), 2),
+    "rating":      rng.integers(1, 6, N),
+    "paid_card":   rng.random(N) < 0.8,
+    "promo":       rng.random(N) < 0.1,
+})
+rides["fare"] = np.round(2.5 + 1.1 * rides.distance_km + 0.3 * rides.minutes, 2)
+rides.to_parquet("rides.parquet", index=False, row_group_size=250_000)
+print(rides.shape, f"{os.path.getsize('rides.parquet') / 1e6:.0f} MB")
+del rides                                                         # free the RAM: every engine reads the file
+```
+
+# Step 2: the same question, three engines
+
+The question: **for card-paid rides longer than 5 km, what is the average fare and the total tip per vehicle type and month?** It touches six of the thirteen columns: `paid_card`, `distance_km`, `vehicle`, `pickup_ts`, `fare` and `tip`.
+
+**pandas**, written the way most of us would:
+
+```python
+def with_pandas():
+    df = pd.read_parquet("rides.parquet")                         # all 13 columns
+    df = df[df["paid_card"] & (df["distance_km"] > 5)]
+    df["month"] = df["pickup_ts"].dt.month
+    return (df.groupby(["vehicle", "month"])
+              .agg(avg_fare=("fare", "mean"), total_tip=("tip", "sum"), rides=("fare", "size"))
+              .reset_index())
+
+res_pd = timed("pandas", with_pandas)
+```
+
+**Polars eager**: the same steps, one after another, but in Polars:
+
+```python
+def with_polars_eager():
+    df = pl.read_parquet("rides.parquet")                         # still all 13 columns
+    return (df.filter(pl.col("paid_card") & (pl.col("distance_km") > 5))
+              .with_columns(pl.col("pickup_ts").dt.month().alias("month"))
+              .group_by("vehicle", "month")
+              .agg(pl.col("fare").mean().alias("avg_fare"),
+                   pl.col("tip").sum().alias("total_tip"),
+                   pl.len().alias("rides")))
+
+res_eager = timed("Polars eager", with_polars_eager)
+```
+
+**Polars lazy**: change one word, `read_parquet` to `scan_parquet`, and add `.collect()` at the end:
+
+```python
+lazy_query = (
+    pl.scan_parquet("rides.parquet")                              # nothing read yet
+      .filter(pl.col("paid_card") & (pl.col("distance_km") > 5))
+      .with_columns(pl.col("pickup_ts").dt.month().alias("month"))
+      .group_by("vehicle", "month")
+      .agg(pl.col("fare").mean().alias("avg_fare"),
+           pl.col("tip").sum().alias("total_tip"),
+           pl.len().alias("rides"))
+)
+res_lazy = timed("Polars lazy", lambda: lazy_query.collect())
+```
+
+Before comparing speeds, compare **answers**. Group-by output order is not guaranteed in Polars, so sort both before checking:
+
+```python
+a = res_pd.sort_values(["vehicle", "month"]).reset_index(drop=True)
+b = res_lazy.sort(["vehicle", "month"]).to_pandas()
+print(np.allclose(a["avg_fare"], b["avg_fare"]), np.allclose(a["total_tip"], b["total_tip"]),
+      (a["rides"].values == b["rides"].values).all())
+```
+
+Typically pandas is slowest, Polars eager is several times faster, and Polars lazy is faster again, mostly because it never read the seven columns the question does not use.
+
+# Step 3: read the plan
+
+Why was lazy faster? Ask it. `.explain()` prints the plan **after** optimization:
+
+```python
+print(lazy_query.explain())
+```
+
+Read it from the bottom up, because the scan comes first. The exact wording changes between Polars versions, but look for:
+
+- the **Parquet scan** of `rides.parquet` with a **projection**, such as `PROJECT 6/13 COLUMNS` or a list of the six columns: projection pushdown;
+- a **selection** or filter on `paid_card` and `distance_km` attached **to the scan**: predicate pushdown;
+- the group-by and aggregation above it.
+
+Compare with the plan **without** the optimizer:
+
+```python
+print(lazy_query.explain(optimized=False))
+```
+
+The unoptimized plan scans all thirteen columns and filters afterwards, like our eager code did. The optimizer rewrote our query into a cheaper one with the same answer. That is the head chef from the [Polars](polars.qmd) page reading the whole order before cooking.
+
+One more experiment: a query that filters on time. Because the file is sorted by `pickup_ts`, row-group statistics let Polars skip most of the file for a single week:
+
+```python
+one_week = (pl.scan_parquet("rides.parquet")
+              .filter(pl.col("pickup_ts").is_between(pl.datetime(2026, 3, 2), pl.datetime(2026, 3, 9)))
+              .select(pl.len(), pl.col("fare").mean()))
+_ = timed("Polars lazy, one week", lambda: one_week.collect())
+```
+
+# Step 4: idiomatic expressions and window functions
+
+Speed is half the story; the other half is **how you write**. In Polars you describe new columns as expressions, and a window function (`.over()`) gives a per-group value while keeping every row.
+
+The question: **for each ride, how does its fare compare with the average fare of its zone, and what is its rank among that driver's rides by tip?**
+
+```python
+features = (
+    pl.scan_parquet("rides.parquet")
+      .select("ride_id", "driver_id", "zone", "fare", "tip", "distance_km")
+      .with_columns(
+          (pl.col("fare") / pl.col("distance_km").clip(lower_bound=0.5)).alias("fare_per_km"),
+          pl.col("fare").mean().over("zone").alias("zone_avg_fare"),
+          pl.col("tip").rank("ordinal", descending=True).over("driver_id").alias("tip_rank_for_driver"),
+      )
+      .with_columns(
+          (pl.col("fare") / pl.col("zone_avg_fare") - 1).alias("fare_vs_zone"),
+      )
+      .filter(pl.col("tip_rank_for_driver") <= 3)                 # each driver's 3 best-tipped rides
+      .collect()
+)
+features.head()
+```
+
+Notice what is **not** there: no `groupby(...).transform(...)`, no `merge` back onto the original table, no index to reset. The same in pandas would be:
+
+```python
+p = pd.read_parquet("rides.parquet", columns=["ride_id", "driver_id", "zone", "fare", "tip", "distance_km"])
+p["fare_per_km"] = p["fare"] / p["distance_km"].clip(lower=0.5)
+p["zone_avg_fare"] = p.groupby("zone")["fare"].transform("mean")
+p["tip_rank_for_driver"] = p.groupby("driver_id")["tip"].rank(method="first", ascending=False)
+p["fare_vs_zone"] = p["fare"] / p["zone_avg_fare"] - 1
+p = p[p["tip_rank_for_driver"] <= 3]
+```
+
+Time both if you like. More useful: read them side by side and translate each line with the table on the [Polars](polars.qmd#pandas-to-polars-side-by-side) page.
+
+# Challenge: a driver leaderboard
+
+Using **one lazy query**, build a table with one row per **zone** and **month** showing:
+
+1. the number of rides and the total revenue (`fare + tip`);
+2. the share of that month's revenue taken by each zone (hint: a sum `.over("month")`);
+3. the `driver_id` with the highest revenue in that zone and month.
+
+Then print the `.explain()` plan and check how many columns are scanned.
+
+```python
+# YOUR TURN
+leaderboard = (
+    pl.scan_parquet("rides.parquet")
+      # ...
+)
+```
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+```python
+leaderboard = (
+    pl.scan_parquet("rides.parquet")
+      .with_columns(
+          pl.col("pickup_ts").dt.month().alias("month"),
+          (pl.col("fare") + pl.col("tip")).alias("revenue"),
+      )
+      # revenue per driver inside each zone and month
+      .group_by("zone", "month", "driver_id")
+      .agg(pl.col("revenue").sum(), pl.len().alias("rides"))
+      # then one row per zone and month
+      .group_by("zone", "month")
+      .agg(
+          pl.col("rides").sum(),
+          pl.col("revenue").sum().alias("zone_revenue"),
+          pl.col("driver_id").sort_by("revenue", descending=True).first().alias("top_driver"),
+      )
+      .with_columns(
+          (pl.col("zone_revenue") / pl.col("zone_revenue").sum().over("month")).alias("share_of_month")
+      )
+      .sort("month", "zone_revenue", descending=[False, True])
+)
+print(leaderboard.explain())       # the scan reads only pickup_ts, fare, tip, zone, driver_id
+out = timed("leaderboard", lambda: leaderboard.collect())
+out.head(10)
+```
+
+Things to notice:
+
+- The plan scans **5 of 13 columns**, even though we never wrote a `select`: the optimizer worked out which columns the query uses.
+- Two `group_by` steps in a row are normal: first per driver, then per zone. `sort_by(...).first()` inside `agg` picks the top driver without a join.
+- The shares of each month add up to 1: check with `out.group_by("month").agg(pl.col("share_of_month").sum())`.
+:::
+
+# What we learned
+
+- On five million rows, **Polars eager** beat pandas with the same steps, and **Polars lazy** beat both, by changing `read_parquet` to `scan_parquet` and adding `.collect()`.
+- `.explain()` showed why: **projection** and **predicate pushdown** into the Parquet scan, which `.explain(optimized=False)` does not have.
+- Sorted data plus row-group statistics made a one-week filter much cheaper than a full scan.
+- **Expressions** and **window functions** with `.over()` replace pandas' `transform` and merge-back patterns, and Polars runs them in parallel.
 
 # See also
 
-- [polars](polars.qmd), the article behind this lab
+- [Polars](polars.qmd), the article behind this lab
+- [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd), the formats under these engines
+- [Lab#DA03-3: First PySpark job](da03-3.qmd), the next lab
 - [Data: Labs](labs.qmd)

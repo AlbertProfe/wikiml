@@ -1,27 +1,259 @@
 ---
-title: "Lab#DA03-3: First PySpark DataFrame job"
+title: "Lab#DA03-3: First PySpark job"
 subtitle: Lab
 ---
 
-::: {.callout-warning}
-# Draft
+# The question
 
-This page is a placeholder: the planned outline, not the lab yet.
+The [PySpark & Dask](pyspark-and-dask.qmd) page explained a distributed engine in words: a driver, executors, partitions, lazy plans, and the difference between cheap **narrow** steps and expensive **wide** ones that shuffle data. In this lab we run a real Spark job and look at each of those pieces with our own eyes.
+
+We do not need a cluster for that. Spark's **local mode** runs the driver and the executors as threads on one machine, with exactly the same API and the same plans as on a hundred machines. What you learn here transfers directly to Databricks, AWS EMR or Google Dataproc.
+
+The steps:
+
+1. Start a local `SparkSession` and load a Parquet file.
+2. Inspect **partitions** and the **plan** of a narrow query.
+3. Add a **wide** step (`groupBy`), find the **shuffle** in the plan, and control it.
+4. Use a **window** to rank results within groups.
+5. Write the result as **partitioned Parquet**.
+
+::: {.callout-note}
+# Where this lab runs
+
+This lab runs in **Google Colab** or in local Python with Java 17 or newer installed, not in the browser: Spark runs on the Java virtual machine. Colab already has Java. Copy each block into a Colab cell, top to bottom. Remember that on two Colab cores Spark is **not** faster than pandas: the point is to learn how a distributed engine thinks, on data small enough to experiment with.
 :::
 
-# Goal
+# Setup
 
-Start a local Spark session, read a file and run a first DataFrame job.
+```python
+!pip install -q pyspark pandas pyarrow numpy
 
-This lab will run in Colab, with the code on GitHub in [AlbertProfe/wikiml-data](https://github.com/AlbertProfe/wikiml-data){.external target="_blank"}.
+import os, time
+import numpy as np
+import pandas as pd
+from pyspark.sql import SparkSession, functions as F, Window
 
-# Steps
+spark = (SparkSession.builder
+         .appName("wikiml-da03-3")
+         .master("local[*]")                          # one executor thread per core
+         .config("spark.sql.shuffle.partitions", "8")  # default is 200, far too many for a laptop
+         .getOrCreate())
+spark.sparkContext.setLogLevel("WARN")
+print("Spark", spark.version, "| cores", os.cpu_count())
+```
 
-1. A local Spark session.
-2. Read, filter and group.
-3. Partitions and the execution plan.
+The `spark` object is the **driver**'s entry point. `local[*]` means "use every core as an executor slot". We lower `spark.sql.shuffle.partitions` because the default of 200 is tuned for clusters; on a laptop 200 tiny partitions cost more in overhead than they save.
+
+# Step 1: a dataset as a folder of Parquet files
+
+Big data rarely arrives as one file. It arrives as a **folder of many files**, each written by a different process or day. We imitate that: two million orders written as twelve monthly Parquet files.
+
+```python
+rng = np.random.default_rng(3)
+N = 2_000_000
+cities = np.array(["Barcelona", "Madrid", "Valencia", "Sevilla", "Bilbao", "Girona", "Zaragoza"])
+categories = np.array(["books", "tech", "garden", "home", "sport", "toys"])
+
+orders = pd.DataFrame({
+    "order_id":    np.arange(N),
+    "ts":          np.datetime64("2026-01-01") + np.sort(rng.integers(0, 365 * 86400, N)).astype("timedelta64[s]"),
+    "customer_id": rng.integers(1, 100_001, N),
+    "city":        rng.choice(cities, N, p=[0.30, 0.28, 0.12, 0.10, 0.08, 0.06, 0.06]),
+    "category":    rng.choice(categories, N),
+    "price":       np.round(rng.lognormal(3.6, 0.8, N), 2),
+    "amount":      rng.poisson(1.3, N) + 1,
+})
+os.makedirs("orders", exist_ok=True)
+for m, part in orders.groupby(orders.ts.dt.month):
+    part.to_parquet(f"orders/2026-{m:02d}.parquet", index=False)
+del orders
+print(sorted(os.listdir("orders"))[:3], "...")
+```
+
+Now load the whole folder. Watch how long it takes:
+
+```python
+t0 = time.perf_counter()
+sales = spark.read.parquet("orders")
+print(f"read.parquet returned in {time.perf_counter() - t0:.2f} s")
+sales.printSchema()
+```
+
+It returned almost instantly, because **nothing was read** except the schema in the file footers. `sales` is not data: it is a plan that says "these files, these columns". Spark is lazy, like Polars' `scan_parquet`.
+
+# Step 2: partitions and a narrow plan
+
+How has Spark split the work?
+
+```python
+print("partitions:", sales.rdd.getNumPartitions())
+
+(sales.groupBy(F.spark_partition_id().alias("partition"))
+      .count().orderBy("partition").show())
+```
+
+Each partition is one task's worth of rows. Spark decides the number from the file sizes and `spark.sql.files.maxPartitionBytes` (128 MB by default) and the number of cores. Every core works on a different partition at the same time.
+
+Now a query made only of **narrow** transformations: each output partition depends on one input partition, so no data moves between executors.
+
+```python
+big = (sales
+       .filter(F.col("price") > 100)                              # narrow
+       .withColumn("revenue", F.col("price") * F.col("amount"))   # narrow
+       .select("order_id", "city", "category", "revenue"))        # narrow
+big.explain()
+```
+
+Read the physical plan from the bottom up. At the bottom, `FileScan parquet` shows:
+
+- `ReadSchema` with only the columns needed (`order_id`, `city`, `category`, `price`, `amount`): projection pushdown;
+- `PushedFilters` with the price condition: predicate pushdown into the Parquet reader.
+
+And there is **no `Exchange`** anywhere. Nothing has run yet. An **action** runs it:
+
+```python
+t0 = time.perf_counter()
+print(big.count(), f"rows, {time.perf_counter() - t0:.2f} s")
+```
+
+# Step 3: a wide step and its shuffle
+
+Now ask a question that needs rows from **every** partition: total revenue per city and category. All Barcelona/books rows, wherever they are, must meet in one place.
+
+```python
+per_city = (big
+            .groupBy("city", "category")                          # wide
+            .agg(F.round(F.sum("revenue"), 2).alias("revenue"),
+                 F.count("*").alias("orders")))
+per_city.explain()
+```
+
+Now the plan has an **`Exchange hashpartitioning(city, category, 8)`**: the shuffle. Above and below it you will also see `HashAggregate` twice. Spark first adds up revenue **inside each partition** (a partial aggregate, narrow and cheap), then shuffles only those small partial sums, then adds them up again. That is why a `groupBy` with `sum` is cheaper than it sounds: the shuffle carries a few hundred partial rows, not hundreds of thousands of orders.
+
+```python
+per_city.orderBy(F.desc("revenue")).show(10)
+print("partitions after the shuffle:", per_city.rdd.getNumPartitions())
+```
+
+The number of partitions after the shuffle is the `spark.sql.shuffle.partitions` we set (adaptive query execution may merge small ones). Try it: set it to 200 with `spark.conf.set("spark.sql.shuffle.partitions", "200")`, rerun the `show`, and time it. Then set it back to 8.
+
+# Step 4: a window, ranking within each city
+
+Which **category earns the most in each city**, and what share of the city's revenue does each category take? A window function computes over a group of rows but keeps every row, like `.over()` in Polars.
+
+```python
+by_city = Window.partitionBy("city")
+ranked = (per_city
+          .withColumn("rank", F.row_number().over(by_city.orderBy(F.desc("revenue"))))
+          .withColumn("share", F.round(F.col("revenue") / F.sum("revenue").over(by_city), 3)))
+
+ranked.filter("rank <= 2").orderBy("city", "rank").show()
+ranked.explain()
+```
+
+In the plan, the window adds a `Window` operator. Does it add a new `Exchange`? It partitions by `city` only, while the data was shuffled by `(city, category)`, so usually yes: rows must be regrouped by city. Count the `Exchange` lines: each one is a stage boundary, and on a cluster each one is network traffic.
+
+The same question in **Spark SQL** gives the same plan:
+
+```python
+big.createOrReplaceTempView("big")
+spark.sql("""
+    WITH per_city AS (
+        SELECT city, category, SUM(revenue) AS revenue, COUNT(*) AS orders
+        FROM big GROUP BY city, category
+    )
+    SELECT city, category, ROUND(revenue, 2) AS revenue,
+           ROW_NUMBER() OVER (PARTITION BY city ORDER BY revenue DESC) AS rank
+    FROM per_city
+    QUALIFY rank <= 2
+    ORDER BY city, rank
+""").show()
+```
+
+If your Spark version does not support `QUALIFY`, wrap the query and filter `rank <= 2` in an outer `SELECT`.
+
+# Step 5: write partitioned Parquet
+
+The result of a Spark job is usually written back to storage, not collected to the driver. Writing **partitioned by a column** creates one folder per value, so later queries that filter on that column skip whole folders.
+
+```python
+(ranked.write
+       .mode("overwrite")               # idempotent: running the cell twice gives the same output
+       .partitionBy("city")
+       .parquet("gold/category_by_city"))
+
+for root, dirs, files in sorted(os.walk("gold/category_by_city")):
+    parquet_files = [f for f in files if f.endswith(".parquet")]
+    if parquet_files:
+        print(root, len(parquet_files), "file(s)")
+
+back = spark.read.parquet("gold/category_by_city").filter(F.col("city") == "Girona")
+back.explain()                          # look for PartitionFilters: [city = Girona]
+back.show()
+```
+
+In the plan of the read-back, `PartitionFilters` shows that Spark will open **only** the `city=Girona` folder. That is the folder-level version of the row-group pruning from [Lab#DA03-1](da03-1.qmd). And `mode("overwrite")` makes the write idempotent, which matters for the backfills on the [Data pipelines](data-pipelines.qmd) page.
+
+# Challenge: monthly trend per city
+
+Build, as one DataFrame chain:
+
+1. revenue per **city** and **month** (hint: `F.month("ts")` or `F.date_trunc("month", "ts")`);
+2. for each city, the **month-over-month change** in revenue (hint: `F.lag` over a window partitioned by city and ordered by month);
+3. each city's **best month**.
+
+Then count the `Exchange` operators in `.explain()` and write the result partitioned by `city` to `gold/monthly_trend`.
+
+```python
+# YOUR TURN
+monthly = (sales
+    # ...
+)
+```
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+```python
+monthly = (sales
+    .withColumn("month", F.month("ts"))
+    .withColumn("revenue", F.col("price") * F.col("amount"))
+    .groupBy("city", "month")
+    .agg(F.round(F.sum("revenue"), 2).alias("revenue")))
+
+w_time = Window.partitionBy("city").orderBy("month")
+w_city = Window.partitionBy("city")
+
+trend = (monthly
+    .withColumn("prev", F.lag("revenue").over(w_time))
+    .withColumn("mom_change", F.round((F.col("revenue") - F.col("prev")) / F.col("prev"), 3))
+    .withColumn("is_best_month", F.col("revenue") == F.max("revenue").over(w_city)))
+
+trend.filter("is_best_month").orderBy(F.desc("revenue")).show()
+trend.explain()      # typically two Exchanges: one for groupBy(city, month), one for the city window
+
+trend.write.mode("overwrite").partitionBy("city").parquet("gold/monthly_trend")
+```
+
+Things to notice:
+
+- `F.lag` returns null for January, so `mom_change` is null there: there is no previous month to compare with.
+- Both windows use `partitionBy("city")`, so Spark can reuse one shuffle for both.
+- A free bonus: try `.groupBy("city", "month")` after first doing `sales.repartition("city")`. Does the plan change? Spark notices the data is already grouped by city, but it still needs `(city, month)` together, so read the plan to see what it decided.
+:::
+
+When you finish, stop the session to free the memory: `spark.stop()`.
+
+# What we learned
+
+- A **local `SparkSession`** runs the same engine and plans as a cluster; reading Parquet is **lazy** and only touches the footers until an action runs.
+- Data is split into **partitions**, one task each, processed in parallel.
+- **Narrow** steps (`filter`, `withColumn`, `select`) have no `Exchange`; **wide** steps (`groupBy`, windows, joins) add a **shuffle**, visible as `Exchange` in `.explain()`, and partial aggregation keeps it small.
+- Spark pushes projections and filters into the Parquet scan, and **partitioned output** lets later reads skip whole folders.
 
 # See also
 
-- [pyspark-and-dask](pyspark-and-dask.qmd), the article behind this lab
+- [PySpark & Dask](pyspark-and-dask.qmd), the article behind this lab
+- [Lab#DA03-2: pandas vs. Polars lazy queries](da03-2.qmd), the single-machine alternative
+- [Data pipelines & quality](data-pipelines.qmd), where jobs like this one usually run
 - [Data: Labs](labs.qmd)

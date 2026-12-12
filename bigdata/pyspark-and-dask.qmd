@@ -1,22 +1,219 @@
 ---
 title: "PySpark & Dask"
+subtitle: "When one machine is no longer enough"
 ---
 
-::: {.callout-warning}
-# Draft
+# Moving house with friends
 
-This page is a placeholder: the planned outline, not the article yet.
-:::
+One person can move a flat. To move a whole building in a day you need a team, and the team needs a **foreman**: someone who splits the boxes into piles, hands a pile to each mover, and makes sure the boxes for the kitchen end up in the kitchen. Most of the effort is not lifting. It is **coordination**, and above all the trips where boxes have to be swapped between movers.
 
-# What this page will cover
+Distributed data engines work the same way. **Apache Spark** (with its Python API, **PySpark**) and **Dask** split a table into pieces, give the pieces to many workers, and coordinate the moments when the workers must exchange data. That coordination is powerful and it is expensive, so the first lesson of this page is: **climb this rung only when the one below cannot hold you.**
 
-Partitioned DataFrames for data that no longer fits on one machine.
+This is the **Big Data** rung of the [Data](bigdata-index.qmd) ladder, after the Medium Data engines [Polars](polars.qmd) and [DuckDB](duckdb.qmd). The hands-on lab is [Lab#DA03-3: First PySpark job](da03-3.qmd).
 
-- Partitions and lazy task graphs.
-- Shuffles, and why they are expensive.
-- PySpark and Dask compared.
-- When you do not need a cluster.
+# When one machine truly runs out of room
+
+Before reaching for a cluster, check the honest numbers. A modern laptop has 8 to 16 cores and 16 to 64 GB of RAM; a single cloud machine can have hundreds of cores and terabytes of RAM. With Parquet, Polars or DuckDB streaming and spilling to disk, one machine comfortably handles **tens of gigabytes**, and often a few hundred.
+
+You genuinely need a distributed engine when:
+
+- the data is **hundreds of gigabytes to terabytes** or more, and grows every day;
+- it already lives in a **data lake** (S3, Azure Data Lake, Google Cloud Storage, HDFS) that a cluster sits next to;
+- jobs must finish in a fixed time window that one machine cannot meet;
+- the organization already runs Spark or Dask (Databricks, AWS EMR, Google Dataproc, a Dask cluster), so the cluster is not your cost.
+
+A sobering rule of thumb: a cluster of ten machines is rarely ten times faster than one, because of the coordination. On small data it is usually **slower**.
+
+# The distributed execution model
+
+Spark and Dask share the same core ideas, with different names.
+
+## Driver, executors and partitions
+
+```{mermaid}
+flowchart TD
+  D["Driver<br/>your program, builds the plan"] --> CM["Cluster manager<br/>hands out machines"]
+  CM --> E1["Executor 1<br/>partitions 1 to 4"]
+  CM --> E2["Executor 2<br/>partitions 5 to 8"]
+  CM --> E3["Executor 3<br/>partitions 9 to 12"]
+  E1 --> S["Storage<br/>Parquet in a data lake"]
+  E2 --> S
+  E3 --> S
+```
+
+- The **driver** runs your Python program. It never touches most of the data: it builds a plan and sends **tasks** to workers.
+- **Executors** (Spark) or **workers** (Dask) are processes, usually on other machines, that run the tasks.
+- A **partition** is one slice of the rows, small enough for one task. A 1 TB dataset might be 8,000 partitions of 128 MB. Each task processes one partition, and many tasks run at once.
+
+## Lazy plans: the DAG
+
+Like [Polars lazy mode](polars.qmd#eager-and-lazy), both engines are **lazy**. Each line adds a step to a plan, a **DAG** (directed acyclic graph) of operations, and nothing runs until an **action** asks for a result: `count()`, `show()`, `collect()`, `write` in Spark, `.compute()` in Dask. Seeing the whole plan lets the engine optimize it: Spark's **Catalyst** optimizer does projection and predicate pushdown into Parquet, reorders joins and picks join strategies.
+
+## Narrow and wide transformations
+
+This is the idea that explains most of the speed, and most of the bills.
+
+- A **narrow** transformation needs only the rows of **one** partition: `filter`, `select`, `withColumn`, a map. Each task works alone. Cheap.
+- A **wide** transformation needs rows from **many** partitions: `groupBy`, `join`, `orderBy`, `distinct`, window functions. All rows with the same key must meet on the same machine, so data is **shuffled** across the network: written to disk, sent, read back. Expensive.
+
+```{mermaid}
+flowchart LR
+  subgraph N["narrow: filter, select"]
+    direction TB
+    A1["partition 1"] --> B1["partition 1'"]
+    A2["partition 2"] --> B2["partition 2'"]
+  end
+  subgraph W["wide: groupBy city"]
+    direction TB
+    C1["partition 1<br/>BCN, MAD"] --> X["shuffle<br/>by key, over the network"]
+    C2["partition 2<br/>MAD, BCN"] --> X
+    X --> D1["BCN rows"]
+    X --> D2["MAD rows"]
+  end
+```
+
+Each shuffle splits the job into **stages**. Reading a Spark plan is largely counting shuffles (`Exchange` in `explain()`) and asking whether each one is necessary. Everyday version: movers working in their own rooms are fast; every time they must swap boxes between floors, everybody waits on the stairs.
+
+# PySpark
+
+Spark (2014, from UC Berkeley's AMPLab, now an Apache project) is the standard engine of large data platforms. PySpark is its Python API; the engine itself runs on the JVM. It runs on a laptop in **local mode** too, which is how [Lab#DA03-3](da03-3.qmd) uses it.
+
+## The DataFrame API
+
+```python
+from pyspark.sql import SparkSession, functions as F, Window
+
+spark = (SparkSession.builder
+         .appName("sales")
+         .master("local[*]")          # all local cores; a cluster URL in production
+         .getOrCreate())
+
+sales = spark.read.parquet("s3://shop-lake/sales/")   # lazy: reads only the schema
+
+monthly = (sales
+    .filter(F.col("price") > 50)                       # narrow
+    .withColumn("revenue", F.col("price") * F.col("amount"))
+    .withColumn("month", F.date_trunc("month", "date"))
+    .groupBy("city", "month")                          # wide: shuffle
+    .agg(F.sum("revenue").alias("revenue"),
+         F.count("*").alias("orders")))
+
+w = Window.partitionBy("city").orderBy("month")
+monthly = monthly.withColumn("prev", F.lag("revenue").over(w))
+
+monthly.explain()                                      # the physical plan
+monthly.write.mode("overwrite").partitionBy("city").parquet("s3://shop-lake/gold/monthly/")
+```
+
+## Spark SQL
+
+Any DataFrame can be registered as a view and queried with SQL; both routes produce the same plan.
+
+```python
+sales.createOrReplaceTempView("sales")
+spark.sql("""
+    SELECT city, COUNT(*) AS orders, AVG(price) AS avg_price
+    FROM sales
+    WHERE price > 50
+    GROUP BY city
+""").show()
+```
+
+Things to know early: avoid Python UDFs (row-by-row Python functions) when a built-in function in `pyspark.sql.functions` exists; never `collect()` a big DataFrame to the driver; and use `toPandas()` only on small results. The **pandas API on Spark** (`import pyspark.pandas as ps`) offers pandas-style syntax on top of Spark for teams moving existing code.
+
+# Dask
+
+**Dask** (2015, Anaconda and the PyData community) takes the opposite approach: it is **pure Python**, and it scales the libraries you already know by splitting them into many small ones.
+
+- `dask.dataframe`: a big DataFrame made of many **pandas** DataFrames (the partitions), with a pandas-like API.
+- `dask.array`: a big array made of many **NumPy** chunks.
+- `dask.delayed`: wrap any Python function to build your own task graph.
+- A **scheduler** runs the graph on threads, processes, or a cluster with `dask.distributed`, with a live dashboard.
+
+```python
+import dask.dataframe as dd
+
+sales = dd.read_parquet("sales/*.parquet", columns=["city", "price", "amount"])
+print(sales.npartitions)
+
+revenue = (sales[sales.price > 50]
+           .assign(revenue=lambda d: d.price * d.amount)
+           .groupby("city").revenue.sum())
+
+result = revenue.compute()        # now it runs, and returns a pandas Series
+```
+
+```python
+import dask.array as da
+from dask import delayed
+
+x = da.random.random((100_000, 10_000), chunks=(10_000, 10_000))  # 8 GB, never all in RAM
+col_means = x.mean(axis=0).compute()
+
+@delayed
+def load(path): ...
+@delayed
+def clean(df): ...
+parts = [clean(load(p)) for p in ["a.csv", "b.csv", "c.csv"]]
+total = delayed(sum)(parts)       # a custom graph; total.compute() runs it
+```
+
+Dask feels natural to a pandas user and fits scientific Python (arrays, custom algorithms). Spark has the more mature SQL optimizer and the larger enterprise ecosystem.
+
+# Which engine?
+
+| | pandas | Polars / DuckDB | Dask | PySpark |
+|---|---|---|---|---|
+| Typical data size | up to a few GB | a few GB to hundreds of GB, one machine | tens of GB to TB | hundreds of GB to PB |
+| Machines | 1 | 1 | 1 to many | 1 (local) to thousands |
+| Memory model | all in RAM | Arrow, streaming, spilling | pandas partitions | JVM partitions, spilling |
+| API | pandas | expressions / SQL | pandas-like, NumPy-like | DataFrame, SQL |
+| Query optimizer | none | yes | basic (expressions in recent versions) | Catalyst, mature |
+| Setup cost | none | `pip install` | `pip install`, cluster optional | Java + Spark, usually a managed platform |
+| Pick it when | small data, ML glue, plots | the default for medium data | you want pandas/NumPy at scale in Python | the data is huge or the platform already runs Spark |
+
+Read the table from left to right and stop at the first column that fits.
+
+# Summary
+
+| Idea | In one line |
+|---|---|
+| Driver | Builds the plan, sends tasks |
+| Executors / workers | Run tasks on partitions |
+| Partition | A slice of rows processed by one task |
+| Lazy DAG | Steps planned; an action triggers execution |
+| Narrow | Each partition alone: cheap |
+| Wide / shuffle | Rows regrouped across machines: expensive, starts a new stage |
+| PySpark | JVM engine, Catalyst optimizer, DataFrame and SQL APIs |
+| Dask | Pure Python, many pandas/NumPy pieces, flexible task graphs |
+
+# FAQ
+
+## I have a 20 GB CSV. Do I need Spark?
+
+Almost certainly not. Convert it to Parquet once, then use [Polars](polars.qmd) lazy or [DuckDB](duckdb.qmd). It will likely be faster than a small cluster and costs nothing.
+
+## Why is my Spark job slow?
+
+The usual suspects, in order: too many or too few partitions (aim for roughly 100 to 200 MB each), an unnecessary shuffle, a skewed key (one city with half the rows lands on one executor), Python UDFs, or collecting large results to the driver.
+
+## Is Spark only for Python?
+
+No. Spark runs on the JVM and has Scala, Java, SQL and R APIs too. PySpark sends your DataFrame operations to that engine, which is why built-in functions are fast and Python UDFs are slow.
+
+## What about Ray?
+
+Ray is a general distributed computing framework, strong for machine learning workloads (distributed training, tuning, serving). For DataFrame-style ETL, Spark and Dask are the common choices; Ray appears more on the [MLOps](/mlops/mlops-index.qmd) side.
+
+# References
+
+- [PySpark documentation](https://spark.apache.org/docs/latest/api/python/index.html){.external target="_blank"}
+- [Spark SQL, DataFrames and Datasets guide](https://spark.apache.org/docs/latest/sql-programming-guide.html){.external target="_blank"}
+- [Dask documentation](https://docs.dask.org/){.external target="_blank"}
+- [Zaharia et al. (2016), Apache Spark: a unified engine for big data processing, Communications of the ACM](https://cacm.acm.org/research/apache-spark/){.external target="_blank"}
 
 # See also
 
-- [Lab#DA03-3: First PySpark DataFrame job](da03-3.qmd)
+- [The evolution of Python data tools](evolution-of-python-data.qmd), the last rung of the story
+- [Data pipelines](data-pipelines.qmd), where these jobs usually run
+- [Lab#DA03-3: First PySpark job](da03-3.qmd), the lab behind this page

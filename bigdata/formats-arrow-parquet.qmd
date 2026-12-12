@@ -1,22 +1,238 @@
 ---
-title: "Formats & memory: CSV vs. Parquet & Arrow"
+title: "Formats: Apache Arrow & Parquet"
+subtitle: "Why the layout of a file decides how much a query costs"
+resources:
+  - row-vs-columnar-reader.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The same table, two bookshelves
 
-This page is a placeholder: the planned outline, not the article yet.
+Imagine a library that stores every book by tearing out the pages and filing them in the order they were printed: page 1 of every book, then page 2 of every book, and so on. Finding one whole book is slow. Now imagine the opposite: a library that keeps each **chapter** of every book in its own drawer. If you only want to compare the first chapters, you open one drawer and ignore the rest.
+
+That is the whole difference between **row** and **columnar** storage. A table is a grid; a file is a line of bytes. Some order has to be chosen, and that choice decides how many bytes a query must touch.
+
+This is the first **Medium Data** page of the [Data](bigdata-index.qmd) section. It comes after the Small Data pages ([NumPy](numpy-for-data.qmd), [pandas](pandas-fundamentals.qmd), [SQLite](sqlite-in-python.qmd)) and before the two engines that read these formats best, [Polars](polars.qmd) and [DuckDB](duckdb.qmd). The story of how we got here is in [The evolution of Python data tools](evolution-of-python-data.qmd). The hands-on lab is [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd).
+
+# Why CSV breaks at scale
+
+CSV is wonderful for a few thousand rows. It is plain text, every tool opens it, and you can read it with your eyes. At tens of millions of rows its four weaknesses add up.
+
+1. **Everything is text.** The number `249.00` is stored as six characters. Every read has to parse them back into a float, for every value, every time. Parsing is often the slowest part of loading a CSV.
+2. **Row after row.** The bytes of one row sit together, then the next row. To compute `AVG(price)` the reader must still walk past `id`, `date`, `city` and `category` on every line, because it cannot know where `price` starts without splitting everything before it.
+3. **No types, no schema.** Is `01-02` a date, a string or a fraction? Is an empty field a missing value or an empty string? Each reader guesses, and two readers can guess differently. In pandas, `pd.read_csv` infers the types again on every load.
+4. **Poor compression.** You can gzip a CSV, but then nothing can jump into the middle of it: the whole file has to be decompressed from the start.
+
+```{mermaid}
+flowchart LR
+  A["sales.csv<br/>text on disk"] --> B["read every byte<br/>of every row"]
+  B --> C["split on commas<br/>all 6 columns"]
+  C --> D["parse text<br/>into numbers"]
+  D --> E["keep only price<br/>throw the rest away"]
+```
+
+Most of the work in that picture is thrown away at the last step. Columnar formats exist to not do it in the first place.
+
+# Columnar storage
+
+A columnar file stores **all the values of one column together**: every `id`, then every `date`, then every `price`. A query that needs two columns out of fifty reads two columns. Everything else stays on disk.
+
+There is a second, quieter benefit. Values in one column have the same type and are often similar (the same few cities, prices in a narrow range, dates in order). Similar values next to each other compress very well, much better than a mixed row of a date, a word and a number.
+
+## Row groups and column chunks
+
+Real files are too big to keep each column as one block, so **Apache Parquet** splits the table twice:
+
+- **Row groups**: horizontal slices of the table, often around a million rows or 128 MB each.
+- **Column chunks**: inside each row group, one chunk per column. A chunk is further split into **pages**, the unit that is encoded and compressed.
+- **Footer**: at the end of the file, the schema and the **statistics** of every column chunk: its minimum, maximum, null count and number of values.
+
+```{mermaid}
+flowchart TD
+  F["sales.parquet"] --> RG1["Row group 1<br/>rows 1 to 1 M"]
+  F --> RG2["Row group 2<br/>rows 1 M to 2 M"]
+  F --> FT["Footer<br/>schema + min/max<br/>of every chunk"]
+  RG1 --> C1["chunk: city<br/>dictionary + RLE"]
+  RG1 --> C2["chunk: price<br/>plain floats"]
+  RG1 --> C3["chunk: ...<br/>one per column"]
+  C1 --> P1["pages<br/>compressed blocks"]
+```
+
+A reader always starts with the footer. It is the table of contents of the file: where each chunk starts, how long it is, and what range of values it holds.
+
+## Zone maps and pushdown
+
+The footer statistics are often called **zone maps**. They let a reader skip work before reading any data. Two tricks follow from them, and both are called **pushdown**, because the query engine pushes part of the query down into the file reader.
+
+- **Projection pushdown**: the query mentions only `city` and `price`, so only those column chunks are fetched. This works on every Parquet file.
+- **Predicate pushdown**: the query says `WHERE price > 200`. If the footer says a row group has a maximum price of 180, no row in it can match, and the whole row group is skipped unread.
+
+An everyday version: a shelf of boxes, each with a label saying "invoices from March 3 to March 9". Looking for March 20, you do not open the boxes whose labels rule it out.
+
+Predicate pushdown works best when the data is **sorted or clustered** by the filter column. If every row group holds every city, every row group's min/max range covers 'Barcelona' and nothing can be pruned. Writing a file sorted by a common filter column (date is the classic one) is one of the cheapest speed-ups in data engineering.
+
+## Encodings: dictionary and RLE
+
+Before general compression (Snappy, Zstandard, gzip), Parquet **encodes** each page with a scheme that fits the data:
+
+- **Dictionary encoding**: a column with few distinct values (`city`, `category`) stores the distinct values once, in a small dictionary, and then a small integer per row. `"Barcelona"` becomes `0`.
+- **Run-length encoding (RLE)**: a run of identical values is stored as "value, count". A sorted `city` column becomes "0 × 120,000, then 1 × 95,000...".
+- **Delta encoding**: ordered integers and timestamps are stored as differences from the previous value, which are small.
+- **Bit packing**: if the largest dictionary index is 13, each index needs 4 bits, not 32.
+
+Together these are why a Parquet file is often several times smaller than the same CSV, and why it is **faster to read even though it is compressed**: there are fewer bytes to move from disk, and the decoded values are already typed.
+
+# Interactive: row vs. columnar reader {#interactive-row-vs-columnar}
+
+Time to watch the bytes. The diagram stores the same 12 sales rows twice: as a CSV file and as a Parquet file with 3 row groups, written sorted by city. Pick a query and press **Play**: on the left the CSV reader scans row by row; on the right the Parquet reader reads the footer, skips the columns it does not need and prunes the row groups its min/max statistics rule out.
+
+Things to try:
+
+- **AVG(price) WHERE city = 'Barcelona'** (the default): two columns out of six, and two row groups out of three pruned. Look at the I/O reduction.
+- Untick **zone maps**: projection still helps, but every row group is read.
+- **COUNT(\*) WHERE price > 200**: one column, and only row group 1 can be pruned, because the other two hold prices on both sides of 200.
+- **SELECT \* LIMIT 3**: the honest case where the row format wins. Whole records, first few only.
+- Switch **Animate / Instant**, use **Step** to follow one value at a time, and toggle the page theme: the diagram follows it.
+
+[Open full-screen ↗](row-vs-columnar-reader.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="row-vs-columnar-reader.html" title="Interactive row vs. columnar reader: the same SQL query over a CSV file and a Parquet file, with projection pushdown, min/max row-group pruning and bytes read" style="width: 100%; height: 980px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
 :::
 
-# What this page will cover
+# Apache Arrow: the same layout in memory
 
-How the file on disk decides how much memory and time a query costs.
+Parquet is a format **on disk**: compact, encoded, compressed, built to be stored and shipped. When a tool loads it, the data has to live somewhere **in memory**, and for years every tool had its own private layout. Moving a table from one library to another meant converting it, value by value, often through Python objects.
 
-- Row formats versus columnar formats.
-- CSV and its costs.
-- Parquet: compression, types and column pruning.
-- Arrow: one in-memory layout shared across tools.
+**Apache Arrow** (2016) is a shared, columnar, **in-memory** format with a precise specification: how an `int64` column, a string column or a column with missing values is laid out in RAM. When two tools both speak Arrow, a table can pass from one to the other **without copying**: the second tool just reads the same memory. That is called **zero-copy**.
+
+An everyday version: two offices that use the same paper forms do not need to retype each other's documents. They pass the folder across the desk.
+
+```{mermaid}
+flowchart LR
+  P["Parquet file<br/>on disk, compressed"] --> A["Arrow table<br/>in memory, columnar"]
+  A --> PL["Polars<br/>built on Arrow"]
+  A --> DK["DuckDB<br/>reads Arrow in place"]
+  A --> PD["pandas 2<br/>Arrow-backed dtypes"]
+  A --> SP["Spark<br/>Arrow for Python UDFs"]
+```
+
+A simple way to remember the pair: **Parquet is how columns travel and rest; Arrow is how they work.** Parquet is optimized for size and skipping; Arrow is optimized for fast processing, with values laid out for the CPU's vector instructions (SIMD). [Polars](polars.qmd) is built on Arrow memory, [DuckDB](duckdb.qmd) can read and return Arrow tables without copying, and pandas 2 can use Arrow-backed columns (`dtype_backend="pyarrow"`).
+
+# Schema evolution
+
+Data changes. Next year the sales table gains a `channel` column, or `amount` changes from `int32` to `int64`. Because every Parquet file carries its own schema in the footer, a reader can open a folder of old and new files and **reconcile** them:
+
+- **Adding a column** is safe: old files simply have nulls for it.
+- **Widening a type** (`int32` to `int64`, `float` to `double`) is usually safe.
+- **Renaming or removing** a column, or narrowing a type, breaks readers that expect the old name or type. Treat these as a contract change (see [Data pipelines](data-pipelines.qmd)).
+
+Table formats built on top of Parquet, such as **Delta Lake**, **Apache Iceberg** and **Apache Hudi**, add a transaction log over a folder of Parquet files: schema history, time travel and safe concurrent writes. You meet them on the [Big Data](pyspark-and-dask.qmd) rung, not before.
+
+# PyArrow in practice
+
+**PyArrow** is the Python library for both Arrow and Parquet. These snippets run in Google Colab or local Python (`pip install pyarrow pandas`); they are not live in the browser.
+
+Build a table, write Parquet, look at the footer:
+
+```python
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+table = pa.table({
+    "id":       pa.array([1, 2, 3, 4], type=pa.int32()),
+    "city":     ["Barcelona", "Barcelona", "Bilbao", "Madrid"],
+    "category": ["books", "tech", "books", "garden"],
+    "price":    pa.array([45.0, 120.5, 38.9, 95.0], type=pa.float64()),
+})
+print(table.schema)
+
+pq.write_table(table, "sales.parquet",
+               compression="zstd",       # general compression on top of the encodings
+               row_group_size=1_000_000) # rows per row group
+
+meta = pq.ParquetFile("sales.parquet").metadata
+print(meta.num_row_groups, meta.num_rows)
+col = meta.row_group(0).column(3)          # the price chunk of row group 0
+print(col.path_in_schema, col.statistics.min, col.statistics.max)
+```
+
+Read only what you need. `columns=` is projection pushdown; `filters=` is predicate pushdown, using the row-group statistics:
+
+```python
+t = pq.read_table(
+    "sales.parquet",
+    columns=["city", "price"],
+    filters=[("city", "=", "Barcelona")],
+)
+print(t.num_rows, t.column_names)
+```
+
+Move between Arrow and pandas, and write a **partitioned dataset**, one folder per value of a column, so a filter on that column skips whole folders:
+
+```python
+import pyarrow.dataset as ds
+
+df = t.to_pandas()                     # Arrow -> pandas
+back = pa.Table.from_pandas(df)        # pandas -> Arrow
+
+pq.write_to_dataset(table, root_path="sales_by_city",
+                    partition_cols=["city"])
+# sales_by_city/city=Barcelona/....parquet
+# sales_by_city/city=Bilbao/....parquet
+
+dataset = ds.dataset("sales_by_city", format="parquet", partitioning="hive")
+print(dataset.to_table(filter=ds.field("city") == "Madrid").num_rows)
+```
+
+With pandas alone it is one line each way: `df.to_parquet("sales.parquet")` and `pd.read_parquet("sales.parquet", columns=["price"])`.
+
+# Summary
+
+| Idea | What it means | Why it matters |
+|---|---|---|
+| Row format (CSV) | Values of one row stored together, as text | Easy and universal; every query reads and parses everything |
+| Columnar format (Parquet) | Values of one column stored together, typed | Queries read only the columns they use |
+| Row group | Horizontal slice of the file, with its own column chunks | The unit that can be skipped |
+| Footer statistics (zone maps) | Min, max and null count of every column chunk | Lets the reader skip row groups before reading them |
+| Projection pushdown | Read only the requested columns | Fewer bytes, less parsing |
+| Predicate pushdown | Skip the row groups the filter rules out | Works best on sorted or clustered data |
+| Dictionary, RLE, delta | Encodings that fit repetitive or ordered values | Files several times smaller than CSV |
+| Apache Arrow | Shared columnar layout in memory | Zero-copy hand-off between Polars, DuckDB, pandas and Spark |
+| Schema evolution | Every file carries its schema | Adding columns is safe; renames are contract changes |
+
+# FAQ
+
+## Should I stop using CSV?
+
+No. CSV is still the right choice for small files, for data a person will open in a spreadsheet, and for exchanging with systems that only speak text. Convert to Parquet when the same data is read many times, or once it reaches millions of rows.
+
+## Is Parquet always faster than CSV?
+
+For analytical queries over a few columns, almost always. For "give me whole records, the first few", a row format can be as fast or faster, as the `LIMIT 3` query in the diagram shows. Row-oriented databases such as SQLite or PostgreSQL exist for exactly that kind of work.
+
+## What is the difference between Parquet and Arrow, in one sentence?
+
+Parquet is a compressed **file format** for storing columns on disk; Arrow is an uncompressed **memory format** for processing columns fast and sharing them between tools.
+
+## Why did my filter not skip anything?
+
+Probably because the data is not sorted by the filter column, so every row group's min/max range covers the value you are looking for. Sort before writing, or partition by that column.
+
+## What about Feather, ORC and Avro?
+
+**Feather** is Arrow written straight to disk: very fast, light compression. **ORC** is a columnar format from the Hadoop and Hive world, close to Parquet. **Avro** is a row format with a schema, common in streaming (Kafka). For analytics in Python, Parquet is the default.
+
+# References
+
+- [Apache Parquet: documentation](https://parquet.apache.org/docs/){.external target="_blank"}
+- [Apache Arrow: columnar format specification](https://arrow.apache.org/docs/format/Columnar.html){.external target="_blank"}
+- [PyArrow: reading and writing Parquet files](https://arrow.apache.org/docs/python/parquet.html){.external target="_blank"}
+- [pandas: read_parquet](https://pandas.pydata.org/docs/reference/api/pandas.read_parquet.html){.external target="_blank"}
 
 # See also
 
-- [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd)
+- [The evolution of Python data tools](evolution-of-python-data.qmd), where Parquet and Arrow sit in the story
+- [Polars](polars.qmd) and [DuckDB](duckdb.qmd), the engines built for these formats
+- [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd), the lab behind this page

@@ -1,22 +1,215 @@
 ---
 title: "Polars"
+subtitle: "A DataFrame engine that plans before it works"
 ---
 
-::: {.callout-warning}
-# Draft
+# A kitchen with a head chef
 
-This page is a placeholder: the planned outline, not the article yet.
-:::
+Picture two kitchens. In the first, the cook reads the recipe one line at a time and does each step at once: chop all the vegetables, then read the next line and discover that half of them were not needed. In the second, a head chef reads the **whole order first**, sees that only the onions and the tomatoes matter, splits the work between four cooks, and only then starts.
 
-# What this page will cover
+pandas is the first kitchen: **eager**, one step at a time, on one core. **Polars** can be the second: it can read the whole query, optimize it, and run it on every core of the machine.
 
-A fast DataFrame library with lazy queries.
+This is the second **Medium Data** page, after [Formats: Apache Arrow & Parquet](formats-arrow-parquet.qmd), whose columnar ideas Polars is built on. If you have not used pandas yet, start with [pandas fundamentals](pandas-fundamentals.qmd): Polars is easiest to learn as "the same questions, asked a different way". The hands-on lab is [Lab#DA03-2: pandas vs. Polars lazy queries](da03-2.qmd).
 
-- Expressions and the contexts they run in.
-- Lazy versus eager execution.
-- Query optimization.
-- Polars compared with pandas.
+# Why Polars is fast
+
+Polars (first released in 2020 by Ritchie Vink) is not "pandas, but optimized". It is a new engine with different foundations:
+
+- **Written in Rust.** The heavy work is compiled code, not Python. Python only describes what you want.
+- **Arrow memory.** Columns are stored in the [Apache Arrow](formats-arrow-parquet.qmd#apache-arrow-the-same-layout-in-memory) columnar layout: typed, contiguous, and shareable with DuckDB and PyArrow without copying.
+- **SIMD.** Contiguous typed values let the CPU process several numbers per instruction.
+- **Multi-threaded by default, no GIL.** Python's Global Interpreter Lock makes most pandas operations use one core. Polars runs outside the GIL and splits work across all cores.
+- **A query optimizer.** In lazy mode, Polars rewrites your query before running it, the way a database does.
+
+```{mermaid}
+flowchart LR
+  A["Python code<br/>describes the query"] --> B["logical plan<br/>what you asked"]
+  B --> C["optimizer<br/>pushdown, pruning"]
+  C --> D["physical plan<br/>how to run it"]
+  D --> E["Rust engine<br/>all cores, Arrow memory"]
+  E --> F["DataFrame<br/>the result"]
+```
+
+# Eager and lazy
+
+Polars has two modes, and the difference is the most important idea on this page.
+
+**Eager** works like pandas: every line runs immediately and returns a `DataFrame`.
+
+```python
+import polars as pl
+
+df = pl.read_parquet("sales.parquet")          # loads every column, every row
+out = (df.filter(pl.col("city") == "Barcelona")
+         .group_by("category")
+         .agg(pl.col("price").mean()))
+```
+
+**Lazy** builds a plan and runs nothing until you ask. You start from `pl.scan_parquet` (or `scan_csv`), or turn an eager frame lazy with `.lazy()`, and you finish with `.collect()`.
+
+```python
+lf = (pl.scan_parquet("sales.parquet")         # nothing is read yet
+        .filter(pl.col("city") == "Barcelona")
+        .group_by("category")
+        .agg(pl.col("price").mean()))
+
+print(lf.explain())   # the optimized plan, as text
+out = lf.collect()    # now the work happens
+```
+
+In the lazy version Polars knows, before reading a byte, that the query needs only three columns (`city`, `category`, `price`) and only the Barcelona rows. It passes both facts down to the Parquet reader. The `explain()` output shows them:
+
+```text
+AGGREGATE
+  [col("price").mean()] BY [col("category")]
+  FROM
+  Parquet SCAN [sales.parquet]
+  PROJECT 3/6 COLUMNS
+  SELECTION: [(col("city")) == (String(Barcelona))]
+```
+
+`PROJECT 3/6 COLUMNS` is **projection pushdown** and `SELECTION` inside the scan is **predicate pushdown**, the same two tricks you can watch in the [row vs. columnar reader](formats-arrow-parquet.qmd#interactive-row-vs-columnar).
+
+A useful rule: **use lazy by default for files, eager for exploring a small frame in a notebook.**
+
+# The expression API
+
+In pandas, you often pull a column out (`df["price"]`), transform it, and put it back. Polars works with **expressions**: small descriptions of a computation on columns, such as `pl.col("price") * 1.21`. An expression does nothing alone. It runs inside a **context**:
+
+| Context | What it does | pandas habit it replaces |
+|---|---|---|
+| `select(...)` | Keep or compute columns | `df[["a", "b"]]` |
+| `with_columns(...)` | Add or replace columns, keep the rest | `df["new"] = ...` |
+| `filter(...)` | Keep the rows where an expression is true | `df[df["a"] > 0]` |
+| `group_by(...).agg(...)` | One row per group | `df.groupby(...).agg(...)` |
+
+Because the expressions in one context are independent, Polars runs them **in parallel**.
+
+```python
+out = (
+    pl.scan_parquet("sales.parquet")
+      .with_columns(
+          (pl.col("price") * pl.col("amount")).alias("revenue"),
+          pl.col("date").dt.month().alias("month"),
+          pl.col("city").str.to_uppercase().alias("city_uc"),
+      )
+      .filter(pl.col("revenue") > 100)
+      .group_by("city", "month")
+      .agg(
+          pl.col("revenue").sum().alias("total"),
+          pl.len().alias("orders"),
+          pl.col("price").max().alias("max_price"),
+      )
+      .sort("total", descending=True)
+      .collect()
+)
+```
+
+## Window functions with `.over()`
+
+A window function computes a value **per group** but keeps **every row**, like a group-by whose result is written back next to each row. In pandas this is `groupby(...).transform(...)`; in Polars it is `.over()` on any expression.
+
+```python
+out = df.with_columns(
+    pl.col("price").mean().over("city").alias("city_avg_price"),
+    (pl.col("price") / pl.col("price").sum().over("city")).alias("share_of_city"),
+    pl.col("price").rank(descending=True).over("category").alias("rank_in_category"),
+)
+```
+
+Everyday version: each student keeps their own mark, and next to it you write the average of their class.
+
+# The query optimizer
+
+What the optimizer does to a lazy query, in plain words:
+
+- **Projection pushdown**: read only the columns used anywhere in the query.
+- **Predicate pushdown**: apply filters as early as possible, ideally inside the file scan, so pruned row groups are never read.
+- **Slice pushdown**: a `head(10)` at the end stops the scan early when it can.
+- **Common subexpression elimination**: a computation used twice is done once.
+- **Simplification**: constant expressions are folded, redundant casts and sorts dropped.
+
+And one more feature that matters on a laptop: the **streaming engine**. With `lf.collect(engine="streaming")` Polars processes the data in batches instead of loading it whole, so many queries over files larger than RAM still finish. Not every operation streams, and the engine falls back to in-memory execution where it must.
+
+```{mermaid}
+flowchart TD
+  Q["your lazy query<br/>scan, with_columns, filter, group_by"] --> O1["projection pushdown<br/>3 of 20 columns"]
+  O1 --> O2["predicate pushdown<br/>filter inside the scan"]
+  O2 --> O3["streaming<br/>batches, not the whole file"]
+  O3 --> R["result<br/>on every core"]
+```
+
+# pandas to Polars, side by side
+
+| Task | pandas | Polars |
+|---|---|---|
+| Read a file | `pd.read_parquet("f.parquet")` | `pl.read_parquet("f.parquet")` or `pl.scan_parquet(...)` |
+| Select columns | `df[["a", "b"]]` | `df.select("a", "b")` |
+| Filter rows | `df[df["a"] > 5]` | `df.filter(pl.col("a") > 5)` |
+| New column | `df["c"] = df["a"] * 2` | `df.with_columns((pl.col("a") * 2).alias("c"))` |
+| Group and aggregate | `df.groupby("k")["a"].mean()` | `df.group_by("k").agg(pl.col("a").mean())` |
+| Value per group, all rows kept | `df.groupby("k")["a"].transform("mean")` | `pl.col("a").mean().over("k")` |
+| Count per group | `df.groupby("k").size()` | `df.group_by("k").len()` |
+| Sort | `df.sort_values("a", ascending=False)` | `df.sort("a", descending=True)` |
+| Join | `df.merge(other, on="k", how="left")` | `df.join(other, on="k", how="left")` |
+| Missing values | `df["a"].fillna(0)` | `pl.col("a").fill_null(0)` |
+| To / from pandas | – | `df.to_pandas()`, `pl.from_pandas(pdf)` |
+
+Two differences catch everyone at first. Polars has **no index**: rows have no labels, and you never `reset_index()`. And Polars distinguishes **null** (missing) from **NaN** (a float that is not a number); pandas mixes them.
+
+# When to pick Polars, when to stay with pandas
+
+| Situation | Pick |
+|---|---|
+| A few thousand rows, quick exploration, plotting | pandas, it is everywhere and every tutorial uses it |
+| Libraries that expect pandas (many scikit-learn examples, statsmodels, older plotting code) | pandas, or Polars and `.to_pandas()` at the end |
+| Millions of rows on a laptop, slow pandas group-bys | Polars |
+| Parquet files larger than RAM | Polars lazy with the streaming engine, or [DuckDB](duckdb.qmd) |
+| You think in SQL rather than method chains | [DuckDB](duckdb.qmd), which reads Polars frames directly |
+| Hundreds of GB across many machines | [PySpark or Dask](pyspark-and-dask.qmd) |
+
+They are not rivals you must choose between for life. A common pattern is Polars for the heavy preparation, then `.to_pandas()` for the small final table that goes into a plot or a model.
+
+# Summary
+
+| Idea | In one line |
+|---|---|
+| Rust + Arrow | Compiled engine on columnar memory, shareable without copies |
+| Multi-threaded | All cores by default, outside the GIL |
+| Eager | Runs each line now, like pandas |
+| Lazy | `scan_*` or `.lazy()`, builds a plan, runs on `.collect()` |
+| `.explain()` | Shows the optimized plan, with pushdowns |
+| Expressions | `pl.col(...)` computations, run inside `select`, `with_columns`, `filter`, `agg` |
+| `.over()` | Window function: group value, every row kept |
+| Streaming | `collect(engine="streaming")` for data larger than RAM |
+
+# FAQ
+
+## Do I need to learn Polars if I know pandas?
+
+Not to start machine learning. But once a pandas job takes minutes, or a file does not fit in memory, Polars usually solves it on the same laptop, and the expression style takes an afternoon to learn.
+
+## Why is my Polars code not faster than pandas?
+
+Usually for one of three reasons: the data is small (both finish in milliseconds), the code uses `map_elements` with a Python function (which brings back the slow row-by-row Python loop), or it uses eager mode on a file where lazy would have skipped most of the reading.
+
+## Can scikit-learn use a Polars DataFrame?
+
+Recent scikit-learn versions accept Polars frames in many places and can return Polars output with `set_output(transform="polars")`. When in doubt, convert at the boundary with `.to_pandas()` or `.to_numpy()`.
+
+## Lazy or eager in a notebook?
+
+Eager for small frames you are poking at; lazy as soon as you read a file and chain several steps. You can always call `.lazy()` on an eager frame and `.collect()` at the end.
+
+# References
+
+- [Polars user guide](https://docs.pola.rs/user-guide/){.external target="_blank"}
+- [Polars: lazy API and query optimization](https://docs.pola.rs/user-guide/lazy/optimizations/){.external target="_blank"}
+- [Polars: coming from pandas](https://docs.pola.rs/user-guide/migration/pandas/){.external target="_blank"}
+- [Polars Python API reference](https://docs.pola.rs/api/python/stable/reference/){.external target="_blank"}
 
 # See also
 
-- [Lab#DA03-2: pandas vs. Polars lazy queries](da03-2.qmd)
+- [Formats: Apache Arrow & Parquet](formats-arrow-parquet.qmd), the memory and file layout under Polars
+- [DuckDB](duckdb.qmd), the SQL engine that reads Polars frames in place
+- [Lab#DA03-2: pandas vs. Polars lazy queries](da03-2.qmd), the lab behind this page

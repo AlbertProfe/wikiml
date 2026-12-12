@@ -1,22 +1,220 @@
 ---
 title: "DuckDB"
+subtitle: "SQLite for analytics: SQL straight over your files"
 ---
 
-::: {.callout-warning}
-# Draft
+# A calculator, not a warehouse
 
-This page is a placeholder: the planned outline, not the article yet.
-:::
+A big analytical database is like a warehouse: you rent the building, hire the staff, and truck all your goods into it before anyone can count them. Most of the time you do not need a warehouse. You need a very good **calculator** that you can carry to wherever the goods already are.
 
-# What this page will cover
+**DuckDB** (first released in 2019, from the CWI database group in Amsterdam, by Mark Raasveldt and Hannes Mühleisen) is that calculator. It is a full SQL analytical database that runs **inside your Python process**, installs with `pip install duckdb`, needs no server, and can query a Parquet file, a CSV file or a pandas DataFrame **where it already is**, with no loading step.
 
-In-process analytical SQL, straight over files.
+This is the third **Medium Data** page, after [Formats: Apache Arrow & Parquet](formats-arrow-parquet.qmd) and [Polars](polars.qmd). If SQL is new to you, read [SQLite in Python](sqlite-in-python.qmd) first: everything you learned there about `SELECT`, `WHERE`, `GROUP BY` and `JOIN` works here too. The hands-on lab is [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd).
 
-- Querying CSV and Parquet with SQL.
-- Querying pandas and Polars DataFrames in place.
-- Larger-than-memory queries.
-- DuckDB compared with SQLite.
+# In-process OLAP
+
+Two words explain DuckDB.
+
+- **In-process**: like SQLite, the database is a library linked into your program. There is no server to start, no port, no user accounts. A database is either in memory or a single file.
+- **OLAP** (online analytical processing): queries that scan many rows and few columns and return a summary, "average price per city per month". The opposite is **OLTP** (online transaction processing): many small reads and writes of single rows, "insert this order, update that customer". SQLite is built for OLTP; DuckDB is built for OLAP.
+
+That is why DuckDB is often called "**SQLite for analytics**": same convenience, opposite workload.
+
+```{mermaid}
+flowchart LR
+  subgraph PY["your Python process"]
+    direction TB
+    C["your code<br/>duckdb.sql(...)"] --> D["DuckDB engine<br/>vectorized, all cores"]
+  end
+  D --> P["Parquet files<br/>read in place"]
+  D --> V["CSV files<br/>read in place"]
+  D --> F["pandas / Polars<br/>frames in memory"]
+```
+
+# A vectorized, columnar engine
+
+Inside, DuckDB is built like the large analytical databases, scaled down to a laptop:
+
+- **Columnar storage**: in its own database files and when reading Parquet, it works on columns, so a query touches only the columns it uses.
+- **Vectorized execution**: instead of handling one row at a time, each operator processes a **vector** of about two thousand values of one column at once. That keeps the CPU cache warm and lets the compiler use SIMD instructions. Everyday version: a cashier who scans a whole basket at once instead of walking to the shelf for each item.
+- **Parallel**: queries are split across all cores automatically.
+- **Pushdown into files**: when reading Parquet, DuckDB reads only the needed columns and uses row-group min/max statistics to skip row groups, exactly the tricks of the [row vs. columnar reader](formats-arrow-parquet.qmd#interactive-row-vs-columnar).
+
+# Query files directly, zero ingestion
+
+With most databases you first `CREATE TABLE`, then load the data, then query. With DuckDB, a file path **is** a table:
+
+```python
+import duckdb
+
+duckdb.sql("""
+    SELECT city, AVG(price) AS avg_price, COUNT(*) AS orders
+    FROM 'sales.parquet'
+    WHERE price > 50
+    GROUP BY city
+    ORDER BY avg_price DESC
+""").show()
+```
+
+Globs read a whole folder of files as one table, and CSV works the same way, with the types detected for you:
+
+```sql
+SELECT date_trunc('month', date) AS month, SUM(price * amount) AS revenue
+FROM 'data/sales_2026_*.parquet'
+GROUP BY month
+ORDER BY month;
+
+SELECT * FROM read_csv('raw/sales.csv') LIMIT 5;
+DESCRIBE SELECT * FROM 'sales.parquet';     -- column names and types
+```
+
+The same trick works on **DataFrames in memory**. DuckDB finds a pandas, Polars or Arrow object by its Python variable name, and reads it without copying where it can:
+
+```python
+import pandas as pd
+import polars as pl
+
+pdf = pd.read_parquet("sales.parquet")
+plf = pl.read_parquet("customers.parquet")
+
+duckdb.sql("""
+    SELECT c.segment, SUM(s.price * s.amount) AS revenue
+    FROM pdf AS s
+    JOIN plf AS c USING (customer_id)
+    GROUP BY c.segment
+""").pl()           # result as a Polars DataFrame
+```
+
+# The Python API
+
+The pieces you will use most:
+
+| Call | Returns | Use |
+|---|---|---|
+| `duckdb.sql("...")` | a **relation** (lazy) | Run SQL on the default in-memory database |
+| `rel.show()` | prints a preview | Look at a result |
+| `rel.df()`, `rel.pl()`, `rel.arrow()`, `rel.fetchall()` | pandas, Polars, Arrow, list of tuples | Bring the result back to Python |
+| `duckdb.connect("shop.duckdb")` | a connection | A persistent database in one file |
+| `con.execute("... ?", [value])` | the connection | Parameterized queries, never string formatting |
+| `rel.write_parquet("out.parquet")` | – | Save a result as Parquet |
+| `rel.explain()` | the plan, as text | See what the engine will do |
+
+A **relation** is lazy, like a Polars `LazyFrame`: it describes a query and runs when you ask for the result. Relations can be chained, and a relation can be used inside the next SQL by name:
+
+```python
+con = duckdb.connect("shop.duckdb")          # or duckdb.connect() for in-memory
+
+big = con.sql("SELECT * FROM 'sales.parquet' WHERE price > 200")
+summary = con.sql("SELECT city, COUNT(*) AS n FROM big GROUP BY city")
+print(summary.explain())
+summary.write_parquet("big_sales_by_city.parquet")
+
+# export a whole query with SQL, partitioned by a column
+con.sql("""
+    COPY (SELECT * FROM 'sales.parquet')
+    TO 'sales_by_city' (FORMAT parquet, PARTITION_BY (city))
+""")
+
+# parameters: the value travels separately from the SQL text
+con.execute("SELECT COUNT(*) FROM 'sales.parquet' WHERE city = ?", ["Bilbao"]).fetchall()
+```
+
+# Larger than RAM
+
+DuckDB does not need the data to fit in memory. Scans stream through files, and operators that must hold a lot of state (big joins, big `GROUP BY`s, `ORDER BY` on everything) **spill** intermediate results to a temporary folder on disk when they run out of room. You can set the limits:
+
+```python
+con.sql("SET memory_limit = '4GB'")
+con.sql("SET temp_directory = '/tmp/duckdb_spill'")
+con.sql("SET threads = 4")
+```
+
+So a 50 GB folder of Parquet files on a laptop with 16 GB of RAM is a normal DuckDB job. It is slower than if it fitted, but it finishes. That is a large part of why many projects never need a cluster.
+
+# SQLite or DuckDB?
+
+| | SQLite | DuckDB |
+|---|---|---|
+| Workload | OLTP: many small reads and writes | OLAP: scans, joins, aggregations |
+| Storage | Row-oriented | Columnar |
+| Execution | One row at a time, one core | Vectorized, all cores |
+| Best query | `SELECT * FROM orders WHERE id = 42` | `SELECT city, AVG(price) ... GROUP BY city` over millions of rows |
+| Reads Parquet / CSV in place | No (import first) | Yes |
+| Queries pandas / Polars frames | No | Yes, by variable name |
+| Many concurrent writers | Better | One writer process at a time |
+| Typical home | Inside apps, phones, browsers, config | Notebooks, data pipelines, local analytics |
+
+They are friends, not rivals: DuckDB can even attach a SQLite file and query it (`ATTACH 'app.db' (TYPE sqlite)`). Keep the app's live data in SQLite; analyse a copy of it in DuckDB.
+
+# DuckDB with Polars and pandas
+
+Pick the tool by the shape of the thought, and hand tables across freely, because both sides speak Arrow:
+
+```{mermaid}
+flowchart LR
+  A["raw Parquet<br/>folder of files"] --> B["DuckDB SQL<br/>join + filter + aggregate"]
+  B --> C["Polars<br/>.pl(): window features"]
+  C --> D["pandas<br/>.to_pandas(): plot, model"]
+```
+
+- SQL is clearer for joins, filters and grouped summaries over many files: **DuckDB**.
+- Method chains are clearer for long column transformations and window features: **Polars**.
+- The final small table goes into a plot or a scikit-learn model: **pandas** or NumPy.
+
+```python
+features = (
+    duckdb.sql("""
+        SELECT customer_id, date, price * amount AS revenue
+        FROM 'sales/*.parquet'
+        WHERE date >= DATE '2026-01-01'
+    """).pl()
+    .with_columns(pl.col("revenue").sum().over("customer_id").alias("customer_total"))
+)
+X = features.select("revenue", "customer_total").to_numpy()
+```
+
+# Summary
+
+| Idea | In one line |
+|---|---|
+| In-process | A library in your Python process, no server |
+| OLAP | Built for scans and aggregations, not single-row updates |
+| Vectorized, columnar | Batches of one column at a time, all cores |
+| Zero ingestion | `FROM 'file.parquet'`, globs, CSV, DataFrames by name |
+| Relations | Lazy query objects; `.df()`, `.pl()`, `.arrow()` to fetch |
+| Spilling | Larger-than-RAM joins and group-bys finish, using disk |
+| With SQLite | SQLite for app data, DuckDB for analysis |
+| With Polars/pandas | Arrow hand-offs, often without copies |
+
+# FAQ
+
+## DuckDB or Polars?
+
+Both are fast, columnar, multi-threaded and read Parquet with pushdown. Choose by language: SQL for DuckDB, Python expressions for Polars. Many people use both in the same notebook.
+
+## Is DuckDB a replacement for PostgreSQL?
+
+No. PostgreSQL is a server for many users and many concurrent writes (OLTP, with good analytics too). DuckDB is an embedded engine for one process doing analysis. They solve different problems, and DuckDB can read from PostgreSQL with an extension.
+
+## Can DuckDB read files from the cloud?
+
+Yes: with the `httpfs` extension it reads Parquet and CSV over HTTPS and from S3-compatible storage, still with column and row-group pruning, so it downloads only the parts it needs.
+
+## Where does the data live if I use `duckdb.sql` without a file?
+
+In an in-memory database that disappears when the process ends. Use `duckdb.connect("name.duckdb")` for a persistent file, or write results out with `write_parquet` or `COPY ... TO`.
+
+# References
+
+- [DuckDB documentation](https://duckdb.org/docs/){.external target="_blank"}
+- [DuckDB Python API](https://duckdb.org/docs/stable/clients/python/overview){.external target="_blank"}
+- [DuckDB: reading and writing Parquet](https://duckdb.org/docs/stable/data/parquet/overview){.external target="_blank"}
+- [Raasveldt & Mühleisen (2019), DuckDB: an embeddable analytical database, SIGMOD](https://dl.acm.org/doi/10.1145/3299869.3320212){.external target="_blank"}
 
 # See also
 
-- [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd)
+- [SQLite in Python](sqlite-in-python.qmd), the row-oriented cousin
+- [Formats: Apache Arrow & Parquet](formats-arrow-parquet.qmd), why reading Parquet in place is cheap
+- [Polars](polars.qmd), the expression-based alternative
+- [Lab#DA03-1: CSV vs. Parquet & DuckDB SQL](da03-1.qmd), the lab behind this page
+
