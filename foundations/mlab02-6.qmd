@@ -15,22 +15,398 @@ format:
       - ../tools/fold-long-code.html
       - ../tools/copy-code.html
 number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
 ---
 
 ::: {.labs}
 📘 **Lab#FU02-6: Linear Regression (Training)**
 
-In this lab you will train linear regression: compute the gradients of the mean squared error with respect to $w$ and $b$, and use gradient descent to move both parameters until the predictions fit the data.
+In this lab you will:
+
+1. Tie the series together: the forward pass $\hat{y} = Xw$ of [Lab#FU02-5](mlab02-5.qmd), the mean squared error, and the gradient descent step of [Lab#FU02-1](mlab02-1.qmd).
+2. Derive the partial derivative of the MSE with respect to each weight $w_j$, and see why it is a dot product between the errors and one feature column.
+3. Write `train_model(X, Y, num_iterations, initial_weights)`, the training loop, returning the optimized weights rounded to 5 decimal places.
+4. Change the learning rate and the number of iterations, and watch the loss fall and the weights move toward the true ones, or run away.
 :::
 
+![The Training Loop: 1. Forward Pass, $\hat{Y} = X \cdot W$; 2. Compute Gradient, $\nabla L$; 3. Update Weights, $W \leftarrow W - \alpha \nabla L$. The curved arrow on the right goes back from the update to the forward pass: the loop repeats, iteration after iteration.](/images/labs/fu02-6/training-loop-hero.png){.lightbox width=80% fig-align="center" fig-alt="Dark-navy graphic titled The Training Loop, with three stacked rounded boxes: 1. Forward Pass in blue with the formula Y_hat = X dot W; 2. Compute Gradient in orange with nabla L; 3. Update Weights in green with W left arrow W minus alpha nabla L. A yellow curved arrow on the right points from the third box back up to the first."}
+
+In [Lab#FU02-5](mlab02-5.qmd) you built the forward pass: predictions $\hat{y} = Xw$, scored by the mean squared error. **You've built the forward pass. Now make the model actually learn.** The training loop ties together everything from this series: the forward pass, the loss computation, and gradient descent from [Lab#FU02-1](mlab02-1.qmd). This lab is also **step 3** of the Linear Regression Workflow on the previous page, *Find Best Fit Line*: the weights that fit the data best are the ones training finds. The editors below are live Python in the browser, with no install. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** Solve [Lab#FU02-5: Linear Regression (Forward)](mlab02-5.qmd) first. You should be comfortable with three ideas. **Gradient descent**: the update rule $w \leftarrow w - \alpha \nabla L$ is how models learn, and this problem applies it to several weights at once; see [Lab#FU02-1](mlab02-1.qmd). **The linear regression forward pass**: you need to compute $\hat{y} = Xw$ before you can compute gradients; see [Lab#FU02-5](mlab02-5.qmd). **Partial derivatives**: each weight has its own gradient telling it which direction to move, computed by holding all the other weights constant; see [Calculus essentials](maths/maths-calculus.qmd#partial-derivatives-and-the-gradient-nabla).
+
+# The problem
+
+Implement the function `train_model()`. At each iteration, the weights are updated by subtracting the gradient scaled by the learning rate:
+
+$$
+W \leftarrow W - \alpha \cdot \nabla_W L
+$$
+
+where $\nabla_W L$ is the gradient of the loss with respect to each weight, provided via `get_derivative()`, and $\alpha = 0.01$ is already set as `self.learning_rate`.
+
+`train_model()` accepts these parameters:
+
+- `X`: the feature matrix used for training. It contains $n$ rows (`X.length = n`), each with 3 features (`X[i].length = 3`).
+- `Y`: the target values corresponding to each row in `X`. It has length $n$.
+- `num_iterations`: how many gradient descent steps to execute. Always positive (`num_iterations > 0`).
+- `initial_weights`: the starting values for the three model parameters ($w_1, w_2, w_3$). A list of length 3.
+
+Your function should return a NumPy array of 3 elements representing the optimized weights after all iterations are complete, rounded to 5 decimal places.
+
+**Example 1.**
+
+```text
+Input:
+X = [[1, 2, 3], [1, 1, 1]]
+Y = [6, 3]
+num_iterations = 10
+initial_weights = [0.2, 0.1, 0.6]
+
+Output:
+[0.50678, 0.59057, 1.27435]
+```
+
 ::: {.callout-note}
-This lab is a placeholder and is still in progress.
+## The gradient is provided
+
+`get_derivative()` is given to you. In practice, ML engineers almost never derive gradients manually. In later problems, you will rely on PyTorch's `autograd` to handle differentiation automatically. Here we still derive it once, by hand, so that you know what `autograd` computes for you.
 :::
+
+# Creating the algorithm
+
+We do not start with the code. We start with the questions that lead to it.
+
+## How do the forward pass and gradient descent fit together?
+
+Training linear regression means finding the weight vector $w$ that minimizes the MSE loss. Three pieces of the series each answer one question:
+
+1. **The forward pass** ([Lab#FU02-5](mlab02-5.qmd)), $\hat{y} = Xw$: what does the model predict with its current weights?
+2. **The loss**, $\text{MSE}$: how bad are those predictions?
+3. **Gradient descent** ([Lab#FU02-1](mlab02-1.qmd)), $w \leftarrow w - \alpha \nabla L$: how should each weight change to make the loss smaller?
+
+These are the three steps of the hero figure. In the Taxi Lab the loop was guess, predict, error, nudge. Here it is the same loop: predict with the forward pass, find the gradient of the MSE, and nudge every weight with gradient descent. Repeat for `num_iterations` steps.
+
+The one new question is the gradient. In [Lab#FU02-1](mlab02-1.qmd) there was one number $x$ and one slope $2x$. Now there are several weights, and each one needs its own slope: which way, and how hard, should *this* weight move?
+
+## What is the partial derivative for one weight?
+
+The MSE loss is:
+
+$$
+L = \frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i - y_i)^2, \qquad \hat{y}_i = x_{i,1} w_1 + \dots + x_{i,d} w_d
+$$
+
+To find how $L$ changes when only $w_j$ moves, we use the chain rule, one sample at a time.
+
+- The square: the derivative of $(\hat{y}_i - y_i)^2$ with respect to $\hat{y}_i$ is $2(\hat{y}_i - y_i)$, the smooth slope promised at the end of [Lab#FU02-5](mlab02-5.qmd).
+- The prediction: $\hat{y}_i$ depends on $w_j$ only through the term $x_{i,j} w_j$, so its derivative with respect to $w_j$ is $x_{i,j}$. All the other weights are held still.
+- The average: divide by $N$.
+
+Putting the pieces together:
+
+$$
+\frac{\partial L}{\partial w_j} = \frac{1}{N}\sum_{i=1}^{N} 2(\hat{y}_i - y_i) \cdot x_{i,j} = -\frac{2}{N}\sum_{i=1}^{N}(y_i - \hat{y}_i) \cdot x_{i,j}
+$$
+
+The second form flips $\hat{y}_i - y_i$ into $y_i - \hat{y}_i$, which is where the minus sign comes from. That is the formula in the provided `get_derivative()`.
+
+In plain terms: the gradient for weight $j$ is the average of (the error at each sample times that sample's $j$-th feature). This makes sense. If a feature is large and the error is large, that weight had a big effect on the mistake, so it needs a big update. If a feature is near 0 for a sample, that sample barely uses this weight, and it barely moves it.
+
+The same sum is a single dot product:
+
+$$
+\frac{\partial L}{\partial w_j} = -\frac{2}{N}(y - \hat{y})^T X_j
+$$
+
+where $X_j$ is the $j$-th column of $X$. Each weight is updated independently with the gradient descent rule.
+
+## Why is it called batch gradient descent?
+
+Every gradient uses all $N$ samples: the sum runs from $i = 1$ to $N$. Because each update looks at the whole **batch** of training data, this is called **batch gradient descent**. It gives stable gradients, but it needs a pass over the full dataset for every iteration. Other variants, such as stochastic gradient descent, update from one sample or a small mini-batch at a time.
+
+## Why compute the predictions once per iteration?
+
+All the weights of one step must be judged by the **same** model. The gradient of $w_1$ is computed with the other weights held still, so every gradient in one iteration must use the predictions of the weights as they were at the start of that iteration.
+
+So the order is: compute `prediction` once, then loop over the weights $j$ and update each one with a gradient computed from that same `prediction`. If you recomputed the predictions inside the weight loop, $w_2$ would see a model that already has the new $w_1$, and each weight would be judged by a different snapshot of the errors.
+
+That is the whole algorithm. Repeat `num_iterations` times: predict with the current weights, compute the gradient for each weight as the dot product of the errors with its feature column, and update every weight. Then return the weights, rounded to 5 decimal places.
+
+# By hand first
+
+Take $X = [[1,\ 2],\ [3,\ 4]]$, $Y = [5,\ 11]$, `initial_weights = [0, 0]`, learning rate $0.01$, and 1 iteration.
+
+| Step | Computation | Result |
+|:--|:--|:--:|
+| Forward | $\hat{y} = Xw = [0,\ 0]$, so the error $y - \hat{y} = [5,\ 11]$ | $[0,\ 0]$ |
+| Gradient $w_0$ | $-\frac{2}{2}\big((5)(1) + (11)(3)\big)$ | $-38$ |
+| Gradient $w_1$ | $-\frac{2}{2}\big((5)(2) + (11)(4)\big)$ | $-54$ |
+| Update $w_0$ | $0 - 0.01 \times (-38)$ | $0.38$ |
+| Update $w_1$ | $0 - 0.01 \times (-54)$ | $0.54$ |
+
+Both gradients are negative: the predictions are too low, so the loss goes down when the weights go up. Subtracting a negative number adds, and both weights move up, to $[0.38,\ 0.54]$. The second gradient is larger because the second feature is larger in both rows.
+
+## Where do the weights go after more iterations?
+
+Look at the data: $1 \cdot 1 + 2 \cdot 2 = 5$ and $1 \cdot 3 + 2 \cdot 4 = 11$. Both rows fit $y = 1 \cdot x_1 + 2 \cdot x_2$ exactly. This model has no bias term, so the true relationship is $y = x_1 + 2x_2$, and the weights converge toward $[1,\ 2]$. After 10 iterations they are about $[1.23326,\ 1.75774]$, after 1,000 about $[1.07162,\ 1.94953]$, and after 20,000 they reach $[1,\ 2]$. The live cell below checks it.
+
+![Loss Decreases Over Training: the MSE loss plotted against the epoch, from 0 to 100. The curve starts at $2.5$, drops fast in the first few epochs, then keeps falling more and more slowly, and reaches the marked converged point at epoch 100, close to 0.](/images/labs/fu02-6/loss-decreases.png){.lightbox width=90% fig-align="center" fig-alt="Dark-navy chart titled Loss Decreases Over Training. The vertical axis is MSE, from 0 to 5, and the horizontal axis is Epoch, from 0 to 100. An orange curve starts at 2.5 at epoch 0, falls steeply to about 1.6 within a few epochs, then declines gently to a yellow dot at epoch 100, labelled Converged in green."}
+
+As training repeats the loop, the loss falls. The first steps make the biggest gains, because the errors are large and so are the gradients. Later, as the predictions get closer to the truth, the gradients get smaller and each step moves the weights less, so the curve flattens toward the converged point. One epoch is one full pass over the training data; with batch gradient descent, one epoch is one iteration.
+
+# Code it
+
+Now we write it. The outer loop runs `num_iterations` times. Inside, `get_model_prediction` computes the predictions once, then the inner loop asks `get_derivative` for the gradient of each weight and applies the update. Note that `initial_weights` is updated **in place**, so the array you pass in is changed.
+
+::: {.callout-tip}
+# Try it
+
+Run the checks, then change `num_iterations` in Example 1 and press Run. Try 100 and 1,000 iterations and watch the weights and the MSE. Then look at the sign-flip check: the weights move away from the data instead of toward it.
+:::
+
+::: {.code-unit #lab-fu02-6 data-id="Lab#FU02-6" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Linear regression training loop with batch gradient descent</div>
+<div class="code-unit-tags"><span class="code-unit-tag">linear regression</span> <span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Lab#FU02-6](#lab-fu02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from numpy.typing import NDArray
+
+
+class Solution:
+    def get_derivative(self, model_prediction: NDArray[np.float64], ground_truth: NDArray[np.float64], N: int, X: NDArray[np.float64], desired_weight: int) -> float:
+        # note that N is just len(X)
+        return -2 * np.dot(ground_truth - model_prediction, X[:, desired_weight]) / N
+
+    def get_model_prediction(self, X: NDArray[np.float64], weights: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.squeeze(np.matmul(X, weights))
+
+    learning_rate = 0.01
+
+    def train_model(
+        self,
+        X: NDArray[np.float64],
+        Y: NDArray[np.float64],
+        num_iterations: int,
+        initial_weights: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        for _ in range(num_iterations):
+            prediction = self.get_model_prediction(X, initial_weights)   # once per iteration
+            for j in range(len(initial_weights)):
+                gradient = self.get_derivative(prediction, Y, len(X), X, j)
+                initial_weights[j] -= gradient * self.learning_rate
+
+        return np.round(initial_weights, 5)
+
+
+def mse(X, w, Y):
+    return round(float(np.mean(np.square(X @ w - Y))), 5)
+
+
+s = Solution()
+
+# Example 1 from the problem.
+# train_model changes the weights array in place, so pass a .copy() every time.
+X1 = np.array([[1.0, 2.0, 3.0], [1.0, 1.0, 1.0]])
+Y1 = np.array([6.0, 3.0])
+w0 = np.array([0.2, 0.1, 0.6])
+print("Example 1, 10 iterations:  ", s.train_model(X1, Y1, 10, w0.copy()), "(expected [0.50678 0.59057 1.27435])")
+
+# The by-hand table from the page: 1 iteration
+Xw = np.array([[1.0, 2.0], [3.0, 4.0]])
+Yw = np.array([5.0, 11.0])
+print("Walkthrough, 1 iteration:  ", s.train_model(Xw, Yw, 1, np.array([0.0, 0.0])), "(expected [0.38 0.54])")
+
+# More iterations on the walkthrough data: toward the true weights [1, 2], y = x1 + 2 x2
+print("\nWalkthrough data, convergence toward [1, 2]:")
+for n in [10, 100, 1000, 5000, 20000]:
+    w = s.train_model(Xw, Yw, n, np.array([0.0, 0.0]))
+    print(f"  {n:6d} iterations: {w}   MSE = {mse(Xw, w, Yw)}")
+
+# More iterations on Example 1
+print("\nExample 1, more iterations:")
+for n in [10, 100, 1000, 10000]:
+    w = s.train_model(X1, Y1, n, w0.copy())
+    print(f"  {n:6d} iterations: {w}   MSE = {mse(X1, w, Y1)}")
+
+
+# Pitfall: the gradient sign flipped
+class FlippedSign(Solution):
+    def get_derivative(self, model_prediction, ground_truth, N, X, desired_weight):
+        return 2 * np.dot(ground_truth - model_prediction, X[:, desired_weight]) / N   # missing minus
+
+
+bad = FlippedSign()
+w = np.array([0.0, 0.0])
+print("\nFlipped gradient sign, walkthrough data:")
+for n in range(1, 6):
+    w = bad.train_model(Xw, Yw, 1, w)      # one more iteration from the last weights
+    print(f"  after {n} iterations: {np.round(w, 5)}   MSE = {mse(Xw, w, Yw)}")
+```
+:::
+
+Example 1 matches the expected `[0.50678, 0.59057, 1.27435]`, and the walkthrough matches `[0.38, 0.54]`. On the walkthrough data the weights move toward `[1, 2]` and the MSE falls to 0.
+
+On Example 1 the MSE also falls to 0, but the weights settle at `[1.1, 0.8, 1.1]`, not at `[1, 1, 1]`, although `[1, 1, 1]` also fits both rows exactly ($1 + 2 + 3 = 6$ and $1 + 1 + 1 = 3$). With three weights and only two samples, many weight vectors fit perfectly. Gradient descent reaches one of them, the one that depends on where it started.
+
+With the sign flipped, the weights go to $[-0.38,\ -0.54]$ after the first iteration, then $[-0.8736,\ -1.2412]$, and keep growing away from the data: the MSE grows instead of falling. The model diverges.
+
+# Loss and weights during training, live
+
+The next card trains the walkthrough model, $X = [[1,\ 2],\ [3,\ 4]]$ and $Y = [5,\ 11]$, from weights $[0,\ 0]$. The left panel plots the MSE loss at each iteration. The right panel plots the two weights, $w_0$ and $w_1$, at each iteration, with dashed lines at the true weights $1$ and $2$.
+
+Edit `learning_rate` and `num_iterations` and run the card again.
+
+- `learning_rate = 0.001`: too small. The loss falls, but slowly, and the weights are still far from $[1,\ 2]$.
+- `learning_rate = 0.01`: just right, the rate of this lab. The loss drops fast and the weights head toward $[1,\ 2]$.
+- `learning_rate = 0.08`: too large. Each step overshoots the bottom, the jumps grow, and the loss explodes.
+
+::: {.code-unit #ex-fu02-6 data-id="Ex#FU02-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Training linear regression: loss curve and weight trajectories</div>
+<div class="code-unit-tags"><span class="code-unit-tag">linear regression</span> <span class="code-unit-tag">learning-rate</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU02-6](#ex-fu02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 4.5
+import numpy as np
+import matplotlib.pyplot as plt
+
+learning_rate = 0.01              # edit me: try 0.001 (too small), 0.01 (just right), 0.08 (too large)
+num_iterations = 200              # edit me: how many gradient descent steps
+
+X = np.array([[1.0, 2.0], [3.0, 4.0]])
+Y = np.array([5.0, 11.0])
+true_weights = np.array([1.0, 2.0])     # y = x1 + 2 x2 fits both rows exactly
+
+w = np.array([0.0, 0.0])
+weights_history = [w.copy()]
+loss_history = [np.mean(np.square(X @ w - Y))]
+
+for _ in range(num_iterations):
+    prediction = X @ w                                  # forward pass, once per iteration
+    for j in range(len(w)):
+        gradient = -2 * np.dot(Y - prediction, X[:, j]) / len(X)
+        w[j] -= learning_rate * gradient                # gradient descent update
+    weights_history.append(w.copy())
+    loss_history.append(np.mean(np.square(X @ w - Y)))
+
+weights_history = np.array(weights_history)
+loss_history = np.array(loss_history)
+steps = np.arange(num_iterations + 1)
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 4.5))
+
+ax1.plot(steps, loss_history, color="tab:red", linewidth=2)
+ax1.set_xlabel("iteration")
+ax1.set_ylabel("MSE loss")
+ax1.set_title("MSE loss vs iteration")
+if np.all(np.isfinite(loss_history)) and loss_history.max() / max(loss_history.min(), 1e-12) > 1000:
+    ax1.set_yscale("symlog")
+    ax1.set_title("MSE loss vs iteration (symlog scale)")
+ax1.grid(True, color="#dddddd")
+
+ax2.plot(steps, weights_history[:, 0], color="tab:blue", linewidth=2, label="w0")
+ax2.plot(steps, weights_history[:, 1], color="tab:orange", linewidth=2, label="w1")
+ax2.axhline(true_weights[0], color="tab:blue", linestyle="--", linewidth=1, label="true w0 = 1")
+ax2.axhline(true_weights[1], color="tab:orange", linestyle="--", linewidth=1, label="true w1 = 2")
+ax2.set_xlabel("iteration")
+ax2.set_ylabel("weight value")
+ax2.set_title("Weights during training")
+if np.all(np.isfinite(weights_history)) and np.abs(weights_history).max() > 20:
+    ax2.set_yscale("symlog")
+    ax2.set_title("Weights during training (symlog scale)")
+ax2.legend(fontsize=8)
+ax2.grid(True, color="#dddddd")
+
+fig.suptitle(f"learning rate = {learning_rate}, {num_iterations} iterations")
+fig.tight_layout()
+plt.show()
+
+with np.errstate(over="ignore", invalid="ignore"):
+    print(f"learning rate = {learning_rate}, iterations = {num_iterations}")
+    print("start:  weights", weights_history[0], "  MSE =", round(float(loss_history[0]), 5))
+    print("end:    weights", np.round(weights_history[-1], 5), "  MSE =", "%.5g" % loss_history[-1])
+    print("true:   weights", true_weights)
+    if not np.all(np.isfinite(loss_history)) or loss_history[-1] > loss_history[0]:
+        print("The loss grew: the learning rate is too large and training diverges.")
+    elif loss_history[-1] > 0.01 * loss_history[0]:
+        print("The loss is still falling slowly: try more iterations or a larger learning rate.")
+    else:
+        print("The loss fell and the weights are moving toward the true weights.")
+```
+:::
+
+With the defaults, `learning_rate = 0.01` and 200 iterations, the MSE starts at $73$ and ends near $0.0044$, and the weights end near $[1.2092,\ 1.8525]$, on their way to $[1,\ 2]$. With `0.001` the MSE is still about $0.0075$ after 200 iterations and the weights are near $[1.2634,\ 1.8081]$: the same direction, just slower. With `0.08` the weights jump from $[0,\ 0]$ to $[3.04,\ 4.32]$, then to $[-1.19,\ -1.68]$, then to $[4.68,\ 6.66]$, flipping sides and growing every step, and the MSE climbs from $73$ into the thousands. For this data, training stays stable only while the learning rate is below about $0.067$. When the values grow very large, the card switches the axis to a symmetric log scale so the explosion stays readable.
+
+# Complexity
+
+- **Time:** $O(T \cdot d \cdot N)$, where $T$ is the number of iterations, $d$ the number of features and $N$ the number of samples. Each iteration computes the predictions, $O(N \cdot d)$, and one dot product of length $N$ per weight.
+- **Space:** $O(N)$ for the prediction and error vectors.
+
+# Common pitfalls
+
+**Updating weights with stale predictions.** If you recompute the predictions inside the inner weight loop, each weight sees a different prediction vector. Compute the predictions once per iteration, then update all weights.
+
+```python
+# Wrong: recomputing predictions after each weight update
+for j in range(len(weights)):
+    prediction = self.get_model_prediction(X, weights)  # stale!
+    gradient = self.get_derivative(prediction, Y, N, X, j)
+    weights[j] -= gradient * lr
+
+# Correct: compute predictions once, update all weights
+prediction = self.get_model_prediction(X, weights)
+for j in range(len(weights)):
+    gradient = self.get_derivative(prediction, Y, N, X, j)
+    weights[j] -= gradient * lr
+```
+
+**Getting the gradient sign wrong.** The derivative formula has a negative sign because we compute $(y - \hat{y})$, not $(\hat{y} - y)$. Flipping the sign makes the model diverge instead of converge.
+
+```python
+# Wrong: wrong sign, model diverges
+return 2 * np.dot(ground_truth - model_prediction, X[:, j]) / N
+
+# Correct: negative sign
+return -2 * np.dot(ground_truth - model_prediction, X[:, j]) / N
+```
+
+**Reusing a weights array between runs.** `train_model` updates `initial_weights` in place. If you train twice from the same array, the second run starts from the weights the first run ended with. Pass a copy, `initial_weights.copy()`, when you want the same start again.
+
+**Choosing the learning rate badly.** Too large and the weights oscillate or diverge; too small and training crawls. The live card above shows both.
+
+# In the GPT project
+
+This lab becomes `foundations/linear_regression_training.py`. The pattern here, compute the gradient for each parameter and update each one, is exactly what `optimizer.step()` does under the hood in PyTorch. The difference is that PyTorch automates the gradient computation with `autograd`.
+
+# Key takeaways
+
+- Training computes the partial derivative of the loss with respect to each weight, which is a dot product between the error vector and the feature column.
+- Batch gradient descent uses all samples per update, giving stable gradients but requiring a pass over the full dataset each iteration.
+- The learning rate of 0.01 is small enough to converge but large enough to make progress. Too large and the weights oscillate; too small and training crawls.
 
 # See also
 
+- [Lab#FU02-5: Linear Regression (Forward)](mlab02-5.qmd)
 - [Lab#FU02-1: Gradient descent from scratch](mlab02-1.qmd)
 - [Optimization essentials](maths/maths-optimization.qmd)
+- [Calculus essentials](maths/maths-calculus.qmd#partial-derivatives-and-the-gradient-nabla)
 - [ANN: Gradient](/ann/ann-gradient.qmd#a-line-that-learns) — a line that learns
 - [Lab#FU01-2: Taxi fare, NumPy and scikit-learn](mlab01-2.qmd)
+- [Algorithms: Linear regression](/algorithms/algo-linear-regression.qmd)
+- [The learning loop](ml-learning-loop.qmd)
 - [Foundations: Labs](labs.qmd)
