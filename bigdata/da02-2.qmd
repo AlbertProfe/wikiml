@@ -1,27 +1,470 @@
 ---
 title: "Lab#DA02-2: Feature engineering with ColumnTransformer"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - pandas
+    - scikit-learn
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA02-2: Feature engineering with ColumnTransformer**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Inspect a mixed customer table (numbers, categories, gaps, a skewed column) and write a **plan** per column before writing code.
+2. Score a naive **baseline** that uses only the numeric columns.
+3. Build a leak-free `ColumnTransformer` + `Pipeline` and read the **feature names** it produces.
+4. Compare baseline and engineered features with the **same stratified cross-validation**.
+5. Add cyclical and domain features in a short challenge, and check whether they earn their place.
 :::
 
-# Goal
+This lab is the hands-on side of [Feature engineering & encoding](feature-engineering.qmd), and it uses the "fit on train only" habit from [Lab#DA02-1](da02-1.qmd). The editors are live Python in the browser (Pyodide with pandas and scikit-learn). The first load takes a few seconds.
 
-Scale the numbers and encode the categories in one reproducible step.
+**Before you start.** You should be comfortable with pandas (`dtypes`, `value_counts`, `isna`) and have read at least the scaling and encoding sections of the article.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The question
 
-# Steps
+A telecom company wants to know which customers are about to leave (**churn**). We have a table of 900 customers. The question for this lab is not "which model?" but a more basic one: **how much does careful preparation of the columns matter**, compared with throwing the numbers at a model and ignoring the rest?
 
-1. Numeric and categorical columns.
-2. `ColumnTransformer` and `Pipeline`.
-3. Fit on train, apply to test.
+We work from general to specific, like a cook reading the whole recipe before turning on the stove:
+
+1. **Look before you cook.** For every column: its type, its gaps, its shape (skewed or not), how many distinct values. The answer decides the recipe for that column.
+2. **Set a baseline.** The simplest thing that runs. Without it, "the engineered model scores 0.80" means nothing: 0.80 compared with what?
+3. **One recipe per column type**, assembled with a `ColumnTransformer`, and the whole thing wrapped in a `Pipeline` so that every statistic is learned on training rows only.
+4. **Compare fairly.** Same rows, same folds, same model, only the features change. We use **stratified** k-fold because churners are a minority, and we report two numbers: accuracy and ROC AUC (how well the model ranks churners above stayers, where 0.5 is guessing).
+
+# Step 1: look before you cook
+
+The cell builds the table and prints a one-row-per-column profile. Read it as a to-do list.
+
+::: {.code-unit #lab-da02-2 data-id="Lab#DA02-2" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Profile the customer table and plan each column</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">profiling</span> <span class="code-unit-tag">planning</span></div>
+</div>
+
+[Lab#DA02-2](#lab-da02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+
+def make_customers(n=900, seed=0):
+    """A telecom customer table: numbers, categories, gaps and a skewed column."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({
+        "tenure_months": rng.integers(1, 72, n),
+        "monthly_charge": rng.normal(45, 15, n).clip(10, 120).round(2),
+        "support_calls": rng.poisson(1.5, n),
+        "total_spend": rng.lognormal(6.5, 1.1, n).round(2),
+        "contract": rng.choice(["month-to-month", "one-year", "two-year"], n, p=[0.55, 0.25, 0.20]),
+        "payment": rng.choice(["card", "transfer", "cash", "app"], n),
+        "region": rng.choice(["BCN", "GIR", "LLE", "TAR", "VAL", "MAD", "BIL", "SEV"], n),
+        "signup_month": rng.integers(1, 13, n),
+    })
+    logit = (-1.9 + 1.6 * (df.contract == "month-to-month") - 0.8 * (df.contract == "two-year")
+             - 0.6 * (np.log1p(df.total_spend) - 6.5) + 0.45 * df.support_calls
+             + 0.7 * (df.payment == "cash") + 1.2 * np.cos(2 * np.pi * df.signup_month / 12))
+    df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df.loc[rng.random(n) < 0.10, "total_spend"] = np.nan
+    df.loc[rng.random(n) < 0.06, "payment"] = np.nan
+    return df
+
+
+df = make_customers()
+X = df.drop(columns="churned")
+profile = pd.DataFrame({
+    "dtype": X.dtypes.astype(str),
+    "missing": X.isna().sum(),
+    "distinct": X.nunique(),
+    "skew": X.select_dtypes("number").skew().round(2),
+}).reindex(X.columns)
+print(profile.to_string(na_rep=""))
+print(f"\nchurn rate: {df.churned.mean():.1%} of {len(df)} customers")
+print("\ncontract values:", sorted(df.contract.unique()))
+```
+:::
+
+From the profile we write the plan, one decision per column, each with its reason:
+
+| Column | What we see | Recipe |
+|:--|:--|:--|
+| `tenure_months`, `monthly_charge`, `support_calls` | numbers, no gaps, mild skew | median imputer (just in case) + `StandardScaler` |
+| `total_spend` | money, strongly right-skewed, 10% missing | median imputer **with missing indicator** + `log1p` + `StandardScaler` |
+| `contract` | 3 values with a real order (month < year < two years) | `OrdinalEncoder` with the order written out |
+| `payment` | 4 values, no order, 6% missing | most-frequent imputer + `OneHotEncoder` |
+| `region` | 8 values, no order | `OneHotEncoder(handle_unknown="ignore")` |
+| `signup_month` | a number 1 to 12, but **cyclical** | left for the challenge |
+
+Why a missing indicator on `total_spend` only? It is the column with real gaps, and *a missing bill* might itself say something about a customer. Why ordinal for `contract` but one-hot for `region`? Because "two-year is more commitment than one-year" is true, while "Lleida is more than Girona" is not.
+
+# Step 2: a baseline
+
+The naive model takes the numeric columns as they are, fills gaps with the median (it has to, or it crashes) and ignores every text column. We score it with 5-fold **stratified** cross-validation, so every fold has the same share of churners.
+
+::: {.code-unit #ex-da02-19 data-id="Ex#DA02-19"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Baseline: raw numbers only</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">baseline</span> <span class="code-unit-tag">cross-validation</span></div>
+</div>
+
+[Ex#DA02-19](#ex-da02-19){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.pipeline import make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_validate
+
+def make_customers(n=900, seed=0):
+    """A telecom customer table: numbers, categories, gaps and a skewed column."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({
+        "tenure_months": rng.integers(1, 72, n),
+        "monthly_charge": rng.normal(45, 15, n).clip(10, 120).round(2),
+        "support_calls": rng.poisson(1.5, n),
+        "total_spend": rng.lognormal(6.5, 1.1, n).round(2),
+        "contract": rng.choice(["month-to-month", "one-year", "two-year"], n, p=[0.55, 0.25, 0.20]),
+        "payment": rng.choice(["card", "transfer", "cash", "app"], n),
+        "region": rng.choice(["BCN", "GIR", "LLE", "TAR", "VAL", "MAD", "BIL", "SEV"], n),
+        "signup_month": rng.integers(1, 13, n),
+    })
+    logit = (-1.9 + 1.6 * (df.contract == "month-to-month") - 0.8 * (df.contract == "two-year")
+             - 0.6 * (np.log1p(df.total_spend) - 6.5) + 0.45 * df.support_calls
+             + 0.7 * (df.payment == "cash") + 1.2 * np.cos(2 * np.pi * df.signup_month / 12))
+    df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df.loc[rng.random(n) < 0.10, "total_spend"] = np.nan
+    df.loc[rng.random(n) < 0.06, "payment"] = np.nan
+    return df
+
+
+df = make_customers()
+X, y = df.drop(columns="churned"), df["churned"]
+numeric = ["tenure_months", "monthly_charge", "support_calls", "total_spend"]
+
+baseline = make_pipeline(SimpleImputer(strategy="median"), LogisticRegression(max_iter=2000))
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+res = cross_validate(baseline, X[numeric], y, cv=cv, scoring=["accuracy", "roc_auc"])
+print(f"baseline  accuracy {res['test_accuracy'].mean():.3f}   ROC AUC {res['test_roc_auc'].mean():.3f}")
+print(f"always predict 'stays': accuracy {1 - y.mean():.3f}")
+```
+:::
+
+Always compare with the dumbest possible rule too. Predicting "stays" for everybody already gets the majority share right, so accuracy alone flatters weak models on imbalanced data; ROC AUC does not. The baseline beats the dumb rule, but not by much.
+
+# Step 3: the ColumnTransformer
+
+Now we turn the plan into one object. Each line of the `ColumnTransformer` is one row of our table: a name, a recipe and the columns it applies to. Columns we do not list are dropped (`remainder="drop"`), so `signup_month` stays out for now.
+
+We fit it on a **training split only** and then look at what it produces: the shape and the names of the output columns. Reading the feature names is the best way to check that the transformer did what you planned.
+
+::: {.code-unit #ex-da02-20 data-id="Ex#DA02-20" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Build the ColumnTransformer and read its feature names</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">ColumnTransformer</span> <span class="code-unit-tag">feature names</span></div>
+</div>
+
+[Ex#DA02-20](#ex-da02-20){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.model_selection import train_test_split
+
+def make_customers(n=900, seed=0):
+    """A telecom customer table: numbers, categories, gaps and a skewed column."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({
+        "tenure_months": rng.integers(1, 72, n),
+        "monthly_charge": rng.normal(45, 15, n).clip(10, 120).round(2),
+        "support_calls": rng.poisson(1.5, n),
+        "total_spend": rng.lognormal(6.5, 1.1, n).round(2),
+        "contract": rng.choice(["month-to-month", "one-year", "two-year"], n, p=[0.55, 0.25, 0.20]),
+        "payment": rng.choice(["card", "transfer", "cash", "app"], n),
+        "region": rng.choice(["BCN", "GIR", "LLE", "TAR", "VAL", "MAD", "BIL", "SEV"], n),
+        "signup_month": rng.integers(1, 13, n),
+    })
+    logit = (-1.9 + 1.6 * (df.contract == "month-to-month") - 0.8 * (df.contract == "two-year")
+             - 0.6 * (np.log1p(df.total_spend) - 6.5) + 0.45 * df.support_calls
+             + 0.7 * (df.payment == "cash") + 1.2 * np.cos(2 * np.pi * df.signup_month / 12))
+    df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df.loc[rng.random(n) < 0.10, "total_spend"] = np.nan
+    df.loc[rng.random(n) < 0.06, "payment"] = np.nan
+    return df
+
+
+df = make_customers()
+X, y = df.drop(columns="churned"), df["churned"]
+
+prep = ColumnTransformer([
+    ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()),
+        ["tenure_months", "monthly_charge", "support_calls"]),
+    ("spend", make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
+                            FunctionTransformer(np.log1p, feature_names_out="one-to-one"),
+                            StandardScaler()),
+        ["total_spend"]),
+    ("contract", OrdinalEncoder(categories=[["month-to-month", "one-year", "two-year"]]), ["contract"]),
+    ("onehot", make_pipeline(SimpleImputer(strategy="most_frequent"),
+                             OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+        ["payment", "region"]),
+], remainder="drop")
+
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+Z_tr = prep.fit_transform(X_tr)          # learns medians, means, sds, vocabularies on train
+Z_te = prep.transform(X_te)              # applies them, learns nothing
+names = prep.get_feature_names_out()
+print("raw columns:", X_tr.shape[1], " -> features:", Z_tr.shape[1])
+for name in names:
+    print("  ", name)
+print("\nfirst test row, transformed:")
+print(pd.Series(Z_te[0], index=names).round(2).to_string())
+```
+:::
+
+Eight raw columns became 18 features. Check them against the plan: three scaled numbers, `spend__total_spend` plus its indicator `spend__missingindicator_total_spend`, one ordinal `contract`, four payment and eight region columns. (The missing indicator also passes through `log1p` and the scaler, so it shows two values such as -0.3 and 3 instead of 0 and 1. That is harmless for the model; if you prefer a clean 0/1, give the indicator its own branch.) Every number in the test row was computed with statistics from the training rows.
+
+# Step 4: baseline vs. engineered, fairly
+
+Now the comparison. Both models are `Pipeline`s, so `cross_validate` refits **all** preprocessing inside each training fold: no leak. Same folds (`random_state=0`), same classifier, only the features differ.
+
+::: {.code-unit #ex-da02-21 data-id="Ex#DA02-21" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Compare baseline and engineered features with stratified CV</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">Pipeline</span> <span class="code-unit-tag">cross-validation</span></div>
+</div>
+
+[Ex#DA02-21](#ex-da02-21){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_validate
+
+def make_customers(n=900, seed=0):
+    """A telecom customer table: numbers, categories, gaps and a skewed column."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({
+        "tenure_months": rng.integers(1, 72, n),
+        "monthly_charge": rng.normal(45, 15, n).clip(10, 120).round(2),
+        "support_calls": rng.poisson(1.5, n),
+        "total_spend": rng.lognormal(6.5, 1.1, n).round(2),
+        "contract": rng.choice(["month-to-month", "one-year", "two-year"], n, p=[0.55, 0.25, 0.20]),
+        "payment": rng.choice(["card", "transfer", "cash", "app"], n),
+        "region": rng.choice(["BCN", "GIR", "LLE", "TAR", "VAL", "MAD", "BIL", "SEV"], n),
+        "signup_month": rng.integers(1, 13, n),
+    })
+    logit = (-1.9 + 1.6 * (df.contract == "month-to-month") - 0.8 * (df.contract == "two-year")
+             - 0.6 * (np.log1p(df.total_spend) - 6.5) + 0.45 * df.support_calls
+             + 0.7 * (df.payment == "cash") + 1.2 * np.cos(2 * np.pi * df.signup_month / 12))
+    df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df.loc[rng.random(n) < 0.10, "total_spend"] = np.nan
+    df.loc[rng.random(n) < 0.06, "payment"] = np.nan
+    return df
+
+
+df = make_customers()
+X, y = df.drop(columns="churned"), df["churned"]
+numeric = ["tenure_months", "monthly_charge", "support_calls", "total_spend"]
+
+prep = ColumnTransformer([
+    ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()),
+        ["tenure_months", "monthly_charge", "support_calls"]),
+    ("spend", make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
+                            FunctionTransformer(np.log1p, feature_names_out="one-to-one"),
+                            StandardScaler()), ["total_spend"]),
+    ("contract", OrdinalEncoder(categories=[["month-to-month", "one-year", "two-year"]]), ["contract"]),
+    ("onehot", make_pipeline(SimpleImputer(strategy="most_frequent"),
+                             OneHotEncoder(handle_unknown="ignore")), ["payment", "region"]),
+])
+models = {
+    "baseline (raw numbers)": (make_pipeline(SimpleImputer(strategy="median"),
+                                             LogisticRegression(max_iter=2000)), X[numeric]),
+    "engineered": (Pipeline([("prep", prep), ("clf", LogisticRegression(max_iter=2000))]), X),
+}
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+for name, (model, data) in models.items():
+    res = cross_validate(model, data, y, cv=cv, scoring=["accuracy", "roc_auc"])
+    acc, auc = res["test_accuracy"], res["test_roc_auc"]
+    print(f"{name:24s} accuracy {acc.mean():.3f} +/- {acc.std():.3f}   ROC AUC {auc.mean():.3f} +/- {auc.std():.3f}")
+```
+:::
+
+The engineered pipeline wins clearly on both numbers, and by more than the fold-to-fold spread, so it is not luck. Where does the gain come from? Mostly from the columns the baseline ignored (contract type and payment method carry real signal) and from `log1p`, which lets a linear model use total spend sensibly. Try it: delete the `"contract"` line, or replace the `spend` recipe with the plain `num` one, and run again to see how much each piece is worth. That habit, **remove one piece and measure**, is called an *ablation*, and it is how you find out which features earn their place.
+
+# Challenge: cycles and domain features
+
+Two columns are still unused or unrefined:
+
+- `signup_month` (1 to 12) is **cyclical**: December and January are neighbours. Marketing suspects that customers who joined in the winter campaign leave more often.
+- A **domain feature**: `total_spend / tenure_months` is the average monthly spend, a measure of how much the customer really uses the service, which may say more than either column alone.
+
+Your job:
+
+1. Add a branch to the `ColumnTransformer` that turns `signup_month` into `month_sin` and `month_cos`. A `FunctionTransformer` with a small function that returns a DataFrame of the two columns does it.
+2. Add a branch that computes `avg_monthly_spend` from `total_spend` and `tenure_months`, then imputes, applies `log1p` and scales it.
+3. Compare with the engineered model from Step 4 on the same folds. Which addition helps? Keep only features that improve ROC AUC by more than the fold-to-fold spread.
+
+::: {.code-unit #ex-da02-22 data-id="Ex#DA02-22" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: add cyclical and domain features</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">datetime</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA02-22](#ex-da02-22){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_validate
+
+def make_customers(n=900, seed=0):
+    """A telecom customer table: numbers, categories, gaps and a skewed column."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({
+        "tenure_months": rng.integers(1, 72, n),
+        "monthly_charge": rng.normal(45, 15, n).clip(10, 120).round(2),
+        "support_calls": rng.poisson(1.5, n),
+        "total_spend": rng.lognormal(6.5, 1.1, n).round(2),
+        "contract": rng.choice(["month-to-month", "one-year", "two-year"], n, p=[0.55, 0.25, 0.20]),
+        "payment": rng.choice(["card", "transfer", "cash", "app"], n),
+        "region": rng.choice(["BCN", "GIR", "LLE", "TAR", "VAL", "MAD", "BIL", "SEV"], n),
+        "signup_month": rng.integers(1, 13, n),
+    })
+    logit = (-1.9 + 1.6 * (df.contract == "month-to-month") - 0.8 * (df.contract == "two-year")
+             - 0.6 * (np.log1p(df.total_spend) - 6.5) + 0.45 * df.support_calls
+             + 0.7 * (df.payment == "cash") + 1.2 * np.cos(2 * np.pi * df.signup_month / 12))
+    df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df.loc[rng.random(n) < 0.10, "total_spend"] = np.nan
+    df.loc[rng.random(n) < 0.06, "payment"] = np.nan
+    return df
+
+
+df = make_customers()
+X, y = df.drop(columns="churned"), df["churned"]
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+branches = [
+    ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()),
+        ["tenure_months", "monthly_charge", "support_calls"]),
+    ("spend", make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
+                            FunctionTransformer(np.log1p, feature_names_out="one-to-one"),
+                            StandardScaler()), ["total_spend"]),
+    ("contract", OrdinalEncoder(categories=[["month-to-month", "one-year", "two-year"]]), ["contract"]),
+    ("onehot", make_pipeline(SimpleImputer(strategy="most_frequent"),
+                             OneHotEncoder(handle_unknown="ignore")), ["payment", "region"]),
+]
+
+
+def auc_of(extra_branches):
+    model = Pipeline([("prep", ColumnTransformer(branches + extra_branches)),
+                      ("clf", LogisticRegression(max_iter=2000))])
+    auc = cross_validate(model, X, y, cv=cv, scoring="roc_auc")["test_score"]
+    return auc.mean(), auc.std()
+
+
+print("engineered (Step 4):  ROC AUC %.3f +/- %.3f" % auc_of([]))
+
+# YOUR TURN: write the two branches and compare
+month_branch = None      # ("month", FunctionTransformer(...), ["signup_month"])
+ratio_branch = None      # ("ratio", make_pipeline(FunctionTransformer(...), ...), ["total_spend", "tenure_months"])
+
+if month_branch is None or ratio_branch is None:
+    print("Your turn: define month_branch and ratio_branch.")
+else:
+    print("+ month sin/cos:       ROC AUC %.3f +/- %.3f" % auc_of([month_branch]))
+    print("+ avg monthly spend:   ROC AUC %.3f +/- %.3f" % auc_of([ratio_branch]))
+    print("+ both:                ROC AUC %.3f +/- %.3f" % auc_of([month_branch, ratio_branch]))
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Cyclical month and average monthly spend</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+def month_cycle(d):
+    m = d["signup_month"]
+    return pd.DataFrame({"month_sin": np.sin(2 * np.pi * m / 12),
+                         "month_cos": np.cos(2 * np.pi * m / 12)})
+
+
+def avg_spend(d):
+    return pd.DataFrame({"avg_monthly_spend": d["total_spend"] / d["tenure_months"]})
+
+
+month_branch = ("month", FunctionTransformer(month_cycle, feature_names_out=lambda t, f: ["month_sin", "month_cos"]),
+                ["signup_month"])
+ratio_branch = ("ratio", make_pipeline(
+    FunctionTransformer(avg_spend, feature_names_out=lambda t, f: ["avg_monthly_spend"]),
+    SimpleImputer(strategy="median"),
+    FunctionTransformer(np.log1p, feature_names_out="one-to-one"),
+    StandardScaler()), ["total_spend", "tenure_months"])
+
+print("+ month sin/cos:       ROC AUC %.3f +/- %.3f" % auc_of([month_branch]))
+print("+ avg monthly spend:   ROC AUC %.3f +/- %.3f" % auc_of([ratio_branch]))
+print("+ both:                ROC AUC %.3f +/- %.3f" % auc_of([month_branch, ratio_branch]))
+
+# The month features help clearly: the winter campaign is a real cycle that a
+# plain 1..12 number cannot express. The ratio adds little on this data, so by
+# rule 3 we would leave it out. A good idea is only a good feature if it measures up.
+```
+:::
+:::
+
+# What we learned
+
+| Step | Idea | The line to remember |
+|:--|:--|:--|
+| 1 | profile first, one plan per column | type, gaps, skew, distinct values decide the recipe |
+| 2 | always have a baseline, and a dumb rule | accuracy flatters on imbalanced data; check ROC AUC |
+| 3 | one `ColumnTransformer` line per recipe | `prep.get_feature_names_out()` to check the plan |
+| 4 | compare inside a `Pipeline` with the same folds | `cross_validate(pipe, X, y, cv=StratifiedKFold(...))` |
+| challenge | cycles on a circle; ratios from domain knowledge | keep a feature only if it beats the spread |
 
 # See also
 
-- [feature-engineering](feature-engineering.qmd), the article behind this lab
+- [Feature engineering & encoding](feature-engineering.qmd), the article behind this lab
+- [Lab#DA02-1: Catching data leakage](da02-1.qmd), the previous lab
+- [Splits & data leakage](splits-and-leakage.qmd)
 - [Data: Labs](labs.qmd)

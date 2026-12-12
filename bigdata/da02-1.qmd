@@ -1,27 +1,388 @@
 ---
 title: "Lab#DA02-1: Catching data leakage"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - pandas
+    - scikit-learn
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA02-1: Catching data leakage**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Build a realistic "too many columns, too few rows" dataset and score it the **leaky** way: impute, scale and select features, then split.
+2. Score the same model the **honest** way, with a `Pipeline` and `cross_val_score`.
+3. Measure the **optimism gap** over many datasets, and find out which step leaks the most.
+4. Diagnose and remove a second kind of leak: a **target proxy** column.
+5. Fix a leaky regression in a short challenge.
 :::
 
-# Goal
+This lab is the hands-on side of [Splits & data leakage](splits-and-leakage.qmd). Before you start, play for two minutes with the [interactive data leakage simulator](splits-and-leakage.qmd#interactive-data-leakage-simulator) on that page: the *High-dimensional noise selection* preset is exactly the experiment we are about to rebuild in code. The editors here are live Python in the browser (Pyodide with scikit-learn), so you can change any number and run again. The first load takes a few seconds, a little longer than usual because scikit-learn is large.
 
-Score a model with a leak, then fix it with a `Pipeline` and compare the two scores.
+**Before you start.** You should know what `train_test_split` does and have read [Data cleaning](data-cleaning.qmd), at least the part about imputation.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The question
 
-# Steps
+A colleague shows you a model that predicts loan default with about 70% accuracy from 500 columns of applicant data, on only 200 applicants. Should you believe it?
 
-1. The broken version: scale, then split.
-2. The honest version: split, then fit.
-3. Why the first score looks better.
+Before touching code, think like a detective. **What could make a score look better than it is?** The test rows must be a stranger to the model. So we list every moment where the test rows, or their labels, could have been seen before scoring:
+
+- **The imputer** filled gaps with a column mean. Mean of which rows?
+- **The scaler** centred and scaled each column. Using which rows?
+- **The selector** kept the 10 columns most correlated with *default*. Correlated on which rows, **with which labels**?
+- **The columns themselves**: does any of them describe something that only happens *after* a default?
+
+The first three are *when* questions: a step fitted before the split has seen the test rows. The last is a *what* question: no split can fix a column that contains the answer. We test both, in that order.
+
+**Our hypothesis.** The imputer and the scaler learn only a mean and a spread per column, from rows that never mention the label, so they should leak very little. The selector **chooses columns by looking at the labels**, so with 500 candidates and 200 rows it should be able to find noise columns that happen to match the test labels. We expect the selector to cause most of the optimism.
+
+**How we measure fairly.** Same data, same model, same split; the only change is **where the preprocessing is fitted**. And since one split is one roll of the dice, we repeat over many datasets before concluding anything.
+
+# Step 1: the leaky version
+
+This is the code you will find in many notebooks, and the order is the whole bug: preprocess everything, *then* split. Read the comment on each line and ask, for each `fit`, *which rows does it see?*
+
+::: {.code-unit #lab-da02-1 data-id="Lab#DA02-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Impute, scale and select first, then split: the leaky score</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">leakage</span> <span class="code-unit-tag">feature selection</span></div>
+</div>
+
+[Lab#DA02-1](#lab-da02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+def make_data(seed=0, n=200, p_noise=495):
+    """200 loan applicants: 5 weakly useful columns, 495 columns of noise, some gaps."""
+    rng = np.random.default_rng(seed)
+    useful = rng.normal(size=(n, 5))
+    noise = rng.normal(size=(n, p_noise))
+    logit = useful @ np.array([0.6, -0.5, 0.4, 0.3, -0.3])
+    y = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    X = np.hstack([useful, noise])
+    X[rng.random(X.shape) < 0.05] = np.nan               # 5% of all cells missing
+    return X, y
+
+X, y = make_data(seed=0)
+print("rows, columns:", X.shape, "  missing cells:", int(np.isnan(X).sum()))
+
+# LEAKY: every fit below sees all 200 rows, the future test rows included
+X_imp = SimpleImputer(strategy="mean").fit_transform(X)
+X_sc = StandardScaler().fit_transform(X_imp)
+X_sel = SelectKBest(f_classif, k=10).fit_transform(X_sc, y)      # looks at ALL labels
+
+X_tr, X_te, y_tr, y_te = train_test_split(X_sel, y, test_size=0.3, stratify=y, random_state=0)
+model = LogisticRegression(max_iter=1000).fit(X_tr, y_tr)
+print(f"leaky test accuracy: {model.score(X_te, y_te):.3f}")
+```
+:::
+
+About two thirds right, on a balanced problem where guessing gives one half. It looks like a promising credit model. Nothing crashed and no warning appeared. Keep the number in mind.
+
+# Step 2: the honest version
+
+Now we change only the order. **Split first**, then put the imputer, scaler and selector inside a `Pipeline` with the model. A pipeline's `fit` fits every step on the rows it is given, so when we fit on the training rows, nothing has seen the test rows. Then, to be sure our one split is not unlucky, `cross_val_score` repeats the whole recipe 5 times; it refits the **whole pipeline**, selector included, inside each training fold.
+
+::: {.code-unit #ex-da02-15 data-id="Ex#DA02-15" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Split first, fit inside a Pipeline, cross-validate</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pipeline</span> <span class="code-unit-tag">cross-validation</span></div>
+</div>
+
+[Ex#DA02-15](#ex-da02-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.pipeline import make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
+
+def make_data(seed=0, n=200, p_noise=495):
+    """200 loan applicants: 5 weakly useful columns, 495 columns of noise, some gaps."""
+    rng = np.random.default_rng(seed)
+    useful = rng.normal(size=(n, 5))
+    noise = rng.normal(size=(n, p_noise))
+    logit = useful @ np.array([0.6, -0.5, 0.4, 0.3, -0.3])
+    y = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    X = np.hstack([useful, noise])
+    X[rng.random(X.shape) < 0.05] = np.nan               # 5% of all cells missing
+    return X, y
+
+X, y = make_data(seed=0)
+pipe = make_pipeline(
+    SimpleImputer(strategy="mean"),
+    StandardScaler(),
+    SelectKBest(f_classif, k=10),
+    LogisticRegression(max_iter=1000),
+)
+
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, stratify=y, random_state=0)
+pipe.fit(X_tr, y_tr)                                  # every step sees train rows only
+print(f"honest test accuracy (same split):  {pipe.score(X_te, y_te):.3f}")
+
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+scores = cross_val_score(pipe, X_tr, y_tr, cv=cv)
+print(f"5-fold CV on the training rows:      {scores.mean():.3f} +/- {scores.std():.3f}")
+
+kept = pipe.named_steps["selectkbest"].get_support(indices=True)
+print("columns kept:", kept.tolist(), " truly useful ones are 0-4")
+```
+:::
+
+Same data, same model, same split, and the score falls by more than 10 points, to around 55%, and cross-validation agrees. Look at the columns kept: mostly noise (indices of 5 and above), with perhaps one or two of the 5 useful columns. On 140 training rows, a weak signal is hard to find among 500 columns. **That** is the true state of this model, and it is what the bank would experience.
+
+# Step 3: measure the gap, and find the guilty step
+
+One dataset is one anecdote. Let us generate 15 datasets and, for each one, compute three scores on the same split:
+
+1. **Leaky impute + scale** only: selection is done properly, on train rows.
+2. **Leaky everything**: impute, scale **and** select on all rows.
+3. **Clean**: everything inside the pipeline.
+
+Our hypothesis says (1) should be close to (3) and (2) far above both. The helper `score` takes a flag for each step and decides which rows that step is fitted on.
+
+::: {.code-unit #ex-da02-16 data-id="Ex#DA02-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Which step leaks? 15 datasets, three pipelines</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">leakage</span> <span class="code-unit-tag">experiment</span></div>
+</div>
+
+[Ex#DA02-16](#ex-da02-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+def make_data(seed=0, n=200, p_noise=495):
+    """200 loan applicants: 5 weakly useful columns, 495 columns of noise, some gaps."""
+    rng = np.random.default_rng(seed)
+    useful = rng.normal(size=(n, 5))
+    noise = rng.normal(size=(n, p_noise))
+    logit = useful @ np.array([0.6, -0.5, 0.4, 0.3, -0.3])
+    y = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    X = np.hstack([useful, noise])
+    X[rng.random(X.shape) < 0.05] = np.nan               # 5% of all cells missing
+    return X, y
+
+
+def score(X, y, leak_prep, leak_select, seed):
+    idx_tr, idx_te = train_test_split(np.arange(len(y)), test_size=0.3, stratify=y, random_state=seed)
+    fit_rows = np.arange(len(y)) if leak_prep else idx_tr          # rows the imputer and scaler see
+    imp = SimpleImputer().fit(X[fit_rows])
+    sc = StandardScaler().fit(imp.transform(X[fit_rows]))
+    Z = sc.transform(imp.transform(X))
+    sel_rows = np.arange(len(y)) if leak_select else idx_tr        # rows the selector sees
+    sel = SelectKBest(f_classif, k=10).fit(Z[sel_rows], y[sel_rows])
+    Z = sel.transform(Z)
+    model = LogisticRegression(max_iter=1000).fit(Z[idx_tr], y[idx_tr])
+    return model.score(Z[idx_te], y[idx_te])
+
+
+results = {"leaky impute+scale": [], "leaky everything": [], "clean": []}
+for seed in range(15):
+    X, y = make_data(seed=seed)
+    results["leaky impute+scale"].append(score(X, y, True, False, seed))
+    results["leaky everything"].append(score(X, y, True, True, seed))
+    results["clean"].append(score(X, y, False, False, seed))
+
+clean = np.mean(results["clean"])
+for name, vals in results.items():
+    print(f"{name:20s} mean {np.mean(vals):.3f}   gap vs clean {np.mean(vals) - clean:+.3f}")
+```
+:::
+
+The verdict matches the hypothesis. Fitting the imputer and scaler on all rows moves the score by a point or so: real, but small, because a column mean knows nothing about the labels. Letting the **selector** see all the labels adds well over 10 points of pure optimism. The general rule: **the more a step learns from the labels, the more it leaks.** Feature selection, target encoding and hyperparameter tuning are the big ones. We still fix the small leaks too: the habit costs nothing, and the same code with a smarter step would leak a lot.
+
+# Step 4: a second trap, the target proxy
+
+Our loan data now gets a new column from the operations team: `collection_calls`, the number of calls the collections department made to the applicant. It is in the database, it is numeric, it has no gaps. A model with it scores beautifully. Before celebrating, we run three cheap checks:
+
+1. **Score each column on its own.** A single column that nearly matches the full model is suspicious.
+2. **Look at the model's weights** (or importances): one feature dominating everything else is the same alarm from another angle.
+3. **Ask the timing question**: *when is this value recorded? Will I know it at the moment I decide to grant the loan?*
+
+The split cannot save us here: the proxy is just as present in the test rows. This one needs a human question, not a better pipeline.
+
+::: {.code-unit #ex-da02-17 data-id="Ex#DA02-17" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Diagnose and remove a target proxy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">target proxy</span></div>
+</div>
+
+[Ex#DA02-17](#ex-da02-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+
+rng = np.random.default_rng(1)
+n = 600
+loans = pd.DataFrame({
+    "income_k": rng.normal(35, 9, n).round(1),
+    "debt_ratio": rng.uniform(0, 1, n).round(2),
+    "late_payments": rng.poisson(1.0, n),
+    "years_at_job": rng.integers(0, 25, n),
+})
+logit = (-0.8 - 0.05 * (loans.income_k - 35) + 2.0 * (loans.debt_ratio - 0.5)
+         + 0.5 * loans.late_payments - 0.04 * loans.years_at_job)
+default = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+loans["collection_calls"] = default * rng.poisson(5, n) + rng.poisson(0.3, n)   # after default!
+
+model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+
+print("check 1: each column on its own (5-fold CV accuracy)")
+for col in loans.columns:
+    print(f"   {col:17s} {cross_val_score(model, loans[[col]], default, cv=5).mean():.3f}")
+
+model.fit(loans, default)
+weights = pd.Series(model[-1].coef_[0], index=loans.columns).round(2)
+print("\ncheck 2: weights of the full model (scaled features)")
+print(weights.sort_values(key=abs, ascending=False).to_string())
+
+full = cross_val_score(model, loans, default, cv=5).mean()
+honest = cross_val_score(model, loans.drop(columns="collection_calls"), default, cv=5).mean()
+print(f"\nwith collection_calls:    {full:.3f}")
+print(f"without (check 3 says it is recorded after default): {honest:.3f}")
+```
+:::
+
+All three alarms ring for the same column: alone it scores almost as well as the full model, its weight dwarfs the others, and the timing question kills it, since collection calls only happen **after** a default. Dropping it costs over 20 points of accuracy on paper and **zero** in reality, because those points never existed. The real model is the one without it.
+
+# Challenge: a leaky regression
+
+Leaks are not only a classification problem. A team predicts flat prices (in thousands of euros) from size, age and **neighbourhood**. Neighbourhood has 150 values, too many for one-hot on 400 flats, so they used **target encoding**: each neighbourhood is replaced by the average price of the flats in it. They computed those averages on all 400 flats, then cross-validated a linear model, and report a lovely RMSE.
+
+Your job:
+
+1. Explain, in one sentence, why the reported RMSE is too optimistic. (Hint: what is the "average price" of a neighbourhood with only two flats, one of which is in the test fold?)
+2. Rewrite the evaluation so that the encoding is learned inside each training fold. scikit-learn's `TargetEncoder` inside a `ColumnTransformer` and a `Pipeline` does it; pass the numeric columns through unchanged.
+3. Compare the two RMSEs. Which one would you put in a report?
+
+::: {.code-unit #ex-da02-18 data-id="Ex#DA02-18" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: fix a leaky target encoding</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA02-18](#ex-da02-18){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import cross_val_score, KFold
+
+rng = np.random.default_rng(2)
+n, hoods = 400, 150
+flats = pd.DataFrame({
+    "size_m2": rng.uniform(35, 140, n).round(),
+    "age_years": rng.integers(0, 90, n),
+    "hood": rng.choice([f"h{i:03d}" for i in range(hoods)], n),
+})
+hood_effect = dict(zip(sorted(flats.hood.unique()), rng.normal(0, 25, hoods)))
+price = (60 + 2.6 * flats.size_m2 - 0.4 * flats.age_years
+         + flats.hood.map(hood_effect) + rng.normal(0, 30, n))
+cv = KFold(5, shuffle=True, random_state=0)
+
+# LEAKY: neighbourhood averages computed on all 400 flats, before cross-validation
+leaky = flats.copy()
+leaky["hood_avg_price"] = price.groupby(flats.hood).transform("mean")
+leaky = leaky.drop(columns="hood")
+leaky_rmse = -cross_val_score(Ridge(), leaky, price, cv=cv, scoring="neg_root_mean_squared_error").mean()
+print(f"leaky RMSE: {leaky_rmse:.1f} k EUR")
+
+# YOUR TURN: a Pipeline with a ColumnTransformer (TargetEncoder for "hood",
+# "passthrough" for the numbers) and Ridge, evaluated with the same cv.
+clean_rmse = None
+
+if clean_rmse is None:
+    print("Your turn: build the pipeline and set clean_rmse.")
+else:
+    print(f"clean RMSE: {clean_rmse:.1f} k EUR   optimism: {clean_rmse - leaky_rmse:.1f} k EUR")
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Target encoding learned inside each training fold</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import TargetEncoder
+
+prep = ColumnTransformer([
+    ("hood", TargetEncoder(target_type="continuous"), ["hood"]),
+    ("num", "passthrough", ["size_m2", "age_years"]),
+])
+pipe = make_pipeline(prep, Ridge())
+clean_rmse = -cross_val_score(pipe, flats, price, cv=cv, scoring="neg_root_mean_squared_error").mean()
+print(f"clean RMSE: {clean_rmse:.1f} k EUR   optimism: {clean_rmse - leaky_rmse:.1f} k EUR")
+
+# 1. A neighbourhood with two flats is encoded with the mean of those two prices,
+#    so a test flat's own price is part of its feature: the model is shown the answer.
+# 3. Report the clean RMSE: it is the error a new flat will really get.
+```
+:::
+:::
+
+# What we learned
+
+| Step | Idea | The line to remember |
+|:--|:--|:--|
+| 1 | preprocessing before the split leaks | the order of the lines is the bug |
+| 2 | a `Pipeline` fits every step on train rows only | `cross_val_score(make_pipeline(...), X, y)` |
+| 3 | the more a step looks at y, the more it leaks | selection and target encoding are the big leaks |
+| 4 | a target proxy survives any split | "will I know this when I predict?" |
+| challenge | leaks inflate regression scores too | `TargetEncoder` inside the pipeline |
 
 # See also
 
-- [splits-and-leakage](splits-and-leakage.qmd), the article behind this lab
+- [Splits & data leakage](splits-and-leakage.qmd), the article behind this lab, with the interactive simulator
+- [Lab#DA02-2: Feature engineering with ColumnTransformer](da02-2.qmd), the next lab
+- [Data cleaning & missing values](data-cleaning.qmd)
 - [Data: Labs](labs.qmd)

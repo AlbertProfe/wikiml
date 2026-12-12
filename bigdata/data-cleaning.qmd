@@ -1,22 +1,303 @@
 ---
 title: "Data cleaning & missing values"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - pandas
+    - scikit-learn
 ---
 
-::: {.callout-warning}
-# Draft
+# What the model actually sees
 
-This page is a placeholder: the planned outline, not the article yet.
+A model never sees your data. It sees **what is left after cleaning**: the rows you kept, the values you filled in, the labels you merged, the outliers you clipped. Every one of those choices is a small decision about the world, and the model inherits all of them without complaint. That is why data cleaning is not a chore before the "real" work; it is the first modelling step.
+
+Think of a kitchen. The recipe (the model) matters, but a cook who does not wash the vegetables, throws away the bruised ones without looking, or mixes salt and sugar because both are "white powder" will ruin any recipe. Cleaning is washing, sorting and labelling the ingredients, and doing it **the same way every time**.
+
+This page is the first of three on **Data for Machine Learning**, after the Small Data articles on [NumPy](numpy-for-data.qmd) and [pandas](pandas-fundamentals.qmd). It assumes you can filter and group a DataFrame. The next pages are [Feature engineering & encoding](feature-engineering.qmd) and [Splits & data leakage](splits-and-leakage.qmd), and the lab that ties them together is [Lab#DA02-1: Catching data leakage](da02-1.qmd). The editors below are live Python in the browser (Pyodide with pandas and scikit-learn); the first load takes a few seconds.
+
+```{mermaid}
+flowchart LR
+  B["Step 1: schema check<br/>types, ranges, units"] --> C["Step 2: duplicates and<br/>inconsistent labels"]
+  C --> D["Step 3: missing values<br/>why are they missing?"]
+  D --> E["Step 4: outliers<br/>error or signal?"]
+  E --> F["Step 5: same steps as code<br/>fitted on train only"]
+```
+
+The order matters. Fix types before you count missing values (a number stored as text hides its gaps), and merge duplicate labels before you count categories.
+
+# Step 1: check the schema before anything else
+
+A **schema** is the contract of a table: which columns exist, what type each one has, and which values are allowed. Most cleaning bugs are schema bugs in disguise. An `income` column read as text because one row says `"n/a"`; a date read as a string; a `zip_code` read as an integer, so `08001` became `8001`; a `-999` that a sensor writes when it has no reading.
+
+Three questions to ask about every column:
+
+1. **Type.** Is it the type it should be? `df.dtypes` answers in one line. An `object` column that should be numeric is a red flag.
+2. **Range.** Are the values possible? An age of 212, a negative price, a percentage of 140.
+3. **Vocabulary.** For categories, what are the distinct values? `value_counts()` reveals `"Barcelona"`, `"barcelona "` and `"BCN"` as three different cities.
+
+The cell below builds a small, deliberately messy customer table and profiles it. Read the output top to bottom before running anything else: the profile is the to-do list.
+
+::: {.code-unit #ex-da02-1 data-id="Ex#DA02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Profile a messy table: types, gaps, duplicates, labels</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">cleaning</span> <span class="code-unit-tag">schema</span></div>
+</div>
+
+[Ex#DA02-1](#ex-da02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+
+raw = pd.DataFrame({
+    "customer": ["C01", "C02", "C03", "C03", "C04", "C05", "C06", "C07", "C08", "C09"],
+    "age": ["34", "51", "29", "29", "n/a", "45", "212", "38", "41", ""],
+    "city": ["Barcelona", "barcelona ", "BCN", "BCN", "Girona", "Girona", "Lleida", "Barcelona", None, "Tarragona"],
+    "income": [32000, 54000, 28000, 28000, 61000, -999, 47000, 39000, 52000, 410000],
+    "churned": [0, 1, 0, 0, 1, 0, 1, 0, 1, 0],
+})
+
+print("dtypes (age should be a number):")
+print(raw.dtypes, "\n")
+
+age = pd.to_numeric(raw["age"], errors="coerce")        # text that is not a number -> NaN
+print("age values that are not numbers:", raw.loc[age.isna(), "age"].tolist())
+print("impossible ages (> 110):", age[age > 110].tolist())
+print("sentinel incomes (-999):", int((raw["income"] == -999).sum()))
+print("exact duplicate rows:", int(raw.duplicated().sum()))
+print("\ncity labels as written:")
+print(raw["city"].value_counts(dropna=False))
+```
 :::
 
-# What this page will cover
+Five problems in ten rows: text in a numeric column, an impossible age, a sentinel value pretending to be an income, a duplicated customer, and one city spelled three ways. None of them raises an error. pandas will happily compute the mean income with `-999` inside it.
 
-Real data is messy; a model only sees what is left after cleaning.
+# Step 2: duplicates and inconsistent categories
 
-- Types, duplicates and inconsistent labels.
-- Outliers: error or signal?
-- Missing values: drop, fill or flag.
-- Imputation, and why it belongs inside the split.
+**Exact duplicates** are rows that are identical in every column. They usually come from a join that matched twice, or an export that ran twice. Keep one: `df.drop_duplicates()`. **Near duplicates** are harder: the same customer with a different capitalisation, or the same event logged one second apart. Decide what makes a row unique (here, `customer`) and deduplicate on that key, `drop_duplicates(subset=["customer"])`.
+
+Duplicates are not only a waste. If the same customer appears in both the training and the test set, the model is tested on a row it has already memorised. That is a form of leakage, and we will meet it again in [Splits & data leakage](splits-and-leakage.qmd).
+
+**Inconsistent categories** are the same thing written differently. The fix is a **normalising function** (strip spaces, lower-case) plus an explicit **mapping** for synonyms such as `"bcn" → "barcelona"`. Write the mapping down in code, not by hand in a spreadsheet: the next export will have the same mess, and you want the same fix.
+
+# Step 3: missing values, and why they are missing
+
+Before choosing *how* to fill a gap, ask *why* it is there. Statisticians since Donald Rubin (1976) name three **missingness mechanisms**, and they decide whether filling is safe:
+
+| Mechanism | Plain meaning | Everyday example | Is the observed data biased? |
+|:--|:--|:--|:--|
+| **MCAR**, missing completely at random | the gap has nothing to do with anything | a page of the survey got wet | no, only smaller |
+| **MAR**, missing at random | the gap depends on *other* columns you have | older customers skip the "app rating" question | yes, but fixable using those columns |
+| **MNAR**, missing not at random | the gap depends on the *missing value itself* | people with high incomes skip the income question | yes, and the data alone cannot tell you |
+
+The names are confusing (MAR is not random at all), so remember the examples. The cell below simulates the three cases on the same income column and compares the mean of what we can still see with the true mean.
+
+::: {.code-unit #ex-da02-2 data-id="Ex#DA02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Three ways to lose a value: MCAR, MAR and MNAR</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">missing values</span> <span class="code-unit-tag">bias</span></div>
+</div>
+
+[Ex#DA02-2](#ex-da02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 5000
+age = rng.uniform(20, 70, n)
+income = 20000 + 600 * age + rng.normal(0, 8000, n)      # older -> earns a bit more
+true_mean = income.mean()
+
+masks = {
+    "MCAR (wet page)":         rng.random(n) < 0.30,
+    "MAR (older skip more)":   rng.random(n) < (age - 20) / 60,
+    "MNAR (rich skip more)":   rng.random(n) < (income > np.quantile(income, 0.6)) * 0.7,
+}
+
+print(f"true mean income: {true_mean:9,.0f}\n")
+for name, missing in masks.items():
+    seen = income[~missing]
+    print(f"{name:24s} missing {missing.mean():5.1%}  mean of what we see {seen.mean():9,.0f}"
+          f"  bias {seen.mean() - true_mean:+8,.0f}")
+```
+:::
+
+MCAR only costs us rows: the mean stays honest. MAR biases the mean, but we have `age`, the column that explains the gaps, so a model that sees age (or an imputer that uses it) can correct for it. MNAR biases the mean and nothing in the table reveals it. With MNAR the honest move is often to **keep the fact that the value was missing** as information, because "did not answer" is itself a signal.
+
+## Imputation choices
+
+**Imputing** means filling a gap with a value. The simple choices, and when each fits:
+
+- **Drop the rows.** Fine when gaps are few and MCAR. Dangerous otherwise: you throw away exactly the customers who behave differently, and at prediction time you will still meet rows with gaps.
+- **Median** for numbers. Robust to outliers; the default for skewed columns such as income.
+- **Mean** for roughly symmetric numbers. Pulled by outliers, so check first.
+- **Most frequent (mode)** for categories, or a new category such as `"unknown"`.
+- **Missing indicator.** Add a column `income_was_missing` (0 or 1) next to the filled value. This keeps the MNAR signal and costs one column. scikit-learn does it with `SimpleImputer(add_indicator=True)`.
+
+More sophisticated imputers exist (`KNNImputer`, `IterativeImputer`, which predict a missing value from the other columns). They help with MAR data. Start simple, measure, and only then reach for them.
+
+One rule above all: the median or mean you fill with is a **statistic learned from data**, so it must be learned from the **training rows only**. If you compute it on the whole table and then split, the test rows have helped to fill themselves. We come back to this in Step 5.
+
+# Step 4: outliers, error or signal?
+
+An **outlier** is a value far from the rest. The question is never "how do I remove it?" but "**what is it?**":
+
+- An **error**: an age of 212, an income of `-999`, a temperature of 999 °C. Fix it if you can, otherwise set it to missing and impute.
+- A **rare but real** value: a customer who earns 410,000 a year. Deleting it teaches the model that rich customers do not exist. Keep it, but stop it from dominating the fit.
+
+Two common rules flag "far from the rest":
+
+- **IQR rule** (John Tukey's box plot fences): below `Q1 − 1.5·IQR` or above `Q3 + 1.5·IQR`, where IQR is the distance between the 25th and 75th percentiles. Built on quantiles, so the outliers cannot move the fences much.
+- **z-score rule**: more than 3 standard deviations from the mean. Simple, but the mean and the standard deviation are themselves pulled by the outliers, so a big outlier can hide itself.
+
+And three ways to tame a real outlier without deleting it:
+
+- **Winsorizing** (capping): clip values to, say, the 1st and 99th percentiles. `np.clip` or `Series.clip` does it.
+- **Transform**: `log1p` squeezes a long right tail. See [Feature engineering](feature-engineering.qmd).
+- **Robust scaling**: `RobustScaler` centres on the median and divides by the IQR, so one huge value does not squash everybody else.
+
+::: {.code-unit #ex-da02-3 data-id="Ex#DA02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Flag outliers with IQR and z-score, then winsorize</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">outliers</span> <span class="code-unit-tag">IQR</span></div>
+</div>
+
+[Ex#DA02-3](#ex-da02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(1)
+income = np.round(rng.lognormal(mean=10.5, sigma=0.35, size=200), -2)
+income[:3] = [410_000, 380_000, 1_200]          # two very rich customers, one typo
+
+q1, q3 = np.percentile(income, [25, 75])
+iqr = q3 - q1
+lo_fence, hi_fence = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+iqr_flag = (income < lo_fence) | (income > hi_fence)
+
+z = (income - income.mean()) / income.std()
+z_flag = np.abs(z) > 3
+
+print(f"IQR fences: {lo_fence:,.0f} .. {hi_fence:,.0f}  -> {iqr_flag.sum()} flagged")
+print(f"z-score > 3:                      -> {z_flag.sum()} flagged")
+print("flagged by IQR only:", np.sort(income[iqr_flag & ~z_flag]).astype(int))
+
+p1, p99 = np.percentile(income, [1, 99])
+capped = np.clip(income, p1, p99)
+print(f"\nwinsorized to [{p1:,.0f}, {p99:,.0f}]")
+print(f"mean before {income.mean():,.0f}  after {capped.mean():,.0f}  median {np.median(income):,.0f}")
+```
+:::
+
+The IQR rule catches more than the z-score rule: the two giant incomes inflate the standard deviation, so moderate outliers slip under "3 sd". Winsorizing pulls the mean back towards the median without deleting a single customer. Note that the typo of 1,200 is a different case: capping hides it, but the right fix is to call it missing.
+
+# Step 5: make cleaning deterministic and reproducible
+
+A cleaning step you did once, by hand, in a notebook cell you later deleted, does not exist. The test set, next month's data and the production server will all need **the same** cleaning. So we split cleaning into two kinds of step and write both as code:
+
+1. **Rules that learn nothing** from the data: fix types, map labels, turn sentinels such as `-999` into `NaN`, drop exact duplicates. These are plain functions. They can run on the whole table before the split, because they treat every row the same way and look at no other row.
+2. **Steps that learn a statistic**: the median used to impute, the percentiles used to cap, the median and IQR used to scale. These are **fitted** on the training rows only and then **applied** to the test rows, inside a scikit-learn `Pipeline`.
+
+A useful test: *would this step give a different result for row 7 if I deleted row 42?* If yes, it learns from the data and belongs inside the pipeline. The cell below puts the whole page together.
+
+::: {.code-unit #ex-da02-4 data-id="Ex#DA02-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A reproducible cleaning pipeline, fitted on train only</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pipeline</span></div>
+</div>
+
+[Ex#DA02-4](#ex-da02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import RobustScaler
+from sklearn.linear_model import LogisticRegression
+
+rng = np.random.default_rng(2)
+n = 400
+df = pd.DataFrame({
+    "age": rng.integers(18, 75, n).astype(float),
+    "income": np.round(rng.lognormal(10.5, 0.4, n), -2),
+    "visits": rng.poisson(6, n).astype(float),
+})
+df.loc[rng.random(n) < 0.08, "age"] = -999                 # sentinel
+df.loc[rng.random(n) < 0.12, "income"] = np.nan            # gaps
+logit = -2 + 0.04 * df["age"].clip(lower=18) - 0.3 * df["visits"] + 0.4 * df["income"].isna()
+df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+
+def clean_rules(d):
+    """Rules that learn nothing from the data: safe before the split."""
+    d = d.drop_duplicates().copy()
+    d["age"] = d["age"].replace(-999, np.nan)
+    return d
+
+df = clean_rules(df)
+X, y = df.drop(columns="churned"), df["churned"]
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=0, stratify=y)
+
+model = make_pipeline(
+    SimpleImputer(strategy="median", add_indicator=True),   # learns medians from train
+    RobustScaler(),                                          # learns median and IQR from train
+    LogisticRegression(max_iter=1000),
+)
+model.fit(X_tr, y_tr)
+imp = model.named_steps["simpleimputer"]
+print("medians learned from train only:", {c: float(v) for c, v in zip(X.columns, imp.statistics_.round(1))})
+print("columns after imputing:", list(imp.get_feature_names_out(X.columns)))
+print(f"test accuracy: {model.score(X_te, y_te):.3f}")
+```
+:::
+
+Read the output: the medians come from the training rows, two **indicator** columns appear (`missingindicator_age`, `missingindicator_income`), and the test rows are filled and scaled with numbers they never influenced. The same `model` object can now be saved and run on next month's data, and it will clean it in exactly the same way.
+
+# Summary
+
+| Problem | First question | Typical fix | Learns from data? |
+|:--|:--|:--|:--|
+| wrong type | is `object` hiding numbers? | `pd.to_numeric(errors="coerce")` | no |
+| sentinels (`-999`, `""`) | what does the source write for "no value"? | replace with `NaN` | no |
+| duplicates | what makes a row unique? | `drop_duplicates(subset=...)` | no |
+| inconsistent labels | how many spellings? | normalise + explicit mapping | no |
+| missing values | MCAR, MAR or MNAR? | median / mode + missing indicator | **yes**, fit on train |
+| outliers | error or rare but real? | fix errors; winsorize, `log1p` or `RobustScaler` | **yes**, fit on train |
+
+# FAQ
+
+**Should I always drop rows with missing values?** No. Dropping is safe only when gaps are few and MCAR, and your model will still meet gaps in production. A median plus a missing indicator is a better default.
+
+**Is it wrong to remove outliers?** Removing *errors* is right. Removing *real* extreme values teaches the model that they do not exist. Cap or transform them instead, and keep a note of the rule.
+
+**Why not fill gaps on the whole dataset before splitting? It is simpler.** Because the fill value then contains information from the test rows, and your test score becomes slightly too optimistic. The effect is small for a median and large for anything smarter. Make the habit unconditional: fit on train, apply to test. [Splits & data leakage](splits-and-leakage.qmd) shows how large the effect can get.
+
+**What is a missing indicator for?** It lets the model learn that "no answer" behaves differently from an average answer, which matters for MNAR data.
 
 # See also
 
+- [Feature engineering & encoding](feature-engineering.qmd), the next step after cleaning
 - [Splits & data leakage](splits-and-leakage.qmd)
+- [Lab#DA02-1: Catching data leakage](da02-1.qmd)
+- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd)
+- scikit-learn user guide: [Imputation of missing values](https://scikit-learn.org/stable/modules/impute.html){.external target="_blank"}

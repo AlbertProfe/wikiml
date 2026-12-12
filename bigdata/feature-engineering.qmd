@@ -1,22 +1,290 @@
 ---
 title: "Feature engineering & encoding"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - pandas
+    - scikit-learn
 ---
 
-::: {.callout-warning}
-# Draft
+# From columns to features
 
-This page is a placeholder: the planned outline, not the article yet.
+A **column** is what the database stores. A **feature** is what the model can learn from. Most models, from linear regression to neural networks, only understand numbers, and they understand them in a particular way: a bigger number means "more", and all numbers are on comparable scales. Feature engineering is the translation from the first to the second.
+
+An everyday picture: you are choosing a flat. The listing says *"3rd floor, 72 m², Gràcia, built 1965, available 1 March"*. You do not compare flats by those raw strings. In your head you turn them into features: price per square metre, "is there a lift?", "how far from my work?", "is it in a neighbourhood I like?". That translation is where most of the judgement lives, and it is exactly what this page is about.
+
+This is the second of three **Data for Machine Learning** pages. It follows [Data cleaning & missing values](data-cleaning.qmd) and leads to [Splits & data leakage](splits-and-leakage.qmd). The hands-on version is [Lab#DA02-2: Feature engineering with ColumnTransformer](da02-2.qmd). The editors below are live Python in the browser; the first load takes a few seconds.
+
+```{mermaid}
+flowchart LR
+  R["Raw table<br/>numbers, categories, dates"] --> N["Numbers<br/>impute, log, scale"]
+  R --> K["Categories<br/>impute, one-hot or ordinal"]
+  R --> D["Dates<br/>parts and cycles"]
+  N --> M["One numeric matrix<br/>ColumnTransformer output"]
+  K --> M
+  D --> M
+  M --> P["Model<br/>inside one Pipeline"]
+```
+
+Each column type gets its own small recipe, the recipes run side by side, and their outputs are glued into one matrix. scikit-learn names those two ideas `ColumnTransformer` (side by side) and `Pipeline` (one after another). We build up to them.
+
+# Numbers: scaling
+
+Imagine two features: `age` (20 to 70) and `income` (15,000 to 400,000). For a model that measures **distance** (k-nearest neighbours, k-means, SVMs) or that is trained by **gradient descent** with a penalty on large weights (regularised linear models, neural networks), income would dominate simply because its numbers are bigger. Scaling puts features on comparable footing. Tree-based models (decision trees, random forests, gradient boosting) split on one feature at a time and do not care about scale.
+
+The three scalers you will use most:
+
+| Scaler | Formula | Centre and spread from | Good for |
+|:--|:--|:--|:--|
+| `StandardScaler` | `(x − mean) / sd` | mean and standard deviation | roughly bell-shaped features |
+| `RobustScaler` | `(x − median) / IQR` | median and interquartile range | features with outliers |
+| `MinMaxScaler` | `(x − min) / (max − min)` | minimum and maximum | bounded inputs, e.g. pixel values |
+
+The cell scales the same income column, with one very rich customer, in all three ways and shows what happens to the **ordinary** customers.
+
+::: {.code-unit #ex-da02-5 data-id="Ex#DA02-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Three scalers, one outlier</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">scaling</span> <span class="code-unit-tag">outliers</span></div>
+</div>
+
+[Ex#DA02-5](#ex-da02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.preprocessing import StandardScaler, RobustScaler, MinMaxScaler
+
+rng = np.random.default_rng(3)
+income = np.round(rng.normal(38000, 7000, 99), -2)
+income = np.append(income, 410000).reshape(-1, 1)       # one very rich customer
+
+for scaler in [StandardScaler(), RobustScaler(), MinMaxScaler()]:
+    z = scaler.fit_transform(income).ravel()
+    ordinary = z[:-1]
+    print(f"{type(scaler).__name__:15s} ordinary customers span "
+          f"{ordinary.min():+6.2f} .. {ordinary.max():+6.2f}   the rich one: {z[-1]:+7.2f}")
+```
 :::
 
-# What this page will cover
+With `MinMaxScaler` the 99 ordinary customers are squashed into a sliver near 0, because one person defines the maximum. `StandardScaler` is less extreme but still shrinks them, since the outlier inflates the standard deviation. `RobustScaler` gives the ordinary customers a healthy spread and lets the outlier stay far away, where it belongs.
 
-Turn raw columns into numbers a model can learn from.
+# Numbers: skew and log or power transforms
 
-- Scaling and normalizing.
-- Categorical encoding: one-hot and ordinal.
-- Dates and text as features.
-- `ColumnTransformer` and `Pipeline` from scikit-learn.
+Money, counts, waiting times and city sizes are usually **right-skewed**: most values are small, a few are huge. A model that assumes "one more euro always means the same" struggles with that shape. A **log transform** turns ratios into differences: going from 20,000 to 40,000 becomes the same step as 200,000 to 400,000. Use `np.log1p(x)` (that is, `log(1 + x)`) so that zeros are allowed.
+
+When you want scikit-learn to pick the transform for you, `PowerTransformer` fits a Yeo-Johnson transform that makes a feature as bell-shaped as it can, and it handles zeros and negatives. Like every scaler, it **learns** a parameter from the data, so it is fitted on the training rows only.
+
+::: {.code-unit #ex-da02-6 data-id="Ex#DA02-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Measure skew, then log1p and Yeo-Johnson</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">skew</span></div>
+</div>
+
+[Ex#DA02-6](#ex-da02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.preprocessing import PowerTransformer
+
+def skew(x):
+    x = np.asarray(x, dtype=float).ravel()
+    return float(np.mean(((x - x.mean()) / x.std()) ** 3))
+
+rng = np.random.default_rng(4)
+waits = rng.exponential(scale=12, size=1000)            # minutes waiting for support
+spend = rng.lognormal(mean=4, sigma=1.0, size=1000)     # euros spent per month
+
+for name, x in [("waits", waits), ("spend", spend)]:
+    yj = PowerTransformer(method="yeo-johnson").fit_transform(x.reshape(-1, 1))
+    print(f"{name:6s} skew raw {skew(x):5.2f}   log1p {skew(np.log1p(x)):5.2f}   yeo-johnson {skew(yj):5.2f}")
+```
+:::
+
+A skew of 0 is symmetric. The raw columns are strongly right-skewed (around 2 or more), `log1p` brings them close to symmetric, and Yeo-Johnson finishes the job. Check the shape before and after; do not transform by habit.
+
+# Categories: encoding
+
+A model cannot multiply "Girona" by a weight. We need numbers, and the trap is to use numbers that imply an order that does not exist.
+
+- **One-hot encoding** makes one 0/1 column per category: `city_Barcelona`, `city_Girona`, `city_Lleida`. No fake order. The default for nominal categories (cities, colours, product types). `OneHotEncoder(handle_unknown="ignore")` turns a category never seen in training into all zeros instead of crashing.
+- **Ordinal encoding** maps categories to 0, 1, 2 **in an order you choose**. Right for genuinely ordered categories (`basic < plus < premium`, `S < M < L`), wrong for cities: it would tell a linear model that Lleida is "twice" Girona.
+
+::: {.code-unit #ex-da02-7 data-id="Ex#DA02-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One-hot vs. ordinal, and an unseen category</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">encoding</span></div>
+</div>
+
+[Ex#DA02-7](#ex-da02-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import pandas as pd
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
+
+train = pd.DataFrame({"city": ["Barcelona", "Girona", "Lleida", "Barcelona"],
+                      "plan": ["basic", "premium", "plus", "basic"]})
+new = pd.DataFrame({"city": ["Tarragona"], "plan": ["plus"]})   # a city never seen
+
+ohe = OneHotEncoder(handle_unknown="ignore", sparse_output=False).fit(train[["city"]])
+print(pd.DataFrame(ohe.transform(train[["city"]]), columns=ohe.get_feature_names_out()))
+print("unseen city ->", ohe.transform(new[["city"]]))
+
+ord_enc = OrdinalEncoder(categories=[["basic", "plus", "premium"]]).fit(train[["plan"]])
+print("\nplan as ordered numbers:", ord_enc.transform(train[["plan"]]).ravel())
+```
+:::
+
+## High cardinality and target encoding
+
+One-hot works for a handful of categories. For a column like `zip_code` or `product_id` with thousands of values it creates thousands of sparse columns. Options: group rare categories into `"other"` (`OneHotEncoder(min_frequency=...)`), hash them, or use **target encoding**, which replaces each category by the average target in that category ("the churn rate of customers in 08012").
+
+Target encoding is powerful and **dangerous**. It looks at the label. If you compute "churn rate per zip code" on all rows and then evaluate on the same rows, each row has helped to encode itself, and a zip code with one customer gets encoded as that customer's own label. That is a leak, in its purest form. scikit-learn's `TargetEncoder` protects you by using **cross fitting** inside `fit_transform`: each row is encoded with statistics from the other folds. Even so, it must sit inside a `Pipeline` so that it is fitted on training folds only. More in [Splits & data leakage](splits-and-leakage.qmd).
+
+# Dates and cycles
+
+A timestamp is not a feature. `2026-12-12 14:47` as a single number (seconds since 1970) only says "later is bigger". The useful information is in its **parts**: hour of day, day of week, month, "is it a holiday?", "days since last purchase".
+
+Some parts are **cyclical**: hour 23 is next to hour 0, December is next to January. Encoded as plain numbers, 23 and 0 look maximally far apart. The fix is to place them on a circle with two features, `sin(2π·h/24)` and `cos(2π·h/24)`. Like a clock face: 23:00 and 00:00 are neighbours on the dial.
+
+::: {.code-unit #ex-da02-8 data-id="Ex#DA02-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Date parts and cyclical hour features</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">datetime</span></div>
+</div>
+
+[Ex#DA02-8](#ex-da02-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+
+ts = pd.to_datetime(pd.Series(["2026-12-12 23:10", "2026-12-13 00:20", "2026-12-13 12:00",
+                               "2026-12-14 06:00"]))
+f = pd.DataFrame({
+    "hour": ts.dt.hour,
+    "dow": ts.dt.day_of_week,                 # Monday = 0
+    "is_weekend": (ts.dt.day_of_week >= 5).astype(int),
+    "hour_sin": np.sin(2 * np.pi * ts.dt.hour / 24).round(3),
+    "hour_cos": np.cos(2 * np.pi * ts.dt.hour / 24).round(3),
+})
+print(f)
+
+def gap(a, b):
+    return np.hypot(f.hour_sin[a] - f.hour_sin[b], f.hour_cos[a] - f.hour_cos[b])
+
+print(f"\n23h vs 00h: plain gap {abs(f.hour[0] - f.hour[1])}, circle gap {gap(0, 1):.2f}")
+print(f"23h vs 12h: plain gap {abs(f.hour[0] - f.hour[2])}, circle gap {gap(0, 2):.2f}")
+```
+:::
+
+On the circle, 23:00 and 00:00 are close and noon is far from both, as a person would say.
+
+# Interactions and domain features
+
+Sometimes the best feature is one you invent from two others, using what you know about the problem. A bank does not care about `debt` or `income` alone, it cares about `debt / income`. A shop cares about `spend / visits` (basket size). A model can, in principle, discover such ratios on its own; a linear model cannot, and every model learns faster from a good hint.
+
+Two rules keep domain features honest. They must use only information **available at prediction time** (no "days until the customer left"), and if they need a statistic from the data (an average per group, say), that statistic must be fitted on training rows, inside the pipeline.
+
+# Putting it together: ColumnTransformer + Pipeline
+
+Here is the whole page in one object. A `ColumnTransformer` sends each group of columns through its own mini pipeline: numbers are imputed and scaled, the skewed `spend` is also logged; categories are imputed and one-hot encoded. A `Pipeline` then feeds the result to a model. Calling `fit` fits every step on the training rows, in order. Calling `predict` or `score` applies the fitted steps to new rows without learning anything from them.
+
+::: {.code-unit #ex-da02-9 data-id="Ex#DA02-9" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One object from raw table to prediction</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">ColumnTransformer</span> <span class="code-unit-tag">Pipeline</span></div>
+</div>
+
+[Ex#DA02-9](#ex-da02-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(5)
+n = 600
+df = pd.DataFrame({
+    "age": rng.integers(18, 75, n).astype(float),
+    "spend": rng.lognormal(4, 1.0, n),
+    "city": rng.choice(["Barcelona", "Girona", "Lleida", "Tarragona"], n),
+    "plan": rng.choice(["basic", "plus", "premium"], n, p=[0.6, 0.3, 0.1]),
+})
+df.loc[rng.random(n) < 0.1, "spend"] = np.nan
+df.loc[rng.random(n) < 0.05, "city"] = np.nan
+logit = 1.0 - 0.6 * np.log1p(df["spend"].fillna(50)) + 1.0 * (df["plan"] == "basic") + 0.02 * (df["age"] - 45)
+df["churned"] = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+
+prep = ColumnTransformer([
+    ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), ["age"]),
+    ("skewed", make_pipeline(SimpleImputer(strategy="median"),
+                             FunctionTransformer(np.log1p, feature_names_out="one-to-one"),
+                             StandardScaler()), ["spend"]),
+    ("cat", make_pipeline(SimpleImputer(strategy="most_frequent"),
+                          OneHotEncoder(handle_unknown="ignore")), ["city", "plan"]),
+])
+model = Pipeline([("prep", prep), ("clf", LogisticRegression(max_iter=1000))])
+
+X, y = df.drop(columns="churned"), df["churned"]
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+model.fit(X_tr, y_tr)
+print("features the model sees:")
+print(list(model.named_steps["prep"].get_feature_names_out()))
+print(f"\ntest accuracy: {model.score(X_te, y_te):.3f}")
+```
+:::
+
+Three things to notice. The model sees 9 clean numeric features, and `get_feature_names_out()` tells you exactly which, so you can explain a weight later. There is not a single `fit` call on the test rows. And the whole recipe is one object: save it, load it next month, and it will impute, log, scale and encode new data exactly as it did today.
+
+# Summary
+
+| Column type | Problem | Tool | Learns from data? |
+|:--|:--|:--|:--|
+| number, different scales | big numbers dominate | `StandardScaler`, `RobustScaler`, `MinMaxScaler` | yes |
+| number, right-skewed | a few huge values | `np.log1p`, `PowerTransformer` | log: no; power: yes |
+| category, no order | text, fake order | `OneHotEncoder(handle_unknown="ignore")` | yes (the vocabulary) |
+| category, real order | text | `OrdinalEncoder(categories=[...])` | no, if you give the order |
+| category, thousands of values | too many columns | rare-grouping, hashing, `TargetEncoder` (careful) | yes, and target encoding sees y |
+| date and time | one number hides the pattern | parts + `sin`/`cos` for cycles | no |
+| two related columns | the model misses the ratio | domain features such as `debt / income` | usually no |
+| everything | steps applied by hand | `ColumnTransformer` + `Pipeline` | fitted on train only |
+
+# FAQ
+
+**Do I always need to scale?** No. Tree-based models do not care. Distance-based models, regularised linear models and neural networks do. When in doubt, scale inside the pipeline: it rarely hurts.
+
+**Should I log-transform the target too?** For a skewed regression target (prices, durations) it often helps. scikit-learn's `TransformedTargetRegressor` fits on `log1p(y)` and converts predictions back for you.
+
+**Why does one-hot encoding drop nothing? I read that you must drop one column.** Dropping one level (`drop="first"`) matters for unregularised linear regression, where the all-ones columns are perfectly collinear. With regularisation, and for most other models, keeping all levels is fine and easier to read.
+
+**Is target encoding cheating?** Not if it is fitted on training data only, with cross fitting. It is cheating when it is computed on the whole dataset before splitting. That is the leak we hunt in [Lab#DA02-1](da02-1.qmd).
 
 # See also
 
-- [Lab#DA02-2: Feature engineering with ColumnTransformer](da02-2.qmd)
+- [Lab#DA02-2: Feature engineering with ColumnTransformer](da02-2.qmd), the lab for this page
+- [Data cleaning & missing values](data-cleaning.qmd)
+- [Splits & data leakage](splits-and-leakage.qmd)
+- scikit-learn user guide: [Preprocessing data](https://scikit-learn.org/stable/modules/preprocessing.html){.external target="_blank"} and [Column transformer with mixed types](https://scikit-learn.org/stable/auto_examples/compose/plot_column_transformer_mixed_types.html){.external target="_blank"}

@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data leakage simulator · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive data leakage simulator: fit the imputer, scaler and feature selector before the split (leaky) or on the training rows only (clean), and compare the apparent test score with the honest one and with the score on fresh unseen data.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--train:#2780e3;--train-a:rgba(39,128,227,.28);--test:#e07b00;--test-a:rgba(224,123,0,.28);--leak:#d6003a;--clean:#2b9a3e;--unseen:#6f42c1;--inf:#f0ad4e;--chance:#6c757d;--danger:#d6003a;--ok:#2b9a3e;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--train:#9ccfd8;--train-a:rgba(156,207,216,.30);--test:#f6c177;--test-a:rgba(246,193,119,.30);--leak:#eb6f92;--clean:#a6da95;--unseen:#c4a7e7;--inf:#f6c177;--chance:#908caa;--danger:#eb6f92;--ok:#a6da95;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.bad b{color:var(--danger)}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.pill.good b{color:var(--ok)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto}
+#cDist{aspect-ratio:1.6/1}
+#cSel{aspect-ratio:2.2/1}
+#cScore{aspect-ratio:1.6/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+.hint{color:var(--muted);font-size:.78rem}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.78rem;color:var(--muted);margin-top:4px}
+.legend i{display:inline-block;width:12px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.legend i.ln{height:3px;vertical-align:2px}
+.controls{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px 18px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+select{font:inherit;font-size:.85rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.story{font-size:.88rem}
+.story p{margin:.2rem 0}
+.story b.lk{color:var(--leak)}
+.story b.cl{color:var(--clean)}
+.hide{display:none!important}
+@media (max-width:980px){.controls{grid-template-columns:repeat(3,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media (max-width:420px){.controls{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Data leakage simulator</h1>
+    <span class="sub">impute → scale → select k features → logistic regression, fitted before or after the split</span>
+    <span class="sp"></span>
+    <a class="ghost standalone-only" href="splits-and-leakage.html#interactive-data-leakage-simulator">← Splits &amp; data leakage</a>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="card controls">
+    <div class="btns">
+      <select id="sPreset" aria-label="Preset">
+        <option value="standard">Standard</option>
+        <option value="shift">Outlier shift in test</option>
+        <option value="small">Small sample + noise</option>
+        <option value="highdim" selected>High-dimensional noise selection</option>
+        <option value="proxy">Target proxy</option>
+      </select>
+      <button class="btn" id="bResample" type="button">Resample</button>
+      <button class="btn alt" id="bAvg" type="button" title="Run 30 fresh datasets and average the four scores">Average 30 runs</button>
+    </div>
+    <div class="sl">
+      <div class="lab">rows n<span id="lN">100</span></div>
+      <input type="range" id="sN" min="40" max="600" step="10" value="100" aria-label="Number of rows">
+    </div>
+    <div class="sl">
+      <div class="lab">test share<span id="lT">30%</span></div>
+      <input type="range" id="sT" min="10" max="50" step="5" value="30" aria-label="Test share">
+    </div>
+    <div class="sl">
+      <div class="lab">features kept k <span id="lK">10</span></div>
+      <input type="range" id="sK" min="1" max="30" step="1" value="10" aria-label="Features kept by the selector">
+    </div>
+  </div>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>features</b><span id="rP">0</span></div>
+    <div class="pill"><b>train / test</b><span id="rSplit">0 / 0</span></div>
+    <div class="pill"><b>leaky test</b><span id="rLT">0</span></div>
+    <div class="pill"><b>clean test</b><span id="rCT">0</span></div>
+    <div class="pill"><b>true unseen</b><span id="rU">0</span></div>
+    <div class="pill bad" id="pGap"><b>optimism gap</b><span id="rGap">0</span></div>
+    <div class="pill hide" id="pAvg"><b>averaged</b><span id="rAvg">30 runs</span></div>
+  </div>
+
+  <div class="row" style="margin-top:0">
+    <span class="hint">Show</span>
+    <div class="seg" id="views">
+      <button type="button" data-v="both" class="on">Side by side</button><button type="button" data-v="leaky">Leaky only</button><button type="button" data-v="clean">Clean only</button>
+    </div>
+    <span class="hint" id="viewHint">Leaky: fit imputer, scaler and selector on all rows, then split. Clean: split first, fit on the training rows only.</span>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Feature x1: train vs. test rows <small class="hint">and what each pipeline learned from them</small></h2>
+        <canvas id="cDist" aria-label="Histograms of feature x1 for train and test rows, with the mean and spread fitted by the leaky and the clean pipeline"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--train-a);border:1px solid var(--train)"></i>train rows</span>
+          <span><i style="background:var(--test-a);border:1px solid var(--test)"></i>test rows</span>
+          <span class="lg-leak"><i class="ln" style="background:var(--leak)"></i>leaky fit: mean ± 1 sd (all rows)</span>
+          <span class="lg-clean"><i class="ln" style="background:var(--clean)"></i>clean fit: mean ± 1 sd (train only)</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Feature selector <small class="hint">|correlation with the label| per feature; filled = kept</small></h2>
+        <canvas id="cSel" aria-label="Correlation of every feature with the label, as the leaky and the clean selector saw it, with the kept features filled in"></canvas>
+        <div class="legend">
+          <span class="lg-leak"><i style="background:var(--leak)"></i>kept by leaky selector</span>
+          <span class="lg-clean"><i style="background:var(--clean)"></i>kept by clean selector</span>
+          <span><i style="background:var(--inf)"></i>truly informative feature (▲)</span>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Accuracy: what you report vs. what you get</h2>
+        <canvas id="cScore" aria-label="Bar chart: test accuracy and accuracy on fresh unseen data for the leaky and the clean pipeline"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--test)"></i>score on your test split</span>
+          <span><i style="background:var(--unseen)"></i>score on 2,000 fresh unseen rows</span>
+          <span><i class="ln" style="background:var(--chance)"></i>chance (50%)</span>
+        </div>
+      </div>
+      <div class="card story" id="story" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- presets ----------
+  // eff: class-mean separation (in sd) of each informative feature, by index
+  var PRESETS = {
+    standard: { n: 300, t: 25, k: 6, p: 6, eff: [1.0, 0.6], miss: 0.10,
+      story: "<p><b>Standard.</b> Six features, two of them useful, 10% of x1 missing. The leaky pipeline computes the imputer's fill value, the scaler's mean and sd, and the selector's ranking on <i>all</i> rows, test rows included.</p><p>Look at the left plot: the <b class=\"lk\">leaky</b> and <b class=\"cl\">clean</b> means are close, and with k = all features the selector keeps everything. The gap is small: a mean and an sd are only two numbers, they cannot memorise labels. Small, but not zero, and it is still cheating.</p>" },
+    shift: { n: 300, t: 25, k: 6, p: 6, eff: [1.0, 0.6], miss: 0.10, shift: 1.2, glitch: 0.12,
+      story: "<p><b>Outlier shift in test.</b> The test rows (and the future rows) come from a later period: x1 drifted upwards and 12% of them are sensor glitches far to the right.</p><p>Watch the <b class=\"lk\">leaky</b> mean and sd get dragged towards the orange test rows: test statistics bleed into the fitted scaler and imputer. The <b class=\"cl\">clean</b> fit never saw them. The scores barely move here, which is the honest lesson: statistics that ignore the label leak <i>information</i>, but usually little <i>score</i>. The leaks that hurt are the ones that look at y.</p>" },
+    small: { n: 60, t: 30, k: 5, p: 60, eff: [0.7], miss: 0.10,
+      story: "<p><b>Small sample + noise.</b> 60 rows, 60 features, only x1 carries signal. The selector keeps the 5 features most correlated with the label.</p><p>With so few rows, some noise features correlate with y by pure chance. The <b class=\"lk\">leaky</b> selector ranks features using the test labels too, so it keeps exactly the noise that happens to agree with <i>this</i> test split. Its test score is flattered; on fresh rows it falls back. Press Resample a few times, then Average 30 runs.</p>" },
+    highdim: { n: 100, t: 30, k: 10, p: 400, eff: [0.4], miss: 0.10,
+      story: "<p><b>High-dimensional noise selection.</b> 100 rows, 400 features, one weakly useful. This is the classic trap from genomics and text: select the top 10 features on the whole dataset, then split and evaluate.</p><p>The <b class=\"lk\">leaky</b> selector picks 10 noise features that happen to line up with every label, test labels included, and the model looks good on the test split. On fresh rows it drops to about chance. The <b class=\"cl\">clean</b> pipeline selects on the training rows only, so its test score is already the honest one.</p>" },
+    proxy: { n: 300, t: 25, k: 7, p: 7, eff: [0.7, 0.4], miss: 0.10, proxy: true,
+      story: "<p><b>Target proxy.</b> The last feature, x7, is <i>collections calls</i>, recorded <i>after</i> a customer defaulted. It almost equals the label, so it ranks first and the <b class=\"lk\">leaky</b> model scores close to 100%.</p><p>At prediction time x7 does not exist yet (the fresh rows have it missing, so the imputer fills its mean), and the score collapses. Fitting after the split does not cure this one: <b class=\"cl\">clean</b> here also means asking, for every column, <i>will I know this when I predict?</i>, and dropping x7.</p>" }
+  };
+
+  var S = { preset: "highdim", n: 100, t: 30, k: 10, view: "both", seed: 8, avg: null };
+
+  // ---------- random ----------
+  function mulberry32(a) {
+    return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function gauss(r) { var u = 1 - r(), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+  // ---------- data ----------
+  // later = rows from the test period / the future (shift preset)
+  function makeRows(cfg, n, r, opts) {
+    var X = [], y = [], p = cfg.p;
+    for (var i = 0; i < n; i++) {
+      var yi = r() < 0.5 ? 1 : 0, row = new Array(p);
+      for (var j = 0; j < p; j++) {
+        var e = cfg.eff[j] || 0, z = gauss(r) + (yi ? e / 2 : -e / 2);
+        row[j] = z;
+      }
+      if (cfg.proxy) row[p - 1] = yi * 2 + gauss(r) * 0.35;
+      // x1 in realistic raw units, e.g. "age": mean 50, sd 10
+      var x1 = 50 + 10 * row[0];
+      if (opts.later && cfg.shift) {
+        x1 += 10 * cfg.shift;
+        if (r() < cfg.glitch) x1 += 60 + 20 * r();
+      }
+      row[0] = x1;
+      if (r() < cfg.miss) row[0] = NaN;
+      if (cfg.proxy && opts.future) row[p - 1] = NaN;
+      X.push(row); y.push(yi);
+    }
+    return { X: X, y: y };
+  }
+
+  // ---------- pipeline: impute (mean) -> scale (z) -> select k by |corr| -> logistic regression ----------
+  function fitPrep(X, y, rows, cols, k) {
+    var p = X[0].length, mean = new Array(p).fill(0), sd = new Array(p).fill(1), corr = new Array(p).fill(0);
+    cols.forEach(function (j) {
+      var s = 0, c = 0;
+      rows.forEach(function (i) { var v = X[i][j]; if (!isNaN(v)) { s += v; c++; } });
+      var m = c ? s / c : 0, q = 0;
+      rows.forEach(function (i) { var v = X[i][j]; if (isNaN(v)) v = m; q += (v - m) * (v - m); });
+      mean[j] = m; sd[j] = Math.sqrt(q / rows.length) || 1;
+      var my = 0; rows.forEach(function (i) { my += y[i]; }); my /= rows.length;
+      var sxy = 0, syy = 0, sxx = 0;
+      rows.forEach(function (i) { var v = X[i][j]; if (isNaN(v)) v = m; var a = (v - m) / sd[j], b = y[i] - my; sxy += a * b; sxx += a * a; syy += b * b; });
+      corr[j] = (sxx > 0 && syy > 0) ? Math.abs(sxy / Math.sqrt(sxx * syy)) : 0;
+    });
+    var order = cols.slice().sort(function (a, b) { return corr[b] - corr[a]; });
+    return { mean: mean, sd: sd, corr: corr, keep: order.slice(0, Math.min(k, order.length)) };
+  }
+  function transform(prep, row) {
+    return prep.keep.map(function (j) { var v = row[j]; if (isNaN(v)) v = prep.mean[j]; return (v - prep.mean[j]) / prep.sd[j]; });
+  }
+  function fitLogit(Z, y) {
+    var d = Z[0].length, w = new Array(d).fill(0), b = 0, n = Z.length, lr = 0.3, lam = 0.01;
+    for (var it = 0; it < 200; it++) {
+      var gw = new Array(d).fill(0), gb = 0;
+      for (var i = 0; i < n; i++) {
+        var s = b; for (var j = 0; j < d; j++) s += w[j] * Z[i][j];
+        var e = 1 / (1 + Math.exp(-s)) - y[i];
+        for (j = 0; j < d; j++) gw[j] += e * Z[i][j];
+        gb += e;
+      }
+      for (j = 0; j < d; j++) w[j] -= lr * (gw[j] / n + lam * w[j]);
+      b -= lr * gb / n;
+    }
+    return { w: w, b: b };
+  }
+  function accuracy(model, prep, X, y, idx) {
+    var ok = 0;
+    idx.forEach(function (i) {
+      var z = transform(prep, X[i]), s = model.b;
+      for (var j = 0; j < z.length; j++) s += model.w[j] * z[j];
+      if ((s > 0 ? 1 : 0) === y[i]) ok++;
+    });
+    return ok / idx.length;
+  }
+  function range(n) { var a = []; for (var i = 0; i < n; i++) a.push(i); return a; }
+
+  function runOnce(seed) {
+    var cfg = PRESETS[S.preset], r = mulberry32(seed);
+    var cfgRun = Object.assign({}, cfg, { p: cfg.p });
+    var nTest = Math.max(4, Math.round(S.n * S.t / 100)), nTrain = S.n - nTest;
+    var tr = makeRows(cfgRun, nTrain, r, {}), te = makeRows(cfgRun, nTest, r, { later: true });
+    var X = tr.X.concat(te.X), y = tr.y.concat(te.y);
+    var trainIdx = range(nTrain), testIdx = range(nTest).map(function (i) { return i + nTrain; }), allIdx = range(S.n);
+    var p = cfg.p, allCols = range(p), cleanCols = cfg.proxy ? range(p - 1) : allCols;
+    var k = Math.min(S.k, p);
+    // leaky: every statistic sees every row (and every column)
+    var pL = fitPrep(X, y, allIdx, allCols, k);
+    var mL = fitLogit(trainIdx.map(function (i) { return transform(pL, X[i]); }), trainIdx.map(function (i) { return y[i]; }));
+    // clean: statistics from the training rows only (and only columns known at prediction time)
+    var pC = fitPrep(X, y, trainIdx, cleanCols, Math.min(k, cleanCols.length));
+    var mC = fitLogit(trainIdx.map(function (i) { return transform(pC, X[i]); }), trainIdx.map(function (i) { return y[i]; }));
+    var fu = makeRows(cfgRun, 2000, mulberry32(seed * 7919 + 13), { later: true, future: true });
+    var fIdx = range(2000);
+    return {
+      cfg: cfg, X: X, y: y, trainIdx: trainIdx, testIdx: testIdx, pL: pL, pC: pC, k: k,
+      leakyTest: accuracy(mL, pL, X, y, testIdx), cleanTest: accuracy(mC, pC, X, y, testIdx),
+      leakyUnseen: accuracy(mL, pL, fu.X, fu.y, fIdx), cleanUnseen: accuracy(mC, pC, fu.X, fu.y, fIdx)
+    };
+  }
+
+  // ---------- drawing ----------
+  var C = {};
+  function readColors() {
+    var cs = getComputedStyle(document.documentElement);
+    ["bg", "card", "fg", "muted", "line", "grid", "axis", "train", "train-a", "test", "test-a", "leak", "clean", "unseen", "inf", "chance"].forEach(function (k) { C[k] = cs.getPropertyValue("--" + k).trim(); });
+  }
+  function Plot(id, m) { this.c = $(id); this.ctx = this.c.getContext("2d"); this.m = m; this.w = 0; this.h = 0; this.d = 0; }
+  Plot.prototype.begin = function () {
+    var r = this.c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    var w = Math.max(20, Math.round(r.width)), h = Math.max(20, Math.round(r.height));
+    if (w !== this.w || h !== this.h || d !== this.d) { this.w = w; this.h = h; this.d = d; this.c.width = Math.round(w * d); this.c.height = Math.round(h * d); }
+    this.ctx.setTransform(d, 0, 0, d, 0, 0);
+    this.L = this.m[0]; this.T = this.m[1]; this.pw = w - this.m[0] - this.m[2]; this.ph = h - this.m[1] - this.m[3];
+    this.ctx.clearRect(0, 0, w, h);
+  };
+  function text(ctx, s, x, y, col, align, base, font) {
+    ctx.fillStyle = col; ctx.textAlign = align || "left"; ctx.textBaseline = base || "alphabetic";
+    ctx.font = font || "11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif"; ctx.fillText(s, x, y);
+  }
+  var pDist = new Plot("cDist", [34, 10, 10, 26]), pSel = new Plot("cSel", [34, 8, 10, 22]), pScore = new Plot("cScore", [38, 14, 10, 40]);
+  var R = null;
+
+  function showL() { return S.view !== "clean"; }
+  function showC() { return S.view !== "leaky"; }
+
+  function drawDist() {
+    var P = pDist; P.begin(); var ctx = P.ctx;
+    var vals = function (idx) { return idx.map(function (i) { return R.X[i][0]; }).filter(function (v) { return !isNaN(v); }); };
+    var tr = vals(R.trainIdx), te = vals(R.testIdx), all = tr.concat(te);
+    var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
+    [R.pL, R.pC].forEach(function (pp) { lo = Math.min(lo, pp.mean[0] - pp.sd[0]); hi = Math.max(hi, pp.mean[0] + pp.sd[0]); });
+    var pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+    var nb = 28, bw = (hi - lo) / nb;
+    function hist(v) { var h = new Array(nb).fill(0); v.forEach(function (x) { var b = Math.min(nb - 1, Math.max(0, Math.floor((x - lo) / bw))); h[b]++; }); return h.map(function (c) { return c / (v.length || 1) / bw; }); }
+    var hT = hist(tr), hE = hist(te), ymax = Math.max.apply(null, hT.concat(hE)) * 1.32 || 1;
+    var X = function (v) { return P.L + (v - lo) / (hi - lo) * P.pw; }, Y = function (v) { return P.T + P.ph - v / ymax * P.ph; };
+    ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(P.L, P.T + P.ph + .5); ctx.lineTo(P.L + P.pw, P.T + P.ph + .5); ctx.stroke();
+    var step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 5))); if ((hi - lo) / step > 10) step *= 2; if ((hi - lo) / step > 10) step *= 2.5;
+    for (var t = Math.ceil(lo / step) * step; t <= hi; t += step) { text(ctx, String(Math.round(t)), X(t), P.T + P.ph + 14, C.muted, "center"); }
+    text(ctx, "density", 4, P.T + 10, C.muted, "left");
+    [[hT, C["train-a"], C.train], [hE, C["test-a"], C.test]].forEach(function (s) {
+      ctx.fillStyle = s[1]; ctx.strokeStyle = s[2]; ctx.lineWidth = 1;
+      s[0].forEach(function (v, b) { if (!v) return; var x0 = X(lo + b * bw), x1 = X(lo + (b + 1) * bw); ctx.fillRect(x0, Y(v), x1 - x0 - 1, P.T + P.ph - Y(v)); ctx.strokeRect(x0 + .5, Y(v) + .5, x1 - x0 - 2, P.T + P.ph - Y(v) - 1); });
+    });
+    function fit(pp, col, row, label) {
+      var yy = P.T + 8 + row * 16, m = pp.mean[0], s = pp.sd[0];
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(X(m - s), yy); ctx.lineTo(X(m + s), yy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(X(m - s), yy - 4); ctx.lineTo(X(m - s), yy + 4); ctx.moveTo(X(m + s), yy - 4); ctx.lineTo(X(m + s), yy + 4); ctx.stroke();
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(m), yy); ctx.lineTo(X(m), P.T + P.ph); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(m), yy, 3.5, 0, 7); ctx.fill();
+      var lx = X(m + s) + 6, al = "left"; if (lx > P.L + P.pw - 120) { lx = X(m - s) - 6; al = "right"; }
+      text(ctx, label + " " + m.toFixed(1) + " ± " + s.toFixed(1), lx, yy + 4, col, al, "alphabetic", "600 11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
+    }
+    if (showL()) fit(R.pL, C.leak, 0, "leaky");
+    if (showC()) fit(R.pC, C.clean, showL() ? 1 : 0, "clean");
+  }
+
+  function drawSel() {
+    var P = pSel; P.begin(); var ctx = P.ctx, p = R.cfg.p;
+    var rows = []; if (showL()) rows.push(["leaky", R.pL, C.leak]); if (showC()) rows.push(["clean", R.pC, C.clean]);
+    var cmax = 0; rows.forEach(function (rw) { rw[1].corr.forEach(function (c) { cmax = Math.max(cmax, c); }); }); cmax = Math.max(cmax * 1.1, 0.2);
+    var bandH = P.ph / rows.length, bw = P.pw / p;
+    rows.forEach(function (rw, ri) {
+      var top = P.T + ri * bandH, base = top + bandH - 4, hgt = bandH - 18, keep = {};
+      rw[1].keep.forEach(function (j) { keep[j] = true; });
+      ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(P.L, base + .5); ctx.lineTo(P.L + P.pw, base + .5); ctx.stroke();
+      var inf = 0;
+      // two passes: grey bars first, kept bars on top (at least 2 px wide, so they stay visible with 400 features)
+      [false, true].forEach(function (pass) {
+        for (var j = 0; j < p; j++) {
+          if (!!keep[j] !== pass) continue;
+          var c = rw[1].corr[j], x = P.L + j * bw, h = c / cmax * hgt, wd = Math.max(pass ? 2 : 1, bw - (bw > 3 ? 2 : 0));
+          ctx.fillStyle = pass ? rw[2] : C.line;
+          ctx.fillRect(Math.round(x + (bw > 3 ? 1 : 0)), base - h, wd, h);
+        }
+      });
+      for (var j = 0; j < p; j++) {
+        var isInf = (R.cfg.eff[j] || 0) > 0 || (R.cfg.proxy && j === p - 1);
+        if (!isInf) continue;
+        var x = P.L + j * bw, h = rw[1].corr[j] / cmax * hgt;
+        ctx.fillStyle = C.inf; ctx.beginPath(); ctx.moveTo(x + bw / 2, base - h - 9); ctx.lineTo(x + bw / 2 - 4, base - h - 2); ctx.lineTo(x + bw / 2 + 4, base - h - 2); ctx.closePath(); ctx.fill();
+        if (keep[j]) inf++;
+      }
+      text(ctx, rw[0], 4, top + 12, rw[2], "left", "alphabetic", "600 11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
+      text(ctx, "kept " + rw[1].keep.length + ", useful " + inf, P.L + P.pw, top + 12, C.muted, "right");
+    });
+    text(ctx, "x1", P.L + bw / 2, P.T + P.ph + 15, C.muted, "center");
+    text(ctx, "x" + p, P.L + P.pw - bw / 2, P.T + P.ph + 15, C.muted, "center");
+    text(ctx, "features →", P.L + P.pw / 2, P.T + P.ph + 15, C.muted, "center");
+  }
+
+  function drawScore() {
+    var P = pScore; P.begin(); var ctx = P.ctx;
+    var sc = S.avg || R;
+    var groups = []; if (showL()) groups.push(["Leaky pipeline", sc.leakyTest, sc.leakyUnseen, C.leak]); if (showC()) groups.push(["Clean pipeline", sc.cleanTest, sc.cleanUnseen, C.clean]);
+    var lo = 0.3, hi = 1.0, Y = function (v) { return P.T + P.ph - (Math.max(lo, v) - lo) / (hi - lo) * P.ph; };
+    for (var t = 0.3; t <= 1.0001; t += 0.1) {
+      ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(P.L, Math.round(Y(t)) + .5); ctx.lineTo(P.L + P.pw, Math.round(Y(t)) + .5); ctx.stroke();
+      text(ctx, Math.round(t * 100) + "%", P.L - 4, Y(t) + 4, C.muted, "right");
+    }
+    ctx.strokeStyle = C.chance; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(P.L, Y(0.5)); ctx.lineTo(P.L + P.pw, Y(0.5)); ctx.stroke(); ctx.setLineDash([]);
+    var gw = P.pw / Math.max(groups.length, 1);
+    groups.forEach(function (g, gi) {
+      var cx = P.L + gw * gi + gw / 2, bw = Math.min(56, gw * 0.28);
+      [[g[1], C.test, -1], [g[2], C.unseen, 1]].forEach(function (b) {
+        var x = cx + (b[2] < 0 ? -bw - 4 : 4), y0 = Y(b[0]);
+        ctx.fillStyle = b[1]; ctx.fillRect(x, y0, bw, P.T + P.ph - y0);
+        text(ctx, (b[0] * 100).toFixed(1) + "%", x + bw / 2, y0 - 4, C.fg, "center", "alphabetic", "600 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace");
+      });
+      text(ctx, g[0], cx, P.T + P.ph + 15, g[3], "center", "alphabetic", "600 12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
+      var gap = g[1] - g[2];
+      var gtxt = (gap >= 0 ? "+" : "−") + Math.abs(gap * 100).toFixed(1) + " pts " + (gap > 0.03 ? "optimism" : gap < -0.03 ? "(test noise)" : "≈ honest");
+      text(ctx, gtxt, cx, P.T + P.ph + 31, gap > 0.03 ? C.leak : C.muted, "center", "alphabetic", "600 11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
+      if (gap > 0.01) {
+        var xa = cx + bw + 10, ya = Y(g[1]), yb = Y(g[2]);
+        ctx.strokeStyle = C.leak; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xa, yb); ctx.moveTo(xa - 4, ya); ctx.lineTo(xa + 4, ya); ctx.moveTo(xa - 4, yb); ctx.lineTo(xa + 4, yb); ctx.stroke();
+      }
+    });
+    text(ctx, "chance", P.L + P.pw - 2, Y(0.5) - 4, C.chance, "right");
+  }
+
+  function pct(v) { return (v * 100).toFixed(1) + "%"; }
+  function updatePills() {
+    var sc = S.avg || R, gap = sc.leakyTest - sc.cleanUnseen;
+    $("rP").textContent = String(R.cfg.p);
+    $("rSplit").textContent = R.trainIdx.length + " / " + R.testIdx.length;
+    $("rLT").textContent = pct(sc.leakyTest); $("rCT").textContent = pct(sc.cleanTest); $("rU").textContent = pct(sc.cleanUnseen);
+    $("rGap").textContent = (gap >= 0 ? "+" : "") + (gap * 100).toFixed(1) + " pts";
+    $("pGap").className = "pill " + (gap > 0.03 ? "bad" : "good");
+    $("pAvg").classList.toggle("hide", !S.avg);
+  }
+  var raf = 0;
+  function render() { raf = 0; if (!R) return; drawDist(); drawSel(); drawScore(); updatePills(); }
+  function requestRender() { if (!raf) raf = requestAnimationFrame(render); }
+
+  function compute() { S.avg = null; R = runOnce(S.seed); $("story").innerHTML = PRESETS[S.preset].story; render(); }
+  function averageRuns() {
+    var acc = { leakyTest: 0, cleanTest: 0, leakyUnseen: 0, cleanUnseen: 0 }, N = 30;
+    for (var i = 0; i < N; i++) { var o = runOnce(S.seed * 31 + i + 1); for (var key in acc) acc[key] += o[key] / N; }
+    S.avg = acc; render();
+  }
+
+  // ---------- controls ----------
+  var el = { preset: $("sPreset"), n: $("sN"), t: $("sT"), k: $("sK"), themeBtn: $("themeBtn") };
+  function syncSliders() {
+    el.n.value = S.n; el.t.value = S.t; el.k.max = String(Math.min(30, PRESETS[S.preset].p)); el.k.value = S.k;
+    $("lN").textContent = S.n; $("lT").textContent = S.t + "%"; $("lK").textContent = S.k;
+  }
+  function applyPreset(name) { var c = PRESETS[name]; S.preset = name; S.n = c.n; S.t = c.t; S.k = c.k; syncSliders(); compute(); }
+  el.preset.addEventListener("change", function () { applyPreset(el.preset.value); });
+  el.n.addEventListener("input", function () { S.n = +el.n.value; syncSliders(); compute(); });
+  el.t.addEventListener("input", function () { S.t = +el.t.value; syncSliders(); compute(); });
+  el.k.addEventListener("input", function () { S.k = +el.k.value; syncSliders(); compute(); });
+  $("bResample").addEventListener("click", function () { S.seed = (S.seed * 48271 + 11) % 2147483647; compute(); });
+  $("bAvg").addEventListener("click", averageRuns);
+  Array.prototype.forEach.call(document.querySelectorAll("#views button"), function (b) {
+    b.addEventListener("click", function () {
+      S.view = b.getAttribute("data-v");
+      Array.prototype.forEach.call(document.querySelectorAll("#views button"), function (o) { o.classList.toggle("on", o === b); });
+      Array.prototype.forEach.call(document.querySelectorAll(".lg-leak"), function (o) { o.classList.toggle("hide", S.view === "clean"); });
+      Array.prototype.forEach.call(document.querySelectorAll(".lg-clean"), function (o) { o.classList.toggle("hide", S.view === "leaky"); });
+      render();
+    });
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded) document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    el.themeBtn.textContent = dark ? "Light" : "Dark";
+    readColors(); requestRender();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  el.themeBtn.addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height, so there is no inner scrollbar
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height);
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(function () { requestRender(); });
+    [pDist.c, pSel.c, pScore.c].forEach(function (cv) { ro.observe(cv); });
+  } else { window.addEventListener("resize", requestRender); }
+  readColors(); syncSliders(); compute();
+  window.__leak = { state: S, result: function () { return R; }, preset: applyPreset, average: averageRuns, runOnce: runOnce };
+})();
+</script>
+</body>
+</html>

@@ -1,23 +1,332 @@
 ---
 title: "Splits & data leakage"
+resources:
+  - data-leakage-simulator.html
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - pandas
+    - scikit-learn
 ---
 
-::: {.callout-warning}
-# Draft
+# The exam you have already seen
 
-This page is a placeholder: the planned outline, not the article yet.
+A model is only useful on data it has **not** seen. So we hide some rows, train on the rest, and score the model on the hidden rows. That score is our estimate of how the model will do in the real world, and every decision after it (which model, which features, ship or not) trusts it.
+
+Think of a school exam. If the students have seen the exact questions the week before, a high mark tells you nothing about what they learned. **Data leakage** is the machine learning version: information from the test rows, or from the future, slips into training, and the score goes up for the wrong reason. The model is not better; the exam was leaked. And unlike a student, the model will not tell you.
+
+This is the third **Data for Machine Learning** page, after [Data cleaning](data-cleaning.qmd) and [Feature engineering](feature-engineering.qmd). It covers how to split honestly and the three classic leaks, and it ends with an interactive simulator where you can watch a leak happen. The hands-on lab is [Lab#DA02-1: Catching data leakage](da02-1.qmd). For metrics and model comparison in depth, see [Model evaluation](/evaluation/evaluation-index.qmd).
+
+# Train, validation and test
+
+Three roles, three sets of rows:
+
+- **Training set**: the model learns its parameters here, and so does every preprocessing step (imputer medians, scaler means, encoder vocabularies, selected features).
+- **Validation set**: you compare choices here: model A or B, `k = 5` or `k = 20`, with or without a feature. Every comparison is a small peek, so after many of them the validation score is a little optimistic too.
+- **Test set**: touched **once**, at the end, to report the final number. If you go back and change the model after looking at it, it has become a second validation set.
+
+A common choice is 60 / 20 / 20, or 80 / 20 with cross-validation on the 80% instead of a fixed validation set. With few rows, give more to cross-validation; with millions, 1% is already a large test set.
+
+**Stratify** classification splits: if 10% of customers churn, a random 20% test slice could contain 6% or 14% by chance. `train_test_split(..., stratify=y)` keeps the class proportions the same in every part.
+
+::: {.code-unit #ex-da02-10 data-id="Ex#DA02-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Train, validation and test, stratified</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">splits</span> <span class="code-unit-tag">stratify</span></div>
+</div>
+
+[Ex#DA02-10](#ex-da02-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(6)
+n = 1000
+X = rng.normal(size=(n, 3))
+y = (rng.random(n) < 0.10).astype(int)                       # 10% positives, e.g. churn
+
+# 60 / 20 / 20: first hold out the test set, then split the rest
+X_rest, X_test, y_rest, y_test = train_test_split(X, y, test_size=0.20, stratify=y, random_state=0)
+X_tr, X_val, y_tr, y_val = train_test_split(X_rest, y_rest, test_size=0.25, stratify=y_rest, random_state=0)
+
+for name, part in [("train", y_tr), ("validation", y_val), ("test", y_test)]:
+    print(f"{name:10s} rows {len(part):4d}   positives {part.mean():.1%}")
+
+_, _, _, y_bad = train_test_split(X, y, test_size=0.05, random_state=3)
+print(f"\nwithout stratify, a small 5% test slice: positives {y_bad.mean():.1%}")
+```
 :::
 
-# What this page will cover
+# Cross-validation, and four ways to cut
 
-How to hold data back honestly, and how a score gets inflated by accident.
+One split gives one score, and that score depends on which rows happened to land in the test part. **k-fold cross-validation** cuts the data into `k` folds, trains `k` times, each time testing on a different fold, and averages. You get a mean and a spread, and every row is tested exactly once.
 
-- Train, validation and test.
-- Stratified, group and time-based splits.
-- Leakage: fitting on the whole dataset before splitting.
-- How a `Pipeline` prevents it.
+How you cut must match how the data was **produced** and how the model will be **used**:
+
+| Splitter | Cuts | Use when |
+|:--|:--|:--|
+| `KFold` | random folds | rows are independent, regression |
+| `StratifiedKFold` | random folds, same class mix in each | classification, especially imbalanced |
+| `GroupKFold` | whole groups go to one side | several rows per patient, customer, school, device |
+| `TimeSeriesSplit` | train on the past, test on the next block | anything that will be used to predict the future |
+
+```{mermaid}
+flowchart LR
+  R["Random k-fold<br/>rows shuffled,<br/>test rows anywhere"]
+  G["Group k-fold<br/>all rows of patient A<br/>on the same side"]
+  T1["Time series split, fold 1<br/>train: Jan to Jun"] --> T2["test: Jul"]
+  T3["Time series split, fold 2<br/>train: Jan to Jul"] --> T4["test: Aug"]
+```
+
+The cell prints which rows each splitter puts in the test fold for a tiny dataset of 12 rows: 4 patients with 3 visits each, in time order.
+
+::: {.code-unit #ex-da02-11 data-id="Ex#DA02-11" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">KFold, StratifiedKFold, GroupKFold and TimeSeriesSplit side by side</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">cross-validation</span> <span class="code-unit-tag">splits</span></div>
+</div>
+
+[Ex#DA02-11](#ex-da02-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.model_selection import KFold, StratifiedKFold, GroupKFold, TimeSeriesSplit
+
+X = np.arange(12).reshape(-1, 1)                     # row number = time order
+y = np.array([0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 1])
+patient = np.repeat(["A", "B", "C", "D"], 3)
+
+splitters = {
+    "KFold(shuffle)": KFold(n_splits=3, shuffle=True, random_state=0),
+    "StratifiedKFold": StratifiedKFold(n_splits=3, shuffle=True, random_state=0),
+    "GroupKFold": GroupKFold(n_splits=3),
+    "TimeSeriesSplit": TimeSeriesSplit(n_splits=3),
+}
+for name, cv in splitters.items():
+    print(name)
+    folds = cv.split(X, y, groups=patient) if name == "GroupKFold" else cv.split(X, y)
+    for tr, te in folds:
+        in_test = "".join(sorted(set(patient[te].tolist())))
+        print(f"   train {str(tr.tolist()):38s} test {str(te.tolist()):20s} patients in test: {in_test}")
+```
+:::
+
+Look at the patients column. Random k-fold puts visits of the same patient on both sides, so the model can recognise the patient instead of learning the disease. `GroupKFold` keeps each patient on one side. `TimeSeriesSplit` always tests on rows that come **after** every training row, which is the only honest way to score a forecast.
+
+# The three classic leaks
+
+Almost every leak in practice is one of three kinds. Learn their faces.
+
+## Trap 1: preprocessing before the split
+
+You impute, scale, encode or **select features** on the whole dataset, then split. Every step that learned a statistic has seen the test rows. For a median or a mean the effect on the score is usually small. For a step that looks at the **label**, such as feature selection or target encoding, it can be enormous.
+
+The textbook example (Hastie, Tibshirani and Friedman, *The Elements of Statistical Learning*, section 7.10.2): 50 rows, 2,000 features of **pure noise**, labels assigned at random. Pick the 20 features most correlated with the label using all rows, then cross-validate a classifier on those 20. The true accuracy is 50%, a coin flip. The reported one is not.
+
+::: {.code-unit #ex-da02-12 data-id="Ex#DA02-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Select features before the split, on pure noise</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">leakage</span> <span class="code-unit-tag">feature selection</span></div>
+</div>
+
+[Ex#DA02-12](#ex-da02-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+from sklearn.pipeline import make_pipeline
+
+rng = np.random.default_rng(7)
+X = rng.normal(size=(50, 2000))           # 2,000 features of pure noise
+y = rng.permutation([0, 1] * 25)          # random labels: the honest accuracy is 50%
+cv = StratifiedKFold(5, shuffle=True, random_state=0)
+
+# Leaky: choose the 20 "best" features using every row, then cross-validate
+X_sel = SelectKBest(f_classif, k=20).fit_transform(X, y)
+leaky = cross_val_score(LogisticRegression(max_iter=1000), X_sel, y, cv=cv)
+
+# Clean: selection is a step of the pipeline, refitted inside every training fold
+pipe = make_pipeline(SelectKBest(f_classif, k=20), LogisticRegression(max_iter=1000))
+clean = cross_val_score(pipe, X, y, cv=cv)
+
+print(f"leaky  CV accuracy: {leaky.mean():.2f}  (+/- {leaky.std():.2f})")
+print(f"clean  CV accuracy: {clean.mean():.2f}  (+/- {clean.std():.2f})")
+print("truth: the labels are random, so nothing beats 0.50")
+```
+:::
+
+The leaky version reports a model that "works". It selected the 20 noise features that happen to agree with **all** labels, the test folds' labels included, and the cross-validation then congratulates it. The clean version, where selection is part of the pipeline and is refitted on each training fold, reports roughly a coin flip: the truth. The code differs by one line.
+
+## Trap 2: target and proxy leakage
+
+A **target proxy** is a feature that contains the answer because it was recorded **after**, or **because of**, the outcome. Classic examples:
+
+- predicting loan default with `number_of_collection_calls` (calls happen after the default);
+- predicting a diagnosis with `treatment_given` (the treatment follows the diagnosis);
+- predicting churn with `account_closed_date` filled in;
+- predicting a sale with `invoice_id`.
+
+The split cannot catch these: the proxy is just as available in the test rows as in the training rows. The symptoms are a score that is too good to be true and one feature with an outsized importance. The cure is a question for each column: **will I know this value at the moment I make the prediction?**
+
+::: {.code-unit #ex-da02-13 data-id="Ex#DA02-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A feature recorded after the outcome</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">leakage</span> <span class="code-unit-tag">target proxy</span></div>
+</div>
+
+[Ex#DA02-13](#ex-da02-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+rng = np.random.default_rng(8)
+n = 800
+df = pd.DataFrame({
+    "income": rng.normal(35, 8, n),
+    "debt_ratio": rng.uniform(0, 1, n),
+    "late_payments": rng.poisson(1, n),
+})
+logit = -1 - 0.05 * (df["income"] - 35) + 2.5 * (df["debt_ratio"] - 0.5) + 0.5 * df["late_payments"]
+y = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+df["collection_calls"] = y * rng.poisson(4, n) + rng.poisson(0.2, n)   # only after a default
+
+model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+with_proxy = cross_val_score(model, df, y, cv=5).mean()
+without = cross_val_score(model, df.drop(columns="collection_calls"), y, cv=5).mean()
+
+print("accuracy of each feature on its own:")
+for col in df.columns:
+    print(f"   {col:17s} {cross_val_score(model, df[[col]], y, cv=5).mean():.3f}")
+print(f"\nall features, with the proxy: {with_proxy:.3f}   <- too good to be true")
+print(f"without collection_calls:     {without:.3f}   <- what you will really get")
+```
+:::
+
+One feature alone almost matches the full model, and it is the one that only exists after the event. Scoring each feature on its own is a cheap, effective leak detector.
+
+## Trap 3: temporal and group leakage
+
+The third leak comes from **how the rows relate to each other**:
+
+- **Temporal**: a random split lets the model train on Friday and test on Thursday. Stock prices, demand, sensor readings and anything with trends or seasons look easier than they are. Use `TimeSeriesSplit`, and build features such as rolling averages only from the past.
+- **Group**: several rows of the same patient, customer, photo session or device land on both sides. The model learns to recognise the individual. Use `GroupKFold` (or `StratifiedGroupKFold`).
+- **Duplicates**: the same row twice, once in each set. Deduplicate before splitting, as in [Data cleaning](data-cleaning.qmd).
+
+::: {.code-unit #ex-da02-14 data-id="Ex#DA02-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Many rows per patient: random folds vs. group folds</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">leakage</span> <span class="code-unit-tag">groups</span></div>
+</div>
+
+[Ex#DA02-14](#ex-da02-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score, KFold, GroupKFold
+
+rng = np.random.default_rng(9)
+patients, visits = 60, 8
+pid = np.repeat(np.arange(patients), visits)
+signature = rng.normal(0, 1, (patients, 5))          # each patient's own stable traits
+X = signature[pid] + rng.normal(0, 0.1, (patients * visits, 5))
+y = rng.integers(0, 2, patients)[pid]                # label per patient, unrelated to traits
+
+model = RandomForestClassifier(n_estimators=60, random_state=0)
+random_cv = cross_val_score(model, X, y, cv=KFold(5, shuffle=True, random_state=0))
+group_cv = cross_val_score(model, X, y, cv=GroupKFold(5), groups=pid)
+print(f"random KFold: {random_cv.mean():.2f}   <- recognises patients it has seen")
+print(f"GroupKFold:   {group_cv.mean():.2f}   <- new patients: no better than chance")
+```
+:::
+
+The labels here have **nothing** to do with the features, yet random folds report a near-perfect model: it learned each patient's fingerprint from their other visits. Group folds tell the truth.
+
+# How a Pipeline prevents trap 1
+
+The rule is short: **split first, then fit everything on the training rows only**. A scikit-learn `Pipeline` turns that rule into a guarantee. When `cross_val_score` or `GridSearchCV` receives a pipeline, it calls `fit` on the training folds and only `transform`/`predict` on the test fold, for every step, every time.
+
+```{mermaid}
+flowchart LR
+  L1["Leaky, step 1<br/>fit imputer, scaler, selector<br/>on ALL rows"] --> L2["Leaky, step 2<br/>split"]
+  L2 --> L3["Leaky, step 3<br/>train model on train rows"]
+  L3 --> L4["Leaky test score<br/>too optimistic"]
+  C1["Clean, step 1<br/>split"] --> C2["Clean, step 2<br/>fit imputer, scaler, selector<br/>and model on train rows"]
+  C2 --> C3["Clean, step 3<br/>apply fitted steps to test rows"]
+  C3 --> C4["Clean test score<br/>honest"]
+```
+
+A pipeline cannot fix trap 2 (a proxy is a proxy wherever it is fitted) or trap 3 (that is the job of the splitter). Those need thought, not code.
+
+# Interactive: the data leakage simulator {#interactive-data-leakage-simulator}
+
+Time to watch a leak happen. The simulator builds a synthetic dataset, splits it, and runs the same four-step pipeline twice: **impute** (mean) → **scale** (z-score) → **select** the `k` features most correlated with the label → **logistic regression**. The **leaky** pipeline fits the first three steps on all rows before splitting; the **clean** one fits them on the training rows only. Both models are then scored on the test split and on 2,000 **fresh** rows from the same source, the score you would really get after shipping.
+
+Things to try:
+
+- **High-dimensional noise selection** (the default): the leaky test score is far above chance, the unseen score sits on the chance line. That difference is the **optimism gap**. Press *Average 30 runs* to see it is not bad luck.
+- **Outlier shift in test**: watch the leaky mean and spread on the left get dragged towards the test rows. Then notice the scores hardly move: leaks that ignore the label are usually small.
+- **Small sample + noise**: raise `n` with the slider and watch the gap shrink; lower `k` and watch it change.
+- **Target proxy**: a near-perfect test score that collapses on new data, and why fitting after the split does not save you.
+- Switch between **Side by side**, **Leaky only** and **Clean only**, and toggle the page theme: the diagram follows it.
+
+[Open full-screen ↗](data-leakage-simulator.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="data-leakage-simulator.html" title="Interactive data leakage simulator: leaky vs. clean preprocessing, fitted statistics, feature selection and the optimism gap between test and unseen accuracy" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Summary
+
+| Leak | What happens | Symptom | Cure |
+|:--|:--|:--|:--|
+| preprocessing before split | test rows shape imputer, scaler, encoder, selector | small to huge optimism; huge when the step sees y | split first; put every step in a `Pipeline` |
+| target proxy | a column recorded after or because of the outcome | too good to be true; one dominant feature | "will I know it at prediction time?" Drop it |
+| temporal | training on the future | great backtest, poor live results | `TimeSeriesSplit`; past-only features |
+| group / duplicates | the same entity on both sides | model recognises individuals | `GroupKFold`; deduplicate first |
+
+# FAQ
+
+**Is fitting a scaler on all the data really that bad?** On the score, usually a little. On your habits, a lot: the same code with a selector or target encoder in place of the scaler leaks massively. Make "fit on train only" unconditional and you never need to ask which case you are in.
+
+**My validation score is great but production is poor. Is it leakage?** Often. Check the three traps in order: is any statistic fitted before the split, is any feature known only after the outcome, do the same entities or later dates appear on both sides? If all three are clean, look for a shift between the training data and production data.
+
+**Do I still need a test set if I use cross-validation?** Yes, if you use cross-validation to **choose** between models. The CV score of the winner is optimistic because you picked the maximum. A final, untouched test set (or nested cross-validation) gives the honest number.
+
+**How do I split a time series with cross-validation?** `TimeSeriesSplit`: each fold trains on everything up to a point and tests on the next block. Never shuffle.
 
 # See also
 
-- [Lab#DA02-1: Catching data leakage](da02-1.qmd)
+- [Lab#DA02-1: Catching data leakage](da02-1.qmd), the lab for this page
+- [Data cleaning & missing values](data-cleaning.qmd) and [Feature engineering & encoding](feature-engineering.qmd)
 - [Model evaluation](/evaluation/evaluation-index.qmd)
+- scikit-learn: [Common pitfalls and recommended practices](https://scikit-learn.org/stable/common_pitfalls.html){.external target="_blank"} and [Cross-validation](https://scikit-learn.org/stable/modules/cross_validation.html){.external target="_blank"}
+- Kaufman, Rosset and Perlich, [Leakage in data mining: formulation, detection, and avoidance](https://dl.acm.org/doi/10.1145/2382577.2382579){.external target="_blank"} (2012)
