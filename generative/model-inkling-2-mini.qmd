@@ -1,0 +1,269 @@
+---
+title: "Inkling 2 Mini (26.4B)"
+subtitle: "24 layers of weights, 48 layer applications per token: a small mixture-of-experts model that loops its middle"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Fact card and the big idea
+
+**Inkling 2 Mini** is a small open-weight model from Thinking Machines Lab, and it is a **looped transformer**. It stores **24 layers** of weights, but the **middle 12 of them run three times** for every token, so one token goes through **48 layer applications**. It is a Mixture-of-Experts model with **26.4B** parameters in total, of which **3.4B** are unique and active on a single pass, and **5.4B** weight activations are used per token once the loops are counted.
+
+The page covers the design shared by the chat model (Inkling 2 Mini, 20 November 2026) and its **base checkpoint**, Inkling 2 Mini Base (11 December 2026), the model before supervised fine-tuning and reinforcement learning. Thinking Machines says the base model shares the same looped Mixture-of-Experts architecture. Three ideas carry the page: loop the middle to think deeper without more parameters, let each layer read earlier blocks (not one running sum), and keep the model small enough for one desktop machine.
+
+::: {.callout-note}
+# Fact card
+
+| | |
+| --- | --- |
+| **Released** | Inkling 2 Mini: 20 November 2026. Inkling 2 Mini Base: 11 December 2026. By Thinking Machines Lab |
+| **License** | Apache 2.0 |
+| **Parameters** | 26.4B total, 3.4B unique active (12.9%), 5.4B weight activations per token across 3 passes (each extra pass adds about 1.0B) |
+| **Looping** | 24 distinct layers: 6 before the loop, 12 middle layers run 3 times with shared weights, 6 after the loop. 48 layer applications per token |
+| **Shape** | Embedding width 2,304, vocabulary 200,058 (padded to 201,024 in the gallery), logit softcap 30 |
+| **Attention** | Gated grouped-query attention (GQA): 24 query heads, 8 KV heads. 5 local layers (1,024-token window), then 1 global layer. Learned relative-position bias |
+| **Feed-forward** | MoE in every layer: 8 of 128 routed experts per token, 0 shared experts. Expert FFN width 1,152, SwiGLU with a softcapped SiLU |
+| **Depth connections** | Attention Residuals: 4 blocks of 6 layers, reading token embeddings and earlier block sums |
+| **Context** | 1M native tokens in the diagram and gallery (1,048,576). The base-model card says the base was trained with a context window of up to 512K tokens |
+| **KV cache per token (bf16)** | 192 KiB (gallery figure) |
+| **Modalities** | Text and image input, text output |
+| **Checkpoint** | About 20 GB in mixed NVFP4 and MXFP8. Runs on one NVIDIA DGX Spark (32 GB or more of VRAM recommended elsewhere) |
+:::
+
+::: {.callout-tip}
+# Official links
+
+- [Inkling 2 Mini Base: announcement](https://thinkingmachines.ai/news/inkling-2-mini-base/){.external target="_blank"}, the release post with what a base model is and why it was released
+- [Inkling 2 Mini Base: model card](https://thinkingmachines.ai/model-card/inkling-2-mini-base/){.external target="_blank"}
+- [thinkingmachines/Inkling-2-Mini-Base on Hugging Face](https://huggingface.co/thinkingmachines/Inkling-2-Mini-Base){.external target="_blank"}, the weights
+- [Inkling 2 Mini: announcement](https://thinkingmachines.ai/news/inkling-2-mini/){.external target="_blank"}, the post-trained chat model, with the looping design, pruning and quantization
+- [Sebastian Raschka's LLM Architecture Gallery: Inkling 2 Mini](https://sebastianraschka.com/llm-architecture-gallery/models/inkling-2-mini/){.external target="_blank"}
+:::
+
+::: {.column-margin}
+**26.4B stored, 3.4B to 5.4B working.** A small model that spends extra *depth*, not extra parameters.
+:::
+
+Most models get deeper by stacking more layers, and every layer costs memory. A looped model reuses layers it already has: more thinking per token for the same weights on disk. Compare [Kimi K3.1 Pro](model-kimi-k3-1.qmd), which also changes how layers talk to each other but keeps every layer distinct, and [Amazon Ergo](model-amazon-ergo.qmd), which spends its design on a bounded cache.
+
+# The architecture at a glance
+
+Sebastian Raschka's diagram shows one token travelling through the decoder. Read it from the bottom up. The top-left inset is the loop: it shows **6 layers before the loop, the same 12 middle layers run as Pass 1, Pass 2 and Pass 3, and 6 layers after the loop**.
+
+::: {.fig-on-white}
+![Inkling 2 Mini (26.4B) architecture diagram by Sebastian Raschka.](/images/models/inkling-2-mini/inkling-2-mini-architecture.png){#fig-inkling-architecture fig-alt="Architecture diagram titled Inkling 2 Mini (26.4B), 24 distinct layers, 48 layer applications per token, on a white background. Sample input text goes into Tokenized text, a Token embedding layer and an Embedding RMSNorm, then Layers before the loop (layers 1 to 6, fed all three passes), then a large orange box of 12 layers repeated 12 times per pass. Each layer has an RMSNorm 1, a Gated grouped-query attention box (5 local layers, then 1 global layer, with K/V short convs, a learned relative-position bias and Q/K L2 clip with V norm), a Short conv of kernel 4, an RMSNorm 2, a MoE box and another short conv. After the loop come Layers after the loop (19 to 24), a Final Block AttnRes, a Final RMSNorm, a Linear output layer and a Logit softcap of 30. An orange arrow labelled Same 12 layers, 3 passes, Gated message on passes 2 to 3 feeds the output of the middle block back to its input. A left panel shows block attention residuals with Depth sources: token embeddings and earlier block sums. Right panels zoom into the Feed forward SwiGLU module, with an expert FFN width of 1,152, and the MoE layer, where a router picks 8 of 128 feed-forward experts. Labels: Vocabulary size 200,058; Native context 1M tokens; 24 query heads and 8 KV heads; local window 1,024 tokens; Embedding width 2,304; 4 AttnRes blocks, 6 layers per block; middle layers 7 to 18. A parameters box reads 26.4B total, 8 of 128 experts per token, 0 shared, 3.4B unique active parameters and 5.4B weight activations per token." .lightbox fig-align="center" width="95%"}
+:::
+
+::: {.column-margin}
+**One loop, drawn as an inset.** 6 + 12 + 6 = **24** distinct layers. 6 + 12 + 12 + 12 + 6 = **48** applications.
+:::
+
+*Diagram: Sebastian Raschka, [LLM Architecture Gallery](https://sebastianraschka.com/llm-architecture-gallery/models/inkling-2-mini/){.external target="_blank"}.*
+
+What the picture says, step by step:
+
+1. **Tokenized text** goes through a token embedding layer and an embedding RMSNorm. The vocabulary is 200,058 tokens and the embedding width is 2,304.
+2. The vector goes through the **layers before the loop** (layers 1 to 6). They run once, and their output feeds all three passes.
+3. The **12 middle layers (7 to 18)** run as Pass 1, Pass 2 and Pass 3 with the **same weights**. On passes 2 and 3 a **gated message** from the previous pass is added to the input.
+4. The **layers after the loop** (19 to 24) run once.
+5. A **Final Block AttnRes** read, a final RMSNorm, a linear output layer and a **logit softcap (30)** produce the next-token scores.
+
+Every layer, before, inside or after the loop, has the same two sublayers: **attention** and a **Mixture-of-Experts feed-forward**, each with its own weights.
+
+# Looping: the same 12 layers, three times
+
+The trick is simple to state. Take the 12 middle layers, run them, then feed the result back into the *same* 12 layers, twice more.
+
+| Block | Layers | Runs | Weights |
+| --- | --- | --- | --- |
+| Before the loop | 1 to 6 | 1 | their own |
+| Middle (the loop) | 7 to 18 | 3 | shared across the 3 passes |
+| After the loop | 19 to 24 | 1 | their own |
+
+$$
+\underbrace{6}_{\text{before}} + \underbrace{12}_{\text{distinct middle}} + \underbrace{6}_{\text{after}} = 24 \text{ distinct layers},
+\qquad
+6 + 12 \times 3 + 6 = 48 \text{ layer applications}.
+$$
+
+Why loop the **middle**? Thinking Machines' stated intuition is that the middle layers carry more abstract reasoning, while the first and last few layers spend their capacity translating between tokens and internal representations. In its tests, looping the middle 12 layers beat looping the last 12 on 27 of 28 evaluations. At equal training compute, the no-loop baseline would have needed an estimated 1.51 to 1.91 times more compute to match the middle loop, against 1.24 to 1.36 times for the last loop.
+
+::: {.column-margin}
+**Same weights, more depth.** Looping adds compute per token, not parameters on disk.
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+You proofread an essay. First read for typos, the *prelude*. Then you read the same essay three times with the same checklist for argument, each time starting from your notes of the previous read. Last you tidy the formatting. The checklist (the weights) never changes. The notes (the message) do.
+:::
+
+## The gated message
+
+Each pass begins with the output of the layers before the loop. Passes 2 and 3 also receive the **previous pass's output**, the *message*, merged in through a **learned gate**. According to Thinking Machines, the gate starts closed, which makes every loop begin like a model without looping, and opens over training. That is what let them introduce looping in a stable way.
+
+The same post reports the payoff in compute terms: the non-looping model cost 7.5% less compute to train, but the looping version was over 50% more compute-efficient on their scaling ladder (the non-looping scaling law needed over 1.5 times the training compute to match its held-out loss). In their variable-loop experiments, more passes mostly helped multi-hop reasoning (long-context tasks, math, abstract and visual reasoning) and not knowledge-intensive recall benchmarks. Looping adds no weights, which fits that picture.
+
+## What "active parameters" means with a loop
+
+An ordinary Mixture-of-Experts count has one number: parameters used per token. A loop needs two:
+
+- **3.4B unique active** parameters: the weights a token touches on a *single* pass. Those are the weights that matter for memory traffic when you count each weight once.
+- **5.4B weight activations per token**: the same weights counted every time they run. Each extra pass through the 12 middle layers adds about **1.0B**, so $3.4 + 1.0 + 1.0 = 5.4$ with three passes.
+
+So the **26.4B** are stored, **3.4B** are *different* weights in use, and **5.4B** is the arithmetic work per token measured in weights.
+
+# Attention: five local layers for every global one
+
+Inside each layer, attention is **gated grouped-query attention (GQA)**: 24 query heads share 8 key-value heads. The layers come in a **5:1 pattern**: five **local** layers that look back only over a **1,024-token window**, then one **global** layer. With 6 layers per block, that is 5 local + 1 global in each of the 4 blocks, so 20 local and 4 global layers in the 24 stored layers.
+
+Around the core, the diagram lists the details:
+
+- **K/V short convolutions** on keys and values, and **short convolutions (kernel 4)** after the attention and after the MoE.
+- A **learned relative-position bias**.
+- **Q/K L2 clip** and **V norm** to keep the scores in range.
+- A **gate** on the attention output, and **RMSNorm** before each sublayer.
+- A **1M-token native context** in the diagram. (The base-model card, for its part, says the base was trained with a context window of up to 512K tokens.)
+
+The long context is affordable because only one layer in six sees the whole past. Compare the [3:1 sliding windows of Ergo](model-amazon-ergo.qmd) and the [3:1 linear/sparse mix of Qwen4](model-qwen4-35b-a3b.qmd).
+
+# Down the depth: Attention Residuals
+
+An ordinary residual stream adds every layer's output into one running sum. Inkling 2 Mini uses **Attention Residuals** (from the Kimi team, as in [Kimi K3.1 Pro](model-kimi-k3-1.qmd#down-the-depth-block-attention-residuals)): each layer **reads the outputs of earlier blocks and learns its own mix of them**. The diagram groups the 24 layers into **4 AttnRes blocks of 6 layers** and names the depth sources: **token embeddings** and **earlier block sums**. The brown arrows with a learned weight $w$ and a factor $\alpha$ before each sublayer are those mixes, and a **Final Block AttnRes** read gathers the blocks at the end.
+
+Two details tie this to the loop:
+
+- **Every pass starts from the output of the prelude** (the first block), not from the end of the previous pass.
+- **On later passes, each middle layer gates the previous pass's block outputs.** Global layers mix the Q, K and V inputs separately.
+
+In Thinking Machines' words, attention residuals allow *richer information to pass between loops*.
+
+# Across the width: 8 of 128 experts, no shared expert
+
+Each layer's feed-forward block is a **Mixture of Experts**. A **router** picks **8 of 128** experts per token. There are **0 shared experts**. Each expert is a **SwiGLU** feed-forward module with a width of **1,152**, using a softcapped SiLU and a softcapped linear branch.
+
+The 128 is the result of pruning. Inkling 2 Mini started training with **8 experts chosen out of 384** (a sparsity of 48). At one point in mid-training, the team **pruned two-thirds of the experts**, keeping the 128 most used in each layer, so the model is smaller and fits on local hardware. A **healing phase** followed: 1T tokens distilled from a larger internal Inkling model recovered the lost quality. Pruning and distillation also mean the base checkpoint's token distribution partly reflects its larger teacher.
+
+# Why a base model matters
+
+**Inkling 2 Mini Base** is the checkpoint at the end of that healing phase, before SFT / mid-training on chat data and before reinforcement learning. A base model is an autocomplete, not an assistant: given "What is the capital of France?" it may continue with a list of quiz questions instead of answering "Paris." Thinking Machines released it, under Apache 2.0, for research on character and persona training, mid-training and post-training methods, interpretability, and direct base-model exploration.
+
+For this page there is one more reason. The base model is a clean testbed for a question about looped models: **how much of the looping benefit is already there after pre-training, and how much does post-training add?** The weights are small enough (about 20 GB) to study on one machine.
+
+See [Evolution of post-training](evolution-of-post-training.qmd) and [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) for what SFT and RL add after this point, and [what is distillation](what-is-distillation.qmd) for the idea behind the healing phase.
+
+# Try it: looping, in numbers and in a toy
+
+The cell does two things. **Part 1** counts layers and weights for $k$ passes through the loop: effective depth $6 + 12k + 6$, and weight activations from the model's published figures (3.4B for one pass, about 1.0B per extra pass). The model runs with $k = 3$, and the rows for $k = 2$ and $k = 4$ are only an extrapolation of that arithmetic. **Part 2** is a **toy**, not the real network: one shared "layer" that improves a guess for $\sqrt{c}$ (the shared weight is $c$), with a **gate** $g$ on the message from the previous pass. With $g = 0$ the message is blocked and the loop does nothing useful; with a gate open, three passes refine the answer. Press Run, then change the gate or $c$.
+
+::::: {.code-unit #ex-mod-4 data-id="Ex#MOD-4"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Looped transformer: effective depth and a gated loop with shared weights</div>
+<div class="code-unit-tags"><span class="code-unit-tag">inkling-2-mini</span> <span class="code-unit-tag">looping</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#MOD-4](#ex-mod-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Part 1: depth and weight activations for k passes through the loop
+BEFORE, MIDDLE, AFTER = 6, 12, 6
+STORED = BEFORE + MIDDLE + AFTER
+ONE_PASS_B = 3.4      # unique active parameters on a single pass (billions)
+PER_EXTRA_B = 1.0     # each extra pass adds about 1.0B
+
+print("stored layers:", STORED)
+print(" k | layer applications | weight activations")
+for k in (1, 2, 3, 4):
+    depth = BEFORE + MIDDLE * k + AFTER
+    act = ONE_PASS_B + PER_EXTRA_B * (k - 1)
+    note = "  <- the model runs with k = 3" if k == 3 else "  (extrapolated)"
+    print(f" {k} | {depth:18d} | {act:5.1f}B{note}")
+
+# Part 2: a toy loop with SHARED weights and a gated message (not the real network)
+def shared_layer(x, c):
+    # one weight set, reused on every pass: a Newton step towards sqrt(c)
+    return 0.5 * (x + c / x)
+
+def run_loop(c, gate, passes=3):
+    prelude = 1.0                     # output of "the layers before the loop"
+    message = prelude                 # nothing from a previous pass yet
+    history = []
+    for p in range(1, passes + 1):
+        g = 0.0 if p == 1 else gate   # pass 1 has no message
+        x_in = (1 - g) * prelude + g * message   # gated merge of prelude and message
+        out = shared_layer(x_in, c)
+        history.append(out)
+        message = out                 # the message for the next pass
+    return history
+
+C = 2.0
+target = C ** 0.5
+print()
+print(f"toy: refine a guess for sqrt({C}) = {target:.6f}")
+for gate in (0.0, 0.5, 1.0):
+    h = run_loop(C, gate)
+    errs = "  ".join(f"pass {i + 1}: {v:.6f} (err {abs(v - target):.6f})" for i, v in enumerate(h))
+    print(f"gate = {gate:.1f} | {errs}")
+```
+
+:::::
+
+The first table is plain arithmetic: $6 + 12k + 6$ layers, one more block of 12 for every extra pass, and the stored layers stay at 24. In the toy, the gate decides whether passes 2 and 3 can build on pass 1. With $g = 0$ every pass restarts from the prelude and produces the same answer, so the loop adds cost and nothing else. With $g = 1$ the error shrinks pass after pass, from about $0.086$ to $0.0025$ to $0.000002$. That is the *spirit* of looping: the same weights, applied again to their own improved output. In the real model the "layer" is 12 attention and MoE layers and the message is a vector, but the gate starts closed and opens in training in the same way.
+
+# In one table
+
+| Piece | What it does | Number to remember |
+| --- | --- | --- |
+| Scale | Total, unique active, per-token weight activations | 26.4B, 3.4B, 5.4B |
+| Looping | Middle layers reused with shared weights, with a gated message | 6 + 12 × 3 + 6 = 48 applications of 24 layers |
+| Attention | Gated GQA, local layers then a global one | 5:1, 1,024-token window, 24 Q / 8 KV heads |
+| Context | Native window in the diagram | 1M tokens |
+| Attention Residuals | Layers read embeddings and earlier block sums | 4 blocks of 6 layers |
+| MoE | Router picks routed experts, no shared expert | 8 of 128, expert width 1,152 |
+| Pruning and healing | 384 experts cut to 128, then 1T tokens of distillation | two-thirds pruned |
+| Serving | One checkpoint in NVFP4 and MXFP8 | about 20 GB, one DGX Spark |
+| Base model | Before SFT and RL, for research | Apache 2.0, released 11 Dec 2026 |
+
+# FAQ
+
+**Is this the base model or the chat model?**
+The diagram is Sebastian Raschka's drawing of Inkling 2 Mini. The base model's announcement says Inkling 2 Mini Base shares the same 26.4B-parameter looped Mixture-of-Experts architecture, with 3.4B active per token and 5.4B across the three passes. The base is the checkpoint the chat model was post-trained from.
+
+**Does looping make the model bigger?**
+Not on disk: 24 layers of weights are stored whatever the number of passes. It makes the model do more arithmetic per token: 5.4B weight activations instead of 3.4B, and 48 layer applications instead of 24.
+
+**Why does it say 1M context here and 512K in the base card?**
+The diagram and the gallery page give a native context of 1M tokens (1,048,576). The base-model card says the base was trained with a window of up to 512K tokens. Both statements are on this page because both are published; check the model card for the figure that applies to the checkpoint you download.
+
+**How is this different from Kimi's Attention Residuals page?**
+[Kimi K3.1 Pro](model-kimi-k3-1.qmd) uses Block AttnRes across 93 distinct layers and 8 blocks. Inkling 2 Mini takes the same idea to 4 blocks of 6 layers and uses it to carry a message between loop passes.
+
+**Is the model good at facts?**
+Thinking Machines says its looping gains are largest for multi-hop reasoning, such as long-context tasks, and that knowledge-intensive benchmarks do not improve with more passes. Facts live in the weights, and the loop does not add weights.
+
+**Can I run it?**
+Yes. The weights are on Hugging Face under Apache 2.0, a single checkpoint of about 20 GB in mixed NVFP4 and MXFP8. The model card names a single NVIDIA DGX Spark as supported, other GPUs with 32 GB or more of VRAM as possible, and SGLang, vLLM and Hugging Face as the frameworks. The base model is for fine-tuning and research, not for chat out of the box.
+
+# See also
+
+- [Models](models-index.qmd), the section landing page and the side-by-side table.
+- [Kimi K3.1 Pro (2.8T)](model-kimi-k3-1.qmd), which introduced Block Attention Residuals on this site.
+- [Amazon Ergo (1.1T-A55B)](model-amazon-ergo.qmd) and [Qwen4 (35B-A3B)](model-qwen4-35b-a3b.qmd), two other answers to long-context cost.
+- [Mathematics behind self-attention](../foundations/maths/maths-self-attention.qmd), for the attention that every layer here is built on.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), for how dense, sparse, looped and hybrid designs got here.
