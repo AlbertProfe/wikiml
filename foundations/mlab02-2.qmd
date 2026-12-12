@@ -1,0 +1,296 @@
+---
+title: "Lab#FU02-2: Sigmoid & ReLU"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
+---
+
+::: {.labs}
+📘 **Lab#FU02-2: Sigmoid & ReLU**
+
+In this lab you will:
+
+1. See why a network needs a non-linear "bend" after every linear step.
+2. Write the sigmoid $\sigma(z) = \frac{1}{1 + e^{-z}}$, a confidence meter between 0 and 1, and its slope $\sigma'(z) = \sigma(z)(1 - \sigma(z))$.
+3. Write ReLU, $\text{ReLU}(z) = \max(0, z)$, the fast switch that keeps positive values and zeroes the rest.
+4. Plot both functions and their slopes, and see where the sigmoid's gradient vanishes and where a ReLU can die.
+:::
+
+In [Lab#FU02-1](mlab02-1.qmd) we built the rule that makes a model learn: step opposite to the slope. This lab builds the piece that makes a network more than a straight line: the **activation function**. We write the two most common ones, the sigmoid and ReLU, on whole arrays of numbers at once. The editors below are live Python in the browser, with no install. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** You should be comfortable with the [derivative](maths/maths-calculus.qmd), the slope of a function at a point, and with NumPy arrays. For the theory behind this lab, see [ANN: Activation Functions](/ann/ann-activation-functions.qmd).
+
+# Why non-linearity matters
+
+A neuron first does a linear step: it multiplies its inputs by weights and adds a bias, $z = Wx + b$. Then it passes the result through an activation. Why not stop after the linear step?
+
+**What happens if we stack linear layers?** Take two layers with no activation between them:
+
+$$
+h = W_1 x + b_1, \qquad y = W_2 h + b_2
+$$
+
+Substitute the first into the second:
+
+$$
+y = W_2 (W_1 x + b_1) + b_2 = (W_2 W_1)\, x + (W_2 b_1 + b_2)
+$$
+
+The result is again one linear transformation, with weights $W_2 W_1$ and a new bias. Stack ten, or a hundred, and nothing changes: a straight line of a straight line is still a straight line. Depth buys nothing.
+
+**What breaks the collapse?** A non-linear function $a$ between the layers:
+
+$$
+h = a(W_1 x + b_1), \qquad y = W_2 h + b_2
+$$
+
+Now $h$ is bent, and $y$ cannot be rewritten as one straight line in $x$. Each layer can fold the space a little, and each new layer adds a new fold. The activation is the **bend**. Without it, a deep network is only an expensive single layer.
+
+# The problem
+
+Write two functions that work **element-wise** on a 1D NumPy array `z` of type `NDArray[np.float64]`: each number in the array is transformed on its own, and the output has the same shape as the input. Use NumPy operations, **no Python loops**.
+
+1. **Sigmoid.** Return $\sigma(z) = \frac{1}{1 + e^{-z}}$ for every element, rounded to 5 decimal places with `np.round(..., 5)`.
+2. **ReLU.** Return $\text{ReLU}(z) = \max(0, z)$ for every element.
+
+| Example | function | `z` | output |
+|:--:|:--:|:--:|:--:|
+| 1 | sigmoid | `[0]` | `[0.5]` |
+| 2 | ReLU | `[-1, 0, 1]` | `[0.0, 0.0, 1.0]` |
+
+Example 1 is the centre of the sigmoid: $\sigma(0) = \frac{1}{1 + e^{0}} = \frac{1}{1 + 1} = 0.5$.
+
+# Creating the algorithm
+
+## Sigmoid: a confidence meter
+
+$$
+\sigma(z) = \frac{1}{1 + e^{-z}}
+$$
+
+**What does it do to a number?** It squeezes any real number into the open interval $(0, 1)$.
+
+- If $z$ is large and positive, $e^{-z}$ is almost $0$, so $\sigma(z)$ is almost $1$.
+- If $z$ is large and negative, $e^{-z}$ is huge, so $\sigma(z)$ is almost $0$.
+- If $z = 0$, $e^{0} = 1$, so $\sigma(0) = 0.5$, exactly in the middle.
+
+**How do we read the output?** As a confidence meter. A value near $1$ says "yes, very sure", a value near $0$ says "no, very sure", and $0.5$ says "I don't know". Because the output always sits between 0 and 1, the sigmoid is the natural choice for a **binary probability**: the last layer of a yes/no classifier, or a gate that opens and closes.
+
+**How steep is it?** Training needs the slope, because backpropagation multiplies the incoming gradient by the slope of the activation at every layer. The derivative of the sigmoid has a neat form:
+
+$$
+\sigma'(z) = \sigma(z)\,\bigl(1 - \sigma(z)\bigr)
+$$
+
+At $z = 0$, $\sigma(0) = 0.5$, so $\sigma'(0) = 0.5 \cdot 0.5 = 0.25$. That is the **steepest** point of the curve. Everywhere else the slope is smaller.
+
+**What goes wrong far from zero?** When $|z|$ is large, $\sigma(z)$ is close to $0$ or close to $1$, and in both cases $\sigma(z)(1 - \sigma(z))$ is close to $0$. The curve is flat there: it has **saturated**. A flat slope means the gradient that flows back through that neuron is multiplied by almost zero. Stack several such layers and the signal shrinks at every one of them until the early layers learn almost nothing. This is the **vanishing gradient** problem, and it is why the sigmoid is a poor default inside the hidden layers of a deep network. It is still the right tool when we need a number between 0 and 1.
+
+## ReLU: a switch
+
+$$
+\text{ReLU}(z) = \max(0, z)
+$$
+
+**What does it do?** It is a switch. If $z$ is positive, it lets $z$ through unchanged. If $z$ is negative, it closes and outputs $0$.
+
+**Why is it popular?**
+
+- **Fast.** A comparison and a maximum, with no exponential.
+- **No saturation on the positive side.** For $z > 0$ the curve is a straight line with slope $1$. The gradient passes through multiplied by $1$, so it keeps its size, layer after layer.
+- **Sparse activations.** Every negative input becomes exactly $0$, so at any moment many neurons are simply off. Only the active ones carry the signal.
+
+Its slope is a step:
+
+$$
+\text{ReLU}'(z) = \begin{cases} 0 & z < 0 \\ 1 & z > 0 \end{cases}
+$$
+
+At exactly $z = 0$ the curve has a corner and no single slope; in practice the derivative there is taken to be $0$.
+
+**What goes wrong?** If a neuron always receives negative input, it always outputs $0$, and its slope is always $0$. No gradient reaches the weights that feed it, so they never get updated, and the neuron stays off forever. This is the **dying ReLU** problem. A learning rate that is too large, or a bad initialisation, can push many neurons into this state.
+
+# By hand first
+
+Take five inputs, $z = [-4, -1, 0, 1, 4]$, and compute both functions and both slopes.
+
+| $z$ | $\sigma(z)$ | $\sigma'(z) = \sigma(z)(1 - \sigma(z))$ | $\text{ReLU}(z)$ | $\text{ReLU}'(z)$ |
+|:--:|:--:|:--:|:--:|:--:|
+| $-4$ | 0.01799 | 0.01766 | 0 | 0 |
+| $-1$ | 0.26894 | 0.19661 | 0 | 0 |
+| $0$ | 0.5 | 0.25 | 0 | 0 |
+| $1$ | 0.73106 | 0.19661 | 1 | 1 |
+| $4$ | 0.98201 | 0.01766 | 4 | 1 |
+
+Read the table column by column.
+
+- The sigmoid column climbs from almost $0$ to almost $1$, and it is symmetric around $0.5$: $\sigma(-1) + \sigma(1) = 1$.
+- The sigmoid slope peaks at $0.25$ in the middle and has already fallen to about $0.018$ at $z = \pm 4$. The further out, the less the neuron learns.
+- ReLU is $0$ on the left and copies $z$ on the right. Its slope is $0$ on the left and $1$ on the right, never a small fraction.
+
+# Code it
+
+Now we write both functions. NumPy applies an operation to every element of an array at once, so there is no loop to write: `np.exp(-z)` is the exponential of every element, and `np.maximum(0, z)` compares every element with $0$.
+
+::: {.callout-tip}
+# Try it
+
+Change the arrays in the checks and press Run. Try `z = [-1000]`: the sigmoid prints `0.0`, because the true value is far smaller than $10^{-5}$ and rounding hides it. The output is never exactly $0$ or exactly $1$.
+:::
+
+::: {.code-unit #lab-fu02-2 data-id="Lab#FU02-2" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Sigmoid and ReLU, element-wise</div>
+<div class="code-unit-tags"><span class="code-unit-tag">activation</span> <span class="code-unit-tag">sigmoid</span> <span class="code-unit-tag">relu</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Lab#FU02-2](#lab-fu02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from numpy.typing import NDArray
+
+
+class Solution:
+    def sigmoid(self, z: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.round(1 / (1 + np.exp(-z)), 5)   # squash every element into (0, 1)
+
+    def relu(self, z: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.maximum(0, z)                    # keep positives, zero the negatives
+
+
+s = Solution()
+
+# Example 1: sigmoid of 0 is exactly one half
+print("Example 1, sigmoid([0]):    ", s.sigmoid(np.array([0.0])), "(expected [0.5])")
+
+# Example 2: ReLU zeroes the negative value and keeps the positive one
+print("Example 2, relu([-1, 0, 1]):", s.relu(np.array([-1.0, 0.0, 1.0])), "(expected [0. 0. 1.])")
+
+# The by-hand table from the page
+table = np.array([-4.0, -1.0, 0.0, 1.0, 4.0])
+print("Table, sigmoid:", s.sigmoid(table))
+print("Table, relu:   ", s.relu(table))
+
+# Extreme values: the sigmoid saturates near 0 and near 1, ReLU does not
+extreme = np.array([-10.0, 0.0, 10.0])
+print("Extreme, sigmoid:", s.sigmoid(extreme), "(expected [0.00005 0.5 0.99995])")
+print("Extreme, relu:   ", s.relu(extreme), "(expected [ 0.  0. 10.])")
+```
+:::
+
+At $z = \pm 10$ the sigmoid is already $0.00005$ and $0.99995$: it has saturated, and its slope there is about $0.00005$. ReLU at $z = 10$ simply returns $10$.
+
+# Both curves and their slopes, live
+
+The next card draws the two functions on the left and their slopes on the right. Edit the range or the number of points and run it again. Look for two things: the sigmoid slope, a small bump that never goes above $0.25$ and fades to $0$ on both sides, and the ReLU slope, flat at $1$ on the right and flat at $0$ on the left.
+
+::: {.code-unit #ex-fu02-2 data-id="Ex#FU02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Sigmoid vs ReLU, and their derivatives</div>
+<div class="code-unit-tags"><span class="code-unit-tag">activation</span> <span class="code-unit-tag">derivative</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU02-2](#ex-fu02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 4
+import numpy as np
+import matplotlib.pyplot as plt
+
+z = np.linspace(-8, 8, 400)        # edit me: the range of inputs
+
+sigmoid = 1 / (1 + np.exp(-z))
+relu = np.maximum(0, z)
+d_sigmoid = sigmoid * (1 - sigmoid)   # sigma'(z) = sigma(z) (1 - sigma(z))
+d_relu = (z > 0).astype(float)        # 0 on the left, 1 on the right
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 4))
+
+ax1.plot(z, sigmoid, label="sigmoid", linewidth=2)
+ax1.plot(z, relu, label="ReLU", linewidth=2)
+ax1.axhline(0, color="gray", linewidth=0.8)
+ax1.axvline(0, color="gray", linewidth=0.8)
+ax1.set_title("The functions")
+ax1.set_xlabel("z")
+ax1.legend()
+ax1.grid(True, color="#dddddd")
+
+ax2.plot(z, d_sigmoid, label="sigmoid'", linewidth=2)
+ax2.plot(z, d_relu, label="ReLU'", linewidth=2)
+ax2.axhline(0.25, color="gray", linewidth=0.8, linestyle="--")
+ax2.axvline(0, color="gray", linewidth=0.8)
+ax2.set_title("The slopes (dashed line: 0.25)")
+ax2.set_xlabel("z")
+ax2.legend()
+ax2.grid(True, color="#dddddd")
+
+fig.tight_layout()
+plt.show()
+
+for v in [-8, -4, 0, 4, 8]:
+    sg = 1 / (1 + np.exp(-v))
+    print(f"z = {v:3d}   sigmoid = {sg:.5f}   sigmoid' = {sg * (1 - sg):.5f}   ReLU = {max(0, v):2d}   ReLU' = {int(v > 0)}")
+```
+:::
+
+On the left, the sigmoid is an S-curve that levels off at $0$ and $1$, while ReLU is a flat line that turns into the diagonal at $0$. On the right, the sigmoid slope is a bump centred at $0.25$: away from the middle it sinks toward $0$, which is the vanishing gradient. The ReLU slope is a step: $0$ on the left, $1$ on the right. The printed rows at $z = \pm 8$ show the same numbers: a sigmoid slope near $0.0003$, and a ReLU slope of $1$ at $z = 8$.
+
+# Common pitfalls
+
+**Using Python loops instead of vectorised NumPy.** A `for` loop over the elements gives the right numbers, but it is slow, and the task asks for array operations. Write the formula once, and let NumPy apply it to every element.
+
+```python
+# Slow: a Python loop
+out = [max(0.0, v) for v in z]
+
+# Vectorised
+out = np.maximum(0, z)
+```
+
+**Confusing `np.maximum` with `np.max`.** `np.maximum(0, z)` compares two arrays element by element (here $0$ against every element of `z`) and returns an array of the same shape. `np.max(z)` returns a single number, the largest element of `z`. For ReLU you want `np.maximum`.
+
+```python
+z = np.array([-1.0, 0.0, 1.0])
+np.maximum(0, z)   # array([0., 0., 1.])  <- ReLU
+np.max(z)          # 1.0                 <- one number, not ReLU
+```
+
+**Rounding the wrong thing.** The task asks for `np.round(..., 5)`, which rounds every element. Python's `round()` only works on a single number and raises an error on an array.
+
+**Putting the sigmoid in deep hidden layers.** In a deep stack, saturated sigmoids shrink the gradient at every layer. ReLU avoids that on its positive side, but a ReLU that always sees negative input dies. Each choice trades one weakness for the other; that is why newer networks use smoother relatives such as GELU. See [ANN: Activation Functions](/ann/ann-activation-functions.qmd).
+
+# Key takeaways
+
+- Without a non-linear activation, stacked linear layers collapse into one linear layer. The activation is the bend that makes depth useful.
+- The sigmoid, $\sigma(z) = \frac{1}{1 + e^{-z}}$, maps any number into $(0, 1)$, with $\sigma(0) = 0.5$: a confidence meter, natural for binary probabilities.
+- $\sigma'(z) = \sigma(z)(1 - \sigma(z))$ is at most $0.25$ and goes to $0$ when $|z|$ is large: saturated sigmoids cause vanishing gradients.
+- ReLU, $\max(0, z)$, is fast, keeps the gradient at $1$ for positive inputs, and gives sparse activations. Its weakness is the dying ReLU: a neuron stuck on the negative side gets zero gradient and stops learning.
+- Write activations as vectorised NumPy operations on the whole array, with `np.maximum` for ReLU.
+
+# See also
+
+- [Lab#FU02-1: Gradient descent from scratch](mlab02-1.qmd)
+- [ANN: Activation Functions](/ann/ann-activation-functions.qmd)
+- [Calculus essentials](maths/maths-calculus.qmd)
+- [ANN: Gradient](/ann/ann-gradient.qmd)
+- [Foundations: Labs](labs.qmd)
