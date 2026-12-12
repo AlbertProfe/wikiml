@@ -1,0 +1,303 @@
+---
+title: "Lab#FU02-1: Gradient descent from scratch"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - matplotlib
+---
+
+::: {.labs}
+📘 **Lab#FU02-1: Gradient descent from scratch**
+
+In this lab you will:
+
+1. Walk downhill on $f(x) = x^2$, one small step at a time, until you reach the bottom at $x = 0$.
+2. Use the slope $f'(x) = 2x$ to decide which way to step, and the learning rate $\alpha$ to decide how far.
+3. Write `get_minimizer(iterations, learning_rate, init)` in a dozen lines of pure Python.
+4. Change $\alpha$ and watch a walk that crawls, settles, bounces, or blows up.
+:::
+
+Every neural network, from a straight-line model to a large language model, learns by gradient descent. Before we train any model, we build the core algorithm on the smallest problem that still has all the parts: one number, one bowl, one slope. The editors below are live Python in the browser, with no install. The first load takes a few seconds.
+
+**Before you start.** You should be comfortable with two ideas. A [derivative](maths/maths-calculus.qmd) is the slope of a function at a point: it says which way the function rises. And an *iterative algorithm* repeats the same small step until it gets where it wants. For the story of the loop, see [The learning loop](ml-learning-loop.qmd); for the theory behind this lab, see [Optimization essentials](maths/maths-optimization.qmd).
+
+# The problem
+
+Minimize $f(x) = x^2$ with gradient descent. The minimum is obviously at $x = 0$. The point is that we must **arrive at it iteratively**, the same way a neural network adjusts millions of parameters during training.
+
+At every step we update $x$ with
+
+$$
+x_{\text{new}} = x_{\text{old}} - \alpha \cdot f'(x_{\text{old}}), \qquad f'(x) = 2x
+$$
+
+where $\alpha$ is the **learning rate**, a small constant that controls the step size.
+
+The function takes three inputs:
+
+- `iterations`: how many steps to take. It can be zero, which returns `init` unchanged. `iterations >= 0`.
+- `learning_rate`: the step-size multiplier $\alpha$, strictly between 0 and 1.
+- `init`: the starting point. Any number, zero included.
+
+Apply the update `iterations` times from `init`, then return the final $x$ with Python's `round(x, 5)`.
+
+| `iterations` | `learning_rate` | `init` | output |
+|:--:|:--:|:--:|:--:|
+| 0 | 0.01 | 5 | 5 |
+| 10 | 0.01 | 5 | 4.08536 |
+
+# Creating the algorithm
+
+We do not start with the formula. We start with the questions that lead to it.
+
+**Why not solve it in one shot?** For $x^2$ we can: the bottom is at $0$. But that is a special case. A real loss has millions of parameters and no formula for its bottom. What we *can* always do is stand at the current point and ask a local question: *which way is downhill from here?* So we walk, and we ask again after every step.
+
+**How do we know which way is downhill?** The slope tells us. The derivative of $x^2$ is $2x$.
+
+- If $x$ is positive (say $x = 5$), the slope is $+10$. The function is rising to the right, so downhill is to the left: we must **decrease** $x$.
+- If $x$ is negative (say $x = -5$), the slope is $-10$. The function is rising to the left, so downhill is to the right: we must **increase** $x$.
+- At $x = 0$ the slope is $0$. The ground is flat: we are at the bottom, and we stop moving.
+
+In both cases, the right move is the opposite of the slope. Subtract it.
+
+```python
+x = 5
+slope = 2 * x           # 10: uphill is to the right
+x = x - slope           # step the other way
+```
+
+**How far do we step?** If we subtract the whole slope, $5 - 10 = -5$: we jump right over the bottom and land on the other side, as high as we started. The slope tells us the *direction* well, but it is only a good guide very close to where we stand. So we shrink it with a small number, the learning rate $\alpha$.
+
+```python
+alpha = 0.1
+x = x - alpha * slope   # 5 - 0.1 * 10 = 4.0, a careful step
+```
+
+**Why does it settle by itself?** The slope $2x$ gets smaller as $x$ gets closer to $0$. So the steps shrink on their own as we approach the bottom, without anyone telling the algorithm to slow down.
+
+**Again and again.** We repeat the same step a fixed number of times. We recompute the slope at the new $x$ every time: it changes as we move.
+
+```python
+for _ in range(iterations):
+    derivative = 2 * x          # slope at the CURRENT x
+    x = x - alpha * derivative  # step the other way
+```
+
+**Report.** At the end we return $x$, rounded to 5 decimals.
+
+That is the whole algorithm. Four lines of idea: look at the slope, step the other way, scale by $\alpha$, repeat.
+
+::: {.light-only}
+![A loss bowl with gradient-descent steps walking from a starting point to the minimum.](/images/maths-optimization/loss-bowl-gd-steps-light.png){.lightbox width=90% fig-align="center"}
+:::
+
+::: {.dark-only}
+![A loss bowl with gradient-descent steps walking from a starting point to the minimum.](/images/maths-optimization/loss-bowl-gd-steps.png){.lightbox width=90% fig-align="center"}
+:::
+
+# By hand first
+
+Take `init = 10`, `learning_rate = 0.1`, `iterations = 3`. Each row computes the slope at the current $x$, then steps the other way.
+
+| Iteration | $x$ | $f'(x) = 2x$ | Update: $x - 0.1 \cdot f'(x)$ |
+|:--:|:--:|:--:|:--:|
+| 1 | 10.0 | 20.0 | $10 - 2.0 = 8.0$ |
+| 2 | 8.0 | 16.0 | $8 - 1.6 = 6.4$ |
+| 3 | 6.4 | 12.8 | $6.4 - 1.28 = 5.12$ |
+
+After three iterations the answer is $5.12$. Look at the pattern: each step multiplies $x$ by the same number,
+
+$$
+x_{\text{new}} = x - \alpha \cdot 2x = (1 - 2\alpha)\, x
+$$
+
+Here $1 - 2\alpha = 0.8$. So $x_n = 0.8^n \cdot x_0$: the walk contracts **geometrically** toward $0$. This one line of algebra explains everything we will see when we change $\alpha$.
+
+# Code it
+
+Now we write it. The first card has the function (and the `Solution` class wrapper, for readers who meet this problem as a class) and checks it against the two examples and a negative start.
+
+::: {.callout-tip}
+# Try it
+
+Change `init`, `learning_rate` or `iterations` in the last lines and press Run. With `init = -5` the walk is the mirror image of `init = 5`: the bowl is symmetric.
+:::
+
+::: {.code-unit #lab-fu02-1 data-id="Lab#FU02-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Gradient descent from scratch</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">python</span> <span class="code-unit-tag">optimization</span></div>
+</div>
+
+[Lab#FU02-1](#lab-fu02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def get_minimizer(iterations, learning_rate, init):
+    minimizer = init
+
+    for _ in range(iterations):
+        derivative = 2 * minimizer                       # slope of x**2 at the current x
+        minimizer = minimizer - learning_rate * derivative  # step the other way
+
+    return round(minimizer, 5)
+
+
+class Solution:
+    def get_minimizer(self, iterations: int, learning_rate: float, init: int) -> float:
+        return get_minimizer(iterations, learning_rate, init)
+
+
+# Example 1: zero iterations returns init unchanged
+print("Example 1:", get_minimizer(0, 0.01, 5), "(expected 5)")
+
+# Example 2: ten small steps from 5
+print("Example 2:", get_minimizer(10, 0.01, 5), "(expected 4.08536)")
+
+# The by-hand table from the page: init=10, alpha=0.1, 3 steps
+print("By hand:  ", get_minimizer(3, 0.1, 10), "(expected 5.12)")
+
+# A negative start is the mirror image of a positive one
+print("Mirror:   ", get_minimizer(10, 0.01, -5), "(expected -4.08536)")
+
+# The class wrapper gives the same answer
+print("Class:    ", Solution().get_minimizer(10, 0.01, 5))
+
+# Many steps: we arrive at the bottom
+print("200 steps:", get_minimizer(200, 0.1, 10), "(close to 0)")
+```
+:::
+
+Example 2 shows why $\alpha = 0.01$ is slow: ten steps only take us from $5$ to $4.08536$, because $0.98^{10} \approx 0.817$. The walk is going the right way, just crawling.
+
+# The learning rate, live
+
+The factor $1 - 2\alpha$ decides the whole story. Its size says whether we shrink; its sign says whether we jump over the bottom.
+
+| $\alpha$ | factor $1 - 2\alpha$ | what happens |
+|:--:|:--:|:--|
+| 0.01 | 0.98 | too small: crawls toward 0 |
+| 0.1 | 0.8 | good: settles quickly |
+| 0.9 | $-0.8$ | overshoots every step, but still shrinks: oscillates and settles |
+| 1.1 | $-1.2$ | overshoots and each jump is bigger: diverges |
+
+The next card traces ten steps for each of the four rates, starting at $x = 5$, and plots them. Edit the list of rates and run it again. What happens at exactly $\alpha = 1$? And at $\alpha = 0.5$?
+
+::: {.code-unit #ex-fu02-1 data-id="Ex#FU02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Learning rate: crawl, settle, bounce, blow up</div>
+<div class="code-unit-tags"><span class="code-unit-tag">learning-rate</span> <span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#FU02-1](#ex-fu02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 7
+#| fig-height: 4
+import matplotlib.pyplot as plt
+
+
+def trace(learning_rate, init=5.0, steps=10):
+    xs = [init]
+    for _ in range(steps):
+        x = xs[-1]
+        xs.append(x - learning_rate * 2 * x)   # the same update rule
+    return xs
+
+
+rates = [0.01, 0.1, 0.9, 1.1]   # edit me
+names = {0.01: "too small", 0.1: "good", 0.9: "overshoots", 1.1: "diverges"}
+
+print("step " + "".join(f"{'a=' + str(a):>12}" for a in rates))
+traces = {a: trace(a) for a in rates}
+for step in range(11):
+    print(f"{step:4d} " + "".join(f"{traces[a][step]:12.4f}" for a in rates))
+
+fig, ax = plt.subplots(figsize=(7, 4))
+for a in rates:
+    ax.plot(traces[a], marker="o", markersize=3, label=f"alpha = {a} ({names.get(a, '')})".replace(" ()", ""))
+ax.axhline(0, color="gray", linewidth=1, linestyle="--")
+ax.set_xlabel("step")
+ax.set_ylabel("x")
+ax.set_ylim(-12, 12)
+ax.set_title("Same start, four learning rates")
+ax.legend(fontsize=8)
+ax.grid(True, color="#dddddd")
+fig.tight_layout()
+plt.show()
+```
+:::
+
+Read the table column by column. With $\alpha = 0.01$ the values barely move. With $\alpha = 0.1$ they fall steadily. With $\alpha = 0.9$ they flip sign every step, $5 \to -4 \to 3.2 \to \dots$, but each flip is smaller, so we still land at $0$. With $\alpha = 1.1$ they flip sign and each jump is larger, so we run away from the bottom. The plot (the dashed line is $x = 0$) shows the same four stories.
+
+This is why the learning rate is the single most important hyperparameter: too large and training diverges, too small and it takes forever. The picture below shows the same three behaviours on the bowl.
+
+::: {.light-only}
+![Three walks on the same bowl: a tiny learning rate crawls, a good one settles, a large one diverges.](/images/maths-optimization/learning-rate-too-small-good-too-big-light.png){.lightbox width=100% fig-align="center"}
+:::
+
+::: {.dark-only}
+![Three walks on the same bowl: a tiny learning rate crawls, a good one settles, a large one diverges.](/images/maths-optimization/learning-rate-too-small-good-too-big.png){.lightbox width=100% fig-align="center"}
+:::
+
+# Complexity
+
+- **Time:** $O(n)$, where $n$ is the number of iterations. One multiplication and one subtraction per step.
+- **Space:** $O(1)$. We keep one number, the current $x$.
+
+# Common pitfalls
+
+**Forgetting to update the variable.** You compute the slope, but never subtract it. The walk never moves, and the function returns `init`.
+
+```python
+# Wrong: derivative computed but minimizer never changes
+derivative = 2 * minimizer
+# missing: minimizer = minimizer - learning_rate * derivative
+
+# Correct
+derivative = 2 * minimizer
+minimizer = minimizer - learning_rate * derivative
+```
+
+**Using the wrong derivative.** For $f(x) = x^2$ the derivative is $2x$, not $x^2$, and not the constant $2$. It must be evaluated at the **current** $x$ at every iteration, not computed once before the loop. A slope computed once is a slope for a place we have already left.
+
+**Choosing $\alpha$ badly.** Too large and the walk oscillates or diverges; too small and it crawls. The live card above shows both.
+
+# From one number to a neural network
+
+Nothing in this lab is a toy rule. In a neural network:
+
+- $x$ becomes a vector of millions of weights, $\theta$.
+- $f$ becomes the loss $L(\theta)$, how wrong the model is.
+- $f'(x)$ becomes the **gradient** $\nabla L(\theta)$, a vector of partial derivatives that points uphill.
+
+The update is the same: $\theta_{\text{new}} = \theta_{\text{old}} - \alpha \cdot \nabla L(\theta_{\text{old}})$. Every model, from linear regression to an LLM, trains with this rule. When you later call `optimizer.step()` in a deep-learning library, it is doing exactly what `get_minimizer` does, on every weight at once. In [Lab#FU01-2](mlab01-2.qmd) you already ran it on two parameters, $w$ and $b$.
+
+# Key takeaways
+
+- Gradient descent finds a minimum by repeatedly stepping opposite to the gradient, scaled by the learning rate.
+- For $f(x) = x^2$ each step multiplies $x$ by $1 - 2\alpha$. The walk converges when $|1 - 2\alpha| < 1$, and oscillates when that factor is negative.
+- The learning rate is the single most important hyperparameter: too large diverges, too small crawls.
+- $x^2$ is **convex**: it has one bowl, so gradient descent reaches the global minimum. Neural-network loss surfaces are not convex, with many valleys and saddle points, yet gradient descent still works well in practice. See [Optimization essentials](maths/maths-optimization.qmd).
+
+# See also
+
+- [Calculus essentials](maths/maths-calculus.qmd)
+- [Optimization essentials](maths/maths-optimization.qmd)
+- [The learning loop](ml-learning-loop.qmd)
+- [Lab#FU01-2: Taxi fare, NumPy and scikit-learn](mlab01-2.qmd)
