@@ -115,7 +115,7 @@ window.Quarto = {
 <link rel="stylesheet" href="../styles.css">
 </head>
 
-<body class="nav-sidebar floating nav-fixed">
+<body class="nav-sidebar floating nav-fixed slimcontent">
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
@@ -718,6 +718,10 @@ window.Quarto = {
     <a class="dropdown-item" href="../generative/model-kimi-k3-1.html">
  <span class="dropdown-text">Kimi K3.1 Pro (2.8T)</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/model-inkling-2-mini.html">
+ <span class="dropdown-text">Inkling 2 Mini (26.4B)</span></a>
+  </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Labs</li>
         <li>
@@ -1169,6 +1173,12 @@ window.Quarto = {
  <span class="menu-text">Kimi K3.1 Pro (2.8T)</span></a>
   </div>
 </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../generative/model-inkling-2-mini.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Inkling 2 Mini (26.4B)</span></a>
+  </div>
+</li>
       </ul>
   </li>
         <li class="px-0"><hr class="sidebar-divider hi "></li>
@@ -1259,7 +1269,7 @@ window.Quarto = {
 </nav>
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content">
+<main class="content page-columns page-full" id="quarto-document-content">
 
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../generative/transformer-by-hand.html">Transformers</a></li><li class="breadcrumb-item"><a href="../generative/attention-is-all-you-need.html">Attention Is All You Need</a></li></ol></nav>
 <div class="quarto-title">
@@ -1322,7 +1332,7 @@ Everyday example
 <p>The title is the claim. If attention is doing the real work, why keep the recurrence at all?</p>
 <p>The Transformer dispenses with recurrence and convolutions entirely. It is built from attention, position-wise feed-forward layers, residual connections, layer normalisation, and a signal for word order. Because every position can be processed together, training can use a GPU properly. Reading the input is parallel; writing the output is still one token at a time.</p>
 </section>
-<section id="the-architecture" class="level1">
+<section id="the-architecture" class="level1 page-columns page-full">
 <h1>The architecture</h1>
 <p>The paper keeps the usual encoder-decoder shape, built for translation: the encoder reads the source and builds a representation of it; the decoder writes the target, one token at a time, looking at that representation and at what it has already written.</p>
 <div class="cell" data-layout-align="default">
@@ -1355,13 +1365,38 @@ Everyday example
 <p>The residual is a skip: the original <span class="math inline">\(x\)</span> is added back, so the sub-layer only has to learn a change, not the whole signal again.</p>
 <p>Each <strong>decoder</strong> layer has three sub-layers. The first is <em>masked</em> self-attention over the tokens written so far. The second is encoder-decoder attention: the decoder asks questions, and the answers come from the encoder. The third is the same kind of feed-forward network as in the encoder. Residuals and layer norm wrap each of the three, just as in the encoder.</p>
 </section>
-<section id="scaled-dot-product-attention" class="level2">
+<section id="scaled-dot-product-attention" class="level2 page-columns page-full">
 <h2 class="anchored" data-anchor-id="scaled-dot-product-attention">Scaled dot-product attention</h2>
 <p>This is the attention formula the paper uses, and the one we unpacked in <a href="../generative/evolution-of-attention.html">The evolution of attention</a>:</p>
 <p><span class="math display">\[
 \operatorname{Attention}(Q, K, V) = \operatorname{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
 \]</span></p>
 <p>Queries, keys and values are packed into matrices. The scaling <span class="math inline">\(1/\sqrt{d_k}\)</span> stops the dot products growing with the key size and flattening the softmax. The paper contrasts this with Bahdanau’s additive attention: the scores are similar in spirit, but a dot product is a much better fit for fast matrix multiplication on a GPU.</p>
+<p>The equation behind transformers, read in four steps:</p>
+<ol type="1">
+<li><span class="math inline">\(QK^{\top}\)</span>: how well each query matches each key.</li>
+<li><span class="math inline">\(\div \sqrt{d_k}\)</span>: keeps the variance near 1, so softmax doesn’t saturate.</li>
+<li>Softmax, after a causal mask (<span class="math inline">\(-\infty\)</span> above the diagonal).</li>
+<li><span class="math inline">\(\times V\)</span>: a weighted mix of the values.</li>
+</ol>
+<div class="fig-on-white">
+<div id="fig-attention-formula" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="Infographic titled How to read this formula from the Attention is all you need paper. At the top, Attention(Q, K, V) equals softmax of Q K transpose over the square root of d sub k, times V, with coloured boxes around softmax, Q K transpose, the square root of d sub k, and V. Four numbered steps: 1. Instead of dot product of input (X) with itself, take dot product of Q with K. 2. Scale this dot product to make the variance about 1. 3. Take Softmax after applying -infinity upper triangular mask [not shown in the equation]. 4. Then multiply these attention weights with Values to get the context vector. Below, a purple banner reads Q, K, V: Input X transformed to Query, Key and Value space. Inputs X pass through weight matrices Wq1 and Wq2, Wk1 and Wk2, Wv1 and Wv2 to give queries Q1 and Q2, keys K1 and K2, and values V1 and V2. Q and K give attention scores, shown as small grids with a black upper triangle where the mask is applied. Softmax of the masked, scaled attention scores gives the attention weights. After dropout, some weights are randomly dropped and the remaining ones are scaled up. The weights are multiplied by the values to give context vectors Z1 and Z2, which are joined into the combined context vectors Z. Credit @mathemetica and vision-transformer.vizuara.ai." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-attention-formula-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/attention/attention-formula-vizuara.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: How to read the attention formula, from the scores QK^{\top} to the combined context vectors."><img src="../images/attention/attention-formula-vizuara.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:80.0%" alt="Infographic titled How to read this formula from the Attention is all you need paper. At the top, Attention(Q, K, V) equals softmax of Q K transpose over the square root of d sub k, times V, with coloured boxes around softmax, Q K transpose, the square root of d sub k, and V. Four numbered steps: 1. Instead of dot product of input (X) with itself, take dot product of Q with K. 2. Scale this dot product to make the variance about 1. 3. Take Softmax after applying -infinity upper triangular mask [not shown in the equation]. 4. Then multiply these attention weights with Values to get the context vector. Below, a purple banner reads Q, K, V: Input X transformed to Query, Key and Value space. Inputs X pass through weight matrices Wq1 and Wq2, Wk1 and Wk2, Wv1 and Wv2 to give queries Q1 and Q2, keys K1 and K2, and values V1 and V2. Q and K give attention scores, shown as small grids with a black upper triangle where the mask is applied. Softmax of the masked, scaled attention scores gives the attention weights. After dropout, some weights are randomly dropped and the remaining ones are scaled up. The weights are multiplied by the values to give context vectors Z1 and Z2, which are joined into the combined context vectors Z. Credit @mathemetica and vision-transformer.vizuara.ai."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-attention-formula-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: How to read the attention formula, from the scores <span class="math inline">\(QK^{\top}\)</span> to the combined context vectors.
+</figcaption>
+</figure>
+</div>
+</div>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<p><strong>Read it left to right.</strong> <span class="math inline">\(Q\)</span> and <span class="math inline">\(K\)</span> set the scores, the scores become weights, and the weights mix <span class="math inline">\(V\)</span>. Two heads, <span class="math inline">\(Z_1\)</span> and <span class="math inline">\(Z_2\)</span>, end up side by side in <span class="math inline">\(Z\)</span>.</p>
+</div></div><p><em>Diagram: <a href="https://x.com/mathemetica" class="external" target="_blank"><span class="citation" data-cites="mathemetica">@mathemetica</span></a>, <a href="https://vision-transformer.vizuara.ai" class="external" target="_blank">vision-transformer.vizuara.ai</a>.</em></p>
+<p>The diagram follows the same four steps and shows what happens around them. The input <span class="math inline">\(X\)</span> is turned into queries, keys and values by learned weight matrices. The attention scores carry the causal mask: the black upper triangle is where scores are set to <span class="math inline">\(-\infty\)</span>, so after the softmax those positions get weight zero (see <a href="#masking">Masking</a> below). During training, attention dropout randomly drops some weights and scales up the rest. The picture also shows two heads: each head produces its own context vectors, <span class="math inline">\(Z_1\)</span> and <span class="math inline">\(Z_2\)</span>, and the heads are joined into the combined context vectors <span class="math inline">\(Z\)</span>.</p>
+<p>For the same formula worked step by step, with small numbers and a runnable cell, see <a href="../foundations/maths/maths-self-attention.html">Self-attention: the maths, step by step</a>.</p>
 </section>
 <section id="multi-head-attention" class="level2">
 <h2 class="anchored" data-anchor-id="multi-head-attention">Multi-head attention</h2>
@@ -1544,6 +1579,7 @@ eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1w
 <h1>See also</h1>
 <ul>
 <li><a href="../generative/evolution-of-attention.html">The evolution of attention</a> — the path from Bahdanau to the Transformer, and then to cheaper attention.</li>
+<li><a href="../foundations/maths/maths-self-attention.html">Self-attention: the maths, step by step</a> — the attention formula worked through with small numbers.</li>
 <li><a href="../generative/transformer-by-hand.html">Transformer by hand</a> — one block, with small integer matrices, that you can also run in the page.</li>
 <li><a href="../generative/language-model-architecture.html">Language model architecture</a> — a builder’s overview, from n-grams to decoder-only models and mixed attention.</li>
 <li><a href="../generative/language-model-training.html">Language model training</a> — the modern training recipe around the same next-token loss.</li>
