@@ -1,27 +1,265 @@
 ---
 title: "The evolution of Python data tools"
+subtitle: "From a CSV file to a cluster, one wall at a time"
 ---
 
-::: {.callout-warning}
-# Draft
+# Every tool fixed the wall before it
 
-This page is a placeholder: the planned outline, not the article yet.
+Python did not set out to be the language of data. It was a readable scripting language, and people kept asking it to carry heavier and heavier tables. Each time the load got too heavy, someone built a new tool, and each new tool kept what worked and fixed the one thing that did not.
+
+That is the story on this page. It is the flagship of the [Data](bigdata-index.qmd) section, in the same spirit as [ANN: Evolution](/ann/evolution-of-neural-networks.qmd) and [Evolution of LLM Architecture](/generative/evolution-of-llm-architecture.qmd): a causal timeline, where every era exists because the one before it **hit a wall**.
+
+If you remember one idea, remember this one. The tools are not a fashion parade. They are a ladder. You climb a rung only when the rung you are standing on cannot hold you.
+
+```{mermaid}
+flowchart TD
+  A["Plain Python & CSV<br/>readable, row by row<br/>wall: slow loops"] --> B["NumPy · 2006<br/>one typed array<br/>wall: numbers only"]
+  B --> C["pandas · 2008<br/>SQLite · 2000<br/>labelled tables, SQL<br/>wall: RAM, one core"]
+  C --> D["Parquet · 2013<br/>Arrow · 2016<br/>columnar layout<br/>wall: needs an engine"]
+  D --> E["DuckDB · 2019<br/>Polars · 2020<br/>multi-core, lazy<br/>wall: one machine"]
+  E --> F["Dask & PySpark<br/>partitions on a cluster"]
+```
+
+Seeing the data is part of the story too, so a short last era covers the plots that travel with every rung: Matplotlib and Quarto Observable.
+
+# Era 1: Plain Python and CSV
+
+Every data story starts with a file. A comma-separated file is the most humble format there is: plain text, one row per line, commas between the values. Any program can write it, any person can open it, and Python reads it with the standard library:
+
+```python
+import csv
+
+total = 0.0
+with open("trips.csv") as f:
+    for row in csv.DictReader(f):
+        total += float(row["fare"])
+```
+
+This is readable and universal, and for a few hundred rows it is perfect. Lists and dicts are flexible: a row can hold a string, a date, a number and a missing value side by side.
+
+## The wall
+
+The flexibility has a price, and the price is paid on every single value.
+
+- **Boxed objects.** A Python float is not just eight bytes of number. It is a full object with a type pointer and a reference count, about 24 bytes, and a list stores a pointer to each one. A list of a million floats is scattered all over memory.
+- **The interpreter in the loop.** In `for row in ...`, Python checks the type of every value, looks up the `+` operation, and allocates a new object for every partial result. The arithmetic is tiny; the bookkeeping is not.
+- **Row-by-row text parsing.** CSV has no types. Every number is read as text, split on commas, and converted again, every time the file is opened.
+
+By tens of thousands of rows, a loop that felt instant starts to make you wait. By millions, it is the bottleneck of the whole program.
+
+::: {.callout-tip}
+# Everyday example
+
+Imagine moving house by carrying every item to the van by hand: a spoon, then a book, then a lamp, each one wrapped separately with a label. It works for a small flat. For a warehouse, you need a different way of moving things.
 :::
 
-# What this page will cover
+# Era 2: NumPy (2006)
 
-The Data flagship story article: a causal timeline in which every tool exists because the one before it hit a wall.
+The fix was to stop asking Python to touch every number. **NumPy** (Travis Oliphant, 2006, merging the earlier Numeric and numarray projects) gave Python one new object: the *n*-dimensional array, `ndarray`.
 
-- Plain Python and CSV: lists, dicts and the `csv` module, and where they stop being enough.
-- NumPy: one typed array and vectorization.
-- pandas: labelled tables, groupby and merge.
-- SQLite: a real database in one file, queried with SQL from Python.
-- Arrow and Parquet: columnar storage and zero-copy interchange.
-- DuckDB and Polars: faster than pandas, and larger than RAM.
-- PySpark and Dask: when one machine is not enough.
-- A summary table of the whole timeline and a short FAQ.
+An array is a single block of memory with one type for every element. A million float64 values are exactly eight million bytes, side by side, like the cells of a C array. Operations are written once for the whole array and run in compiled C loops:
+
+```python
+import numpy as np
+
+fares = np.array(fares_list)   # one typed block of memory
+total = fares.sum()            # one call, one compiled loop
+```
+
+This style is called **vectorization**: you describe what to do with the whole column, and the loop happens below Python, where it is fast and friendly to the CPU cache. Broadcasting lets arrays of different shapes combine without copying. For simple numeric work the speedup over a pure Python loop is often tens of times, and around 50× is common. NumPy became the floor that almost every scientific library in Python stands on, from SciPy to scikit-learn [2]. The details are in [NumPy for data](numpy-for-data.qmd), and [Lab#DA01-1](da01-1.qmd) times the loop against the array.
+
+::: {.callout-tip}
+# Everyday example
+
+Instead of carrying items one by one, you pack them into identical boxes and load the whole pallet with a forklift. Every box is the same size, so the forklift never has to stop and think.
+:::
+
+## The wall
+
+The forklift only works because every box is the same. NumPy arrays are **homogeneous** and mostly **numeric**:
+
+- A real table mixes types: a name, a date, a category, a price. One array cannot hold them all efficiently.
+- Missing values have no natural home. There is `NaN` for floats, but nothing clean for a missing integer or a missing category.
+- There are no **names**. Column 3 is just column 3. Joining two tables on a customer id, or grouping by city, means writing the bookkeeping yourself.
+
+Analysts wanted spreadsheets that could compute. NumPy gave them a very fast grid of numbers.
+
+# Era 3: pandas (2008) and SQLite (2000)
+
+## pandas: labelled tables
+
+**pandas** began in 2008, when Wes McKinney needed better tools for financial data at AQR Capital; it was open-sourced in 2009. It built a labelled table on top of NumPy: the **DataFrame**, a set of named columns that share an index, each column with its own type.
+
+Suddenly the everyday work of an analyst became one line each: read a CSV, select rows, handle missing values, `groupby` a category and aggregate, `merge` two tables on a key, reshape from wide to long, resample a time series.
+
+```python
+import pandas as pd
+
+trips = pd.read_csv("trips.csv", parse_dates=["pickup"])
+by_zone = trips.groupby("zone")["fare"].mean()
+```
+
+Together with Jupyter notebooks and Matplotlib, pandas made Python the default language for data analysis on a laptop. It is still the most widely used table library in Python, and almost every newer tool can hand a result back to it. The essentials are in [pandas fundamentals](pandas-fundamentals.qmd) and [Lab#DA01-2](da01-2.qmd).
+
+## SQLite: a real database in one file
+
+At the same time, a much older idea was quietly everywhere. **SQLite** (D. Richard Hipp, 2000) is a full SQL database engine with no server: the whole database is one ordinary file, and the engine is a small library linked into your program. It has shipped with Python's standard library as the `sqlite3` module since Python 2.5 in 2006 [5].
+
+That means every Python install can store tables safely, query them with SQL, filter and join them without loading everything into memory, and keep the data in a single file you can copy or email. Phones, browsers and countless apps use it as their local storage. For a data learner, it is the gentlest way to meet SQL, the language that every later rung on this ladder speaks again. See [SQLite in Python](sqlite-in-python.qmd) and [Lab#DA01-3](da01-3.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+pandas is a spreadsheet that understands Python: named columns, filters, pivot tables, all in code. SQLite is a filing cabinet that fits in your pocket: one drawer, many labelled folders, and a clerk (SQL) who fetches exactly the folders you ask for.
+:::
+
+## The wall
+
+pandas was designed in a world of datasets that fit comfortably in memory, and it shows once the files grow:
+
+- **Memory overhead.** Strings were stored as Python objects, operations make intermediate copies, and the data is loaded all at once. McKinney's own rule of thumb was to have **5 to 10 times as much RAM as the dataset** [1]. A 5 GB CSV can need a 32 GB machine.
+- **One core.** Most operations run on a single CPU core, while the laptop has eight or more.
+- **Eager execution.** Each line runs immediately and in full, so there is no chance to skip the columns and rows you never needed.
+- **Slow I/O.** Parsing a multi-gigabyte CSV is text processing again, now at scale.
+
+SQLite has the opposite trade-off. It is excellent at many small reads and writes, but it stores data **row by row**, so an analytical query that scans one column of a hundred million rows still has to read every row.
+
+Somewhere around a few gigabytes, the laptop stack starts to swap, stall and crash. The problem was no longer the language. It was how the data was **laid out**, on disk and in memory.
+
+# Era 4: Apache Arrow and Parquet (2013–2016)
+
+The next fix did not add a new library for analysts to learn. It changed the shape of the data underneath.
+
+**Apache Parquet** (2013, from Twitter and Cloudera) is a **columnar file format**. Instead of writing row after row like a CSV, it stores each column together, with its type, compressed, and with small statistics (minimum, maximum) for each block. A query that needs two columns out of fifty reads only those two, and can skip whole blocks whose statistics show they cannot match.
+
+**Apache Arrow** (2016) does the same thing **in memory**. It defines one standard columnar layout for tables in RAM, shared across languages and tools. If two programs both speak Arrow, they can hand a table to each other **without copying or converting it** (zero-copy), instead of serializing it to text and parsing it back [4].
+
+Two walls fell at once: slow, untyped text files on disk, and the costly translation every time data moved between tools. pandas itself adopted Arrow-backed column types in pandas 2.0 (2023). The comparison, with sizes and timings, is in [Formats & memory: CSV vs. Parquet & Arrow](formats-arrow-parquet.qmd), and [Lab#DA03-1](da03-1.qmd) measures it.
+
+::: {.callout-tip}
+# Everyday example
+
+A CSV is a novel: to find every mention of one character, you read the whole book, page by page. Parquet is the index at the back: you flip straight to the column you need and its page numbers. Arrow is the standard shipping container: once everyone agrees on its size, a crane can lift it from the ship to the train to the truck without unpacking a single box.
+:::
+
+## The wall
+
+A good format is not a fast program. Arrow and Parquet described how data *should* sit, but someone still had to build engines that would read it lazily, use every core, and keep working when the data did not fit in RAM.
+
+# Era 5: DuckDB (2019) and Polars (2020)
+
+That engine arrived twice, in two flavours.
+
+**DuckDB** (Mark Raasveldt and Hannes Mühleisen, CWI Amsterdam, 2019) is often called "SQLite for analytics" [3]. Like SQLite, it is an **in-process** database with no server: you `pip install duckdb` and query. Unlike SQLite, it is **columnar and vectorized**: it processes data in batches of a column at a time, on all cores, and can spill to disk when a query is bigger than memory. It queries CSV and Parquet files directly, and even pandas and Polars DataFrames sitting in your Python session, with plain SQL.
+
+**Polars** (Ritchie Vink, 2020) is a DataFrame library written in Rust on top of the Arrow memory model. Its expression API feels familiar to a pandas user, but it is multi-threaded by default, and it has a **lazy** mode: you describe the whole query, and Polars optimises it before running it, pushing filters down to the file, reading only the columns it needs, and streaming through data larger than RAM.
+
+```python
+import polars as pl
+
+by_zone = (
+    pl.scan_parquet("trips/*.parquet")      # lazy: nothing read yet
+      .filter(pl.col("fare") > 0)
+      .group_by("zone")
+      .agg(pl.col("fare").mean())
+      .collect()                            # optimise, then run
+)
+```
+
+The result surprised many people: on a single modern laptop, these engines handle **tens of gigabytes**, sometimes a hundred or more, in seconds or minutes, with no cluster at all. Much of what used to be called "big data" turned out to be medium data with the wrong tools. See [Polars](polars.qmd), [DuckDB](duckdb.qmd) and [Lab#DA03-2](da03-2.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+Eager pandas is a cook who follows the recipe line by line, even buying ingredients the dish never uses. A lazy engine reads the whole recipe first, plans one shopping trip, and has four helpers chopping at the same time.
+:::
+
+## The wall
+
+One machine is still one machine. When the data reaches hundreds of gigabytes or terabytes, when it already lives in a distributed store, or when a pipeline must run every night across many nodes and survive one of them failing, the laptop rung runs out.
+
+# Era 6: Dask and PySpark (2014–present)
+
+The top rung spreads the work across many machines.
+
+**Apache Spark** started in 2009 at UC Berkeley's AMPLab and became a top-level Apache project in 2014, with **PySpark** as its Python interface. Spark splits a dataset into **partitions**, builds a plan of the whole computation as a graph (a DAG), and runs it lazily on a cluster, recomputing lost partitions if a machine fails. Its DataFrame and SQL APIs look much like the tools below it on the ladder.
+
+**Dask** (Matthew Rocklin and the Anaconda team, from 2014) took a more Pythonic route: it scales the APIs Python users already know. A Dask DataFrame is a collection of many pandas DataFrames, a Dask array is a grid of NumPy arrays, and a scheduler runs the task graph on your laptop's cores or on a cluster.
+
+Both pay a real cost: **shuffles**. Whenever a groupby or join needs rows from every partition to meet, data has to cross the network, and the network is far slower than memory. That is why the honest first question is not "how do I use Spark?" but "do I actually need a cluster?" The answer, and the classic Five Vs, are in [What is Big Data?](what-is-big-data.qmd), [PySpark & Dask](pyspark-and-dask.qmd) and [Lab#DA03-3](da03-3.qmd). How data flows repeatably into a model is in [Data pipelines & quality](data-pipelines.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+When one warehouse is full, you do not build a taller one forever. You open several warehouses in different cities and split the stock between them. Fetching is fast inside each warehouse; the trucks driving between them (the shuffle) are where the time goes.
+:::
+
+# Era 7: Seeing the data, alongside the stack
+
+Every rung needs eyes. A table of a million numbers tells you nothing until you plot it.
+
+**Matplotlib** (John Hunter, 2003) is the plotting floor of scientific Python, built to give Python the plotting power of MATLAB [6]. It draws reproducible, publication-ready figures from code, and pandas, Polars and most other libraries can hand their results straight to it. It also runs live in the browser on this wiki through Pyodide.
+
+**Quarto Observable** brings the other half: interactive charts on the page itself. Quarto's `ojs` cells run Observable JavaScript in the reader's browser, and **Observable Plot** (Mike Bostock and the Observable team, 2021) makes a chart from a table in one short expression. Sliders and inputs update the chart instantly, with no Python server behind it.
+
+The two complement each other: Matplotlib for the figure you compute and keep, Observable for the chart a reader explores. Both appear in [EDA & Visualization (Matplotlib & Observable)](eda-and-visualization.qmd) and [Lab#DA01-4](da01-4.qmd).
+
+# A short history in a table
+
+::: {.column-page-right}
+::: {tbl-colwidths="[14,18,26,22,20]"}
+
+| Era | Tool | Solves | Hits a wall at | Memory / execution model |
+| --- | --- | --- | --- | --- |
+| 1990s– | Plain Python, `csv` | Readable, universal, any type in any row | Tens of thousands of rows: boxed objects and interpreted loops | Python objects, row by row, one core |
+| 2006 | NumPy | Slow Python loops over numbers | Mixed types, missing values, no column names | One typed contiguous array, vectorized C loops |
+| 2008 · 2000 | pandas · SQLite | Labelled tables, groupby, joins; SQL in one file | A few GB: 5–10× RAM overhead, one core, slow CSV; row storage for scans | NumPy-backed columns, eager · row-oriented B-tree file |
+| 2013–16 | Parquet · Arrow | Untyped text on disk, costly copies between tools | A format still needs a fast engine | Columnar, compressed on disk · columnar, zero-copy in RAM |
+| 2019 · 2020 | DuckDB · Polars | Laptop-scale analytics on all cores, bigger than RAM | Data or pipelines that outgrow one machine | Columnar, vectorized, multi-threaded, lazy, spills to disk |
+| 2014– | Dask · PySpark | Hundreds of GB to TB, fault-tolerant pipelines | Shuffles, cluster cost and complexity | Partitioned DataFrames, lazy DAG on a cluster |
+| 2003 · 2021 | Matplotlib · Observable Plot | Seeing the data, static and interactive | (travels with every rung) | Python figures · JavaScript in the browser |
+:::
+
+:::
+
+Every row keeps what worked and repairs the biggest thing that did not. NumPy kept Python and moved the loop into C. pandas kept the array and added names. Arrow and Parquet kept the table and changed its layout. DuckDB and Polars kept the layout and built engines for it. Dask and Spark kept the DataFrame and spread it across machines. The higher you climb, the more you pay in complexity, which is why you should climb only as far as your data asks.
+
+# FAQ
+
+## Should I skip pandas and learn Polars first?
+
+No, not yet. pandas is still the shared language of tutorials, Stack Overflow answers, scikit-learn examples and most notebooks you will read, and it runs live in the browser on this wiki. Learn the ideas there: columns, types, missing values, groupby, joins. They carry over directly. Pick up Polars when your data gets slow in pandas, or when you start a new project and want lazy, multi-core speed from day one.
+
+## When do I actually need Spark?
+
+Later than most people think. If your data fits on one machine's disk, even if it does not fit in RAM, try DuckDB or Polars first: they are simpler and often faster for tens of gigabytes. Reach for PySpark or Dask when the data is genuinely hundreds of gigabytes or more, already lives in a distributed store, or when a team runs scheduled, fault-tolerant pipelines on a cluster.
+
+## Why learn SQLite if DuckDB exists?
+
+They solve different problems. SQLite is a **transactional** store: many small, safe reads and writes, ideal for an app's data or a tidy local dataset, and it ships inside Python. DuckDB is an **analytical** engine: big scans and aggregations over columns. Both speak SQL, so what you learn on SQLite pays off immediately in DuckDB, and in Spark SQL after that.
+
+## Why does Quarto Observable matter for data work?
+
+Because understanding data is visual and exploratory. An `ojs` cell lets a reader filter, slide and hover over the chart on the page itself, in the browser, with no install and no server. On a teaching wiki, that turns a static figure into something you can question. Matplotlib stays the tool for figures computed in Python; Observable is the tool for figures a reader plays with.
+
+## Is Arrow something I use directly?
+
+Mostly not. Arrow is the plumbing. You meet it through pandas' Arrow-backed types, through Polars and DuckDB, and through Parquet files. Knowing it is there explains why passing a table between those tools is suddenly so cheap.
 
 # See also
 
-- [Data](bigdata-index.qmd)
-- [Evolution of Neural Networks](/ann/evolution-of-neural-networks.qmd), the first flagship
+- [Data](bigdata-index.qmd) — the section home and the small, medium and big data ladder
+- [NumPy for data](numpy-for-data.qmd), [pandas fundamentals](pandas-fundamentals.qmd), [SQLite in Python](sqlite-in-python.qmd) and [EDA & Visualization](eda-and-visualization.qmd)
+- [Formats & memory: CSV vs. Parquet & Arrow](formats-arrow-parquet.qmd), [Polars](polars.qmd) and [DuckDB](duckdb.qmd)
+- [What is Big Data?](what-is-big-data.qmd), [PySpark & Dask](pyspark-and-dask.qmd) and [Data pipelines & quality](data-pipelines.qmd)
+- [Data: Labs](labs.qmd) and [Data: Resources](resources.qmd)
+- [ANN: Evolution](/ann/evolution-of-neural-networks.qmd) and [Evolution of LLM Architecture](/generative/evolution-of-llm-architecture.qmd) — the other flagships
+
+# References
+
+- [1] Wes McKinney, *Apache Arrow and the "10 Things I Hate About pandas"*, 2017. [https://wesmckinney.com/blog/apache-arrow-pandas-internals/](https://wesmckinney.com/blog/apache-arrow-pandas-internals/){.external target="_blank"}.
+- [2] Charles R. Harris, K. Jarrod Millman, Stéfan J. van der Walt and colleagues, *Array programming with NumPy*, Nature 585, 2020. [https://www.nature.com/articles/s41586-020-2649-2](https://www.nature.com/articles/s41586-020-2649-2){.external target="_blank"}.
+- [3] Mark Raasveldt and Hannes Mühleisen, *DuckDB: an Embeddable Analytical Database*, SIGMOD 2019 (demo). [https://duckdb.org/pdf/SIGMOD2019-demo-duckdb.pdf](https://duckdb.org/pdf/SIGMOD2019-demo-duckdb.pdf){.external target="_blank"}.
+- [4] Apache Arrow, *Overview*. [https://arrow.apache.org/overview/](https://arrow.apache.org/overview/){.external target="_blank"}.
+- [5] SQLite, *About SQLite*. [https://www.sqlite.org/about.html](https://www.sqlite.org/about.html){.external target="_blank"}.
+- [6] Matplotlib, *History*. [https://matplotlib.org/stable/project/history.html](https://matplotlib.org/stable/project/history.html){.external target="_blank"}.
