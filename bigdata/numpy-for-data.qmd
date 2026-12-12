@@ -1,23 +1,301 @@
 ---
 title: "NumPy for data"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# One block of numbers
 
-This page is a placeholder: the planned outline, not the article yet.
+Every Python data library you will meet on this wiki, pandas, scikit-learn, Matplotlib, PyTorch, sits on one idea: **a block of numbers of the same type, stored side by side in memory**. That block is the NumPy array, the `ndarray`. Learn it once and the rest of the [Data](bigdata-index.qmd) ladder reads like variations on a theme.
+
+This page is the article behind [Lab#DA01-1](da01-1.qmd). For the story of why NumPy appeared at all, see the NumPy era in [The evolution of Python data tools](evolution-of-python-data.qmd). Here we look at how it works and how to use it well. The editors below are live Python in the browser; the first load takes a few seconds.
+
+# Lists versus arrays
+
+A Python list is a row of **pointers**. Each slot points to a full Python object somewhere else in memory, and each object carries its own type tag and reference count. That is why a list can hold `3`, `"hello"` and `None` side by side. It is also why it is slow for numbers: to add two lists of a million floats, Python must follow a million pointers, check a million types and build a million new objects.
+
+A NumPy array is the opposite deal. It gives up flexibility (every element has the same type) and gets speed in return: the numbers sit in one **contiguous** block, like eggs in a carton, and the loop over them runs in compiled C.
+
+```{mermaid}
+flowchart LR
+  subgraph L["Python list"]
+    direction TB
+    L0["slot 0 → float object 3.0<br/>(type tag, refcount, value)"]
+    L1["slot 1 → float object 1.5<br/>(somewhere else)"]
+    L2["slot 2 → float object 4.2<br/>(somewhere else again)"]
+  end
+  subgraph A["NumPy array, dtype float64"]
+    direction TB
+    A0["3.0 | 1.5 | 4.2<br/>one block, 8 bytes each,<br/>side by side"]
+  end
+  L --> A
+```
+
+An everyday picture: a list is a pile of envelopes, each with the address of a parcel somewhere in town. An array is a shelf with the parcels themselves lined up in a row. If you need every parcel, the shelf wins.
+
+::: {.code-unit #ex-da01-1 data-id="Ex#DA01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A list and an array of the same numbers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">dtype</span> <span class="code-unit-tag">memory</span></div>
+</div>
+
+[Ex#DA01-1](#ex-da01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sys
+import numpy as np
+
+prices = [3.0, 1.5, 4.2, 2.8]          # a plain Python list
+arr = np.array(prices)                  # the same numbers as an array
+
+print("list:", prices, "| items are", type(prices[0]).__name__, "objects")
+print("array:", arr, "| dtype", arr.dtype, "| shape", arr.shape)
+print("bytes per element:", arr.itemsize, "| total data bytes:", arr.nbytes)
+print("one Python float object alone takes", sys.getsizeof(prices[0]), "bytes")
+
+# The same job, two ways
+print("list, doubled with a loop:", [p * 2 for p in prices])
+print("array, doubled in one expression:", arr * 2)
+
+# Mixed types force a common dtype
+print(np.array([1, 2, 3]).dtype, np.array([1, 2.5]).dtype, np.array([1, "a"]).dtype)
+```
 :::
 
-# What this page will cover
+# dtypes: what kind of number
 
-The array that every Python data library is built on.
+Every array has one **dtype**. The common ones in data work:
 
-- Arrays, dtypes and shapes.
-- Vectorization instead of loops.
-- Broadcasting, in plain pictures.
-- Memory layout, views and copies.
-- Where NumPy ends and pandas begins.
+| dtype | holds | bytes | typical use |
+|:--|:--|:--:|:--|
+| `int64` | whole numbers | 8 | counts, ids |
+| `float64` | decimals, and `nan` | 8 | measurements, prices |
+| `float32` | decimals, less precise | 4 | deep learning weights |
+| `bool` | `True` / `False` | 1 | masks, flags |
+| `<U10` | short text | 40 | labels (better kept in pandas) |
+
+Two habits save a lot of pain. First, look at `arr.dtype` whenever a result looks odd: a column of numbers read as text is the classic surprise. Second, remember that an `int` array **cannot hold a missing value**. `np.nan` is a float, so one missing value turns a whole integer column into `float64`.
+
+# Shapes and axes
+
+An array has a **shape**: one number per dimension. A vector of 4 prices has shape `(4,)`. A table of 3 students and 4 exams has shape `(3, 4)`: 3 rows, 4 columns.
+
+The word that confuses everyone at first is **axis**. Read it as *the direction you collapse*:
+
+- `axis=0` walks **down the rows**. `marks.mean(axis=0)` squashes the 3 students into one row: the mean of each exam.
+- `axis=1` walks **across the columns**. `marks.mean(axis=1)` squashes the 4 exams into one column: the mean of each student.
+
+A good way to remember it: the axis you name is the one that **disappears** from the shape. `(3, 4)` with `axis=0` becomes `(4,)`; with `axis=1` it becomes `(3,)`.
+
+::: {.code-unit #ex-da01-2 data-id="Ex#DA01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Shapes, axes and reshape</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">shape</span> <span class="code-unit-tag">axis</span></div>
+</div>
+
+[Ex#DA01-2](#ex-da01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# 3 students (rows) x 4 exams (columns)
+marks = np.array([
+    [7.0, 8.5, 6.0, 9.0],
+    [5.5, 6.0, 7.5, 6.5],
+    [9.0, 9.5, 8.0, 10.0],
+])
+
+print("shape:", marks.shape, "| ndim:", marks.ndim, "| size:", marks.size)
+print("mean of each exam   (axis=0):", marks.mean(axis=0))
+print("mean of each student (axis=1):", marks.mean(axis=1).round(2))
+print("best mark overall:", marks.max(), "at flat position", marks.argmax())
+
+# reshape gives a new shape over the same data
+flat = marks.reshape(-1)          # -1 means: work it out for me
+print("flat:", flat.shape, "| back to 4x3:", flat.reshape(4, 3).shape)
+print("transpose (exams x students):", marks.T.shape)
+```
+:::
+
+# Vectorization: say what, not how
+
+**Vectorization** means writing an operation on the whole array instead of a Python loop over its elements. `prices * 1.21` adds VAT to every price at once. The loop still happens, but inside NumPy's compiled code, on a tight block of memory, often using the CPU's SIMD instructions that handle several numbers per tick.
+
+The rule of thumb: if you see `for x in my_array:` in data code, there is probably a one-line NumPy expression hiding there. [Lab#DA01-1](da01-1.qmd) times both versions in your browser so you can see the gap for yourself.
+
+The same idea covers comparisons and maths functions: `arr > 3`, `np.sqrt(arr)`, `np.log(arr)`, `np.where(arr > 3, "high", "low")`. Each one is a loop you never write.
+
+# Broadcasting
+
+What happens when the two sides of an expression have different shapes? NumPy **broadcasts**: it stretches the smaller one, without copying it, until the shapes match. The rule, comparing shapes from the right:
+
+1. Two dimensions are compatible when they are **equal** or one of them is **1**.
+2. A missing dimension counts as 1.
+
+So `(3, 4) - (4,)` works: the row of 4 exam means is repeated for each of the 3 students. But `(3, 4) - (3,)` fails: 4 and 3 do not match. To subtract one number **per student**, make it a column with shape `(3, 1)`.
+
+An everyday picture: a teacher adds 0.5 bonus points to exam 2 for the whole class. You do not write the bonus 30 times; you write it once and *broadcast* it down the column.
+
+::: {.code-unit #ex-da01-3 data-id="Ex#DA01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Broadcasting: one row, one column, one table</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">broadcasting</span> <span class="code-unit-tag">vectorization</span></div>
+</div>
+
+[Ex#DA01-3](#ex-da01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+marks = np.array([
+    [7.0, 8.5, 6.0, 9.0],
+    [5.5, 6.0, 7.5, 6.5],
+    [9.0, 9.5, 8.0, 10.0],
+])
+
+bonus = np.array([0.0, 0.5, 0.0, 0.0])         # shape (4,): one value per exam
+print("with bonus on exam 2:\n", marks + bonus)
+
+exam_mean = marks.mean(axis=0)                  # shape (4,)
+print("\ncentred per exam (each column now averages 0):\n", (marks - exam_mean).round(2))
+
+student_mean = marks.mean(axis=1, keepdims=True)  # shape (3, 1): a column
+print("\nstudent_mean shape:", student_mean.shape)
+print("centred per student:\n", (marks - student_mean).round(2))
+
+try:
+    marks - marks.mean(axis=1)                  # (3, 4) - (3,): does not line up
+except ValueError as e:
+    print("\nas expected, this fails:", e)
+```
+:::
+
+# Slicing: views and copies
+
+Slicing an array looks like slicing a list, with one index per axis: `marks[0]` is the first row, `marks[:, 1]` is the second column, `marks[1:, :2]` is a small corner.
+
+The important difference: **a basic slice is a view, not a copy**. It is a new window onto the same block of memory. Change the view and you change the original. That is a feature (slicing a 10 GB array costs nothing) and a trap (you edit "a copy" and the original changes too).
+
+- Basic slices (`a[1:3]`, `a[:, 0]`) give **views**.
+- Fancy indexing with a list (`a[[0, 2]]`) or a boolean mask (`a[a > 5]`) gives **copies**.
+- When you really want an independent array, say so: `a[1:3].copy()`.
+
+::: {.code-unit #ex-da01-4 data-id="Ex#DA01-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A view changes the original, a copy does not</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">slicing</span> <span class="code-unit-tag">views</span></div>
+</div>
+
+[Ex#DA01-4](#ex-da01-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+temps = np.array([12.0, 14.5, 13.0, 18.0, 21.5, 19.0])
+
+week_end = temps[4:]               # basic slice: a VIEW
+week_end[0] = 99.0
+print("after editing the view, temps =", temps)
+print("shares memory?", np.shares_memory(temps, week_end))
+
+temps = np.array([12.0, 14.5, 13.0, 18.0, 21.5, 19.0])
+safe = temps[4:].copy()            # explicit COPY
+safe[0] = 99.0
+print("after editing the copy, temps =", temps)
+
+picked = temps[[0, 2]]             # fancy indexing: also a copy
+picked[:] = 0
+print("after editing fancy-indexed values, temps =", temps)
+```
+:::
+
+# Boolean masks
+
+A comparison on an array gives an array of `True` and `False` of the same shape: a **mask**. Use it inside the brackets and you keep only the elements where the mask is `True`. This is how you filter without a loop, and it is exactly what pandas does under the hood when you write `df[df["age"] > 30]`.
+
+Combine masks with `&` (and), `|` (or) and `~` (not), with brackets around each comparison: `(t > 15) & (t < 20)`. Python's `and` / `or` do not work element by element.
+
+Because `True` counts as 1, `mask.sum()` counts matches and `mask.mean()` gives the share of matches. Two very common one-liners.
+
+# Aggregations and missing values
+
+NumPy's **aggregations** collapse an array (or one axis of it) into a summary: `sum`, `mean`, `min`, `max`, `std`, `argmax`, `cumsum`, `percentile`. They are all vectorized.
+
+Missing values are spelt `np.nan` ("not a number"). It is contagious on purpose: any sum or mean that touches a `nan` is `nan`, so a gap never hides silently. When you *do* want to skip gaps, use the `nan`-aware twins: `np.nansum`, `np.nanmean`, `np.nanmax`. Find gaps with `np.isnan(arr)`, never with `arr == np.nan` (`nan` is not even equal to itself).
+
+::: {.code-unit #ex-da01-5 data-id="Ex#DA01-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Masks, aggregations and nan</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">boolean-mask</span> <span class="code-unit-tag">nan</span></div>
+</div>
+
+[Ex#DA01-5](#ex-da01-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+temps = np.array([12.0, 14.5, np.nan, 18.0, 21.5, 19.0, np.nan, 16.5])
+
+print("mean with gaps:", temps.mean())            # nan, on purpose
+print("nanmean:", round(np.nanmean(temps), 2))
+print("missing days:", np.isnan(temps).sum(), "| nan == nan?", np.nan == np.nan)
+
+clean = temps[~np.isnan(temps)]                   # keep the non-missing values
+mild = (clean > 15) & (clean < 20)                # combine masks with &
+print("mild days:", clean[mild], "| count:", mild.sum(), "| share:", round(mild.mean(), 2))
+
+print("label each day:", np.where(clean > 15, "warm", "cool"))
+print("running total:", clean.cumsum())
+print("90th percentile:", np.percentile(clean, 90))
+```
+:::
+
+# When to move to pandas
+
+NumPy is the right tool when your data is **one kind of number in a regular grid**: pixels, sensor readings, a matrix of features ready for a model. It starts to feel thin when:
+
+- columns need **names**, and you keep a separate list to remember that column 3 is "price";
+- columns have **different types**: a date, a city name, a price and a flag in the same table;
+- you need **labelled rows** (a date index, a customer id) and want two tables to line up by label, not by position;
+- you need `groupby`, joins, reading messy CSV files, or date handling.
+
+That is exactly the gap [pandas](pandas-fundamentals.qmd) fills. And it does not replace NumPy: every pandas column is a NumPy array (or an Arrow array) with a label on top. Everything on this page still applies one level down.
+
+# Summary
+
+| Idea | One line | Watch out |
+|:--|:--|:--|
+| `ndarray` | one typed block of numbers | all elements share one dtype |
+| dtype | what kind of number | `nan` turns int columns into float |
+| shape and axis | `axis=k` is the axis that disappears | `keepdims=True` to keep a column shape |
+| vectorization | operate on the whole array | a loop over an array is a smell |
+| broadcasting | stretch size-1 dimensions | compare shapes from the right |
+| slicing | basic slices are views | `.copy()` when you need independence |
+| masks | filter with `arr[cond]` | use `&`, `\|`, `~` and brackets |
+| missing values | `np.nan` is contagious | `nanmean`, `isnan` |
 
 # See also
 
-- [Lab#DA01-1: NumPy vectorization vs. pure Python](da01-1.qmd)
+- [Lab#DA01-1: NumPy vectorization vs. pure Python](da01-1.qmd), the lab behind this article
+- [pandas fundamentals](pandas-fundamentals.qmd), the next rung
+- [The evolution of Python data tools](evolution-of-python-data.qmd)
+- [NumPy: the absolute basics for beginners](https://numpy.org/doc/stable/user/absolute_beginners.html){.external target="_blank"} and [Broadcasting](https://numpy.org/doc/stable/user/basics.broadcasting.html){.external target="_blank"} in the official docs

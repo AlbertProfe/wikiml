@@ -1,27 +1,565 @@
 ---
 title: "Lab#DA01-3: SQLite queries from Python"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - sqlite3
+    - pandas
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA01-3: SQLite queries from Python**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Turn a flat spreadsheet idea into a small **normalized schema**: members, books, loans.
+2. Fill it with **parameterized** inserts, and see why a hostile name cannot hurt you.
+3. Answer questions with `JOIN`, `GROUP BY` and `HAVING`.
+4. Build a longer query step by step with a **CTE** (`WITH`).
+5. Pull a result into **pandas** and check that SQL and pandas agree.
 :::
 
-# Goal
+This lab is the hands-on side of [SQLite in Python](sqlite-in-python.qmd). Every cell creates its own SQLite database in memory (`":memory:"`), inside your browser, so nothing is saved and nothing can break. The setup code is the same in every cell and starts **folded**; click the fold marker to open it.
 
-Build a SQLite database, query it with SQL, and load the result into pandas.
+**Before you start.** You should know basic Python and have read the article, at least the parts on schemas, placeholders and the order of a query.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The question
 
-# Steps
+A neighbourhood library keeps its loans in a spreadsheet: one row per loan, with the member's name and district, the book's title and genre, the loan date and the return date. It works, until it does not:
 
-1. Create tables and insert rows.
-2. SELECT, JOIN and GROUP BY.
-3. Read a query into a DataFrame.
+- Ana moves from Gràcia to Sants. Her district is written in 40 rows. Someone updates 38 of them.
+- A title is typed as "Dune" in one row and "Dune " in another, and the "most borrowed book" report splits it in two.
+- To add a book nobody has borrowed yet, you need a loan row with no loan in it.
+
+Each problem has the same cause: **one fact stored in many places**. The fix is to give each kind of thing its own table and to link them with ids:
+
+- `members`: one row per person (id, name, district);
+- `books`: one row per book (id, title, genre);
+- `loans`: one row per loan, with only the **ids** of the member and the book, plus the dates.
+
+That is **normalization**. Now Ana's district lives in one cell. The price is that answering a question often needs a `JOIN` to put the pieces back together, which is exactly what SQL is good at.
+
+We also let the database guard the data: primary keys, `NOT NULL`, foreign keys (a loan must point to a real member and a real book) and a `CHECK` that a book cannot come back before it left. And we add two indexes on the columns we will join by.
+
+# Step 1: schema and safe inserts
+
+The setup function `build_db()` creates the three tables and inserts 8 members, 12 books and 60 loans with `executemany` and `?` placeholders. The loans are random but **seeded**, so everyone gets the same library.
+
+The interesting part of this first cell is the end. We insert a member whose "name" is a piece of SQL that would delete the loans table if we glued it into a query with an f-string. With a placeholder it is just a strange name, stored safely.
+
+::: {.code-unit #lab-da01-3 data-id="Lab#DA01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Schema, safe inserts and a first look</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">schema</span> <span class="code-unit-tag">parameterized</span></div>
+</div>
+
+[Lab#DA01-3](#lab-da01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+
+
+def build_db():
+    """A small library: members, books and loans, in a throw-away database."""
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript("""
+    CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL);
+    CREATE TABLE books   (id INTEGER PRIMARY KEY, title TEXT NOT NULL, genre TEXT NOT NULL);
+    CREATE TABLE loans (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        book_id    INTEGER NOT NULL REFERENCES books(id),
+        loan_day   TEXT NOT NULL,
+        return_day TEXT,                        -- NULL: still out
+        CHECK (return_day IS NULL OR return_day >= loan_day)
+    );
+    CREATE INDEX idx_loans_member ON loans(member_id);
+    CREATE INDEX idx_loans_book   ON loans(book_id);
+    """)
+    members = [(1, "Ana", "Gràcia"), (2, "Biel", "Sants"), (3, "Carla", "Gràcia"), (4, "Dani", "Born"),
+               (5, "Eva", "Sants"), (6, "Ferran", "Clot"), (7, "Gina", "Born"), (8, "Hugo", "Clot")]
+    books = [(1, "Dune", "sci-fi"), (2, "Foundation", "sci-fi"), (3, "Neuromancer", "sci-fi"),
+             (4, "Rebecca", "mystery"), (5, "The Big Sleep", "mystery"), (6, "Gone Girl", "mystery"),
+             (7, "Sapiens", "non-fiction"), (8, "Thinking, Fast and Slow", "non-fiction"),
+             (9, "Cosmos", "non-fiction"), (10, "Matilda", "children"), (11, "Momo", "children"),
+             (12, "Solaris", "sci-fi")]
+    random.seed(5)
+    loans = []
+    for _ in range(60):
+        member, book = random.randint(1, 8), random.choice([1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11])
+        start = random.randint(1, 50)
+        back = None if random.random() < 0.1 else start + random.randint(3, 35)
+        day = lambda n: None if n is None else f"2026-{9 + (n - 1) // 30:02d}-{(n - 1) % 30 + 1:02d}"
+        loans.append((member, book, day(start), day(back)))
+    with con:
+        con.executemany("INSERT INTO members VALUES (?, ?, ?)", members)
+        con.executemany("INSERT INTO books VALUES (?, ?, ?)", books)
+        con.executemany("INSERT INTO loans (member_id, book_id, loan_day, return_day) VALUES (?, ?, ?, ?)", loans)
+    return con
+
+
+def show(con, sql, params=()):
+    cur = con.execute(sql, params)
+    print(" | ".join(c[0] for c in cur.description))
+    for row in cur:
+        print(" | ".join(str(v) for v in row))
+
+
+con = build_db()
+for table in ["members", "books", "loans"]:
+    print(table, con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])   # table names are ours, not user input
+print()
+show(con, "SELECT * FROM loans ORDER BY id LIMIT 5")
+
+hostile = "Robert'); DROP TABLE loans; --"
+with con:
+    con.execute("INSERT INTO members (name, district) VALUES (?, ?)", (hostile, "Sants"))
+print("\nstored name:", con.execute("SELECT name FROM members WHERE id = 9").fetchone()[0])
+print("loans table still there:", con.execute("SELECT COUNT(*) FROM loans").fetchone()[0], "rows")
+
+try:
+    with con:
+        con.execute("INSERT INTO loans (member_id, book_id, loan_day) VALUES (?, ?, ?)", (1, 99, "2026-10-01"))
+except sqlite3.IntegrityError as e:
+    print("foreign key says no:", e)
+```
+:::
+
+One line uses an f-string, and it is worth noticing why that is acceptable: the table names come from **our own** list, not from a user or a file. Placeholders can carry **values** only, never table or column names. The rule is not "never type an f" but "never glue **untrusted** text into SQL".
+
+# Step 2: JOIN, GROUP BY, HAVING
+
+Two questions from the librarian:
+
+- *How many loans per genre, and how many different members read each genre?*
+- *Who are our heavy readers, with 9 or more loans?*
+
+We think in the order the database runs the query: **FROM** loans, **JOIN** books to know each loan's genre (and members to know names), **GROUP BY** the thing we count per, then **SELECT** the aggregates. For the second question we need to filter **groups**, not rows ("members with 9 or more loans"), and that is `HAVING`: it runs after `GROUP BY`, when the counts exist.
+
+`COUNT(DISTINCT member_id)` counts different members, not loans: Ana borrowing three sci-fi books counts once.
+
+::: {.code-unit #ex-da01-26 data-id="Ex#DA01-26"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Loans per genre, heavy readers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">join</span> <span class="code-unit-tag">having</span></div>
+</div>
+
+[Ex#DA01-26](#ex-da01-26){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+
+
+def build_db():
+    """A small library: members, books and loans, in a throw-away database."""
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript("""
+    CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL);
+    CREATE TABLE books   (id INTEGER PRIMARY KEY, title TEXT NOT NULL, genre TEXT NOT NULL);
+    CREATE TABLE loans (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        book_id    INTEGER NOT NULL REFERENCES books(id),
+        loan_day   TEXT NOT NULL,
+        return_day TEXT,                        -- NULL: still out
+        CHECK (return_day IS NULL OR return_day >= loan_day)
+    );
+    CREATE INDEX idx_loans_member ON loans(member_id);
+    CREATE INDEX idx_loans_book   ON loans(book_id);
+    """)
+    members = [(1, "Ana", "Gràcia"), (2, "Biel", "Sants"), (3, "Carla", "Gràcia"), (4, "Dani", "Born"),
+               (5, "Eva", "Sants"), (6, "Ferran", "Clot"), (7, "Gina", "Born"), (8, "Hugo", "Clot")]
+    books = [(1, "Dune", "sci-fi"), (2, "Foundation", "sci-fi"), (3, "Neuromancer", "sci-fi"),
+             (4, "Rebecca", "mystery"), (5, "The Big Sleep", "mystery"), (6, "Gone Girl", "mystery"),
+             (7, "Sapiens", "non-fiction"), (8, "Thinking, Fast and Slow", "non-fiction"),
+             (9, "Cosmos", "non-fiction"), (10, "Matilda", "children"), (11, "Momo", "children"),
+             (12, "Solaris", "sci-fi")]
+    random.seed(5)
+    loans = []
+    for _ in range(60):
+        member, book = random.randint(1, 8), random.choice([1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11])
+        start = random.randint(1, 50)
+        back = None if random.random() < 0.1 else start + random.randint(3, 35)
+        day = lambda n: None if n is None else f"2026-{9 + (n - 1) // 30:02d}-{(n - 1) % 30 + 1:02d}"
+        loans.append((member, book, day(start), day(back)))
+    with con:
+        con.executemany("INSERT INTO members VALUES (?, ?, ?)", members)
+        con.executemany("INSERT INTO books VALUES (?, ?, ?)", books)
+        con.executemany("INSERT INTO loans (member_id, book_id, loan_day, return_day) VALUES (?, ?, ?, ?)", loans)
+    return con
+
+
+def show(con, sql, params=()):
+    cur = con.execute(sql, params)
+    print(" | ".join(c[0] for c in cur.description))
+    for row in cur:
+        print(" | ".join(str(v) for v in row))
+
+
+con = build_db()
+show(con, """
+SELECT b.genre,
+       COUNT(*)                    AS loans,
+       COUNT(DISTINCT l.member_id) AS readers
+FROM loans l
+JOIN books b ON b.id = l.book_id
+GROUP BY b.genre
+ORDER BY loans DESC
+""")
+print()
+show(con, """
+SELECT m.name, m.district, COUNT(*) AS loans
+FROM loans l
+JOIN members m ON m.id = l.member_id
+GROUP BY m.id
+HAVING COUNT(*) >= ?
+ORDER BY loans DESC
+""", (9,))
+```
+:::
+
+Change the `9` to `6`: it is a placeholder value, so you change the question without touching the SQL text.
+
+# Step 3: a CTE, one step at a time
+
+The librarian now asks a harder question: *for each member, what is the average loan length in days, how many loans were late (more than 21 days), and who are the top three by late loans?*
+
+That is three steps, and writing them as one big nested query is how SQL gets its bad reputation. A **CTE** (Common Table Expression, the `WITH` clause) lets us name each step like a variable:
+
+1. `durations`: one row per **returned** loan, with its length in days. SQLite stores dates as text, and `julianday()` turns them into numbers we can subtract.
+2. `per_member`: group the durations by member: count, average, late loans.
+3. The final `SELECT`: join the names, sort, keep the top three.
+
+Each step reads the one before it, top to bottom, like a recipe. When something looks wrong, you can run any step on its own.
+
+::: {.code-unit #ex-da01-27 data-id="Ex#DA01-27"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Late readers with a CTE</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">cte</span> <span class="code-unit-tag">dates</span></div>
+</div>
+
+[Ex#DA01-27](#ex-da01-27){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+
+
+def build_db():
+    """A small library: members, books and loans, in a throw-away database."""
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript("""
+    CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL);
+    CREATE TABLE books   (id INTEGER PRIMARY KEY, title TEXT NOT NULL, genre TEXT NOT NULL);
+    CREATE TABLE loans (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        book_id    INTEGER NOT NULL REFERENCES books(id),
+        loan_day   TEXT NOT NULL,
+        return_day TEXT,                        -- NULL: still out
+        CHECK (return_day IS NULL OR return_day >= loan_day)
+    );
+    CREATE INDEX idx_loans_member ON loans(member_id);
+    CREATE INDEX idx_loans_book   ON loans(book_id);
+    """)
+    members = [(1, "Ana", "Gràcia"), (2, "Biel", "Sants"), (3, "Carla", "Gràcia"), (4, "Dani", "Born"),
+               (5, "Eva", "Sants"), (6, "Ferran", "Clot"), (7, "Gina", "Born"), (8, "Hugo", "Clot")]
+    books = [(1, "Dune", "sci-fi"), (2, "Foundation", "sci-fi"), (3, "Neuromancer", "sci-fi"),
+             (4, "Rebecca", "mystery"), (5, "The Big Sleep", "mystery"), (6, "Gone Girl", "mystery"),
+             (7, "Sapiens", "non-fiction"), (8, "Thinking, Fast and Slow", "non-fiction"),
+             (9, "Cosmos", "non-fiction"), (10, "Matilda", "children"), (11, "Momo", "children"),
+             (12, "Solaris", "sci-fi")]
+    random.seed(5)
+    loans = []
+    for _ in range(60):
+        member, book = random.randint(1, 8), random.choice([1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11])
+        start = random.randint(1, 50)
+        back = None if random.random() < 0.1 else start + random.randint(3, 35)
+        day = lambda n: None if n is None else f"2026-{9 + (n - 1) // 30:02d}-{(n - 1) % 30 + 1:02d}"
+        loans.append((member, book, day(start), day(back)))
+    with con:
+        con.executemany("INSERT INTO members VALUES (?, ?, ?)", members)
+        con.executemany("INSERT INTO books VALUES (?, ?, ?)", books)
+        con.executemany("INSERT INTO loans (member_id, book_id, loan_day, return_day) VALUES (?, ?, ?, ?)", loans)
+    return con
+
+
+def show(con, sql, params=()):
+    cur = con.execute(sql, params)
+    print(" | ".join(c[0] for c in cur.description))
+    for row in cur:
+        print(" | ".join(str(v) for v in row))
+
+
+con = build_db()
+show(con, """
+WITH durations AS (
+    SELECT member_id,
+           julianday(return_day) - julianday(loan_day) AS days
+    FROM loans
+    WHERE return_day IS NOT NULL
+),
+per_member AS (
+    SELECT member_id,
+           COUNT(*)                   AS returned,
+           ROUND(AVG(days), 1)        AS avg_days,
+           SUM(days > ?)              AS late
+    FROM durations
+    GROUP BY member_id
+)
+SELECT m.name, p.returned, p.avg_days, p.late
+FROM per_member p
+JOIN members m ON m.id = p.member_id
+ORDER BY p.late DESC, p.avg_days DESC
+LIMIT 3
+""", (21,))
+
+print("\nstill out:", con.execute("SELECT COUNT(*) FROM loans WHERE return_day IS NULL").fetchone()[0], "loans")
+```
+:::
+
+Two small SQL tricks hide in there. `SUM(days > 21)` counts the late loans, because in SQLite a comparison is 1 or 0, exactly like `mask.sum()` in NumPy. And `WHERE return_day IS NOT NULL` uses `IS`, because `NULL = NULL` is not true in SQL (it is `NULL`), just like `nan == nan` is `False`.
+
+# Step 4: from SQL to pandas, and back to the same answer
+
+SQL is great for filtering and joining close to the data; pandas is great for what comes after: plots, models, one more reshape. The bridge is `pd.read_sql_query`.
+
+To build trust in both tools, we answer **the same question twice**, loans and readers per genre, once fully in SQL and once by pulling the joined rows into pandas and grouping there. Then we let pandas compare the two tables. If they match, we understand both versions.
+
+::: {.code-unit #ex-da01-28 data-id="Ex#DA01-28"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The same answer in SQL and in pandas</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">read-sql</span></div>
+</div>
+
+[Ex#DA01-28](#ex-da01-28){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+
+
+def build_db():
+    """A small library: members, books and loans, in a throw-away database."""
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript("""
+    CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL);
+    CREATE TABLE books   (id INTEGER PRIMARY KEY, title TEXT NOT NULL, genre TEXT NOT NULL);
+    CREATE TABLE loans (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        book_id    INTEGER NOT NULL REFERENCES books(id),
+        loan_day   TEXT NOT NULL,
+        return_day TEXT,                        -- NULL: still out
+        CHECK (return_day IS NULL OR return_day >= loan_day)
+    );
+    CREATE INDEX idx_loans_member ON loans(member_id);
+    CREATE INDEX idx_loans_book   ON loans(book_id);
+    """)
+    members = [(1, "Ana", "Gràcia"), (2, "Biel", "Sants"), (3, "Carla", "Gràcia"), (4, "Dani", "Born"),
+               (5, "Eva", "Sants"), (6, "Ferran", "Clot"), (7, "Gina", "Born"), (8, "Hugo", "Clot")]
+    books = [(1, "Dune", "sci-fi"), (2, "Foundation", "sci-fi"), (3, "Neuromancer", "sci-fi"),
+             (4, "Rebecca", "mystery"), (5, "The Big Sleep", "mystery"), (6, "Gone Girl", "mystery"),
+             (7, "Sapiens", "non-fiction"), (8, "Thinking, Fast and Slow", "non-fiction"),
+             (9, "Cosmos", "non-fiction"), (10, "Matilda", "children"), (11, "Momo", "children"),
+             (12, "Solaris", "sci-fi")]
+    random.seed(5)
+    loans = []
+    for _ in range(60):
+        member, book = random.randint(1, 8), random.choice([1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11])
+        start = random.randint(1, 50)
+        back = None if random.random() < 0.1 else start + random.randint(3, 35)
+        day = lambda n: None if n is None else f"2026-{9 + (n - 1) // 30:02d}-{(n - 1) % 30 + 1:02d}"
+        loans.append((member, book, day(start), day(back)))
+    with con:
+        con.executemany("INSERT INTO members VALUES (?, ?, ?)", members)
+        con.executemany("INSERT INTO books VALUES (?, ?, ?)", books)
+        con.executemany("INSERT INTO loans (member_id, book_id, loan_day, return_day) VALUES (?, ?, ?, ?)", loans)
+    return con
+
+
+def show(con, sql, params=()):
+    cur = con.execute(sql, params)
+    print(" | ".join(c[0] for c in cur.description))
+    for row in cur:
+        print(" | ".join(str(v) for v in row))
+
+import pandas as pd
+
+con = build_db()
+
+in_sql = pd.read_sql_query("""
+    SELECT b.genre, COUNT(*) AS loans, COUNT(DISTINCT l.member_id) AS readers
+    FROM loans l JOIN books b ON b.id = l.book_id
+    GROUP BY b.genre ORDER BY b.genre
+""", con)
+
+rows = pd.read_sql_query("""
+    SELECT l.member_id, b.genre
+    FROM loans l JOIN books b ON b.id = l.book_id
+""", con)
+in_pandas = (rows.groupby("genre")
+                 .agg(loans=("member_id", "size"), readers=("member_id", "nunique"))
+                 .reset_index().sort_values("genre").reset_index(drop=True))
+
+print("SQL:\n", in_sql)
+print("\npandas:\n", in_pandas)
+pd.testing.assert_frame_equal(in_sql, in_pandas, check_dtype=False)
+print("\nidentical answers")
+```
+:::
+
+Which version would you keep? With 60 loans it does not matter. With 60 million, the SQL version sends **4 rows** to Python, the pandas version sends **60 million**. Let the database do the heavy lifting and bring home only the answer.
+
+# Challenge: the shelf report
+
+Write two queries for the librarian:
+
+1. **Books never borrowed.** Hint: a `LEFT JOIN` from `books` to `loans` keeps every book; the ones with no loan have `NULL` in the loan columns.
+2. **The most borrowed book in each genre**, with its number of loans. Hint: a CTE that counts loans per book, then pick the top of each genre. SQLite supports window functions, so `ROW_NUMBER() OVER (PARTITION BY genre ORDER BY loans DESC)` is one way.
+
+::: {.code-unit #ex-da01-29 data-id="Ex#DA01-29"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: never borrowed, most borrowed</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">left-join</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA01-29](#ex-da01-29){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+
+
+def build_db():
+    """A small library: members, books and loans, in a throw-away database."""
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript("""
+    CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL);
+    CREATE TABLE books   (id INTEGER PRIMARY KEY, title TEXT NOT NULL, genre TEXT NOT NULL);
+    CREATE TABLE loans (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        book_id    INTEGER NOT NULL REFERENCES books(id),
+        loan_day   TEXT NOT NULL,
+        return_day TEXT,                        -- NULL: still out
+        CHECK (return_day IS NULL OR return_day >= loan_day)
+    );
+    CREATE INDEX idx_loans_member ON loans(member_id);
+    CREATE INDEX idx_loans_book   ON loans(book_id);
+    """)
+    members = [(1, "Ana", "Gràcia"), (2, "Biel", "Sants"), (3, "Carla", "Gràcia"), (4, "Dani", "Born"),
+               (5, "Eva", "Sants"), (6, "Ferran", "Clot"), (7, "Gina", "Born"), (8, "Hugo", "Clot")]
+    books = [(1, "Dune", "sci-fi"), (2, "Foundation", "sci-fi"), (3, "Neuromancer", "sci-fi"),
+             (4, "Rebecca", "mystery"), (5, "The Big Sleep", "mystery"), (6, "Gone Girl", "mystery"),
+             (7, "Sapiens", "non-fiction"), (8, "Thinking, Fast and Slow", "non-fiction"),
+             (9, "Cosmos", "non-fiction"), (10, "Matilda", "children"), (11, "Momo", "children"),
+             (12, "Solaris", "sci-fi")]
+    random.seed(5)
+    loans = []
+    for _ in range(60):
+        member, book = random.randint(1, 8), random.choice([1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11])
+        start = random.randint(1, 50)
+        back = None if random.random() < 0.1 else start + random.randint(3, 35)
+        day = lambda n: None if n is None else f"2026-{9 + (n - 1) // 30:02d}-{(n - 1) % 30 + 1:02d}"
+        loans.append((member, book, day(start), day(back)))
+    with con:
+        con.executemany("INSERT INTO members VALUES (?, ?, ?)", members)
+        con.executemany("INSERT INTO books VALUES (?, ?, ?)", books)
+        con.executemany("INSERT INTO loans (member_id, book_id, loan_day, return_day) VALUES (?, ?, ?, ?)", loans)
+    return con
+
+
+def show(con, sql, params=()):
+    cur = con.execute(sql, params)
+    print(" | ".join(c[0] for c in cur.description))
+    for row in cur:
+        print(" | ".join(str(v) for v in row))
+
+
+con = build_db()
+
+# TODO 1: books never borrowed (LEFT JOIN ... WHERE l.id IS NULL)
+never_sql = "SELECT title FROM books LIMIT 0"
+show(con, never_sql)
+
+# TODO 2: most borrowed book per genre (CTE + ROW_NUMBER, or a subquery)
+print("\nYour turn: write both queries.")
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Never borrowed, most borrowed</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+show(con, """
+SELECT b.title, b.genre
+FROM books b LEFT JOIN loans l ON l.book_id = b.id
+WHERE l.id IS NULL
+""")
+
+show(con, """
+WITH counts AS (
+    SELECT b.genre, b.title, COUNT(*) AS loans
+    FROM loans l JOIN books b ON b.id = l.book_id
+    GROUP BY b.id
+),
+ranked AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY genre ORDER BY loans DESC) AS rk
+    FROM counts
+)
+SELECT genre, title, loans FROM ranked WHERE rk = 1 ORDER BY loans DESC
+""")
+```
+:::
+:::
+
+# What we learned
+
+| Step | Idea | SQL |
+|:--|:--|:--|
+| 1 | one fact, one place: normalize | three tables linked by ids |
+| 1 | let the database guard the data | `PRIMARY KEY`, `NOT NULL`, `REFERENCES`, `CHECK` |
+| 1 | values go in placeholders, never glued text | `execute(sql, (value,))`, `executemany` |
+| 2 | filter rows before grouping, groups after | `WHERE` vs `HAVING` |
+| 3 | name each step of a long query | `WITH a AS (...), b AS (...)` |
+| 4 | let SQL do the heavy work, pandas the rest | `pd.read_sql_query(sql, con, params=)` |
 
 # See also
 
-- [sqlite-in-python](sqlite-in-python.qmd), the article behind this lab
+- [SQLite in Python](sqlite-in-python.qmd), the article behind this lab
+- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd), the same habits in pandas
+- [Lab#DA01-4: Visual EDA with Matplotlib & Observable](da01-4.qmd), the next lab
 - [Data: Labs](labs.qmd)

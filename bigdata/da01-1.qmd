@@ -1,27 +1,337 @@
 ---
 title: "Lab#DA01-1: NumPy vectorization vs. pure Python"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA01-1: NumPy vectorization vs. pure Python**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Time the same sum, mean and dot product as a Python loop and as a NumPy expression, at growing sizes.
+2. Replace a nested loop with **broadcasting** and check that both give the same answer.
+3. Summarize a table along each **axis** without writing a loop.
+4. Clean and filter readings with **boolean masks** and `np.nan`.
+5. Put it all together in a short challenge.
 :::
 
-# Goal
+This lab is the hands-on side of [NumPy for data](numpy-for-data.qmd). The article explains the ideas; here we **measure** them. The editors are live Python in the browser (Pyodide), so you can change any number and run again. The first load takes a few seconds.
 
-Time the same sum, mean and dot product as a Python loop and as a NumPy expression, and see why vectorization wins.
+**Before you start.** You should know Python lists and `for` loops, and have read at least the first half of the NumPy article: arrays, dtypes and shapes.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The question
 
-# Steps
+Everyone says "NumPy is faster than Python". That is a claim, and on this wiki we test claims. So before writing any code, we think about **what** to measure and **how** to measure it fairly.
 
-1. Pure Python loops first.
-2. The same job in NumPy.
-3. Timing both, with different sizes.
+**Why would a loop be slow?** Look at what Python does for `total += x`, one element at a time: fetch the next object from the list, check its type, look up how to add a float to a float, create a brand-new float object for the result, and drop the old one. Five small jobs for one addition. NumPy does the whole addition in one call into compiled C, on numbers that sit side by side in memory. So our **hypothesis** is: NumPy wins, and it wins *more* as the array grows, because the fixed cost of calling NumPy is paid once while the per-element cost of Python is paid every time.
+
+**How do we measure fairly?** Three rules:
+
+- **Same data, same answer.** Both versions must work on the same numbers, and we check that the results agree. A fast wrong answer is not a win.
+- **A good clock.** `time.perf_counter()` is Python's high-resolution timer. We read it before and after the job.
+- **Repeat and take the best.** One run can be slowed by anything (the browser, the garbage collector). We run each job a few times and keep the **fastest**, the run with the least noise.
+
+**What sizes?** One size tells us little. We try 1,000, 10,000, 100,000 and 500,000 elements and watch how the gap changes. Pyodide is a bit slower than Python on your laptop, but the *ratio* is what matters, and it tells the same story.
+
+# Step 1: loops versus one expression
+
+We write each job twice. The loop version is the honest beginner's code. The NumPy version is one line. The helper `best_ms` runs a function a few times and returns the fastest time in milliseconds.
+
+::: {.code-unit #lab-da01-1 data-id="Lab#DA01-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Loop vs. NumPy: sum, mean and dot product</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">vectorization</span> <span class="code-unit-tag">timing</span></div>
+</div>
+
+[Lab#DA01-1](#lab-da01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import time
+import numpy as np
+
+
+def best_ms(fn, repeat=3):
+    """Run fn() a few times and return the fastest time in milliseconds."""
+    best = float("inf")
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        fn()
+        best = min(best, time.perf_counter() - t0)
+    return best * 1000
+
+
+def py_sum(xs):
+    total = 0.0
+    for x in xs:
+        total += x
+    return total
+
+
+def py_dot(xs, ys):
+    total = 0.0
+    for x, y in zip(xs, ys):
+        total += x * y
+    return total
+
+
+rng = np.random.default_rng(42)
+print(f"{'n':>8} | {'job':<5} | {'loop ms':>9} | {'numpy ms':>9} | speed-up")
+for n in [1_000, 10_000, 100_000, 500_000]:
+    a, b = rng.random(n), rng.random(n)
+    la, lb = a.tolist(), b.tolist()                         # the same numbers as lists
+    assert abs(py_sum(la) - a.sum()) < 1e-6 * n             # same answer first
+    assert abs(py_dot(la, lb) - a @ b) < 1e-6 * n
+    jobs = {
+        "sum":  (lambda: py_sum(la),          lambda: a.sum()),
+        "mean": (lambda: py_sum(la) / len(la), lambda: a.mean()),
+        "dot":  (lambda: py_dot(la, lb),      lambda: a @ b),
+    }
+    for job, (loop_fn, np_fn) in jobs.items():
+        t_loop, t_np = best_ms(loop_fn), best_ms(np_fn)
+        print(f"{n:>8} | {job:<5} | {t_loop:9.3f} | {t_np:9.3f} | {t_loop / max(t_np, 1e-6):6.0f}x")
+```
+:::
+
+**Read the table.** At 1,000 elements both are fast, and the speed-up is modest: NumPy's fixed overhead is a large part of its time. As `n` grows, the loop time grows in step with `n` (ten times more elements, about ten times slower) while NumPy's time barely moves at first. The speed-up climbs into the tens or hundreds. The exact numbers depend on your machine and browser, so run it twice; the *shape* of the result does not change.
+
+Notice the two `assert` lines. They are cheap insurance: if someone "optimizes" the NumPy line into a wrong answer, the cell stops with an error instead of printing a beautiful, meaningless speed-up.
+
+# Step 2: broadcasting instead of nested loops
+
+Speed is half the story. The other half is that vectorized code is **shorter and closer to the maths**. A typical data job: we have temperatures from 4 weather stations over 7 days, a table of shape `(4, 7)`. Each station has its own bias (one sits on a sunny roof), so we want each reading **relative to its station's weekly mean**.
+
+How do we think about it before coding?
+
+- The table has shape `(4, 7)`: stations are rows, days are columns.
+- One mean per station: collapse the days, so `axis=1`, giving 4 numbers.
+- To subtract one number per **row**, the means must be a column, shape `(4, 1)`. Broadcasting then stretches it across the 7 days. `keepdims=True` keeps that shape for us.
+
+With loops we need two nested `for` loops and an empty table to fill. With broadcasting it is one line. We write both and check they agree with `np.allclose`, the right way to compare floats.
+
+::: {.code-unit #ex-da01-18 data-id="Ex#DA01-18"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Centre each station on its own mean</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">broadcasting</span> <span class="code-unit-tag">axis</span></div>
+</div>
+
+[Ex#DA01-18](#ex-da01-18){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(7)
+bias = np.array([[0.0], [2.5], [-1.0], [4.0]])            # one bias per station, a column
+temps = np.round(15 + rng.normal(0, 2, size=(4, 7)) + bias, 1)
+print("temps, stations x days:\n", temps)
+
+# Loop version: two nested loops and a table to fill
+centred_loop = np.zeros_like(temps)
+for s in range(temps.shape[0]):
+    station_mean = sum(temps[s]) / temps.shape[1]
+    for d in range(temps.shape[1]):
+        centred_loop[s, d] = temps[s, d] - station_mean
+
+# Broadcasting version: (4, 7) - (4, 1)
+station_means = temps.mean(axis=1, keepdims=True)
+centred = temps - station_means
+
+print("\nstation means, shape", station_means.shape, ":", station_means.ravel().round(2))
+print("centred:\n", centred.round(1))
+print("\nsame answer?", np.allclose(centred, centred_loop))
+print("each row now averages:", centred.mean(axis=1).round(10) + 0.0)
+```
+:::
+
+Change `keepdims=True` to `keepdims=False` and run again. The shape becomes `(4,)`, and NumPy tries to line it up with the **7 days** instead of the 4 stations: you get an error. That error is your friend; read it and you will see both shapes.
+
+# Step 3: aggregations along an axis
+
+Now we ask the table questions. Which station was warmest on average? Which day was the hottest across all stations? How many degrees did each station swing during the week? Each question is one aggregation; the only thinking is **which axis disappears**:
+
+- "per station" → collapse the days → `axis=1`;
+- "per day" → collapse the stations → `axis=0`;
+- "overall" → no axis, collapse everything.
+
+`argmax` answers "where", not "how much": it returns the **position** of the largest value, which we then use as an index into a list of names.
+
+::: {.code-unit #ex-da01-19 data-id="Ex#DA01-19"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Questions per station, per day, overall</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">aggregation</span> <span class="code-unit-tag">argmax</span></div>
+</div>
+
+[Ex#DA01-19](#ex-da01-19){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(7)
+bias = np.array([[0.0], [2.5], [-1.0], [4.0]])
+temps = np.round(15 + rng.normal(0, 2, size=(4, 7)) + bias, 1)
+stations = ["Sants", "Roof", "Park", "Port"]
+days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+per_station = temps.mean(axis=1)                 # 4 numbers
+per_day = temps.mean(axis=0)                     # 7 numbers
+swing = temps.max(axis=1) - temps.min(axis=1)    # or np.ptp(temps, axis=1)
+
+print("mean per station:", dict(zip(stations, per_station.round(1).tolist())))
+print("warmest station:", stations[per_station.argmax()])
+print("mean per day:", dict(zip(days, per_day.round(1).tolist())))
+print("hottest day overall:", days[per_day.argmax()])
+print("weekly swing per station:", dict(zip(stations, swing.round(1).tolist())))
+
+s, d = np.unravel_index(temps.argmax(), temps.shape)  # position of the single hottest reading
+print(f"hottest single reading: {temps.max()} at {stations[s]} on {days[d]}")
+```
+:::
+
+`np.unravel_index` turns the flat position from `argmax` back into a (row, column) pair. You will meet it again whenever you look for the largest value in an image or a matrix.
+
+# Step 4: boolean masks and missing values
+
+Real sensors fail. Our stations write `-999` when they cannot read the temperature, an old convention that is dangerous: average it in and the week looks like an ice age. The plan, step by step:
+
+1. **Find** the bad readings with a mask: `temps == -999`.
+2. **Count** them before touching anything, so we know the size of the problem.
+3. **Replace** them with `np.nan`, the honest "unknown". That needs a float array, which ours already is.
+4. **Summarize** with the `nan`-aware functions, so the gaps are skipped instead of spreading.
+5. **Filter** with combined masks to answer a question: which readings were above 18 °C at the roof or the port?
+
+::: {.code-unit #ex-da01-20 data-id="Ex#DA01-20"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Sensor errors, nan and combined masks</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">boolean-mask</span> <span class="code-unit-tag">nan</span></div>
+</div>
+
+[Ex#DA01-20](#ex-da01-20){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(7)
+bias = np.array([[0.0], [2.5], [-1.0], [4.0]])
+temps = np.round(15 + rng.normal(0, 2, size=(4, 7)) + bias, 1)
+temps[1, 2] = temps[3, 5] = temps[0, 6] = -999.0          # three sensor failures
+stations = np.array(["Sants", "Roof", "Park", "Port"])
+
+bad = temps == -999
+print("bad readings:", bad.sum(), "| naive mean:", temps.mean().round(1), "(nonsense)")
+
+temps[bad] = np.nan                                       # assign through the mask
+print("nanmean per station:", np.nanmean(temps, axis=1).round(1))
+print("valid readings per station:", (~np.isnan(temps)).sum(axis=1))
+
+# Which stations does each row belong to? Broadcast the names to the table's shape.
+names = np.broadcast_to(stations[:, None], temps.shape)
+warm = (temps > 18) & np.isin(names, ["Roof", "Port"])    # nan > 18 is False, so gaps drop out
+print("warm readings at Roof or Port:", temps[warm])
+print("share of valid readings above 18 °C:", round(np.nanmean(temps > 18), 2))
+```
+:::
+
+Two details worth a second look. First, `nan > 18` is `False`, so the gaps leave the filter by themselves. Second, the last line is slightly wrong on purpose: `temps > 18` turns `nan` into `False`, so the gaps count as "not warm" and the share is a bit low. Can you fix it so it divides by the number of **valid** readings only?
+
+# Challenge: z-scores without a loop
+
+A **z-score** says how unusual a value is within its column: `(x - mean) / std`. A z-score of 2 means "two standard deviations above the column mean". It is the first thing many outlier detectors compute.
+
+Your task, using everything above and no Python loop:
+
+1. For the matrix `sales` (6 shops × 4 products), compute the z-score of every cell **per product** (per column).
+2. Find the cells with `|z| > 1.5` and print the shop and product names for each.
+3. Check your work: every column of `z` should have mean 0 and standard deviation 1.
+
+The starter computes step 1 for the first column only. Make it work for the whole table in one expression.
+
+::: {.code-unit #ex-da01-21 data-id="Ex#DA01-21"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: z-scores per column</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">broadcasting</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA01-21](#ex-da01-21){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(3)
+sales = rng.poisson(lam=[40, 15, 80, 25], size=(6, 4)).astype(float)
+sales[2, 1] = 45                                          # one unusual cell
+shops = ["Sants", "Gràcia", "Born", "Poblenou", "Sarrià", "Clot"]
+products = ["coffee", "tea", "water", "juice"]
+print("sales:\n", sales)
+
+# Starter: z-scores for the FIRST product only
+col = sales[:, 0]
+z_first = (col - col.mean()) / col.std()
+print("\nz for coffee:", z_first.round(2))
+
+# TODO 1: z for the whole table in one line (hint: axis=0, broadcasting)
+z = None
+
+# TODO 2: positions where |z| > 1.5, then print shop and product names
+# TODO 3: check column means are 0 and stds are 1 (np.allclose)
+if z is None:
+    print("\nYour turn: replace z = None with a vectorized expression.")
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Z-scores per column, vectorized</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+z = (sales - sales.mean(axis=0)) / sales.std(axis=0)   # (6, 4) - (4,), / (4,)
+
+rows, cols = np.nonzero(np.abs(z) > 1.5)
+for r, c in zip(rows, cols):
+    print(f"{shops[r]} sells unusual amounts of {products[c]}: z = {z[r, c]:.2f}")
+
+print(np.allclose(z.mean(axis=0), 0), np.allclose(z.std(axis=0), 1))
+```
+:::
+:::
+
+# What we learned
+
+| Step | Idea | The line to remember |
+|:--|:--|:--|
+| 1 | vectorization is faster, more so as `n` grows | `a.sum()`, `a @ b` instead of a loop |
+| 1 | measure fairly | same answer first, `perf_counter`, best of a few runs |
+| 2 | broadcasting replaces nested loops | `t - t.mean(axis=1, keepdims=True)` |
+| 3 | the axis you name disappears | `axis=1` per row, `axis=0` per column |
+| 4 | masks find, count, replace and filter | `t[t == -999] = np.nan`, `np.nanmean` |
 
 # See also
 
-- [numpy-for-data](numpy-for-data.qmd), the article behind this lab
+- [NumPy for data](numpy-for-data.qmd), the article behind this lab
+- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd), the next lab
 - [Data: Labs](labs.qmd)

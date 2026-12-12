@@ -1,22 +1,346 @@
 ---
-title: "EDA & Visualization (Matplotlib & Observable)"
+title: "Visual EDA with Matplotlib and Observable"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
 ---
 
-::: {.callout-warning}
-# Draft
+# Look before you model
 
-This page is a placeholder: the planned outline, not the article yet.
+**Exploratory data analysis** (EDA) is the part of the work where you get to know a dataset before you ask it anything serious. You look at its shape, its ranges, its gaps and its odd values, and you let it suggest the questions. John Tukey, who gave EDA its name in the 1970s, compared it to detective work: you collect clues before you go to court.
+
+Numbers alone hide a lot. Four datasets can share the same mean, variance and correlation and still look completely different on a plot; that is the lesson of Anscombe's quartet. So EDA is mostly **visual**. On this wiki we use two tools for it, one for each moment of the work:
+
+| | **Matplotlib** | **Quarto Observable** (`ojs` + Observable Plot) |
+|:--|:--|:--|
+| runs in | Python (here, Pyodide in the browser) | JavaScript, natively in the page |
+| output | a static figure | a live chart that redraws when you move a control |
+| best for | the analysis notebook, reports, papers, any figure you save | letting a reader explore: filters, sliders, toggles |
+| the habit | `fig, ax = plt.subplots()` and draw on `ax` | `viewof x = Inputs.…` then `Plot.plot({...})` |
+
+This page is the article behind [Lab#DA01-4](da01-4.qmd). For how both tools arrived, see the visualization era in [The evolution of Python data tools](evolution-of-python-data.qmd).
+
+# Start from questions
+
+EDA is not "make every chart you can". It is a loop: ask a question, draw the one chart that answers it, notice something, ask the next question. The questions fall into four families, and each family has its favourite chart:
+
+| Question | Family | First chart to try |
+|:--|:--|:--|
+| What values does this column take? Any odd ones? | **distribution** | histogram, box plot |
+| Does Y move when X moves? | **relationship** | scatter plot, with a trend line |
+| Is group A different from group B? | **comparison** | bars of a summary, side-by-side boxes |
+| Does the pattern hold in every group? | **small multiples** | the same chart repeated per group |
+
+On this page we explore one small dataset: 120 days of a café, with the temperature, the type of day (weekday or weekend) and how many **hot** and **cold** drinks it sold. The data comes from a fixed formula, so it is identical every time and needs no download, in Python and in the browser.
+
+# Matplotlib in one paragraph
+
+Matplotlib draws on a **Figure** (the whole image) that holds one or more **Axes** (each plot area, with its own x and y axis). Always start with `fig, ax = plt.subplots()` and call methods on `ax`: `ax.hist`, `ax.scatter`, `ax.bar`, then `ax.set_xlabel`, `ax.set_title`. This "object" style scales from one plot to a grid of twelve without surprises, and it is how the official docs recommend writing anything beyond a quick test.
+
+# Distributions
+
+A **histogram** cuts the range of a column into bins and counts the values in each one. It answers: where is the bulk, how wide is it, is it symmetric, are there two bumps, are there strays far away? The number of bins changes the story, so always try a few.
+
+A **box plot** is the compact version: the box spans the middle half of the data (from the 25th to the 75th percentile), the line inside is the median, and the whiskers reach to the last point within 1.5 box-lengths. Points beyond are drawn one by one: your candidate outliers.
+
+::: {.code-unit #ex-da01-15 data-id="Ex#DA01-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Distributions: histogram and box plot</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">distribution</span> <span class="code-unit-tag">eda</span></div>
+</div>
+
+[Ex#DA01-15](#ex-da01-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 3.6
+import math
+import numpy as np
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+# 120 days of a small café, from a fixed formula (the same one the browser uses below)
+days, daytype, temp, hot, cold = [], [], [], [], []
+for i in range(120):
+    u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+    u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+    weekend = i % 7 >= 5
+    t = round(8 + 22 * u1, 1)
+    days.append(i + 1)
+    daytype.append("weekend" if weekend else "weekday")
+    temp.append(t)
+    hot.append(round(230 - 5 * t + (45 if weekend else 0) + 60 * (u2 - 0.5)))
+    cold.append(round(5 + 0.22 * (t - 8) ** 2 + (25 if weekend else 0) + 30 * (u1 * u2 - 0.25)))
+
+temp, hot, cold = np.array(temp), np.array(hot), np.array(cold)
+weekend = np.array(daytype) == "weekend"
+
+import matplotlib.pyplot as plt
+
+print(f"days: {len(temp)} | hot drinks: mean {hot.mean():.0f}, median {np.median(hot):.0f}, "
+      f"min {hot.min()}, max {hot.max()}")
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 3.6))
+ax1.hist(hot, bins=12, color="tab:blue", edgecolor="white")
+ax1.set(title="Hot drinks per day", xlabel="cups", ylabel="number of days")
+
+ax2.boxplot([hot[~weekend], hot[weekend]])
+ax2.set_xticks([1, 2], ["weekday", "weekend"])
+ax2.set(title="Same column, split by day type", ylabel="cups")
+fig.tight_layout()
+plt.show()
+```
 :::
 
-# What this page will cover
+What to notice: the histogram has one broad hump around 150 cups and a thinner tail of busy days to the right; the box plot already shows that weekends sell more. One chart raised the next question.
 
-Look at the data before modelling it: static plots in Python, interactive plots in the browser.
+# Relationships
 
-- Distributions, missing values and correlations.
-- Matplotlib: figures, axes and the plots you use every day.
-- Quarto Observable (`ojs`) and Observable Plot for interactive browser visuals.
-- Which tool fits which question.
+A **scatter plot** puts one column on each axis and one dot per row. It answers: do the two move together, in a straight line or a curve, and does the pattern look different for different groups? Colour the dots by a third column to compare groups on the same picture. A straight **trend line** (a least-squares fit, `np.polyfit(x, y, 1)`) helps the eye, but look at the dots first: a straight line through a curve tells a lie.
+
+::: {.code-unit #ex-da01-16 data-id="Ex#DA01-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Relationships: scatter, colour and trend</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">scatter</span> <span class="code-unit-tag">correlation</span></div>
+</div>
+
+[Ex#DA01-16](#ex-da01-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 3.6
+import math
+import numpy as np
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+# 120 days of a small café, from a fixed formula (the same one the browser uses below)
+days, daytype, temp, hot, cold = [], [], [], [], []
+for i in range(120):
+    u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+    u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+    weekend = i % 7 >= 5
+    t = round(8 + 22 * u1, 1)
+    days.append(i + 1)
+    daytype.append("weekend" if weekend else "weekday")
+    temp.append(t)
+    hot.append(round(230 - 5 * t + (45 if weekend else 0) + 60 * (u2 - 0.5)))
+    cold.append(round(5 + 0.22 * (t - 8) ** 2 + (25 if weekend else 0) + 30 * (u1 * u2 - 0.25)))
+
+temp, hot, cold = np.array(temp), np.array(hot), np.array(cold)
+weekend = np.array(daytype) == "weekend"
+
+import matplotlib.pyplot as plt
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 3.6))
+for mask, label in [(~weekend, "weekday"), (weekend, "weekend")]:
+    ax1.scatter(temp[mask], hot[mask], s=18, label=label, alpha=0.8)
+    ax2.scatter(temp[mask], cold[mask], s=18, label=label, alpha=0.8)
+
+slope, intercept = np.polyfit(temp, hot, 1)            # a straight trend line
+xs = np.linspace(temp.min(), temp.max(), 50)
+ax1.plot(xs, slope * xs + intercept, color="black", lw=1)
+ax1.set(title="Hot drinks fall as it warms", xlabel="temperature (°C)", ylabel="cups")
+ax2.set(title="Cold drinks rise, and curve", xlabel="temperature (°C)", ylabel="cups")
+ax1.legend()
+fig.tight_layout()
+plt.show()
+
+print("correlation temp-hot :", round(np.corrcoef(temp, hot)[0, 1], 2))
+print("correlation temp-cold:", round(np.corrcoef(temp, cold)[0, 1], 2))
+print(f"each extra degree: about {slope:.1f} hot cups")
+```
+:::
+
+The correlation coefficient sums up a **straight-line** relationship in one number from −1 to 1. The cold-drinks plot is the warning: the relationship is strong but **curved**, and the single number cannot tell you that. Only the picture can.
+
+# Comparisons and small multiples
+
+To compare groups, summarize each group and draw the summaries side by side: a **bar chart** of means (start the axis at zero, bars are read by their length) or side-by-side box plots when the spread matters.
+
+**Small multiples**, a term from Edward Tufte, are the same chart drawn once per group, on a grid, with **shared axes**. Your eye compares them instantly because only the data changes. In Matplotlib, `plt.subplots(rows, cols, sharex=True, sharey=True)` gives you the grid.
+
+::: {.code-unit #ex-da01-17 data-id="Ex#DA01-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Comparisons and small multiples</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">small-multiples</span> <span class="code-unit-tag">comparison</span></div>
+</div>
+
+[Ex#DA01-17](#ex-da01-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 10
+#| fig-height: 3.4
+import math
+import numpy as np
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+# 120 days of a small café, from a fixed formula (the same one the browser uses below)
+days, daytype, temp, hot, cold = [], [], [], [], []
+for i in range(120):
+    u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+    u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+    weekend = i % 7 >= 5
+    t = round(8 + 22 * u1, 1)
+    days.append(i + 1)
+    daytype.append("weekend" if weekend else "weekday")
+    temp.append(t)
+    hot.append(round(230 - 5 * t + (45 if weekend else 0) + 60 * (u2 - 0.5)))
+    cold.append(round(5 + 0.22 * (t - 8) ** 2 + (25 if weekend else 0) + 30 * (u1 * u2 - 0.25)))
+
+temp, hot, cold = np.array(temp), np.array(hot), np.array(cold)
+weekend = np.array(daytype) == "weekend"
+
+import matplotlib.pyplot as plt
+
+bands = ["cold (<15°C)", "mild (15-22°C)", "warm (>22°C)"]
+band = np.digitize(temp, [15, 22])                     # 0, 1, 2
+
+fig, axes = plt.subplots(1, 3, figsize=(10, 3.4), sharex=True, sharey=True)
+for k, ax in enumerate(axes):
+    m = band == k
+    ax.bar(["hot", "cold"], [hot[m].mean(), cold[m].mean()], color=["tab:red", "tab:blue"])
+    ax.set_title(f"{bands[k]}  ({m.sum()} days)")
+axes[0].set_ylabel("mean cups per day")
+fig.suptitle("The same chart, once per temperature band")
+fig.tight_layout()
+plt.show()
+
+for k in range(3):
+    m = band == k
+    print(f"{bands[k]:>15}: hot {hot[m].mean():5.0f} | cold {cold[m].mean():5.0f}")
+```
+:::
+
+# Quarto Observable: explore in the browser
+
+Matplotlib gives you a picture. Sometimes you want the **reader** to ask the questions: which days, how many bins, with or without the trend. Quarto has that built in. A code block marked `{ojs}` runs **Observable JavaScript** right in the page, with two libraries ready to use:
+
+- **Inputs**: sliders, drop-downs, toggles, check boxes. `viewof bins = Inputs.range(...)` draws a slider and keeps its current value in `bins`.
+- **Observable Plot**: a concise grammar of graphics. A chart is a list of **marks** (dots, bars, lines, rules) that map data columns to x, y, colour.
+
+The magic is that `ojs` cells are **reactive**, like a spreadsheet: when a value changes, every cell that uses it runs again by itself. Move the slider and the histogram redraws. No callbacks, no event handlers.
+
+Below is the same café dataset, generated by the same formula in JavaScript. Play with the controls.
+
+```{ojs}
+cafe = {
+  const frac = (x) => x - Math.floor(x);
+  return Array.from({ length: 120 }, (_, i) => {
+    const u1 = frac(Math.sin((i + 1) * 12.9898) * 43758.5453);
+    const u2 = frac(Math.sin((i + 1) * 78.233) * 43758.5453);
+    const weekend = i % 7 >= 5;
+    const temp = Math.round((8 + 22 * u1) * 10) / 10;
+    return {
+      day: i + 1,
+      daytype: weekend ? "weekend" : "weekday",
+      temp,
+      hot: Math.round(230 - 5 * temp + (weekend ? 45 : 0) + 60 * (u2 - 0.5)),
+      cold: Math.round(5 + 0.22 * (temp - 8) ** 2 + (weekend ? 25 : 0) + 30 * (u1 * u2 - 0.25))
+    };
+  });
+}
+```
+
+```{ojs}
+viewof drink = Inputs.radio(["hot", "cold"], { value: "hot", label: "Drink" })
+viewof which = Inputs.select(["all days", "weekday", "weekend"], { label: "Days" })
+viewof bins = Inputs.range([4, 30], { value: 12, step: 1, label: "Bins" })
+```
+
+```{ojs}
+picked = which === "all days" ? cafe : cafe.filter((d) => d.daytype === which)
+
+Plot.plot({
+  height: 260,
+  marginLeft: 50,
+  x: { label: drink + " drinks per day (cups)" },
+  y: { label: "number of days", grid: true },
+  marks: [
+    Plot.rectY(picked, Plot.binX({ y: "count" }, { x: drink, thresholds: bins, fill: "steelblue", inset: 1 })),
+    Plot.ruleY([0])
+  ]
+})
+```
+
+The second chart answers the relationship question. Switch the trend lines on and off, and change the drink above: the scatter follows the same radio button.
+
+```{ojs}
+viewof trend = Inputs.toggle({ label: "Trend lines", value: true })
+```
+
+```{ojs}
+Plot.plot({
+  height: 300,
+  marginLeft: 50,
+  color: { legend: true },
+  x: { label: "temperature (°C)" },
+  y: { label: drink + " drinks (cups)", grid: true },
+  marks: [
+    Plot.dot(cafe, { x: "temp", y: drink, stroke: "daytype", r: 3, title: (d) => "day " + d.day + ": " + d.temp + " °C" }),
+    trend ? Plot.linearRegressionY(cafe, { x: "temp", y: drink, stroke: "daytype", ci: 0 }) : null
+  ]
+})
+```
+
+Observable Plot draws its axes and labels in the page's text colour, so the charts follow the light or dark theme by themselves. Hover a dot to see its day.
+
+# The two-tool workflow
+
+In practice the two tools take turns:
+
+1. **Explore in Python.** Load, clean and summarize with [pandas](pandas-fundamentals.qmd); draw quick Matplotlib charts to answer your own questions. Most of these charts are thrown away, and that is fine.
+2. **Keep the few that matter.** Polish two or three Matplotlib figures: titles that state the finding, labelled axes with units, shared axes on small multiples.
+3. **Hand the exploration to the reader.** When the reader's question might differ from yours (another group, another threshold), publish the data with an `ojs` chart and a couple of `Inputs`, right in the Quarto page.
+
+A few habits make any chart better, whatever the tool:
+
+- one chart, one question; say the answer in the title;
+- label axes **with units**;
+- bars start at zero; scatter axes do not have to;
+- use colour for a **category** that matters, not for decoration;
+- in small multiples, share the axes so the panels are comparable.
+
+# Summary
+
+| Family | Question | Matplotlib | Observable Plot |
+|:--|:--|:--|:--|
+| Distribution | what values, any odd ones? | `ax.hist`, `ax.boxplot` | `Plot.rectY(…, Plot.binX(…))` |
+| Relationship | does Y follow X? | `ax.scatter` + `np.polyfit` | `Plot.dot` + `Plot.linearRegressionY` |
+| Comparison | is A different from B? | `ax.bar` of a summary | `Plot.barY(…, Plot.groupX(…))` |
+| Small multiples | same pattern in every group? | `plt.subplots(r, c, sharey=True)` | `fx` / `fy` facet channels |
+| Interaction | let the reader choose | (static) | `viewof x = Inputs.…`, reactive cells |
 
 # See also
 
-- [Lab#DA01-4: Visual EDA with Matplotlib & Observable](da01-4.qmd)
+- [Lab#DA01-4: Visual EDA with Matplotlib & Observable](da01-4.qmd), the lab behind this article
+- [pandas fundamentals](pandas-fundamentals.qmd)
+- [Matplotlib: Quick start guide](https://matplotlib.org/stable/users/explain/quick_start.html){.external target="_blank"}
+- [Quarto: Observable JS](https://quarto.org/docs/interactive/ojs/){.external target="_blank"}, [Observable Plot](https://observablehq.com/plot/){.external target="_blank"} and [Observable Inputs](https://observablehq.com/documentation/inputs/overview){.external target="_blank"}

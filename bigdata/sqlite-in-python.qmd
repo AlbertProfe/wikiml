@@ -1,23 +1,302 @@
 ---
 title: "SQLite in Python"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - sqlite3
+    - pandas
 ---
 
-::: {.callout-warning}
-# Draft
+# A database in one file
 
-This page is a placeholder: the planned outline, not the article yet.
+Somewhere between "a CSV in pandas" and "a database server run by the IT department" sits a tool that most data scientists underuse: **SQLite**. It is a full SQL database engine that lives in a single ordinary file, needs no server, no password and no installation, and ships inside Python's standard library as the `sqlite3` module. It is probably the most widely deployed database in the world: it runs inside every phone, every browser and many of the apps on your laptop.
+
+This page is the article behind [Lab#DA01-3](da01-3.qmd). The editors below run real SQLite in your browser, inside Pyodide.
+
+# Why a data scientist wants SQLite
+
+pandas is wonderful while the table fits in memory. SQLite adds five things pandas does not have:
+
+1. **Zero setup.** `import sqlite3` and you have a database. Nothing to install, nothing running in the background.
+2. **One file.** The whole database, all tables and indexes, is one file you can copy, email or put next to your notebook. Or no file at all: `":memory:"` gives you a throw-away database in RAM, which is what the cards on this page use.
+3. **Bigger than RAM.** SQLite reads from disk page by page. You can query a 20 GB file on a laptop with 8 GB of RAM, and pull into pandas only the small answer.
+4. **ACID transactions.** A write either happens completely or not at all, even if the power goes off halfway. Your data does not end up half-updated.
+5. **SQL.** The language of data for fifty years, readable by your colleagues, your future self, and every other tool on the [Data](bigdata-index.qmd) ladder: DuckDB, Spark SQL and Polars all speak it.
+
+An everyday picture: pandas is your desk, fast but small, and everything on it must fit. SQLite is a filing cabinet next to the desk: it holds far more, keeps it in order, and you only take out the folder you need.
+
+# Tables, schemas and keys
+
+In SQL you first describe a table, its **schema**, and then fill it. Each column has a name and a type, and you can add rules that the database enforces for you:
+
+- `PRIMARY KEY`: a column that identifies each row uniquely (an id);
+- `NOT NULL`: this value may not be missing;
+- `REFERENCES other(id)`: a **foreign key**, a promise that this value exists in another table;
+- `CHECK (amount >= 0)`: any rule you can write as a condition.
+
+Good schemas are **normalized**: each fact lives in exactly one place. The customer's city is stored once in `customers`, not copied into every order. When the customer moves, you change one row.
+
+# Parameterized queries, never f-strings
+
+To put Python values into SQL, always use **placeholders** (`?`) and pass the values separately:
+
+```python
+cur.execute("SELECT * FROM orders WHERE customer_id = ?", (customer_id,))   # yes
+cur.execute(f"SELECT * FROM orders WHERE customer_id = {customer_id}")       # never
+```
+
+The f-string version glues text into your query. If that text comes from a user or a file, it can contain SQL of its own: the famous **SQL injection**. With placeholders, the driver sends the values apart from the query, so a value can never become code. It also handles quotes in names like *O'Brien* correctly, and lets SQLite reuse the compiled query when you insert many rows with `executemany`.
+
+::: {.code-unit #ex-da01-11 data-id="Ex#DA01-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Create a schema, insert safely, query</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">sql</span> <span class="code-unit-tag">schema</span></div>
+</div>
+
+[Ex#DA01-11](#ex-da01-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sqlite3
+
+con = sqlite3.connect(":memory:")        # a throw-away database in RAM
+con.execute("PRAGMA foreign_keys = ON")  # SQLite enforces foreign keys only when asked
+
+con.executescript("""
+CREATE TABLE customers (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT NOT NULL,
+    city  TEXT NOT NULL
+);
+CREATE TABLE orders (
+    id          INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    day         TEXT NOT NULL,
+    amount      REAL NOT NULL CHECK (amount >= 0)
+);
+""")
+
+customers = [(1, "Ana", "Barcelona"), (2, "Biel", "Girona"), (3, "Carla O'Brien", "Barcelona")]
+orders = [(1, "2026-11-02", 42.5), (2, "2026-11-02", 18.0), (1, "2026-11-03", 99.9),
+          (3, "2026-11-04", 25.0), (3, "2026-11-05", 61.0)]
+
+with con:                                 # one transaction: all rows or none
+    con.executemany("INSERT INTO customers VALUES (?, ?, ?)", customers)
+    con.executemany("INSERT INTO orders (customer_id, day, amount) VALUES (?, ?, ?)", orders)
+
+name = "Carla O'Brien"                    # a quote inside the value: no problem with ?
+row = con.execute("SELECT id, city FROM customers WHERE name = ?", (name,)).fetchone()
+print("found:", row)
+
+try:
+    con.execute("INSERT INTO orders (customer_id, day, amount) VALUES (?, ?, ?)", (99, "2026-11-06", 10.0))
+except sqlite3.IntegrityError as e:
+    print("the schema protects us:", e)
+
+print("orders stored:", con.execute("SELECT COUNT(*) FROM orders").fetchone()[0])
+```
 :::
 
-# What this page will cover
+# Reading data: SELECT, WHERE, GROUP BY, JOIN
 
-A complete SQL database in a single file, with nothing to install.
+A SQL query reads almost like English, and it is worth reading it in the order the database **runs** it, which is not the order you write it:
 
-- Tables, types and the `sqlite3` module.
-- SELECT, WHERE, GROUP BY and JOIN.
-- Moving data between SQLite and pandas.
-- Indexes and when a query is slow.
-- Where SQLite stops and DuckDB starts.
+| order | clause | job | pandas cousin |
+|:--:|:--|:--|:--|
+| 1 | `FROM … JOIN …` | which tables, glued how | `merge` |
+| 2 | `WHERE` | keep some rows | boolean mask |
+| 3 | `GROUP BY` | split into groups | `groupby` |
+| 4 | `HAVING` | keep some groups | filter after `agg` |
+| 5 | `SELECT` | which columns, which aggregates | `agg`, `assign` |
+| 6 | `ORDER BY` / `LIMIT` | sort, cut | `sort_values`, `head` |
+
+That order explains a classic error: you cannot use a `SELECT` alias in `WHERE`, because `WHERE` runs before `SELECT` exists. And it explains the difference between `WHERE` (filters rows, before grouping) and `HAVING` (filters groups, after).
+
+::: {.code-unit #ex-da01-12 data-id="Ex#DA01-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">JOIN and GROUP BY: revenue per city</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">join</span> <span class="code-unit-tag">group-by</span></div>
+</div>
+
+[Ex#DA01-12](#ex-da01-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sqlite3
+
+con = sqlite3.connect(":memory:")
+con.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, day TEXT, amount REAL);
+INSERT INTO customers VALUES (1,'Ana','Barcelona'), (2,'Biel','Girona'), (3,'Carla','Barcelona'), (4,'Dani','Lleida');
+INSERT INTO orders (customer_id, day, amount) VALUES
+  (1,'2026-11-02',42.5), (2,'2026-11-02',18.0), (1,'2026-11-03',99.9),
+  (3,'2026-11-04',25.0), (3,'2026-11-05',61.0), (2,'2026-11-05',12.5);
+""")
+
+query = """
+SELECT c.city,
+       COUNT(*)               AS n_orders,
+       ROUND(SUM(o.amount), 2) AS revenue,
+       ROUND(AVG(o.amount), 2) AS avg_ticket
+FROM orders AS o
+JOIN customers AS c ON c.id = o.customer_id
+WHERE o.day >= ?
+GROUP BY c.city
+ORDER BY revenue DESC
+"""
+print("city | orders | revenue | avg")
+for row in con.execute(query, ("2026-11-01",)):
+    print(row)
+
+# A LEFT JOIN keeps customers with no orders (Dani)
+print("\ncustomers and their order count:")
+for row in con.execute("""
+    SELECT c.name, COUNT(o.id) AS n
+    FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id ORDER BY n DESC"""):
+    print(row)
+```
+:::
+
+# Indexes: the book's index, not the whole book
+
+Without help, `WHERE customer_id = 3` makes SQLite read every row of `orders`: a **full table scan**. That is fine for a thousand rows and slow for fifty million. An **index** is a sorted side structure (a B-tree) that maps values to rows, exactly like the index at the back of a book: you look up "broadcasting, page 212" instead of reading the book from page one.
+
+Indexes are not free: they take disk space and slow down inserts a little, because every new row must also be filed in the index. Add them on the columns you **filter, join or sort by** often. `EXPLAIN QUERY PLAN` tells you whether SQLite uses one.
+
+::: {.code-unit #ex-da01-13 data-id="Ex#DA01-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An index and EXPLAIN QUERY PLAN</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">index</span> <span class="code-unit-tag">performance</span></div>
+</div>
+
+[Ex#DA01-13](#ex-da01-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+import sqlite3
+import time
+
+random.seed(1)
+con = sqlite3.connect(":memory:")
+con.execute("CREATE TABLE trips (id INTEGER PRIMARY KEY, station INTEGER, minutes REAL)")
+rows = [(random.randint(1, 500), round(random.uniform(2, 60), 1)) for _ in range(200_000)]
+with con:
+    con.executemany("INSERT INTO trips (station, minutes) VALUES (?, ?)", rows)
+
+q = "SELECT COUNT(*), ROUND(AVG(minutes), 2) FROM trips WHERE station = ?"
+
+def plan():
+    return con.execute("EXPLAIN QUERY PLAN " + q, (42,)).fetchall()[0][-1]
+
+def timed(n=50):
+    t0 = time.perf_counter()
+    for s in range(1, n + 1):
+        con.execute(q, (s,)).fetchone()
+    return (time.perf_counter() - t0) / n * 1000
+
+print("before:", plan(), f"| {timed():.2f} ms per query")
+con.execute("CREATE INDEX idx_trips_station ON trips(station)")
+print("after: ", plan(), f"| {timed():.2f} ms per query")
+print("station 42:", con.execute(q, (42,)).fetchone())
+```
+:::
+
+# SQLite and pandas, back and forth
+
+You do not have to choose between SQL and pandas. The usual pattern is:
+
+1. Keep the big data in SQLite.
+2. Let SQL do the heavy filtering, joining and grouping, close to the data.
+3. Pull only the small result into pandas with `pd.read_sql_query(sql, con, params=...)` for plotting, modelling or a last reshape.
+
+The other way round, `df.to_sql("table", con, if_exists="replace", index=False)` writes a DataFrame into a table: handy to load a cleaned CSV once and query it many times. For a table too large to read at once, `pd.read_sql_query(..., chunksize=100_000)` returns it in pieces you can process one by one.
+
+::: {.code-unit #ex-da01-14 data-id="Ex#DA01-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">to_sql and read_sql_query</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sqlite</span> <span class="code-unit-tag">pandas</span> <span class="code-unit-tag">read-sql</span></div>
+</div>
+
+[Ex#DA01-14](#ex-da01-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sqlite3
+import pandas as pd
+
+trips = pd.DataFrame({
+    "station": ["Sants", "Gràcia", "Sants", "Born", "Gràcia", "Sants", "Born"],
+    "minutes": [12.0, 25.5, 8.0, 31.0, 14.5, 19.0, 7.5],
+    "member":  [True, False, True, True, False, True, False],
+})
+
+con = sqlite3.connect(":memory:")
+trips.to_sql("trips", con, if_exists="replace", index=False)     # DataFrame -> table
+
+summary = pd.read_sql_query("""
+    SELECT station, COUNT(*) AS trips, ROUND(AVG(minutes), 1) AS avg_min
+    FROM trips
+    WHERE member = ?
+    GROUP BY station
+    ORDER BY trips DESC
+""", con, params=(1,))                                            # table -> DataFrame
+print("members only, in SQL then pandas:\n", summary)
+
+same = (trips[trips["member"]]
+        .groupby("station")
+        .agg(trips=("minutes", "size"), avg_min=("minutes", "mean"))
+        .round(1).sort_values("trips", ascending=False).reset_index())
+print("\nthe same answer in pandas:\n", same)
+
+for chunk in pd.read_sql_query("SELECT * FROM trips", con, chunksize=3):
+    print("chunk of", len(chunk), "rows")
+```
+:::
+
+# When to graduate to DuckDB
+
+SQLite is built for **transactions**: many small reads and writes of whole rows, the work of an app. Analytics is a different job: scan a few columns of millions of rows and aggregate them. For that, SQLite's row-by-row storage starts to feel slow, and that is where [DuckDB](duckdb.qmd) comes in. It is also one file and no server, it speaks almost the same SQL, but it stores data in **columns**, uses every core, and reads CSV and [Parquet](formats-arrow-parquet.qmd) files directly.
+
+A simple rule:
+
+| You need… | Pick |
+|:--|:--|
+| an app's data, many small writes, one portable file | SQLite |
+| a local store for a notebook or a scraper | SQLite |
+| big scans and `GROUP BY` over millions of rows | DuckDB |
+| SQL straight over Parquet or CSV files | DuckDB |
+
+# Summary
+
+| Idea | One line |
+|:--|:--|
+| SQLite | a SQL database in one file, in the standard library |
+| `:memory:` | a throw-away database, perfect for tests and labs |
+| Schema | columns, types and rules the database enforces |
+| Placeholders | `?` plus a tuple; never build SQL with f-strings |
+| Query order | FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY |
+| Index | a sorted lookup on the columns you filter and join by |
+| pandas bridge | `read_sql_query` in, `to_sql` out, `chunksize` for big tables |
+| Next rung | DuckDB for analytics over many rows |
 
 # See also
 
-- [Lab#DA01-3: SQLite queries from Python](da01-3.qmd)
+- [Lab#DA01-3: SQLite queries from Python](da01-3.qmd), the lab behind this article
+- [pandas fundamentals](pandas-fundamentals.qmd), the same questions in pandas
+- [DuckDB](duckdb.qmd), the analytical next step
+- [Python docs: sqlite3](https://docs.python.org/3/library/sqlite3.html){.external target="_blank"} and [SQLite: Appropriate uses](https://www.sqlite.org/whentouse.html){.external target="_blank"}

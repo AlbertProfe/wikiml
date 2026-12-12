@@ -1,28 +1,482 @@
 ---
 title: "Lab#DA01-2: pandas cleaning, groupby & merge"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - pandas
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA01-2: pandas cleaning, groupby & merge**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. **Diagnose** a messy orders export before changing anything: types, gaps, duplicates, odd labels.
+2. **Clean** it one decision at a time, and write the fixes as one readable chain.
+3. Answer "for each city and month, how much?" with `groupby`.
+4. **Join** the orders to a customers table with `merge`, and prove with row counts that nothing was lost or doubled.
+5. Try a short challenge on your own.
 :::
 
-# Goal
+This lab is the hands-on side of [pandas fundamentals](pandas-fundamentals.qmd). The data is a small orders export from an online shop, written into the cells so it runs anywhere with no download. It is small on purpose: every problem in it fits on one screen, and every one of them is a problem you will meet in real files, only bigger.
 
-Clean a small messy table, summarize it with groupby, and merge it with a second table.
+**Before you start.** You should know what a DataFrame is, and `.loc`, filtering and `groupby` from the article. The editors are live Python in the browser.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The question
 
-# Steps
+The shop owner asks a simple question: **how much did we sell per city in October and November, and which customer segment brings the money?** Two minutes of pandas, surely. But before we compute anything, we should ask a less exciting question: *can we trust this table?*
 
-1. Inspect types and missing values.
-2. Clean and fix columns.
-3. groupby and aggregate.
-4. Merge two tables.
+A number computed from dirty data is worse than no number, because it looks exactly like a correct one. So we work in a fixed order that experienced analysts follow almost by reflex:
+
+1. **Look** at the data and **diagnose**, without changing it.
+2. Make a list of **decisions**: what is wrong, and what we will do about each problem.
+3. **Clean**, then check that the cleaning did what we wanted.
+4. Only then **analyse**.
+5. After every join or reshape, run **sanity checks**: row counts, totals, keys.
+
+# Step 1: diagnose
+
+What can be wrong with a table? A short checklist covers most cases:
+
+- **Types.** Is a number column really numeric, or did one odd cell (`"n/a"`, `"42,50 €"`) make pandas read the whole column as text (`object`)?
+- **Gaps.** How many missing values per column, and in which columns do they hurt? A missing customer id is worse than a missing comment.
+- **Duplicates.** Is any row there twice? Exports and copy-paste love to do that.
+- **Labels.** Do categories have one spelling each, or several (`"girona"`, `"Girona "`)?
+- **Ranges.** Are there impossible values, like a negative price, and are they errors or something meaningful (a refund)?
+
+The first cell only **looks**. It changes nothing.
+
+::: {.code-unit #lab-da01-2 data-id="Lab#DA01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Diagnose the messy export</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">eda</span> <span class="code-unit-tag">data-quality</span></div>
+</div>
+
+[Lab#DA01-2](#lab-da01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+
+def load_raw():
+    """The orders export, exactly as it arrived: messy on purpose."""
+    csv_text = """order_id,date,customer_id,city,amount,status
+1001,2026-10-03,C01, Barcelona,"42,50 €",paid
+1002,2026-10-03,C02,girona,18.00,paid
+1003,2026-10-05,C01,BARCELONA,"99,90 €",paid
+1004,2026-10-07,,Lleida,25.00,paid
+1005,2026-10-09,C03,Barcelona,-12.00,refund
+1006,2026-10-12,C04,Girona ,61.00,paid
+1006,2026-10-12,C04,Girona ,61.00,paid
+1007,2026-11-02,C02,girona,n/a,paid
+1008,2026-11-04,C05,Tarragona,33.50,paid
+1009,2026-11-06,C03,barcelona,"120,00 €",paid
+1010,2026-11-09,C06,Lleida,15.00,PAID
+1011,2026-11-15,C01,Barcelona,47.25,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+"""
+    return pd.read_csv(io.StringIO(csv_text), dtype={"customer_id": "string"})
+
+def report(df):
+    print("shape:", df.shape)
+    print("\ndtypes:\n", df.dtypes.to_string())
+    print("\nmissing per column:\n", df.isna().sum().to_string())
+    print("\nfully duplicated rows:", df.duplicated().sum())
+
+
+raw = load_raw()
+print(raw.to_string())
+print()
+report(raw)
+print("\ncity spellings:", sorted(raw["city"].unique()))
+print("status values:", sorted(raw["status"].unique()))
+```
+:::
+
+**Read the report like a detective.**
+
+- `amount` is `object`, not a number: some cells have a euro sign and a decimal comma. (One cell said `n/a`; pandas already reads that spelling as missing.)
+- `customer_id` has one gap (order 1004). Without it we cannot link the order to a customer.
+- Two rows are exact duplicates (1006 and 1012 appear twice).
+- `city` has spaces and mixed case: "Barcelona", " Barcelona", "BARCELONA" and "barcelona" are four spellings of one city. `status` has a "PAID".
+- Order 1005 has a negative amount, but its status is `refund`: not an error, a different kind of row.
+
+# Step 2: clean, one decision at a time
+
+Now we write down the **decisions** before the code. This is the important part; the code just follows.
+
+| Problem | Decision | pandas |
+|:--|:--|:--|
+| duplicate rows | drop exact duplicates | `drop_duplicates()` |
+| city spelling | strip spaces, title case | `.str.strip().str.title()` |
+| status spelling | lower case | `.str.lower()` |
+| amount as text | remove "€", comma to dot, to number; `n/a` becomes `NaN` | `.str.replace`, `pd.to_numeric(errors="coerce")` |
+| date as text | real dates | `pd.to_datetime` |
+| no customer id | drop the row: we cannot attribute it | `dropna(subset=["customer_id"])` |
+| amount unknown | drop the row for revenue | `dropna(subset=["amount"])` |
+| refunds | keep sales only for this question | `query("status == 'paid'")` |
+
+Two of these are **judgement calls**, and you should say them out loud in any report: we dropped an order with no customer, and we left refunds out of "sales". Another analyst might decide differently, and that is fine, as long as the decision is written down.
+
+The cell does all of it as one chain, then prints a **before and after** so we can see what each decision cost us in rows.
+
+::: {.code-unit #ex-da01-22 data-id="Ex#DA01-22"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Clean the export as one chain</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">cleaning</span> <span class="code-unit-tag">method-chaining</span></div>
+</div>
+
+[Ex#DA01-22](#ex-da01-22){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+
+def load_raw():
+    """The orders export, exactly as it arrived: messy on purpose."""
+    csv_text = """order_id,date,customer_id,city,amount,status
+1001,2026-10-03,C01, Barcelona,"42,50 €",paid
+1002,2026-10-03,C02,girona,18.00,paid
+1003,2026-10-05,C01,BARCELONA,"99,90 €",paid
+1004,2026-10-07,,Lleida,25.00,paid
+1005,2026-10-09,C03,Barcelona,-12.00,refund
+1006,2026-10-12,C04,Girona ,61.00,paid
+1006,2026-10-12,C04,Girona ,61.00,paid
+1007,2026-11-02,C02,girona,n/a,paid
+1008,2026-11-04,C05,Tarragona,33.50,paid
+1009,2026-11-06,C03,barcelona,"120,00 €",paid
+1010,2026-11-09,C06,Lleida,15.00,PAID
+1011,2026-11-15,C01,Barcelona,47.25,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+"""
+    return pd.read_csv(io.StringIO(csv_text), dtype={"customer_id": "string"})
+
+
+def clean(df):
+    """Every fix from Step 2, as one readable chain."""
+    amount = (df["amount"].astype(str)
+              .str.replace("€", "", regex=False).str.strip()
+              .str.replace(",", ".", regex=False))
+    return (df.drop_duplicates()
+              .assign(city=lambda d: d["city"].str.strip().str.title(),
+                      status=lambda d: d["status"].str.lower(),
+                      amount=pd.to_numeric(amount, errors="coerce"),
+                      date=lambda d: pd.to_datetime(d["date"]))
+              .dropna(subset=["customer_id", "amount"])
+              .query("status == 'paid'")
+              .reset_index(drop=True))
+
+
+raw = load_raw()
+orders = clean(raw)
+
+print(orders.to_string())
+print("\ndtypes now:\n", orders.dtypes.to_string())
+print("\nrows: raw", len(raw), "-> no duplicates", len(raw.drop_duplicates()), "-> clean", len(orders))
+print("cities:", sorted(orders["city"].unique()))
+assert orders["amount"].ge(0).all(), "no negative sales left"
+assert orders["order_id"].is_unique, "one row per order"
+print("checks passed")
+```
+:::
+
+The two `assert` lines at the end turn our expectations into code. If tomorrow's export brings a new kind of mess, the cell fails loudly instead of quietly producing a wrong total.
+
+# Step 3: groupby, the owner's question
+
+With a clean table, the owner's first question is one `groupby`. We need a **month** column first: `date.dt.to_period("M")` turns each date into its month. Then we think in split-apply-combine terms:
+
+- **split** by city and month;
+- **apply** count, sum and mean to `amount`;
+- **combine** into one small table, then `unstack` the month to read it as a grid.
+
+Always print the grand total too, and compare it with the plain sum of the column. If they differ, the grouping dropped something (for example, rows with a missing key are left out of `groupby` by default).
+
+::: {.code-unit #ex-da01-23 data-id="Ex#DA01-23"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Revenue per city and month</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">groupby</span> <span class="code-unit-tag">aggregation</span></div>
+</div>
+
+[Ex#DA01-23](#ex-da01-23){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+
+def load_raw():
+    """The orders export, exactly as it arrived: messy on purpose."""
+    csv_text = """order_id,date,customer_id,city,amount,status
+1001,2026-10-03,C01, Barcelona,"42,50 €",paid
+1002,2026-10-03,C02,girona,18.00,paid
+1003,2026-10-05,C01,BARCELONA,"99,90 €",paid
+1004,2026-10-07,,Lleida,25.00,paid
+1005,2026-10-09,C03,Barcelona,-12.00,refund
+1006,2026-10-12,C04,Girona ,61.00,paid
+1006,2026-10-12,C04,Girona ,61.00,paid
+1007,2026-11-02,C02,girona,n/a,paid
+1008,2026-11-04,C05,Tarragona,33.50,paid
+1009,2026-11-06,C03,barcelona,"120,00 €",paid
+1010,2026-11-09,C06,Lleida,15.00,PAID
+1011,2026-11-15,C01,Barcelona,47.25,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+"""
+    return pd.read_csv(io.StringIO(csv_text), dtype={"customer_id": "string"})
+
+
+def clean(df):
+    """Every fix from Step 2, as one readable chain."""
+    amount = (df["amount"].astype("string")
+              .str.replace("€", "", regex=False).str.strip()
+              .str.replace(",", ".", regex=False))
+    return (df.drop_duplicates()
+              .assign(city=lambda d: d["city"].str.strip().str.title(),
+                      status=lambda d: d["status"].str.lower(),
+                      amount=pd.to_numeric(amount, errors="coerce"),
+                      date=lambda d: pd.to_datetime(d["date"]))
+              .dropna(subset=["customer_id", "amount"])
+              .query("status == 'paid'")
+              .reset_index(drop=True))
+
+
+orders = clean(load_raw()).assign(month=lambda d: d["date"].dt.to_period("M"))
+
+summary = (orders.groupby(["city", "month"])
+                 .agg(n=("order_id", "size"),
+                      revenue=("amount", "sum"),
+                      avg_ticket=("amount", "mean"))
+                 .round(2))
+print(summary)
+
+grid = summary["revenue"].unstack("month", fill_value=0)
+print("\nrevenue grid, city x month:\n", grid)
+
+print("\ngrand total from the grid:", round(grid.to_numpy().sum(), 2),
+      "| straight from the column:", round(orders["amount"].sum(), 2))
+print("best city:", grid.sum(axis=1).idxmax())
+```
+:::
+
+# Step 4: merge and sanity checks
+
+The owner's second question needs a second table: **customers**, with a `segment` column (new or regular). Before joining, we think about the relationship between the two tables:
+
+- Each order has **one** customer; each customer can have **many** orders. That is a **many-to-one** join from orders to customers.
+- We want to keep every order, even if its customer is missing from the customers table, so we use `how="left"`.
+- In a correct many-to-one left join, the number of rows **must not change**. If it grows, the customers table has duplicate keys and some orders were counted twice. If we used an inner join and it shrinks, some orders had no customer.
+
+pandas can check the relationship for us with `validate="many_to_one"`, and `indicator=True` adds a `_merge` column that says, for each row, whether it found a partner.
+
+::: {.code-unit #ex-da01-24 data-id="Ex#DA01-24"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Join orders to customers, then check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">merge</span> <span class="code-unit-tag">sanity-checks</span></div>
+</div>
+
+[Ex#DA01-24](#ex-da01-24){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+
+def load_raw():
+    """The orders export, exactly as it arrived: messy on purpose."""
+    csv_text = """order_id,date,customer_id,city,amount,status
+1001,2026-10-03,C01, Barcelona,"42,50 €",paid
+1002,2026-10-03,C02,girona,18.00,paid
+1003,2026-10-05,C01,BARCELONA,"99,90 €",paid
+1004,2026-10-07,,Lleida,25.00,paid
+1005,2026-10-09,C03,Barcelona,-12.00,refund
+1006,2026-10-12,C04,Girona ,61.00,paid
+1006,2026-10-12,C04,Girona ,61.00,paid
+1007,2026-11-02,C02,girona,n/a,paid
+1008,2026-11-04,C05,Tarragona,33.50,paid
+1009,2026-11-06,C03,barcelona,"120,00 €",paid
+1010,2026-11-09,C06,Lleida,15.00,PAID
+1011,2026-11-15,C01,Barcelona,47.25,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+"""
+    return pd.read_csv(io.StringIO(csv_text), dtype={"customer_id": "string"})
+
+
+def clean(df):
+    """Every fix from Step 2, as one readable chain."""
+    amount = (df["amount"].astype("string")
+              .str.replace("€", "", regex=False).str.strip()
+              .str.replace(",", ".", regex=False))
+    return (df.drop_duplicates()
+              .assign(city=lambda d: d["city"].str.strip().str.title(),
+                      status=lambda d: d["status"].str.lower(),
+                      amount=pd.to_numeric(amount, errors="coerce"),
+                      date=lambda d: pd.to_datetime(d["date"]))
+              .dropna(subset=["customer_id", "amount"])
+              .query("status == 'paid'")
+              .reset_index(drop=True))
+
+customers = pd.DataFrame({
+    "customer_id": ["C01", "C02", "C03", "C04", "C05", "C06", "C08"],
+    "name": ["Ana", "Biel", "Carla", "Dani", "Eva", "Ferran", "Gina"],
+    "segment": ["regular", "new", "regular", "new", "new", "regular", "new"],
+}).astype({"customer_id": "string"})
+
+
+orders = clean(load_raw())
+joined = orders.merge(customers, on="customer_id", how="left",
+                      validate="many_to_one", indicator=True)
+
+print(joined[["order_id", "customer_id", "name", "segment", "amount", "_merge"]].to_string())
+
+# Sanity checks: rows, money, orphans
+print("\nrows before:", len(orders), "| after:", len(joined))
+assert len(joined) == len(orders), "a many-to-one left join must not change the row count"
+assert abs(joined["amount"].sum() - orders["amount"].sum()) < 1e-9, "no money created or lost"
+orphans = joined.loc[joined["_merge"] == "left_only", "customer_id"].unique()
+print("orders whose customer is unknown:", list(orphans))
+
+by_segment = (joined.fillna({"segment": "unknown"})
+                    .groupby("segment")["amount"].agg(["size", "sum"]).round(2))
+print("\nrevenue by segment:\n", by_segment)
+```
+:::
+
+The orphan check found customer **C07**: an order from someone who is not in the customers table. We did not drop it; we labelled it `"unknown"`, so the money still adds up. That is a finding to report back to the owner, not a problem to hide.
+
+Try breaking it on purpose: add a duplicate row for `"C01"` to `customers` and run again. `validate=` stops you with a clear error before the totals go wrong.
+
+# Challenge: the best customers
+
+Write the owner a short "top customers" table, using only the clean, joined data:
+
+1. For each customer **name**, the number of orders, the total spent and the date of their last order.
+2. Keep only customers with **two or more** orders.
+3. Sort by total spent, highest first.
+
+The starter gives you the joined table. Hint: named aggregation with `("date", "max")`, then a boolean filter on the result.
+
+::: {.code-unit #ex-da01-25 data-id="Ex#DA01-25"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: top customers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">groupby</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA01-25](#ex-da01-25){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+
+def load_raw():
+    """The orders export, exactly as it arrived: messy on purpose."""
+    csv_text = """order_id,date,customer_id,city,amount,status
+1001,2026-10-03,C01, Barcelona,"42,50 €",paid
+1002,2026-10-03,C02,girona,18.00,paid
+1003,2026-10-05,C01,BARCELONA,"99,90 €",paid
+1004,2026-10-07,,Lleida,25.00,paid
+1005,2026-10-09,C03,Barcelona,-12.00,refund
+1006,2026-10-12,C04,Girona ,61.00,paid
+1006,2026-10-12,C04,Girona ,61.00,paid
+1007,2026-11-02,C02,girona,n/a,paid
+1008,2026-11-04,C05,Tarragona,33.50,paid
+1009,2026-11-06,C03,barcelona,"120,00 €",paid
+1010,2026-11-09,C06,Lleida,15.00,PAID
+1011,2026-11-15,C01,Barcelona,47.25,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+1012,2026-11-21,C07,Reus,22.00,paid
+"""
+    return pd.read_csv(io.StringIO(csv_text), dtype={"customer_id": "string"})
+
+
+def clean(df):
+    """Every fix from Step 2, as one readable chain."""
+    amount = (df["amount"].astype("string")
+              .str.replace("€", "", regex=False).str.strip()
+              .str.replace(",", ".", regex=False))
+    return (df.drop_duplicates()
+              .assign(city=lambda d: d["city"].str.strip().str.title(),
+                      status=lambda d: d["status"].str.lower(),
+                      amount=pd.to_numeric(amount, errors="coerce"),
+                      date=lambda d: pd.to_datetime(d["date"]))
+              .dropna(subset=["customer_id", "amount"])
+              .query("status == 'paid'")
+              .reset_index(drop=True))
+
+customers = pd.DataFrame({
+    "customer_id": ["C01", "C02", "C03", "C04", "C05", "C06", "C08"],
+    "name": ["Ana", "Biel", "Carla", "Dani", "Eva", "Ferran", "Gina"],
+    "segment": ["regular", "new", "regular", "new", "new", "regular", "new"],
+}).astype({"customer_id": "string"})
+
+
+joined = clean(load_raw()).merge(customers, on="customer_id", how="left", validate="many_to_one")
+print(joined[["name", "date", "amount"]].to_string())
+
+# TODO: groupby name -> orders, total, last_order; keep orders >= 2; sort by total
+top = None
+print("\nYour turn: build the top table." if top is None else top)
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Top customers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+top = (joined.groupby("name")
+             .agg(orders=("order_id", "size"),
+                  total=("amount", "sum"),
+                  last_order=("date", "max"))
+             .query("orders >= 2")
+             .sort_values("total", ascending=False))
+print(top)
+```
+:::
+:::
+
+# What we learned
+
+| Step | Habit | pandas |
+|:--|:--|:--|
+| 1 | diagnose before you change anything | `info`, `isna().sum()`, `duplicated()`, `unique()` |
+| 2 | write the decisions down, then code them as one chain | `assign`, `.str`, `to_numeric(errors="coerce")`, `dropna(subset=)` |
+| 2 | turn expectations into `assert` lines | `is_unique`, `ge(0).all()` |
+| 3 | split, apply, combine; compare against the grand total | `groupby().agg()`, `unstack` |
+| 4 | know the join type, then prove it with row counts | `merge(validate=, indicator=True)` |
 
 # See also
 
-- [pandas-fundamentals](pandas-fundamentals.qmd), the article behind this lab
+- [pandas fundamentals](pandas-fundamentals.qmd), the article behind this lab
+- [Lab#DA01-3: SQLite queries from Python](da01-3.qmd), the same kind of questions in SQL
 - [Data: Labs](labs.qmd)

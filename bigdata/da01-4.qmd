@@ -1,27 +1,538 @@
 ---
 title: "Lab#DA01-4: Visual EDA with Matplotlib & Observable"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - pandas
+    - matplotlib
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#DA01-4: Visual EDA with Matplotlib & Observable**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Meet a year of bike-share data and write down your **questions** before drawing anything.
+2. Start with **summary statistics** in pandas, and see what they can and cannot tell you.
+3. Draw **distributions**, **relationships** and **small multiples** with Matplotlib, one question per chart.
+4. Explore the **same dataset** live in the browser with Quarto Observable: `Inputs` controls and Observable Plot.
+5. Answer a last question on your own.
 :::
 
-# Goal
+This lab is the hands-on side of [Visual EDA with Matplotlib and Observable](eda-and-visualization.qmd). The first half is Python (live in the browser, with Pyodide); the second half is Observable JavaScript, running natively in the page, no Python at all.
 
-Explore one dataset twice: static plots with Matplotlib, an interactive plot with Observable Plot.
+**Before you start.** You should be comfortable with a pandas DataFrame and `groupby` ([pandas fundamentals](pandas-fundamentals.qmd)), and have read at least the first half of the EDA article.
 
-This lab will run live in the browser (Pyodide) and have an Open in Colab notebook.
+# The dataset and the questions
 
-# Steps
+A city runs a bike-share service and gives us one row per day for a year: 365 rows with
 
-1. Histograms, scatter and box plots.
-2. Missing values and correlations.
-3. The same question in `ojs`.
+- `day` (1 to 365) and `season`;
+- `daytype`: weekday or weekend;
+- `temp_c`: the mean temperature, in °C;
+- `rain_mm`: millimetres of rain (0 on dry days);
+- `rentals`: how many bikes were taken that day.
+
+The data comes from a fixed formula with a little built-in noise, so it is the same for everyone and needs no download, and the Observable part of the page generates exactly the same 365 days in JavaScript.
+
+**Questions first.** The city's manager wants to plan bikes and staff. Before any chart, we write down what we would like to know, sorted into the four families from the article:
+
+| Family | Question for the manager |
+|:--|:--|
+| distribution | What does a normal day look like? How bad is a quiet day, how big a busy one? |
+| comparison | Do seasons differ? Weekends and weekdays? |
+| relationship | How much does temperature matter? And rain? |
+| small multiples | Does the temperature effect look the same in every season? |
+
+We will answer each question with one chart. When a chart raises a new question, we write it down too. That is the EDA loop.
+
+# Step 1: summary statistics first
+
+Numbers before pictures, for one good reason: they are quick and they catch silly problems (a negative count, a temperature of 400) before we waste time drawing them. Three tools:
+
+- `df.describe()`: count, mean, spread and the quartiles for every numeric column;
+- `groupby` for the **comparison** questions: mean rentals per season and per type of day;
+- a count of the rainy days, because a column that is mostly 0 behaves differently from one that is not.
+
+The setup function `make_days()` is the same in every cell and starts **folded**.
+
+::: {.code-unit #lab-da01-4 data-id="Lab#DA01-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The bike-share year in numbers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">eda</span> <span class="code-unit-tag">summary-stats</span></div>
+</div>
+
+[Lab#DA01-4](#lab-da01-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+import pandas as pd
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+def make_days():
+    """365 days of a city bike-share, from a fixed formula (the browser uses the same one)."""
+    rows = []
+    for i in range(365):
+        u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+        u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+        u3 = frac(math.sin((i + 1) * 39.3468) * 43758.5453)
+        season = ("winter" if i < 59 or i >= 334 else "spring" if i < 151
+                  else "summer" if i < 243 else "autumn")
+        weekend = i % 7 >= 5
+        temp = round(16 - 9 * math.cos(2 * math.pi * (i - 15) / 365) + 6 * (u1 - 0.5), 1)
+        rain = round(max(0.0, 25 * (u2 - 0.72)), 1)
+        rentals = 250 + 38 * temp - 12 * max(temp - 24, 0) ** 2 - 30 * rain
+        rentals += (180 if weekend else 0) + 160 * (u3 - 0.5)
+        rows.append((i + 1, season, "weekend" if weekend else "weekday", temp, rain, max(40, round(rentals))))
+    return pd.DataFrame(rows, columns=["day", "season", "daytype", "temp_c", "rain_mm", "rentals"])
+
+
+df = make_days()
+print(df.head().to_string(), "\n")
+print(df.describe().round(1).to_string(), "\n")
+
+order = ["winter", "spring", "summer", "autumn"]
+print(df.groupby("season")[["temp_c", "rain_mm", "rentals"]].mean().round(1).loc[order], "\n")
+print("mean rentals by day type:", df.groupby("daytype")["rentals"].mean().round(0).to_dict())
+rainy = df["rain_mm"] > 0
+print(f"rainy days: {rainy.sum()} of {len(df)} | mean rentals dry {df.loc[~rainy, 'rentals'].mean():.0f}, "
+      f"rainy {df.loc[rainy, 'rentals'].mean():.0f}")
+```
+:::
+
+**What the numbers say.** No silly values: temperatures between about 4 and 28 °C, rentals between about 260 and 1,400. A typical day sees roughly 880 rentals. Summer averages about twice as many as winter, weekends about 20 % more than weekdays, and rain costs around 120 rentals a day on average.
+
+**What they do not say.** Is "880 on average" a day you see often, or the average of many quiet and many busy days? Is the temperature effect a straight line? Is the rain effect real, or just because it rains more in winter? Means cannot answer that. Pictures can.
+
+# Step 2: distributions
+
+**Question:** *what does a normal day look like?* A histogram of `rentals` shows the shape of the whole year at once. We then split the same column by season with a box plot, which answers the comparison question with spread included, not only the mean.
+
+Two choices to think about before plotting:
+
+- **How many bins?** Too few hide the shape, too many turn it into noise. With 365 values, 20 to 25 bins is a good start. Try 8 and 60 to see both failures.
+- **What order for the seasons?** Alphabetical order (autumn, spring, summer, winter) breaks the story of the year. We pass the order ourselves.
+
+::: {.code-unit #ex-da01-30 data-id="Ex#DA01-30"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Rentals: histogram and box plot by season</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">distribution</span> <span class="code-unit-tag">boxplot</span></div>
+</div>
+
+[Ex#DA01-30](#ex-da01-30){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 10
+#| fig-height: 3.8
+import math
+import pandas as pd
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+def make_days():
+    """365 days of a city bike-share, from a fixed formula (the browser uses the same one)."""
+    rows = []
+    for i in range(365):
+        u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+        u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+        u3 = frac(math.sin((i + 1) * 39.3468) * 43758.5453)
+        season = ("winter" if i < 59 or i >= 334 else "spring" if i < 151
+                  else "summer" if i < 243 else "autumn")
+        weekend = i % 7 >= 5
+        temp = round(16 - 9 * math.cos(2 * math.pi * (i - 15) / 365) + 6 * (u1 - 0.5), 1)
+        rain = round(max(0.0, 25 * (u2 - 0.72)), 1)
+        rentals = 250 + 38 * temp - 12 * max(temp - 24, 0) ** 2 - 30 * rain
+        rentals += (180 if weekend else 0) + 160 * (u3 - 0.5)
+        rows.append((i + 1, season, "weekend" if weekend else "weekday", temp, rain, max(40, round(rentals))))
+    return pd.DataFrame(rows, columns=["day", "season", "daytype", "temp_c", "rain_mm", "rentals"])
+
+import matplotlib.pyplot as plt
+
+df = make_days()
+order = ["winter", "spring", "summer", "autumn"]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8))
+ax1.hist(df["rentals"], bins=22, color="tab:blue", edgecolor="white")
+ax1.axvline(df["rentals"].median(), color="black", lw=1, ls="--", label="median")
+ax1.set(title="A year of rentals", xlabel="rentals per day", ylabel="number of days")
+ax1.legend()
+
+ax2.boxplot([df.loc[df["season"] == s, "rentals"] for s in order])
+ax2.set_xticks(range(1, 5), order)
+ax2.set(title="Rentals by season", ylabel="rentals per day")
+fig.tight_layout()
+plt.show()
+
+print(df.groupby("season")["rentals"].describe()[["min", "25%", "50%", "75%", "max"]].loc[order].round(0))
+```
+:::
+
+**What to notice.** The histogram is wide, with no single sharp peak: the year is a mix of quiet winter days and busy summer ones, and the overall mean sits between them. The box plot confirms it, and shows that the seasons barely overlap at the extremes: the busiest winter day is quieter than a typical summer day. New question: *is that the temperature, or something else about the season?*
+
+# Step 3: relationships
+
+**Question:** *how much does temperature matter, and rain?* One scatter plot per pair, rentals on the y axis because it is what we want to explain.
+
+Two ideas to plan before the code:
+
+- **Colour by rain.** If rainy days sit below dry days at the same temperature, rain has its own effect, separate from the season.
+- **A trend line, chosen with care.** We first look at the dots, then pick the line. A straight line `np.polyfit(x, y, 1)` is the honest first try; a curve of degree 2 is worth adding if the dots bend.
+
+::: {.code-unit #ex-da01-31 data-id="Ex#DA01-31"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Rentals against temperature and rain</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">scatter</span> <span class="code-unit-tag">relationship</span></div>
+</div>
+
+[Ex#DA01-31](#ex-da01-31){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 10
+#| fig-height: 3.8
+import math
+import pandas as pd
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+def make_days():
+    """365 days of a city bike-share, from a fixed formula (the browser uses the same one)."""
+    rows = []
+    for i in range(365):
+        u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+        u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+        u3 = frac(math.sin((i + 1) * 39.3468) * 43758.5453)
+        season = ("winter" if i < 59 or i >= 334 else "spring" if i < 151
+                  else "summer" if i < 243 else "autumn")
+        weekend = i % 7 >= 5
+        temp = round(16 - 9 * math.cos(2 * math.pi * (i - 15) / 365) + 6 * (u1 - 0.5), 1)
+        rain = round(max(0.0, 25 * (u2 - 0.72)), 1)
+        rentals = 250 + 38 * temp - 12 * max(temp - 24, 0) ** 2 - 30 * rain
+        rentals += (180 if weekend else 0) + 160 * (u3 - 0.5)
+        rows.append((i + 1, season, "weekend" if weekend else "weekday", temp, rain, max(40, round(rentals))))
+    return pd.DataFrame(rows, columns=["day", "season", "daytype", "temp_c", "rain_mm", "rentals"])
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+df = make_days()
+rainy = df["rain_mm"] > 0
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8))
+ax1.scatter(df.loc[~rainy, "temp_c"], df.loc[~rainy, "rentals"], s=12, alpha=0.7, label="dry")
+ax1.scatter(df.loc[rainy, "temp_c"], df.loc[rainy, "rentals"], s=12, alpha=0.9, label="rainy")
+coef = np.polyfit(df["temp_c"], df["rentals"], 1)
+xs = np.linspace(df["temp_c"].min(), df["temp_c"].max(), 50)
+ax1.plot(xs, np.polyval(coef, xs), color="black", lw=1)
+ax1.set(title="Warmer days, more bikes", xlabel="temperature (°C)", ylabel="rentals per day")
+ax1.legend()
+
+wet = df[rainy]
+ax2.scatter(wet["rain_mm"], wet["rentals"], s=14, color="tab:orange")
+ax2.set(title="Rainy days only: more rain, fewer bikes?", xlabel="rain (mm)", ylabel="rentals per day")
+fig.tight_layout()
+plt.show()
+
+print(f"each extra degree adds about {coef[0]:.0f} rentals")
+print("correlation with temperature:", round(df["temp_c"].corr(df["rentals"]), 2))
+print("correlation with rain (rainy days only):", round(wet["rain_mm"].corr(wet["rentals"]), 2))
+```
+:::
+
+**What to notice.** Temperature is the big driver: a clear, almost straight cloud, about 37 extra rentals per degree, a correlation around 0.9. The rainy days (orange) sit **below** the dry ones at the same temperature, so rain has an effect of its own. But the right-hand plot is much noisier: rain matters, yet temperature explains far more. On the very warmest days the cloud stops rising: worth a note for the manager.
+
+# Step 4: small multiples and time
+
+**Question:** *does the temperature effect look the same in every season?* We draw the same scatter four times, one panel per season, with **shared axes** so the panels are directly comparable. Then a last chart that EDA often forgets: the data **in time order**. A line of daily rentals with a 7-day rolling mean shows the rhythm of the year and the weekly pulse of the weekends.
+
+::: {.code-unit #ex-da01-32 data-id="Ex#DA01-32"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Small multiples by season, and the year as a line</div>
+<div class="code-unit-tags"><span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">small-multiples</span> <span class="code-unit-tag">time-series</span></div>
+</div>
+
+[Ex#DA01-32](#ex-da01-32){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 11
+#| fig-height: 3
+import math
+import pandas as pd
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+def make_days():
+    """365 days of a city bike-share, from a fixed formula (the browser uses the same one)."""
+    rows = []
+    for i in range(365):
+        u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+        u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+        u3 = frac(math.sin((i + 1) * 39.3468) * 43758.5453)
+        season = ("winter" if i < 59 or i >= 334 else "spring" if i < 151
+                  else "summer" if i < 243 else "autumn")
+        weekend = i % 7 >= 5
+        temp = round(16 - 9 * math.cos(2 * math.pi * (i - 15) / 365) + 6 * (u1 - 0.5), 1)
+        rain = round(max(0.0, 25 * (u2 - 0.72)), 1)
+        rentals = 250 + 38 * temp - 12 * max(temp - 24, 0) ** 2 - 30 * rain
+        rentals += (180 if weekend else 0) + 160 * (u3 - 0.5)
+        rows.append((i + 1, season, "weekend" if weekend else "weekday", temp, rain, max(40, round(rentals))))
+    return pd.DataFrame(rows, columns=["day", "season", "daytype", "temp_c", "rain_mm", "rentals"])
+
+import matplotlib.pyplot as plt
+
+df = make_days()
+order = ["winter", "spring", "summer", "autumn"]
+
+fig, axes = plt.subplots(1, 4, figsize=(11, 3), sharex=True, sharey=True)
+for ax, season in zip(axes, order):
+    part = df[df["season"] == season]
+    for kind, colour in [("weekday", "tab:blue"), ("weekend", "tab:red")]:
+        sub = part[part["daytype"] == kind]
+        ax.scatter(sub["temp_c"], sub["rentals"], s=8, color=colour, label=kind)
+    ax.set_title(season)
+    ax.set_xlabel("temp (°C)")
+axes[0].set_ylabel("rentals")
+axes[0].legend(fontsize=8)
+fig.tight_layout()
+plt.show()
+
+fig, ax = plt.subplots(figsize=(11, 3))
+ax.plot(df["day"], df["rentals"], lw=0.6, color="tab:gray", label="daily")
+ax.plot(df["day"], df["rentals"].rolling(7, center=True).mean(), lw=2, color="tab:blue", label="7-day mean")
+ax.set(xlabel="day of the year", ylabel="rentals", title="The year in order: seasons and weekends")
+ax.legend()
+fig.tight_layout()
+plt.show()
+
+print("weekend boost per season:")
+print(df.pivot_table(index="season", columns="daytype", values="rentals", aggfunc="mean").loc[order].round(0))
+```
+:::
+
+**What to notice.** Each season covers a different stretch of the temperature axis, and inside each panel the cloud still rises: temperature matters within a season too, not only between seasons. Red weekend dots sit above blue weekday dots in every panel, by a similar gap. The line shows the smooth wave of the year, and the thin grey line wiggles with a weekly rhythm: the weekends.
+
+# Step 5: explore it live with Observable
+
+The Matplotlib charts answer **our** questions. The manager will have others: *what about weekends in summer? What if we ignore rainy days?* Instead of drawing a chart for every combination, we give the manager the controls.
+
+The plan for this part:
+
+1. Generate the same 365 days in JavaScript (same formula, same numbers).
+2. Add three controls with `Inputs`: which seasons, which type of day, and whether to hide rainy days.
+3. Derive a `filtered` dataset from the controls. Because `ojs` cells are **reactive**, every chart that uses `filtered` redraws when a control changes, with no extra code.
+4. Draw three Observable Plot charts on the filtered data: the year in time order, temperature against rentals, and a histogram split by day type (small multiples, with the `fy` facet).
+
+```{ojs}
+bikes = {
+  const frac = (x) => x - Math.floor(x);
+  return Array.from({ length: 365 }, (_, i) => {
+    const u1 = frac(Math.sin((i + 1) * 12.9898) * 43758.5453);
+    const u2 = frac(Math.sin((i + 1) * 78.233) * 43758.5453);
+    const u3 = frac(Math.sin((i + 1) * 39.3468) * 43758.5453);
+    const season = i < 59 || i >= 334 ? "winter" : i < 151 ? "spring" : i < 243 ? "summer" : "autumn";
+    const weekend = i % 7 >= 5;
+    const temp = Math.round((16 - 9 * Math.cos((2 * Math.PI * (i - 15)) / 365) + 6 * (u1 - 0.5)) * 10) / 10;
+    const rain = Math.round(Math.max(0, 25 * (u2 - 0.72)) * 10) / 10;
+    const r = 250 + 38 * temp - 12 * Math.max(temp - 24, 0) ** 2 - 30 * rain + (weekend ? 180 : 0) + 160 * (u3 - 0.5);
+    return { day: i + 1, season, daytype: weekend ? "weekend" : "weekday", temp_c: temp, rain_mm: rain, rentals: Math.max(40, Math.round(r)) };
+  });
+}
+```
+
+```{ojs}
+viewof seasons = Inputs.checkbox(["winter", "spring", "summer", "autumn"], { value: ["winter", "spring", "summer", "autumn"], label: "Seasons" })
+viewof days = Inputs.radio(["all", "weekday", "weekend"], { value: "all", label: "Days" })
+viewof dryOnly = Inputs.toggle({ label: "Hide rainy days", value: false })
+```
+
+```{ojs}
+filtered = bikes.filter((d) =>
+  seasons.includes(d.season) &&
+  (days === "all" || d.daytype === days) &&
+  (!dryOnly || d.rain_mm === 0)
+)
+meanRentals = filtered.length ? Math.round(d3.mean(filtered, (d) => d.rentals)) : 0
+md`**Selected:** ${filtered.length} days · mean rentals ${meanRentals}`
+```
+
+```{ojs}
+Plot.plot({
+  height: 240,
+  marginLeft: 50,
+  x: { label: "day of the year", domain: [1, 365] },
+  y: { label: "rentals", grid: true },
+  color: { domain: ["winter", "spring", "summer", "autumn"], legend: true },
+  marks: [
+    Plot.dot(filtered, { x: "day", y: "rentals", fill: "season", r: 2.5 }),
+    Plot.lineY(bikes, Plot.windowY({ k: 7 }, { x: "day", y: "rentals", strokeOpacity: 0.5 }))
+  ]
+})
+```
+
+```{ojs}
+Plot.plot({
+  height: 280,
+  marginLeft: 50,
+  x: { label: "temperature (°C)" },
+  y: { label: "rentals", grid: true },
+  color: { domain: ["winter", "spring", "summer", "autumn"] },
+  marks: [
+    Plot.dot(filtered, { x: "temp_c", y: "rentals", fill: "season", r: 3, title: (d) => "day " + d.day + " · " + d.temp_c + " °C · " + d.rain_mm + " mm · " + d.rentals + " rentals" }),
+    filtered.length > 2 ? Plot.linearRegressionY(filtered, { x: "temp_c", y: "rentals", ci: 0 }) : null
+  ]
+})
+```
+
+```{ojs}
+Plot.plot({
+  height: 260,
+  marginLeft: 50,
+  x: { label: "rentals per day", domain: [200, 1500] },
+  y: { label: "days", grid: true },
+  fy: { label: null },
+  marks: [
+    Plot.rectY(filtered, Plot.binX({ y: "count" }, { x: "rentals", fy: "daytype", thresholds: 20, fill: "steelblue", inset: 1 })),
+    Plot.ruleY([0])
+  ]
+})
+```
+
+The faint line in the first chart is the 7-day mean of the **whole** year, always shown as a reference, so a filtered selection can be compared with it. Hover a dot in the scatter to read its day.
+
+**Questions to try with the controls:**
+
+1. Select only **summer** and **weekend**. How many days are left, and how does their mean compare with the whole year?
+2. Switch **Hide rainy days** on and off with all seasons selected. Which chart changes the most?
+3. Select **winter** alone, then **summer** alone, and watch the regression line in the scatter. Is the slope similar inside each season?
+
+# Challenge: is it the rain, or the season?
+
+In Step 1 we saw that rainy days average about 120 fewer rentals. But a sceptic says: *maybe it just rains more in the cold months, and the cold is what keeps people at home.* Check it:
+
+1. For each season, compute the mean rentals on dry days and on rainy days, and the difference.
+2. Draw it as small multiples or as grouped bars, one pair per season.
+3. Is the rain effect still there inside every season?
+
+The starter computes the overall difference only.
+
+::: {.code-unit #ex-da01-33 data-id="Ex#DA01-33"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Challenge: rain effect within each season</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">matplotlib</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#DA01-33](#ex-da01-33){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+import pandas as pd
+
+
+def frac(x):
+    return x - math.floor(x)
+
+
+def make_days():
+    """365 days of a city bike-share, from a fixed formula (the browser uses the same one)."""
+    rows = []
+    for i in range(365):
+        u1 = frac(math.sin((i + 1) * 12.9898) * 43758.5453)
+        u2 = frac(math.sin((i + 1) * 78.233) * 43758.5453)
+        u3 = frac(math.sin((i + 1) * 39.3468) * 43758.5453)
+        season = ("winter" if i < 59 or i >= 334 else "spring" if i < 151
+                  else "summer" if i < 243 else "autumn")
+        weekend = i % 7 >= 5
+        temp = round(16 - 9 * math.cos(2 * math.pi * (i - 15) / 365) + 6 * (u1 - 0.5), 1)
+        rain = round(max(0.0, 25 * (u2 - 0.72)), 1)
+        rentals = 250 + 38 * temp - 12 * max(temp - 24, 0) ** 2 - 30 * rain
+        rentals += (180 if weekend else 0) + 160 * (u3 - 0.5)
+        rows.append((i + 1, season, "weekend" if weekend else "weekday", temp, rain, max(40, round(rentals))))
+    return pd.DataFrame(rows, columns=["day", "season", "daytype", "temp_c", "rain_mm", "rentals"])
+
+df = make_days().assign(rainy=lambda d: d["rain_mm"] > 0)
+overall = df.groupby("rainy")["rentals"].mean()
+print("overall, dry vs rainy:", overall.round(0).to_dict(), "| gap:", round(overall[False] - overall[True]))
+
+# TODO 1: the same gap per season (groupby season and rainy, then unstack)
+# TODO 2: a bar chart with one pair of bars per season
+# TODO 3: is the gap there in every season?
+print("Your turn: split the gap by season.")
+```
+:::
+
+::: {.callout-tip collapse="true"}
+## One possible solution
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Rain effect per season</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">solution</span></div>
+</div>
+
+``` py
+import matplotlib.pyplot as plt
+
+order = ["winter", "spring", "summer", "autumn"]
+per = df.groupby(["season", "rainy"])["rentals"].mean().unstack().loc[order]
+per.columns = ["dry", "rainy"]
+per["gap"] = per["dry"] - per["rainy"]
+print(per.round(0))
+
+ax = per[["dry", "rainy"]].plot.bar(figsize=(7, 3.5), rot=0)
+ax.set(ylabel="mean rentals per day", title="Rain costs rentals in every season")
+plt.tight_layout()
+plt.show()
+```
+:::
+
+The gap is there in every season, roughly 70 to 130 rentals, so rain has its own effect, not only through the cold. Grouping by a second column to rule out a hidden cause is one of the most useful habits in data analysis.
+:::
+
+# What we learned
+
+| Step | Habit | Tool |
+|:--|:--|:--|
+| 0 | write the questions before the charts | a table of question families |
+| 1 | summary numbers first, to catch silly values | `describe`, `groupby().mean()` |
+| 2 | look at the whole distribution, not only the mean | `ax.hist`, `ax.boxplot` in a chosen order |
+| 3 | one scatter per question, colour for a third variable | `ax.scatter`, `np.polyfit` |
+| 4 | small multiples with shared axes; plot in time order | `plt.subplots(sharey=True)`, `rolling(7)` |
+| 5 | hand the controls to the reader | `viewof … = Inputs.…`, reactive `Plot.plot` |
 
 # See also
 
-- [eda-and-visualization](eda-and-visualization.qmd), the article behind this lab
+- [Visual EDA with Matplotlib and Observable](eda-and-visualization.qmd), the article behind this lab
+- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd)
 - [Data: Labs](labs.qmd)
+- [Observable Plot: facets](https://observablehq.com/plot/features/facets){.external target="_blank"} and [Observable Inputs](https://observablehq.com/documentation/inputs/overview){.external target="_blank"}

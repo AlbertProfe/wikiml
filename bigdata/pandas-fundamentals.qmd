@@ -1,23 +1,319 @@
 ---
 title: "pandas fundamentals"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - pandas
 ---
 
-::: {.callout-warning}
-# Draft
+# A table with labels
 
-This page is a placeholder: the planned outline, not the article yet.
+[NumPy](numpy-for-data.qmd) gave us one fast block of numbers. Real data rarely looks like that. A table of orders has a date, a customer name, a city, a price and a "paid" flag, side by side, with a few gaps where someone forgot to fill a cell. **pandas** is the library that holds that kind of table in Python: columns with **names**, rows with **labels**, and a different type in every column.
+
+This page is the article behind [Lab#DA01-2](da01-2.qmd). It covers the ten ideas you use every day; the lab then walks a messy table from raw to clean. The editors below are live Python in the browser.
+
+# Series and DataFrame
+
+pandas has two main objects:
+
+- A **Series** is one column: a NumPy array plus an **index**, the labels of its rows.
+- A **DataFrame** is a table: several Series that share the same index, one per column.
+
+An everyday picture: a Series is one column of a spreadsheet with the row numbers printed on the left. A DataFrame is the whole sheet. The row numbers do not have to be 0, 1, 2: they can be dates, product codes or customer ids, and that is where pandas gets its power.
+
+## Index alignment
+
+When you add two Series, pandas does not match them by **position**, it matches them by **label**. A label that exists in only one of them gives a missing value, `NaN`. This is called **index alignment**, and it is the single most surprising thing for people coming from NumPy or Excel. It is also what makes pandas safe: you can never add Monday's sales to Tuesday's by accident just because they ended up in the same row number.
+
+::: {.code-unit #ex-da01-6 data-id="Ex#DA01-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Series, DataFrame and index alignment</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">series</span> <span class="code-unit-tag">index</span></div>
+</div>
+
+[Ex#DA01-6](#ex-da01-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import pandas as pd
+
+monday = pd.Series({"apples": 10, "pears": 4, "plums": 7})
+tuesday = pd.Series({"pears": 6, "apples": 12, "kiwis": 3})   # different order, one new fruit
+
+print("aligned by label, not by position:")
+print(monday + tuesday)
+print("\nwith a default for missing labels:")
+print(monday.add(tuesday, fill_value=0))
+
+orders = pd.DataFrame({
+    "customer": ["Ana", "Biel", "Carla", "Dani"],
+    "city": ["Barcelona", "Girona", "Barcelona", "Lleida"],
+    "amount": [42.5, 18.0, 99.9, 25.0],
+    "paid": [True, False, True, True],
+})
+print("\n", orders)
+print("\ndtypes, one per column:\n", orders.dtypes)
+print("\nshape:", orders.shape, "| columns:", list(orders.columns))
+```
 :::
 
-# What this page will cover
+# Reading and writing files
 
-Labelled tables: the everyday tool for small data.
+Almost every analysis starts with `pd.read_csv("file.csv")` and ends with `df.to_csv("out.csv", index=False)`. A few arguments save hours:
 
-- Series and DataFrame.
-- Selecting, filtering and indexing.
-- groupby and aggregation.
-- Merging and joining tables.
-- Tidy reshaping: pivot and melt.
+- `sep=";"` for European CSV files that use semicolons (and `decimal=","` for comma decimals);
+- `parse_dates=["date"]` to turn text into real dates;
+- `dtype={"zip": "string"}` so leading zeros in codes are not lost;
+- `na_values=["", "n/a", "-"]` to tell pandas what "missing" looks like in this file;
+- `usecols=[...]` and `nrows=1000` to read only what you need while you explore.
+
+Right after reading, always run the same three lines: `df.head()`, `df.info()` and `df.describe()`. They tell you the shape, the types, the gaps and the ranges before you trust a single number. In the browser there is no file on disk, so the card below reads a CSV from a string with `io.StringIO`; with a real file you pass the path instead.
+
+::: {.code-unit #ex-da01-7 data-id="Ex#DA01-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">read_csv, info, describe, loc and iloc</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">read-csv</span> <span class="code-unit-tag">indexing</span></div>
+</div>
+
+[Ex#DA01-7](#ex-da01-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import io
+import pandas as pd
+
+csv_text = """date;customer;city;amount
+2026-11-02;Ana;Barcelona;42,5
+2026-11-02;Biel;Girona;18,0
+2026-11-03;Carla;Barcelona;99,9
+2026-11-04;Dani;Lleida;25,0
+2026-11-04;Eva;Girona;n/a
+"""
+
+df = pd.read_csv(io.StringIO(csv_text), sep=";", decimal=",",
+                 parse_dates=["date"], na_values=["n/a"])
+df.info()
+print(df.describe().round(2))
+
+# .loc: by LABEL (row labels, column names); the end of a slice is INCLUDED
+print("\nloc rows 1..3, two columns:\n", df.loc[1:3, ["customer", "amount"]])
+# .iloc: by POSITION, like Python lists; the end is EXCLUDED
+print("\niloc first two rows, last column:\n", df.iloc[:2, -1])
+
+# Filtering is a boolean mask, exactly as in NumPy
+big_bcn = df[(df["city"] == "Barcelona") & (df["amount"] > 40)]
+print("\nBarcelona orders over 40:\n", big_bcn)
+print("\nwith query():\n", df.query("city == 'Girona'"))
+```
+:::
+
+# Selecting: loc and iloc
+
+pandas gives you two explicit ways to pick rows and columns, and it is worth using them instead of plain brackets:
+
+| | selects by | slice end | example |
+|:--|:--|:--|:--|
+| `.loc` | **labels**: index values, column names | included | `df.loc[df["paid"], "amount"]` |
+| `.iloc` | **positions**: 0, 1, 2… | excluded | `df.iloc[:10, :3]` |
+
+Plain `df["col"]` picks one column, and `df[mask]` filters rows. When you **assign**, always use `.loc`: `df.loc[df["amount"] < 0, "amount"] = 0`. Chained brackets like `df[mask]["amount"] = 0` may write to a temporary copy and leave `df` unchanged; pandas warns you when it sees that.
+
+# groupby: split, apply, combine
+
+Most questions in data analysis have the same shape: *for each X, what is the Y?* Revenue **per city**, mean mark **per group**, trips **per hour**. pandas answers them with `groupby`, which does three things:
+
+```{mermaid}
+flowchart LR
+  A["Split<br/>cut the table into<br/>one piece per city"] --> B["Apply<br/>run a function on each piece:<br/>sum, mean, count"]
+  B --> C["Combine<br/>glue the results into<br/>one small table, one row per city"]
+```
+
+An everyday picture: after a party you sort the empty bottles into boxes by colour (split), count each box (apply) and write the three numbers on a note (combine).
+
+The modern way to write it is **named aggregation**: you name each output column and say which input column and which function make it. The result reads like a sentence.
+
+::: {.code-unit #ex-da01-8 data-id="Ex#DA01-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">groupby with named aggregation</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">groupby</span> <span class="code-unit-tag">aggregation</span></div>
+</div>
+
+[Ex#DA01-8](#ex-da01-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import pandas as pd
+
+orders = pd.DataFrame({
+    "city":   ["Barcelona", "Girona", "Barcelona", "Lleida", "Girona", "Barcelona", "Lleida"],
+    "month":  ["Nov", "Nov", "Nov", "Dec", "Dec", "Dec", "Dec"],
+    "amount": [42.5, 18.0, 99.9, 25.0, 61.0, 12.5, 30.0],
+})
+
+per_city = (
+    orders.groupby("city")
+          .agg(orders=("amount", "size"),
+               revenue=("amount", "sum"),
+               avg_ticket=("amount", "mean"))
+          .round(2)
+          .sort_values("revenue", ascending=False)
+)
+print(per_city)
+
+print("\ntwo keys at once (city x month):")
+print(orders.groupby(["city", "month"])["amount"].sum().unstack(fill_value=0)[["Nov", "Dec"]])
+
+# transform keeps the original shape: each row gets its group's value
+orders["share_of_city"] = (orders["amount"] /
+                           orders.groupby("city")["amount"].transform("sum")).round(2)
+print("\n", orders)
+```
+:::
+
+`agg` shrinks each group to one row. `transform` is its sibling that keeps every original row and writes the group's value next to it: perfect for "share of the city total" or "difference from the group mean".
+
+# Combining tables: merge and concat
+
+Data almost never arrives in one table. Orders live in one file, customers in another. Two tools glue them:
+
+- `pd.concat([a, b])` **stacks** tables with the same columns, one under the other (January and February orders).
+- `a.merge(b, on="key", how=...)` **joins** tables side by side by a key, like SQL `JOIN`.
+
+The `how` argument decides what happens to rows without a partner: `"inner"` keeps only matches, `"left"` keeps every row of the left table, `"outer"` keeps everything. Two habits make merges safe: add `indicator=True` while you explore to see where each row came from, and `validate="many_to_one"` so pandas stops you if the "one" side has duplicate keys that would silently multiply your rows.
+
+::: {.code-unit #ex-da01-9 data-id="Ex#DA01-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">concat, merge and the row-count check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">merge</span> <span class="code-unit-tag">concat</span></div>
+</div>
+
+[Ex#DA01-9](#ex-da01-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import pandas as pd
+
+nov = pd.DataFrame({"order_id": [1, 2, 3], "customer_id": [10, 11, 10], "amount": [42.5, 18.0, 99.9]})
+dec = pd.DataFrame({"order_id": [4, 5], "customer_id": [12, 13], "amount": [25.0, 61.0]})
+orders = pd.concat([nov, dec], ignore_index=True)        # stack: same columns
+print("orders:", orders.shape)
+
+customers = pd.DataFrame({"customer_id": [10, 11, 12], "name": ["Ana", "Biel", "Carla"],
+                          "city": ["Barcelona", "Girona", "Barcelona"]})
+
+joined = orders.merge(customers, on="customer_id", how="left",
+                      validate="many_to_one", indicator=True)
+print(joined)
+print("\nrows before:", len(orders), "| rows after left merge:", len(joined))
+print("orders with no known customer:", (joined["_merge"] == "left_only").sum())
+
+inner = orders.merge(customers, on="customer_id", how="inner")
+print("inner join keeps only matches:", len(inner), "rows")
+```
+:::
+
+# Reshaping: melt and pivot
+
+The same numbers can be laid out **wide** (one column per month) or **long** (one row per city and month). Humans like wide tables to read. Plotting and `groupby` like long ones.
+
+- `melt` goes wide → long: it turns column names into values of a new column.
+- `pivot_table` goes long → wide: it turns the values of a column into new column names, aggregating if there are duplicates.
+
+A good rule is to store and compute in long format (one row per observation, often called *tidy data*) and pivot to wide only at the end, for a report.
+
+# Method chaining and missing values
+
+pandas reads best as a **chain**: a column of short steps in brackets, each returning a new DataFrame. No `df2`, `df3`, `df_final_v2`. `assign` adds columns inside a chain, `query` filters, `pipe` calls your own function.
+
+Missing values in pandas show up as `NaN` (or `NaT` for dates, `<NA>` for the nullable types). The toolkit:
+
+- `df.isna().sum()`: how many gaps per column. Always look before you fix.
+- `dropna(subset=[...])`: drop rows where a **key** column is missing.
+- `fillna(value)`: fill gaps when you know a sensible default (0 sales on a closed day).
+- Leave them alone when "unknown" is the honest answer: `mean` and `sum` skip `NaN` by default.
+
+::: {.code-unit #ex-da01-10 data-id="Ex#DA01-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">melt, pivot_table and a clean chain</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pandas</span> <span class="code-unit-tag">reshape</span> <span class="code-unit-tag">method-chaining</span></div>
+</div>
+
+[Ex#DA01-10](#ex-da01-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+import pandas as pd
+
+wide = pd.DataFrame({
+    "city": ["Barcelona", "Girona", "Lleida"],
+    "Oct": [120.0, 40.0, np.nan],
+    "Nov": [150.0, np.nan, 35.0],
+    "Dec": [180.0, 55.0, 42.0],
+})
+print("wide:\n", wide)
+print("\ngaps per column:\n", wide.isna().sum())
+
+long = (
+    wide.melt(id_vars="city", var_name="month", value_name="sales")   # wide -> long
+        .dropna(subset=["sales"])                                     # drop unknown months
+        .assign(sales_k=lambda d: d["sales"] / 1000,
+                big=lambda d: d["sales"] > 100)
+        .sort_values(["city", "month"])
+        .reset_index(drop=True)
+)
+print("\nlong and tidy:\n", long)
+
+back = long.pivot_table(index="city", columns="month", values="sales",
+                        aggfunc="sum", fill_value=0)
+print("\npivoted back to wide (gaps now 0):\n", back[["Oct", "Nov", "Dec"]])
+```
+:::
+
+# The RAM wall
+
+pandas has one big assumption: **the whole table fits in memory**, and usually several times over. A rule of thumb from pandas' own author was to have 5 to 10 times as much RAM as the size of the dataset, because many operations make intermediate copies. Text columns stored as Python objects make it worse.
+
+You can push the wall back a little:
+
+- `df.memory_usage(deep=True)` shows where the bytes go;
+- turn repeated text into `category` (a city column with 4 values over a million rows shrinks dramatically);
+- downcast numbers (`float32`, `int32`) when the precision is not needed;
+- read only the columns you need (`usecols`), or read in pieces with `chunksize=`.
+
+When those tricks are not enough, it is time to climb the ladder: query the data where it lives with [SQLite](sqlite-in-python.qmd) or [DuckDB](duckdb.qmd), store it in [Parquet](formats-arrow-parquet.qmd), or switch to [Polars](polars.qmd). The [Data landing](bigdata-index.qmd) has the full ladder.
+
+# Summary
+
+| Idea | Tool | Remember |
+|:--|:--|:--|
+| One labelled column | `Series` | array + index |
+| A table | `DataFrame` | one dtype per column |
+| Matching rows | index alignment | by label, never by position |
+| Files | `read_csv`, `to_csv` | then `head`, `info`, `describe` |
+| Selecting | `.loc` / `.iloc` | labels (end included) / positions |
+| For each X, Y | `groupby().agg()` | split, apply, combine |
+| Joining | `merge`, `concat` | check row counts, `validate=` |
+| Reshaping | `melt`, `pivot_table` | compute long, report wide |
+| Gaps | `isna`, `dropna`, `fillna` | look before you fix |
+| Size | `memory_usage(deep=True)` | the RAM wall is real |
 
 # See also
 
-- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd)
+- [Lab#DA01-2: pandas cleaning, groupby & merge](da01-2.qmd), the lab behind this article
+- [NumPy for data](numpy-for-data.qmd), the rung below
+- [SQLite in Python](sqlite-in-python.qmd), the same questions in SQL
+- [pandas: 10 minutes to pandas](https://pandas.pydata.org/docs/user_guide/10min.html){.external target="_blank"} and [Group by: split-apply-combine](https://pandas.pydata.org/docs/user_guide/groupby.html){.external target="_blank"} in the official docs
