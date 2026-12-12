@@ -15,21 +15,316 @@ format:
       - ../tools/fold-long-code.html
       - ../tools/copy-code.html
 number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
 ---
 
 ::: {.labs}
 📘 **Lab#FU02-5: Linear Regression (Forward)**
 
-In this lab you will write the forward pass of linear regression: given inputs and the parameters $w$ and $b$, compute the predictions $\hat{y} = wx + b$ and the mean squared error that measures how far they are from the real answers.
+In this lab you will:
+
+1. See why a prediction that is a weighted sum of the features is a single matrix-vector product, $\hat{y} = X \cdot w$.
+2. See why linear regression is one neuron without an activation function, the same line as the Taxi Lab.
+3. Write `get_model_prediction(X, weights)`, the forward pass, rounded to 5 decimal places.
+4. Write `get_error(model_prediction, ground_truth)`, the mean squared error $\text{MSE} = \frac{1}{n}\sum_{i=1}^{n}(\hat{y}_i - y_i)^2$, rounded to 5 decimal places, and see why the errors are squared.
 :::
 
-::: {.callout-note}
-This lab is a placeholder and is still in progress.
+![Mean squared error, $\text{MSE} = (1/n)\sum_i (\hat{y}_i - y_i)^2$. The green line is the model's predictions through the blue data points, and each dashed red vertical line is the prediction error of one point: the gap between the point and the line.](/images/labs/fu02-5/mse-hero.png){.lightbox width=85% fig-align="center" fig-alt="Dark-navy graphic titled Mean Squared Error, with the formula MSE = (1/n) sum_i (y_hat_i - y_i)^2 in yellow. Below, a scatter plot: blue points rising from left to right, a green straight line through them, and dashed red vertical segments joining a few points to the line. Caption in red: Each red line = prediction error."}
+
+In [Lab#FU02-1](mlab02-1.qmd) you learned gradient descent to optimize. In [Lab#FU02-2](mlab02-2.qmd) the activation functions added nonlinearity. In [Lab#FU02-3](mlab02-3.qmd) softmax gave you probabilities, and in [Lab#FU02-4](mlab02-4.qmd) cross-entropy measured the error of a classifier. **You now have the full math toolkit. Time to put it all together.**
+
+Linear regression is the "Hello World" of machine learning, and it turns out to be a single neuron without an activation function. A neural network is really just many of these stacked together. This lab writes the **forward** pass: compute the predictions, then measure how far they are from the real answers. Training, moving the weights to make that error smaller, comes in [Lab#FU02-6](mlab02-6.qmd). The editors below are live Python in the browser, with no install. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** Solve [Lab#FU02-4: Cross-Entropy Loss](mlab02-4.qmd) first. You should be comfortable with two ideas. **Linear algebra (matrix multiplication)**: the forward pass is a single matrix-vector multiply, and understanding shapes like $(N \times d) \cdot (d \times 1) = (N \times 1)$ is essential; see [Linear algebra essentials](maths/maths-linear-algebra.qmd#matrix-multiplication-versus-odot). **Mean squared error**: MSE is the standard way to measure how far predictions are from the truth, and knowing why we square errors (rather than using absolute values) matters for the gradient computation; see the [MSE card](maths/maths-symbols.qmd#mse-mean-squared-error).
+
+# The problem
+
+Write two functions.
+
+1. **`get_model_prediction(X, weights)`** computes the forward pass, the dot product of the feature matrix and the weight vector:
+
+$$
+\hat{y} = X \cdot w
+$$
+
+   Inputs: `X`, a feature matrix where each row is one data point with $m$ attributes. The matrix has $n$ rows (`len(X) = n`) and each row has $m$ columns (`len(X[i]) = m`). `weights`, the model's $m$ learnable parameters, stored as a list of length $m$ (matching the number of columns in `X`).
+
+   Return the predictions as a 1D array, rounded to 5 decimal places.
+
+2. **`get_error(model_prediction, ground_truth)`** computes the mean squared error between the predictions and the ground truth:
+
+$$
+\text{MSE} = \frac{1}{n}\sum_{i=1}^{n}(\hat{y}_i - y_i)^2
+$$
+
+   Inputs: `model_prediction`, a list of $n$ predicted values, one per training example, produced by the forward pass. `ground_truth`, a list of $n$ actual target values from the dataset that the predictions are compared against.
+
+   Return the MSE as a float, rounded to 5 decimal places.
+
+Use NumPy operations, **no Python loops**.
+
+**Example (`get_error`).** `model_prediction = [1.0, 2.0, 3.0]`, `ground_truth = [1.5, 2.5, 2.0]`.
+
+$$
+\text{MSE} = \frac{(1.0 - 1.5)^2 + (2.0 - 2.5)^2 + (3.0 - 2.0)^2}{3} = \frac{0.25 + 0.25 + 1.0}{3} = 0.5
+$$
+
+# Creating the algorithm
+
+We do not start with the code. We start with the questions that lead to it.
+
+## Why is a weighted sum per row a matrix-vector multiply?
+
+Linear regression is the simplest predictive model. Given an input matrix $X$ of shape $(N, d)$, where $N$ is the number of samples and $d$ is the number of features, and a weight vector $w$ of length $d$, each prediction is a **weighted sum** of the input features of that row:
+
+$$
+\hat{y}_i = x_{i,1} w_1 + x_{i,2} w_2 + \dots + x_{i,d} w_d
+$$
+
+Think of each weight as an **importance** given to a feature: a large positive weight means that feature strongly pushes the prediction up, a large negative weight pushes it down, and a weight near 0 means the feature is ignored.
+
+Now stack the $N$ rows of $X$ one under the other and do the same sum for every row. In linear algebra, multiplying a matrix by a vector does exactly that: row by row, it takes the dot product of the row with the vector. So all $N$ predictions at once are one matrix-vector product:
+
+$$
+\hat{y} = X \cdot w, \qquad (N \times d) \cdot (d \times 1) = (N \times 1)
+$$
+
+There is no bias term in this formulation. You can bring one in by adding a **column of ones** to $X$ and one more weight, the bias $b$: the extra term is then $1 \cdot b = b$ for every row.
+
+## Why is this one neuron without an activation function?
+
+A neuron does two things: it adds up its inputs, each multiplied by a weight (plus a bias), and then it passes the sum through an activation function such as the sigmoid or ReLU of [Lab#FU02-2](mlab02-2.qmd). If we skip the activation, the neuron simply outputs the weighted sum, and that is exactly $\hat{y} = X \cdot w$.
+
+You have already met this neuron in the Taxi Lab. In [Lab#FU01-1](mlab01-1.qmd) the fare was $\text{price} = w \cdot \text{km}$, and in [Lab#FU01-2](mlab01-2.qmd) it became $\text{price} = w \cdot \text{km} + b$, with a pickup fee: one feature, one weight, and a bias folded in as a column of ones. Linear regression is the same line with more features. And a layer of a neural network, such as every `nn.Linear` in a GPT model, computes the same product for many neurons at once, each with its own weights. Understand this forward pass, and the transformer's matrix multiplications become familiar.
+
+## Why do plain errors fail?
+
+To judge a model, we look at its errors, $\hat{y}_i - y_i$. The first idea might be to average them. But errors have signs: a prediction that is too high gives a positive error, one that is too low gives a negative error. Take predictions $[1.0,\ 2.0,\ 3.0]$ against the truth $[0.0,\ 2.0,\ 4.0]$: the errors are $+1$, $0$ and $-1$, and their average is $0$. The model looks perfect, although it missed two samples by 1.
+
+So the sign must go. Each error must count as bad whether it is positive or negative.
+
+## Why square the errors?
+
+There are two usual ways to remove the sign.
+
+- **Absolute value**, $|\hat{y}_i - y_i|$: the mean of these is the mean absolute error (MAE). An error of 2 counts 2, an error of 10 counts 10.
+- **Square**, $(\hat{y}_i - y_i)^2$: the mean of these is the mean squared error (MSE). An error of 2 counts 4, an error of 10 counts 100.
+
+Squaring does two useful things: it makes all errors positive, so they do not cancel out, and it penalizes large errors much more than small ones. An error of 10 is five times an error of 2, but in MSE it costs 25 times more. So the model prioritizes fixing its worst predictions.
+
+There is a third reason that matters for the next lab. The square is a smooth curve, a bowl, and its slope changes gently: the derivative of $e^2$ is $2e$, proportional to the error. The absolute value has a sharp corner at 0, where its slope jumps from $-1$ to $+1$. That smooth slope is what gradient descent uses to train the weights in [Lab#FU02-6](mlab02-6.qmd).
+
+That is the whole algorithm. Two steps: multiply $X$ by $w$ to get the predictions, then average the squared differences between the predictions and the ground truth.
+
+# By hand first
+
+Take $X = [[1,\ 2],\ [3,\ 4],\ [5,\ 6]]$, $w = [0.5,\ -0.5]$ and $y = [0,\ 1,\ 0]$.
+
+| Step | Sample 1 | Sample 2 | Sample 3 |
+|:--|:--:|:--:|:--:|
+| $\hat{y} = Xw$ | $1 \cdot 0.5 + 2 \cdot (-0.5) = -0.5$ | $3 \cdot 0.5 + 4 \cdot (-0.5) = -0.5$ | $5 \cdot 0.5 + 6 \cdot (-0.5) = -0.5$ |
+| Error $\hat{y} - y$ | $-0.5 - 0 = -0.5$ | $-0.5 - 1 = -1.5$ | $-0.5 - 0 = -0.5$ |
+| Squared | $0.25$ | $2.25$ | $0.25$ |
+
+$$
+\text{MSE} = \frac{0.25 + 2.25 + 0.25}{3} = 0.91667
+$$
+
+The second weight is negative, so the second feature pushes every prediction down, and all three predictions come out as $-0.5$. Sample 2 is off by $-1.5$, three times as far as the others, and its squared error, $2.25$, is nine times theirs: the big mistake dominates the MSE.
+
+# Code it
+
+Now we write it. `np.matmul(X, weights)` does the matrix-vector multiply for all rows at once. For the error, `model_prediction - ground_truth` subtracts element by element, `np.square` squares every difference, and `np.mean` averages them.
+
+::: {.callout-tip}
+# Try it
+
+Change the weights in the checks and press Run. Try `w = [0.5, 0.5]`: the predictions grow with the rows and the MSE changes. Then try to find weights that bring the predictions closer to `[0, 1, 0]`; that search is what training will do in Lab#FU02-6. Also run the check that uses `X * w`, and look at its shape.
 :::
+
+::: {.code-unit #lab-fu02-5 data-id="Lab#FU02-5" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Linear regression forward pass and mean squared error</div>
+<div class="code-unit-tags"><span class="code-unit-tag">linear regression</span> <span class="code-unit-tag">mse</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Lab#FU02-5](#lab-fu02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from numpy.typing import NDArray
+
+
+class Solution:
+    def get_model_prediction(self, X: NDArray[np.float64], weights: NDArray[np.float64]) -> NDArray[np.float64]:
+        prediction = np.matmul(X, weights)      # one weighted sum per row
+        return np.round(prediction, 5)
+
+    def get_error(self, model_prediction: NDArray[np.float64], ground_truth: NDArray[np.float64]) -> float:
+        error = np.mean(np.square(model_prediction - ground_truth))
+        return round(error, 5)
+
+
+s = Solution()
+
+# The walkthrough from the page
+X = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+w = np.array([0.5, -0.5])
+y = np.array([0.0, 1.0, 0.0])
+pred = s.get_model_prediction(X, w)
+print("Walkthrough, predictions:", pred, "(expected [-0.5 -0.5 -0.5])")
+print("Walkthrough, MSE:        ", s.get_error(pred, y), "(expected 0.91667)")
+
+# The problem example for get_error
+print("Example, MSE:            ", s.get_error(np.array([1.0, 2.0, 3.0]), np.array([1.5, 2.5, 2.0])), "(expected 0.5)")
+
+# Plain errors cancel out: average error 0, but MSE is not 0
+p_cancel = np.array([1.0, 2.0, 3.0])
+y_cancel = np.array([0.0, 2.0, 4.0])
+print("Average plain error:     ", round(float(np.mean(p_cancel - y_cancel)), 5), "<- looks perfect")
+print("MSE of the same:         ", s.get_error(p_cancel, y_cancel), "<- not perfect")
+
+# Adding a bias: a column of ones in X, and one more weight b
+x_km = np.array([[2.0], [5.0], [10.0]])          # taxi rides in km
+X_bias = np.column_stack([x_km, np.ones(len(x_km))])
+w_bias = np.array([1.5, 2.0])                    # 1.50 per km, pickup fee 2.00
+print("With bias column:        ", s.get_model_prediction(X_bias, w_bias), "(expected [ 5.  9.5 17. ])")
+
+# Pitfall: element-wise multiply is not the matrix-vector product
+elem = X * w
+print("X * w, shape", elem.shape, ":      ", elem, "<- not the predictions")
+print("np.matmul(X, w), shape", pred.shape, ":", pred)
+```
+:::
+
+`X * w` broadcasts the weights across the columns and returns a $(3 \times 2)$ array of separate products, while `np.matmul(X, w)` adds the products of each row and returns the three predictions. With the bias column, the rides of 2, 5 and 10 km cost $1.5 \cdot \text{km} + 2$, the same fares as in the Taxi Lab.
+
+# Predictions, residuals and MSE, live
+
+The next card draws a small dataset of one feature $x$ and its target $y$, with a column of ones added so the model is $\hat{y} = w_\text{slope} \cdot x + w_\text{bias}$. The blue dots are the ground truth, the orange line joins the predictions, and each grey vertical bar is a **residual**, the gap between a prediction and the real answer. The MSE is the average of the squares of those bars.
+
+Edit `w_slope` and `w_bias` and run the card again. Try to make the grey bars shorter, and watch the MSE in the title go down. The right panel compares each residual's absolute value with its square: small residuals shrink when squared, and big residuals grow, so big mistakes dominate the MSE.
+
+::: {.code-unit #ex-fu02-5 data-id="Ex#FU02-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Linear regression fit: residuals, MSE vs MAE</div>
+<div class="code-unit-tags"><span class="code-unit-tag">linear regression</span> <span class="code-unit-tag">mse</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU02-5](#ex-fu02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 9
+#| fig-height: 4.5
+import numpy as np
+import matplotlib.pyplot as plt
+
+w_slope = 0.8                     # edit me: weight of x
+w_bias = 1.5                      # edit me: bias, the value at x = 0
+
+x = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+y = np.array([2.3, 4.1, 4.4, 6.3, 6.9, 9.2, 8.6])   # ground truth
+
+X = np.column_stack([x, np.ones_like(x)])           # add a column of ones for the bias
+w = np.array([w_slope, w_bias])
+y_hat = np.matmul(X, w)                            # forward pass
+
+residuals = y_hat - y
+mse = np.mean(np.square(residuals))
+mae = np.mean(np.abs(residuals))
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 4.5))
+
+for xi, yi, pi in zip(x, y, y_hat):
+    ax1.plot([xi, xi], [yi, pi], color="gray", linewidth=1.5, zorder=1)
+ax1.plot([], [], color="gray", linewidth=1.5, label="residuals")
+ax1.scatter(x, y, s=60, color="tab:blue", zorder=3, label="ground truth y")
+ax1.plot(x, y_hat, color="tab:orange", linewidth=2, marker="o", zorder=2, label="predictions")
+ax1.set_xlabel("x")
+ax1.set_ylabel("y")
+ax1.set_title(f"MSE = {mse:.4f}   MAE = {mae:.4f}")
+ax1.legend(fontsize=8)
+ax1.grid(True, color="#dddddd")
+
+idx = np.arange(1, len(x) + 1)
+ax2.bar(idx - 0.2, np.abs(residuals), width=0.4, label="absolute error |e|")
+ax2.bar(idx + 0.2, np.square(residuals), width=0.4, label="squared error e^2")
+ax2.axhline(1.0, color="gray", linewidth=0.8, linestyle=":")
+ax2.set_xticks(idx)
+ax2.set_xlabel("sample")
+ax2.set_ylabel("error")
+ax2.set_title("Absolute vs squared error per sample")
+ax2.legend(fontsize=8)
+ax2.grid(True, axis="y", color="#dddddd")
+
+fig.tight_layout()
+plt.show()
+
+print(f"weights: slope = {w_slope}, bias = {w_bias}")
+print("predictions:", np.round(y_hat, 4))
+print("residuals:  ", np.round(residuals, 4))
+print(f"MSE = {mse:.5f}   MAE = {mae:.5f}")
+worst = int(np.argmax(np.square(residuals)))
+share = np.square(residuals)[worst] / np.sum(np.square(residuals))
+print(f"biggest residual: sample {worst + 1}, e = {residuals[worst]:.4f}, e^2 = {residuals[worst] ** 2:.4f}"
+      f"  -> {share:.1%} of the total squared error")
+```
+:::
+
+With `w_slope = 0.8` and `w_bias = 1.5`, the line sits below most of the points and the MSE is about $2.34714$. Set `w_slope = 1.1` and `w_bias = 1.6`: the line follows the points, the grey bars get short, and the MSE drops to about $0.30286$. In the right panel, a residual smaller than 1 (below the dotted line) has a squared error smaller than its absolute error, and a residual larger than 1 has a squared error larger than its absolute error. With the default weights, sample 6 is off by $-2.9$: its squared error is $8.41$, about half of all the squared error added together.
+
+# Complexity
+
+- **Time:** $O(N \cdot d)$ for the matrix-vector multiplication, and $O(N)$ for the MSE.
+- **Space:** $O(N)$ for the prediction vector.
+
+# Common pitfalls
+
+**Using element-wise multiply instead of matrix multiply.** `X * weights` broadcasts and multiplies element-wise, which is not the dot product you want.
+
+```python
+# Wrong: element-wise multiplication, wrong shape
+prediction = X * weights
+
+# Correct: matrix-vector multiplication
+prediction = np.matmul(X, weights)
+```
+
+**Forgetting to square before averaging.** Mean absolute error and mean squared error are different loss functions with different gradient properties.
+
+```python
+# Wrong: this is MAE, not MSE
+error = np.mean(np.abs(model_prediction - ground_truth))
+
+# Correct: MSE squares the differences
+error = np.mean(np.square(model_prediction - ground_truth))
+```
+
+**Mismatched shapes.** `weights` must have as many entries as `X` has columns. If you add a bias column to `X`, add the bias to `weights` too.
+
+**Averaging the plain errors.** Positive and negative errors cancel out, so the average of $\hat{y} - y$ can be near 0 for a bad model.
+
+# In the GPT project
+
+This lab becomes `foundations/linear_regression.py`. The forward pass $\hat{y} = Xw$ is the same operation that happens inside every `nn.Linear` layer in the GPT model. Understanding it at this level makes the transformer's matrix multiplications intuitive.
+
+# Key takeaways
+
+- Linear regression computes predictions as a matrix-vector product $\hat{y} = Xw$, which is the same operation as a single neural network layer without an activation function.
+- MSE penalizes errors quadratically, making the model focus on reducing its largest mistakes first.
+- The forward pass is the foundation: you must compute predictions before you can compute loss, and loss is what drives learning.
 
 # See also
 
-- [Algorithms: Linear regression](/algorithms/algo-linear-regression.qmd)
+- [Lab#FU02-4: Cross-Entropy Loss](mlab02-4.qmd)
+- [Lab#FU02-6: Linear Regression (Training)](mlab02-6.qmd)
 - [Lab#FU01-1: Taxi fare, pure Python](mlab01-1.qmd) — the same line, price = w · km
+- [Lab#FU01-2: Taxi fare, NumPy and scikit-learn](mlab01-2.qmd) — a pickup fee, two parameters, and `LinearRegression`
+- [Algorithms: Linear regression](/algorithms/algo-linear-regression.qmd)
 - [The learning loop](ml-learning-loop.qmd)
 - [Foundations: Labs](labs.qmd)
