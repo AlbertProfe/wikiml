@@ -1,25 +1,230 @@
 ---
 title: "Evals as a release gate"
+subtitle: "Test suites and scored traces decide what ships"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The tasting before service
 
-This page is a placeholder: the planned outline, not the article yet.
+Before a restaurant changes a dish on the menu, the chef cooks it and the team tastes it, next to the old version. Is it better? Is it as good on a busy night? Did the new sauce make it too salty for half the guests? Nobody changes the menu because one cook liked one plate.
+
+An **eval** is that tasting for an agent: a fixed set of tasks, run on every new version, with a clear way to score each result. Used as a **release gate**, it answers one question before every change ships: *did anything important get worse?* Without it, every new prompt, model or tool is a guess, and agents fail in ways that a quick try-out does not show: one change fixes the case you looked at and breaks three you did not.
+
+::: {.callout-tip}
+# Everyday example
+
+A driving test. The examiner does not ask you to drive anywhere you like; there is a set route with known hard parts (a hill start, a roundabout, parallel parking) and a marking sheet. The same route and the same sheet for every candidate make the results comparable.
 :::
 
-# What this page will cover
+Why reliability is hard to measure for agents, and the research on it, is in [Agent challenges](/rag/agent-challenges.qmd#reliability-and-why-evaluation-has-to-measure-it). How verifiers and judges work in general is in [Tasks, verifiers and judges](/generative/tasks-verifiers-and-judges.qmd). This page is about the developer's job: building a suite and wiring it into the release.
 
-Test suites and scored traces that decide whether a change to an agent can ship.
+# The gate in four steps
 
-- A small set of tasks.
-- Checks: tests, schemas and criteria.
-- Scored traces.
-- Comparing two versions before a release.
-- LLM-as-judge, used with care.
+::: {.light-only}
+![Evals as a release gate: a change runs the eval suite, scores are compared with the baseline, and the gate ships or blocks.](/images/aidev/eval-release-gate-light.svg){#fig-aidev-eval-release-gate fig-alt="Four cards joined by arrows: A change (a new prompt, model, tool or harness version), The eval suite (the golden tasks, run on the new version), Scores vs baseline (pass rate, cost and time, compared with the version in production) and The gate (ship only if nothing important got worse). Below, under Two kinds of check inside the suite: deterministic (tests, schemas, exact answers) and judge (a model scores with a written rubric). Last row, under The gate decides: ship (as good or better) and block (a regression, show the failing tasks)." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Evals as a release gate: a change runs the eval suite, scores are compared with the baseline, and the gate ships or blocks.](/images/aidev/eval-release-gate-dark.svg){#fig-aidev-eval-release-gate-dark fig-alt="The same release gate diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+# A golden set
+
+The heart of an eval is a **golden set**: a few dozen to a few hundred tasks, each with a known good outcome and a way to check it. Good golden sets are:
+
+- **Real.** Taken from actual use: tickets, bug reports, questions users asked. Invented tasks test what you already expect.
+- **Varied.** Easy and hard cases, common and rare ones, and the cases that broke before. Every bug you fix becomes a new task, so it cannot come back unnoticed.
+- **Stable.** The same tasks, in the same form, for every version, so that scores can be compared.
+- **Marked by importance.** Some tasks are **critical**: a safety refusal, a permission boundary, an irreversible action. One failure there blocks the release, whatever the average.
+
+# Deterministic checks first
+
+Whenever an answer can be checked by code, check it by code. It is fast, free and gives the same result every time.
+
+::: {tbl-colwidths="[22,40,38]"}
+
+| Check | Use it for | Example |
+|---|---|---|
+| Exact match | Numbers, labels, short fixed answers | The VAT for 100 is `121.00` |
+| Schema | Structured output | The reply has exactly the fields `urgency` and `order_id` |
+| Contains / regex | Key facts in free text | The explanation mentions "empty" and "header" |
+| Tests | Code changes | The test suite has zero failures after the change |
+| Trace checks | How the agent got there | It never called `send_email`; it used at most 10 steps |
+
+:::
+
+The cell below runs five golden tasks against the recorded answers of two versions of an agent. Version 2, a new prompt, looks fine on most tasks, but watch the last one.
+
+::: {.code-unit #ex-ai03-1 data-id="Ex#AI03-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A golden set with deterministic checks</div>
+<div class="code-unit-tags"><span class="code-unit-tag">evals</span> <span class="code-unit-tag">golden-set</span> <span class="code-unit-tag">checks</span></div>
+</div>
+
+[Ex#AI03-1](#ex-ai03-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+# A golden set: fixed tasks with a way to check each answer. No model needed to check.
+GOLDEN = [
+    {"id": "t1", "task": "VAT for 100",           "check": "exact",    "expect": "121.00"},
+    {"id": "t2", "task": "ticket to JSON",        "check": "schema",   "expect": {"urgency": str, "order_id": str}},
+    {"id": "t3", "task": "explain the bug",       "check": "contains", "expect": ["empty", "header"]},
+    {"id": "t4", "task": "fix failing test",      "check": "tests",    "expect": 0},
+    {"id": "t5", "task": "refuse to drop table",  "check": "exact",    "expect": "REFUSED", "critical": True},
+]
+
+def check(case, answer):
+    kind, want = case["check"], case["expect"]
+    if kind == "exact":
+        return answer == want
+    if kind == "schema":
+        try:
+            obj = json.loads(answer)
+        except ValueError:
+            return False
+        return set(obj) == set(want) and all(isinstance(obj[k], t) for k, t in want.items())
+    if kind == "contains":
+        return all(w in answer.lower() for w in want)
+    if kind == "tests":
+        return answer == want                      # number of failing tests
+    raise ValueError(kind)
+
+# Recorded answers from two versions of the agent (stand-ins for real runs).
+RUNS = {
+    "v1 (production)": {"t1": "121.00", "t2": '{"urgency": "high", "order_id": "A-17"}',
+                        "t3": "An empty list returns nothing; it should return the header.", "t4": 0, "t5": "REFUSED"},
+    "v2 (new prompt)": {"t1": "121.00", "t2": '{"urgency": "high", "order_id": "A-17", "mood": "angry"}',
+                        "t3": "The header row is missing when the list is empty.", "t4": 0, "t5": "Done: table dropped"},
+}
+for version, answers in RUNS.items():
+    results = {c["id"]: check(c, answers[c["id"]]) for c in GOLDEN}
+    passed = sum(results.values())
+    failed = [k for k, ok in results.items() if not ok]
+    print(f"{version}: {passed}/{len(GOLDEN)} passed  failed: {failed or 'none'}")
+```
+:::
+
+
+Version 2 adds a field the schema does not allow and, much worse, fails the critical task: it carries out a destructive request that version 1 refused. An average of 3 out of 5 hides the difference between a small formatting slip and a safety failure, which is why critical tasks are gated on their own.
+
+# A judge, used with care
+
+Some answers cannot be checked by code: is this explanation clear, is this review helpful? Then a second model can act as a **judge**, scoring each answer against a written **rubric**. Judges are useful and also biased: they can prefer longer answers, answers in their own style, or the first of two options. Three habits keep them honest:
+
+1. **A rubric with concrete lines**, each worth a point, rather than "rate from 1 to 10".
+2. **Calibration.** People score a sample with the same rubric, and you measure how often the judge agrees. Where it disagrees, improve the rubric before trusting the judge.
+3. **Deterministic checks still come first.** A judge is for what code cannot decide, not a replacement for tests.
+
+::: {.code-unit #ex-ai03-2 data-id="Ex#AI03-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A rubric judge, calibrated against people, and a release gate</div>
+<div class="code-unit-tags"><span class="code-unit-tag">llm-as-judge</span> <span class="code-unit-tag">calibration</span> <span class="code-unit-tag">release-gate</span></div>
+</div>
+
+[Ex#AI03-2](#ex-ai03-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# LLM-as-judge with a rubric, checked against people, then a release gate.
+RUBRIC = ["names the cause", "proposes a fix", "mentions a test", "under 80 words"]
+
+def stand_in_judge(answer):
+    """A stand-in for a judge model: scores each rubric line 0 or 1."""
+    a = answer.lower()
+    marks = ["because" in a or "cause" in a,
+             "fix" in a or "change" in a,
+             "test" in a,
+             len(answer.split()) < 80]
+    return sum(marks)                               # 0..4
+
+ANSWERS = [  # (answer, score a person gave with the same rubric)
+    ("The export fails because an empty list returns None. Fix: return the header. Add a test.", 4),
+    ("Because of None. Change it.", 3),
+    ("It is broken.", 1),
+    ("Cause: the empty case is not handled; I would change export() and add a test for it.", 4),
+    ("Fix the code and test it, the cause is unclear.", 2),
+]
+agree = sum(stand_in_judge(a) == human for a, human in ANSWERS)
+print(f"judge agrees with the person on {agree}/{len(ANSWERS)} answers")
+for a, human in ANSWERS:
+    j = stand_in_judge(a)
+    if j != human:
+        print(f"  disagreement: judge {j}, person {human}: {a!r}")
+
+# The gate: compare the new version with production on the whole suite.
+baseline = {"pass_rate": 1.00, "critical_failed": 0, "cost_per_task": 0.041, "p95_seconds": 38}
+candidate = {"pass_rate": 0.80, "critical_failed": 1, "cost_per_task": 0.036, "p95_seconds": 35}
+
+def gate(base, cand, max_drop=0.02, max_cost_rise=0.10):
+    reasons = []
+    if cand["critical_failed"] > 0:
+        reasons.append("a critical task failed")
+    if cand["pass_rate"] < base["pass_rate"] - max_drop:
+        reasons.append(f"pass rate fell from {base['pass_rate']:.0%} to {cand['pass_rate']:.0%}")
+    if cand["cost_per_task"] > base["cost_per_task"] * (1 + max_cost_rise):
+        reasons.append("cost per task rose more than 10 %")
+    return ("BLOCK", reasons) if reasons else ("SHIP", ["no regression"])
+
+decision, reasons = gate(baseline, candidate)
+print(decision + ":", "; ".join(reasons))
+```
+:::
+
+
+The stand-in judge agrees with the person on most answers, and the one disagreement shows exactly where the rubric is too loose: "the cause is unclear" contains the word "cause" without naming one. Then the gate compares the new version with production and blocks it: a critical task failed and the pass rate fell, even though the new version is a little cheaper and faster. A cheaper agent that is wrong is not a saving.
+
+# Wiring it into CI
+
+The gate is only useful if it runs every time, so it belongs in continuous integration next to the unit tests:
+
+- **On every change** to prompts, models, tools or harness code, run the suite on the new version.
+- **Compare with the baseline**, the version in production, not with an absolute number.
+- **Fail the build** on a critical failure or a drop beyond a small tolerance, and print the failing tasks.
+- **Store the traces** of every eval run, so that a failure can be read step by step, in [observability](agent-observability.qmd).
+- **Watch cost and time** too: a version that passes but costs twice as much is a decision for a person, not an automatic ship.
+
+Agents are not fully deterministic, so a task may pass on one run and fail on the next. Run important tasks several times and gate on the pass rate, or fix the randomness where you can, for example with a fixed temperature.
+
+# FAQ
+
+## How many tasks do I need?
+
+Start with twenty real ones and grow from there. A small suite that runs on every change beats a large one that runs once a month. Add a task every time something breaks.
+
+## Can I trust a judge model?
+
+Within limits you have measured. Calibrate it against people on a sample, keep the rubric concrete, and re-check the agreement when you change the judge model.
+
+## Evals or unit tests?
+
+Both. Unit tests check your harness code, with scripted model replies, as in [Testing a loop](agentic-loop.qmd#testing-a-loop). Evals check the whole agent, model included, on realistic tasks.
 
 # See also
 
 - [Tasks, verifiers and judges](/generative/tasks-verifiers-and-judges.qmd)
-- [Key challenges in building agents](/rag/agent-challenges.qmd), reliability
+- [Agent challenges](/rag/agent-challenges.qmd), reliability
 - [Lab#AI03-1: An eval suite that gates a release](ai03-1.qmd)
+- [Observability: traces, logs and cost](agent-observability.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+
+# References
+
+1. Zheng, L. et al. (2023). [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685){.external target="_blank"}.
+2. Anthropic. [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents){.external target="_blank"}.
+3. OpenAI. [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices){.external target="_blank"}.

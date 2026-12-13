@@ -1,25 +1,200 @@
 ---
 title: "Claude Code"
 subtitle: "A terminal-native agentic harness"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# A colleague at your terminal
 
-This page is a placeholder: the planned outline, not the article yet.
+Imagine a colleague who sits at your keyboard, in your repository, with your tools. They read the code, run the tests, make a change and show you what they did, and before anything risky they turn to you and ask. That is **Claude Code**, Anthropic's coding agent. It started in the terminal and now also runs in editor extensions, a desktop app and cloud sessions, but the terminal is still the clearest place to see how it works: a harness you can watch, step by step.
+
+::: {.callout-tip}
+# Everyday example
+
+A driving instructor with dual controls. You can let the learner drive the quiet streets on their own, keep a foot over the brake in town, and take the wheel at a roundabout. Claude Code's permission modes are those dual controls: how much it may do on its own, and where it must ask.
 :::
 
-# What this page will cover
+This page maps Claude Code onto the parts of the [agent harness](agent-harness.qmd). The details change often; the [official documentation](https://code.claude.com/docs){.external target="_blank"} is the reference.
 
-Claude Code as a coding agent that runs in the terminal.
+# The loop in the terminal
 
-- The loop in the terminal: reading files, editing, running commands.
-- Instructions in `CLAUDE.md`.
-- Hooks that run at set points of the loop.
-- MCP servers and their tools.
-- Subagents for delegated work.
-- Permissions: what runs on its own and what asks first.
-- Where each part sits on the harness, loop, MCP and guardrails map.
+You start it in a repository with `claude` and describe a task. From there it runs the [agentic loop](agentic-loop.qmd): it reads files and searches the code, proposes an edit or a command, runs it (or asks first), reads the result and continues until the task is done or it needs you. Every step is printed in the terminal, so the trace is in front of you as it happens.
+
+Two habits make the loop work well. Give it a **verifier**: "make the failing test pass, then run the whole suite" is a task with a clear end. And use **plan mode** for anything large: the agent explores and writes a plan without changing files, you correct the plan, then it builds.
+
+# Instructions: CLAUDE.md
+
+Claude Code reads a `CLAUDE.md` file at the start of every session: project instructions, written by the team and kept in the repository. It also reads a repository's `AGENTS.md`, so a project that already has one does not need to write everything twice. When a `CLAUDE.md` is still useful, it can import the shared file with `@AGENTS.md` and add a few Claude-specific notes:
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A CLAUDE.md that reuses AGENTS.md</div>
+<div class="code-unit-tags"><span class="code-unit-tag">claude-md</span> <span class="code-unit-tag">agents-md</span> <span class="code-unit-tag">instructions</span></div>
+</div>
+
+``` markdown
+# CLAUDE.md
+
+@AGENTS.md
+
+## Claude-specific notes
+- Use the test-runner subagent for long test suites; keep its summary short.
+- When a change touches `db/migrations/`, stop and ask.
+```
+:::
+
+
+There are also personal instruction files for your own preferences across projects, and **skills**, packaged instructions loaded only when a task needs them, as described in [Context engineering for coding agents](context-engineering-for-developers.qmd#skills).
+
+# Permissions and permission modes
+
+Claude Code asks before it edits files, runs most shell commands or fetches from the web, unless you have allowed it. Two settings shape that:
+
+- **Rules** in a settings file say which tools and commands are always allowed, which must ask, and which are denied. Deny rules win.
+- **Permission modes** set the overall level of independence for a session: from the default, which asks before most edits and commands, through modes that accept edits automatically or only plan, to modes for unattended runs that should be used only in a sandbox.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Project settings: allow, ask and deny rules, and a hook</div>
+<div class="code-unit-tags"><span class="code-unit-tag">permissions</span> <span class="code-unit-tag">hooks</span> <span class="code-unit-tag">settings-json</span></div>
+</div>
+
+``` json
+{
+  "permissions": {
+    "allow": [
+      "Bash(./mvnw test *)",
+      "Bash(git diff *)",
+      "Bash(git status)"
+    ],
+    "ask": [
+      "Bash(git commit *)"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Read(./.env)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "./mvnw -q spotless:apply" }
+        ]
+      }
+    ]
+  }
+}
+```
+:::
+
+
+Read the rules as a small [action policy](guardrails-and-safety.qmd#permissions-and-allow-lists): the tests and read-only Git commands run freely, commits ask first, pushing and reading `.env` are never allowed. Project settings live in `.claude/settings.json` and are shared with the team; personal overrides go in a local file that is not committed.
+
+# Hooks
+
+A **hook** is your own command that Claude Code runs at a fixed point of its loop: before a tool call, after it, when you submit a prompt, when a session starts or stops, and more. A hook receives the details of the event as JSON and can act on it or, for some events, block it.
+
+The hook in the settings above runs the code formatter after every file edit, so the agent's changes always match the project's style. Other common uses: block a dangerous command before it runs, run a quick lint after each edit, or send a notification when the agent is waiting for you. Hooks are where **your code** gets a say inside the agent's loop, which makes them the most direct way to add a guardrail or a verifier.
+
+# MCP servers
+
+Claude Code has built-in tools for files, search, the shell and the web. [MCP servers](mcp-and-tools-in-practice.qmd) add the rest. A project can share its servers in a `.mcp.json` file at the root, and each person approves a project's servers before they are used.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A project .mcp.json with a remote and a local server</div>
+<div class="code-unit-tags"><span class="code-unit-tag">mcp</span> <span class="code-unit-tag">configuration</span> <span class="code-unit-tag">least-privilege</span></div>
+</div>
+
+``` json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_PAT}" }
+    },
+    "postgres-readonly": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://readonly@localhost/orders"]
+    }
+  }
+}
+```
+:::
+
+
+The GitHub token comes from an environment variable, never from the file. Notice also that the database server connects as a **read-only** user. The permission is set where it is safest: in the credentials, not in the hope that the agent will be careful.
+
+# Subagents
+
+A **subagent** is a specialist with its own instructions, its own tool list and its own context window. The main agent hands it a task and gets back a short result, which keeps the main conversation small, the [context budget](context-engineering-for-developers.qmd#a-context-budget) idea applied to agents. Subagents are Markdown files with a short header, kept in `.claude/agents/` for the project or in your home folder for all projects.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A read-only test-runner subagent</div>
+<div class="code-unit-tags"><span class="code-unit-tag">subagents</span> <span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">least-privilege</span></div>
+</div>
+
+``` markdown
+---
+name: test-runner
+description: Runs the test suite and reports only the failures, with file and line. Use after any code change.
+tools: Bash, Read, Grep
+model: sonnet
+---
+Run `./mvnw test`. If everything passes, say so in one line.
+If something fails, list each failing test with its first error line
+and the file and line it points to. Do not change any code.
+```
+:::
+
+
+The tool list makes this subagent unable to edit files: it can run commands and read, nothing else. That is the [supervisor and specialists](multi-agent-setups.qmd) pattern at small scale, with the permissions written into the specialist itself.
+
+# On the nine-concept map
+
+::: {tbl-colwidths="[24,76]"}
+
+| Concept | In Claude Code |
+|---|---|
+| Harness | The CLI and its configuration: `CLAUDE.md`, settings, skills, subagents, hooks |
+| Loop | Read, act, observe in the terminal; plan mode before large changes |
+| MCP | Built-in tools plus MCP servers, per project or per user |
+| Multi-agent | Subagents with their own context and tools |
+| Guardrails | Permission modes, allow/ask/deny rules, hooks that can block, sandboxing options |
+| Economics | Model choice per session or subagent; the cost of a session shown as you go |
+| Observability | The session transcript; hooks can send events to your own logging |
+
+:::
+
+# FAQ
+
+## Should I let it run without asking?
+
+Only where a mistake is cheap and contained, such as a throwaway container with no secrets. On your own machine, allow the safe everyday commands by rule and keep the rest on "ask". It is faster than approving everything and safer than approving nothing.
+
+## CLAUDE.md or AGENTS.md?
+
+If the repository is used with several agents, keep the shared instructions in `AGENTS.md` and put only Claude-specific notes in `CLAUDE.md`. One source of truth is easier to keep correct.
+
+## When are subagents worth it?
+
+When a side task would fill the main context with noise: running a long test suite, searching a large codebase, reviewing a diff. The subagent reads the noise; the main agent reads the summary.
 
 # See also
 
@@ -27,3 +202,12 @@ Claude Code as a coding agent that runs in the terminal.
 - [The agent harness](agent-harness.qmd)
 - [MCP and tools in practice](mcp-and-tools-in-practice.qmd)
 - [Guardrails and safety](guardrails-and-safety.qmd)
+- [OpenCode](opencode.qmd), an open-source alternative
+
+# References
+
+1. Anthropic. [Claude Code documentation](https://code.claude.com/docs){.external target="_blank"}.
+2. Anthropic. [Configure permissions](https://code.claude.com/docs/en/permissions){.external target="_blank"}.
+3. Anthropic. [Hooks reference](https://code.claude.com/docs/en/hooks){.external target="_blank"}.
+4. Anthropic. [Create custom subagents](https://code.claude.com/docs/en/sub-agents){.external target="_blank"}.
+5. Anthropic. [How Claude remembers your project](https://code.claude.com/docs/en/memory){.external target="_blank"}.

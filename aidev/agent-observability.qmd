@@ -1,23 +1,224 @@
 ---
 title: "Observability: traces, logs and cost"
+subtitle: "Seeing what an agent did, step by step"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The flight recorder
 
-This page is a placeholder: the planned outline, not the article yet.
+Every airliner carries a flight recorder. Nobody reads it on a normal day. But when something goes wrong, it is the only way to know what happened, in what order and why, rather than guessing. And the airline reads the summaries every day anyway, to spot the small problems before they become big ones.
+
+An agent needs the same. It makes many decisions in a row, most of them invisible: which file to read, which tool to call, what to do with an error. When a run goes wrong, or simply costs too much, the question is always *what did it actually do?* **Observability** is being able to answer that question from data rather than from memory: a **trace** of every run, **logs** of events, and **metrics** across many runs.
+
+::: {.callout-tip}
+# Everyday example
+
+A detailed receipt from a supermarket. The total tells you that you spent a lot; the lines tell you it was the cheese. A trace is the itemised receipt of an agent run: every step, with its time and its price.
 :::
 
-# What this page will cover
+Monitoring trained models in production is part of [MLOps](/mlops/mlops-index.qmd). This page is about the agent's own steps, in development and in use.
 
-Seeing what an agent did, step by step, and what it cost.
+# What one trace records
 
-- What one trace records per step: input, tool call, result, tokens and time.
-- Logs and metrics.
-- Cost and latency.
-- How traces feed evals, cost reports and the audit trail.
+A **trace** is the record of one run, organised as a tree of **spans**. The run itself is the root span; every model call and tool call inside it is a child span with a start time, an end time and attributes.
+
+::: {.light-only}
+![A trace as a tree of spans on a timeline: one agent run with its model calls and tool calls, each with its time, tokens and cost.](/images/aidev/agent-trace-waterfall-light.svg){#fig-aidev-agent-trace fig-alt="A waterfall chart with a time axis from 0 to 10 seconds. The root span, run: fix failing test, lasts 9.4 seconds and is labelled 21,300 tokens and 0.071 dollars. Under it, six child spans in order: model plan (1.2 s, 3,100 tokens), tool run_tests (3.6 s), model propose edit (1.1 s, 6,400 tokens), tool edit_file (0.2 s), tool run_tests (2.5 s) and model verify and report (0.8 s, 11,800 tokens). A legend shows model calls, tool calls, and notes that the slowest step is the first test run." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![A trace as a tree of spans on a timeline: one agent run with its model calls and tool calls, each with its time, tokens and cost.](/images/aidev/agent-trace-waterfall-dark.svg){#fig-aidev-agent-trace-dark fig-alt="The same trace waterfall diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+For each span, record at least:
+
+::: {tbl-colwidths="[24,76]"}
+
+| Field | Why it matters |
+|---|---|
+| Name and kind | What ran: a model call, a tool call, a policy check |
+| Parent | Where it sits in the tree, so you can see which step caused which |
+| Start and end | Latency, and where time is really spent |
+| Input and output | What the model saw and said, what the tool returned (trimmed, and with secrets removed) |
+| Tokens and model | For model calls: tokens in, tokens out, cached tokens, the model used |
+| Cost | Computed from tokens and prices, so it can be summed per run, per task, per day |
+| Decisions | The action policy's answer, approvals and who gave them |
+| Versions | Model, prompt and harness version, so that a change in behaviour can be traced to a change in code |
+
+:::
+
+The cell below builds a trace with a tracer of twenty lines: a span is a context manager that records its parent, its start and its end. A fake clock makes the output the same on every run.
+
+::: {.code-unit #ex-ai03-3 data-id="Ex#AI03-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny tracer: spans, durations, tokens and cost</div>
+<div class="code-unit-tags"><span class="code-unit-tag">traces</span> <span class="code-unit-tag">spans</span> <span class="code-unit-tag">cost</span></div>
+</div>
+
+[Ex#AI03-3](#ex-ai03-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A tiny tracer: spans with a parent, a start, an end and attributes.
+import itertools
+
+clock = itertools.count(0, 100)            # a fake clock in milliseconds, so the output is stable
+PRICE = {"in": 3.00, "out": 15.00}         # example prices, $ per million tokens
+spans, stack = [], []
+
+class span:
+    def __init__(self, name, **attrs):
+        self.name, self.attrs = name, attrs
+    def __enter__(self):
+        self.parent = stack[-1] if stack else None
+        self.start = next(clock); stack.append(self); spans.append(self)
+        return self
+    def __exit__(self, *exc):
+        self.end = next(clock); stack.pop()
+
+def model_call(name, tokens_in, tokens_out, ms):
+    with span(name, kind="model", tokens_in=tokens_in, tokens_out=tokens_out):
+        for _ in range(ms // 100): next(clock)          # pretend the call takes time
+
+def tool_call(name, ms, **attrs):
+    with span(name, kind="tool", **attrs):
+        for _ in range(ms // 100): next(clock)
+
+with span("run: fix failing test", task="ORD-214", harness="v3"):
+    model_call("model: plan", 2900, 200, 1100)
+    tool_call("tool: run_tests", 3500, result="1 failed")
+    model_call("model: propose edit", 5800, 600, 1000)
+    tool_call("tool: edit_file", 100, path="orders/export.py")
+    tool_call("tool: run_tests", 2400, result="all passed")
+    model_call("model: verify and report", 11500, 300, 700)
+
+def depth(s):
+    return 0 if s.parent is None else 1 + depth(s.parent)
+
+total_cost = 0.0
+for s in spans:
+    ms = s.end - s.start
+    extra = ""
+    if s.attrs.get("kind") == "model":
+        cost = (s.attrs["tokens_in"] * PRICE["in"] + s.attrs["tokens_out"] * PRICE["out"]) / 1e6
+        total_cost += cost
+        extra = f"{s.attrs['tokens_in'] + s.attrs['tokens_out']:>6} tok  ${cost:.4f}"
+    elif "result" in s.attrs:
+        extra = s.attrs["result"]
+    print(f"{'  ' * depth(s)}{s.name:<{30 - 2 * depth(s)}} {ms:>6} ms  {extra}")
+print(f"total cost of the run: ${total_cost:.4f}")
+```
+:::
+
+
+Read the tree from top to bottom. The first test run is the slowest step; the last model call is the most expensive one, because by then the context holds the whole history. Neither is visible from the final answer alone. Real systems use the same structure: **OpenTelemetry** is an open standard for traces and spans, with conventions for generative AI calls, and tools such as **Langfuse** or **LangSmith** collect agent traces and show them as trees like this one. The names are examples, not recommendations; the shape of the data is what matters.
+
+# Logs and metrics
+
+A trace answers questions about one run. **Metrics** answer questions about many: how often does the agent succeed, how long does it take, what does a task cost, and is any of that changing? A few numbers cover most needs:
+
+- **Success rate**, and the reasons for failure: step limit, error, asked a person.
+- **Latency** as percentiles, p50 and p95, not only the average: the slow runs are the ones users remember.
+- **Cost per successful task**, which includes the cost of the runs that failed.
+- **Tool calls per run**, and how often each tool fails.
+
+**Logs** sit in between: events with a time and a message, such as "policy denied `git push`" or "provider timeout, retried". They are cheap to write and invaluable when something is wrong.
+
+# Cost, latency and the audit trail
+
+::: {.code-unit #ex-ai03-4 data-id="Ex#AI03-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Metrics across runs, and an audit question</div>
+<div class="code-unit-tags"><span class="code-unit-tag">metrics</span> <span class="code-unit-tag">latency</span> <span class="code-unit-tag">audit</span></div>
+</div>
+
+[Ex#AI03-4](#ex-ai03-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# From many traces to metrics, and to an audit question.
+import statistics
+
+# One line per run: (run id, seconds, tokens, cost $, outcome, tools called)
+RUNS = [
+    ("r01", 9.4, 21300, 0.071, "done", ["run_tests", "edit_file", "run_tests"]),
+    ("r02", 12.1, 30500, 0.098, "done", ["run_tests", "read_file", "edit_file", "run_tests"]),
+    ("r03", 41.8, 96200, 0.312, "step limit", ["run_tests", "edit_file"] * 6),
+    ("r04", 7.9, 18800, 0.060, "done", ["run_tests", "edit_file", "run_tests"]),
+    ("r05", 10.6, 24100, 0.079, "asked a person", ["run_tests", "open_pull_request"]),
+    ("r06", 8.8, 20900, 0.068, "done", ["run_tests", "edit_file", "run_tests"]),
+    ("r07", 11.3, 27400, 0.088, "error", ["run_tests"]),
+    ("r08", 9.9, 22800, 0.074, "done", ["run_tests", "edit_file", "run_tests"]),
+]
+secs = sorted(r[1] for r in RUNS)
+def pct(values, p):
+    k = round(p / 100 * (len(values) - 1))
+    return values[k]
+done = [r for r in RUNS if r[4] == "done"]
+print(f"runs: {len(RUNS)}   done: {len(done)}   success rate: {len(done) / len(RUNS):.0%}")
+print(f"latency  p50 {pct(secs, 50):.1f} s   p95 {pct(secs, 95):.1f} s   mean {statistics.mean(secs):.1f} s")
+print(f"cost     total ${sum(r[3] for r in RUNS):.3f}   per successful task ${sum(r[3] for r in RUNS) / len(done):.3f}")
+worst = max(RUNS, key=lambda r: r[3])
+print(f"most expensive run: {worst[0]} ({worst[4]}, ${worst[3]:.3f}, {len(worst[5])} tool calls)")
+
+# Audit: which runs tried an irreversible action?
+IRREVERSIBLE = {"open_pull_request", "merge", "send_email", "deploy"}
+for r in RUNS:
+    hits = sorted(set(r[5]) & IRREVERSIBLE)
+    if hits:
+        print(f"audit: {r[0]} called {', '.join(hits)} -> outcome: {r[4]}")
+```
+:::
+
+
+Eight runs are enough to see the patterns. One run hit the step limit and cost about four times as much as a normal one: the **cost per successful task** is the honest number, because failed runs are paid for too. The p95 latency is dominated by that same run. And the audit question at the end, *which runs tried an irreversible action?*, is answered in one line from the traces. That is the **audit trail**: who or what did what, when, and who approved it.
+
+# How traces feed everything else
+
+Traces are not only for debugging. They are the raw material for the rest of the map:
+
+- **Evals.** A failing production trace becomes a new task in the [golden set](evals-for-agents.qmd#a-golden-set), and eval runs store their own traces so failures can be read.
+- **Cost reports.** Summing span costs per task, per user or per day is how you set and check [budgets](inference-economics-and-ai-gateway.qmd).
+- **Guardrails.** Logged policy decisions show which rules fire and which are too strict or too loose.
+- **Audit.** For anything that touches customers or money, the trace is the evidence of what happened.
+
+# FAQ
+
+## Should I log the full prompts and replies?
+
+In development, yes: they are what you need to debug. In production, log what you need and protect it: remove secrets and personal data, limit who can read the traces, and keep them only as long as they are useful.
+
+## Do I need a dedicated tool?
+
+Not to start. A span is a few fields in a structured log, and you can sum costs with a spreadsheet. As the volume grows, a tool that stores traces and shows them as trees saves a lot of time. Using an open standard such as OpenTelemetry keeps the choice of tool open.
+
+## What is the first metric to watch?
+
+Cost per successful task. It combines quality and money in one number and shows at once when a change makes the agent fail more, loop longer or use a more expensive model.
 
 # See also
 
 - [Evals as a release gate](evals-for-agents.qmd)
 - [Lab#AI04-1: Reading a trace](ai04-1.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+- [Guardrails and safety](guardrails-and-safety.qmd)
+- [MLOps](/mlops/mlops-index.qmd), monitoring models in production
+
+# References
+
+1. OpenTelemetry. [Semantic conventions for generative AI systems](https://opentelemetry.io/docs/specs/semconv/gen-ai/){.external target="_blank"}.
+2. [Langfuse documentation](https://langfuse.com/docs){.external target="_blank"}: tracing for LLM applications.
+3. LangChain. [LangSmith observability](https://docs.langchain.com/langsmith/observability){.external target="_blank"}.

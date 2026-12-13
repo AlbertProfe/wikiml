@@ -1,25 +1,231 @@
 ---
 title: "Inference economics and the AI gateway"
+subtitle: "What a task costs, and one door for every model call"
+resources:
+  - inference-cost-calculator.html
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The taxi meter
 
-This page is a placeholder: the planned outline, not the article yet.
+A taxi meter runs for distance and for time, and it starts with a fixed fee. Nobody is surprised by the fare after a short ride across town; the surprise comes from the long ride in traffic, when the meter keeps ticking while the car stands still.
+
+An agent's bill works the same way. Every model call is charged for the tokens it reads and the tokens it writes, and in a loop each call re-reads the whole history so far. The fixed fee is the system prompt and the tool descriptions, paid on every call; the traffic is a loop that keeps going. **Inference economics** is knowing what a task costs before the bill arrives, and the **AI gateway** is the one place where every model call passes, so that keys, routes, limits and costs can be controlled there.
+
+::: {.callout-tip}
+# Everyday example
+
+A household electricity bill. Some things are always on (the fridge), some run for a while (the oven), and a few are surprisingly expensive (the old heater). The meter in the hall measures all of them in one place, and that is where you can see them, compare them and set a limit.
 :::
 
-# What this page will cover
+Why tokens cost what they cost, the compute behind each one, is explained in [LLM inference](/generative/llm-inference.qmd). Counting tokens and pricing a single call is in [Lab#AI01-1](ai01-1.qmd). This page is about whole tasks and the gateway.
 
-What a task costs, and the one place between the harness and the model providers where calls are controlled.
+# What a task costs
 
-- Tokens in and out, and cached input.
-- Model choice for each step.
-- Budgets per task and per day.
-- The AI gateway: auth, routing, fallback, cache, rate limits and logs, between the harness and the providers.
-- A context budget and cost calculator.
+Four things decide the cost of an agent task:
+
+- **Tokens in.** Everything the model reads on each call: the stable prefix (system prompt, `AGENTS.md`, tool descriptions), the material (files, documents), and the growing history. In a loop, input tokens are usually most of the bill.
+- **Tokens out.** What the model writes. Fewer, but each one costs several times more than an input token.
+- **Cached input.** Many providers charge much less for a prefix they have seen recently. A stable prefix, kept identical from call to call, is the cheapest saving there is.
+- **Model choice.** Prices differ by more than ten times between a small and a large model, often by much more.
+
+::: {.code-unit #ex-ai03-5 data-id="Ex#AI03-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The cost of one task, three routing plans and a prefix cache</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cost</span> <span class="code-unit-tag">routing</span> <span class="code-unit-tag">prompt-caching</span></div>
+</div>
+
+[Ex#AI03-5](#ex-ai03-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# What one task costs: the history grows, every call re-reads it.
+MODELS = {   # example prices in $ per million tokens: (input, cached input, output)
+    "small": (0.25, 0.025, 1.25),
+    "large": (3.00, 0.30, 15.00),
+}
+PREFIX = 4000          # system prompt + AGENTS.md + tool descriptions: the same on every call
+MATERIAL = 6000        # files read at the start
+STEP_ADDS = 1500       # each step adds a tool result and a reply to the history
+OUT = 400              # tokens written per step
+
+def task_cost(plan, cached=False):
+    """plan: the model used at each step, e.g. ["large", "small", ...]"""
+    total, history = 0.0, 0
+    for model in plan:
+        p_in, p_cached, p_out = MODELS[model]
+        prefix_price = p_cached if cached else p_in
+        cost = (PREFIX * prefix_price + (MATERIAL + history) * p_in + OUT * p_out) / 1e6
+        total += cost
+        history += STEP_ADDS
+    return total
+
+steps = 12
+plans = {
+    "large model for every step": ["large"] * steps,
+    "small model for every step": ["small"] * steps,
+    "large to plan and verify, small between": ["large"] + ["small"] * (steps - 2) + ["large"],
+}
+for name, plan in plans.items():
+    print(f"{name:<42} ${task_cost(plan):.4f}   with prefix cache ${task_cost(plan, cached=True):.4f}")
+print(f"tokens read by the last step: {PREFIX + MATERIAL + (steps - 1) * STEP_ADDS:,}")
+```
+:::
+
+
+Three lessons in four lines. The large model for every step is many times more expensive than the small one. **Routing**, a large model only where it matters (planning and verifying) and a small one for the routine steps in between, keeps most of the quality for a fraction of the price. And caching the stable prefix cuts every plan further. The last line explains why long runs get expensive: by the twelfth step, every call reads more than 26,000 tokens.
+
+# Explore the costs {#interactive-inference-cost-calculator}
+
+The calculator below does the same sums with sliders: the size of the prefix, the material and the history, the number of steps, the cached share, the model, and how many tasks a day. It shows the tokens read at each step, the cost per task and per day, and the step at which a budget or the context window runs out. The colours follow the page theme.
+
+[Open full-screen ↗](inference-cost-calculator.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="inference-cost-calculator.html" title="Interactive inference cost calculator: prefix, material, history, steps, caching and model choice; tokens per step, cost per task and per day, and when the budget or the context window runs out" style="width: 100%; height: 760px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Budgets per task and per day
+
+A budget turns cost from a surprise into a limit. Two levels work well together:
+
+- **Per task.** A cap in tokens or money that the [agentic loop](agentic-loop.qmd#limits-because-some-loops-never-end) checks before every call. When it is reached, the run stops politely and reports, instead of quietly spending more.
+- **Per day, per team or per user.** A ceiling across all tasks, enforced in one place, so that a bug in one routine cannot spend the month's money overnight.
+
+Budgets are guardrails too. A loop that ignores its budget is a bug, whatever model is behind it.
+
+# The AI gateway
+
+As soon as more than one program calls models, the same questions come up everywhere: where are the keys, which model for which job, what happens when a provider is down, who is spending what. The answer is to send every call through one door: the **AI gateway**.
+
+::: {.light-only}
+![The AI gateway: one door for every model call, with keys, routing, cache, rate limits, fallback, budget caps and logs, between the harness and the providers.](/images/aidev/ai-gateway-light.svg){#fig-aidev-ai-gateway fig-alt="On the left a Harness card: the agent loop asks for a model call and gets an answer. An arrow leads to a large AI gateway card: every call passes here, and only here, with seven chips: keys and auth, routing by step, prompt cache, rate limits, fallback, budget caps, logs and cost. Arrows lead from the gateway to three provider cards on the right: small, fast model (routine steps: classify, summarise, short answers), large model (hard steps: plan, write code, verify) and, with a dashed arrow, backup provider (when the first one fails or is too slow). Below, under What the developer sets: which model for which step, a budget per task and per day, what to do when a provider fails." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The AI gateway: one door for every model call, with keys, routing, cache, rate limits, fallback, budget caps and logs, between the harness and the providers.](/images/aidev/ai-gateway-dark.svg){#fig-aidev-ai-gateway-dark fig-alt="The same AI gateway diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+::: {tbl-colwidths="[22,78]"}
+
+| Job | What the gateway does |
+|---|---|
+| Keys and auth | Holds the provider keys; programs authenticate to the gateway, never see the keys |
+| Routing | Chooses the model for each kind of step, and can change it in configuration, not code |
+| Cache | Returns a stored answer for an identical request, and keeps prefixes stable for provider caching |
+| Rate limits | Smooths bursts so that one busy program does not hit the provider's limits for everyone |
+| Fallback | Retries on a backup model or provider when the first one fails or is too slow |
+| Budget caps | Stops calls that would exceed a task's or a team's budget |
+| Logs and cost | Records every call with its tokens, cost and latency, feeding [observability](agent-observability.qmd) |
+
+:::
+
+A gateway can be a hosted service, an open-source proxy you run yourself, or at first a small module in your own code. The cell below is the last kind: a gateway of fifty lines with every job from the table, and a provider that times out once.
+
+::: {.code-unit #ex-ai03-6 data-id="Ex#AI03-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny AI gateway: routing, cache, limits, fallback and budget</div>
+<div class="code-unit-tags"><span class="code-unit-tag">ai-gateway</span> <span class="code-unit-tag">fallback</span> <span class="code-unit-tag">rate-limit</span></div>
+</div>
+
+[Ex#AI03-6](#ex-ai03-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A tiny AI gateway: keys, routing, cache, rate limit, fallback, budget, logs.
+import hashlib
+
+class Provider:
+    def __init__(self, name, fail_on=()):
+        self.name, self.fail_on, self.calls = name, set(fail_on), 0
+    def complete(self, model, prompt):
+        self.calls += 1
+        if self.calls in self.fail_on:
+            raise TimeoutError(self.name + " timed out")
+        return f"[{model}] answer to: {prompt[:24]}"
+
+class Gateway:
+    ROUTES = {"classify": "small", "summarise": "small", "plan": "large", "code": "large"}
+    PRICE = {"small": 0.0004, "large": 0.006}            # example $ per call, to keep it short
+    def __init__(self, primary, backup, budget, per_minute):
+        self.primary, self.backup = primary, backup
+        self.budget, self.spent, self.per_minute = budget, 0.0, per_minute
+        self.cache, self.window, self.log = {}, [], []
+    def call(self, step_kind, prompt, minute):
+        model = self.ROUTES[step_kind]                    # routing by step
+        key = hashlib.sha256((model + prompt).encode()).hexdigest()
+        if key in self.cache:                             # cache
+            self.log.append((minute, step_kind, model, "cache hit", 0.0)); return self.cache[key]
+        self.window = [m for m in self.window if m == minute]
+        if len(self.window) >= self.per_minute:           # rate limit
+            self.log.append((minute, step_kind, model, "rate limited", 0.0)); return None
+        price = self.PRICE[model]
+        if self.spent + price > self.budget:              # budget cap
+            self.log.append((minute, step_kind, model, "over budget", 0.0)); return None
+        for provider in (self.primary, self.backup):      # fallback
+            try:
+                answer = provider.complete(model, prompt)
+                self.window.append(minute); self.spent += price; self.cache[key] = answer
+                self.log.append((minute, step_kind, model, "ok via " + provider.name, price))
+                return answer
+            except TimeoutError as e:
+                self.log.append((minute, step_kind, model, "failed: " + str(e), 0.0))
+        return None
+
+gw = Gateway(Provider("provider-A", fail_on={3}), Provider("provider-B"), budget=0.02, per_minute=3)
+requests = [(0, "classify", "ticket 41"), (0, "plan", "fix export"), (0, "code", "patch export()"),
+            (0, "classify", "ticket 41"), (0, "summarise", "test log"), (1, "code", "patch export() v2"),
+            (1, "plan", "write release note"), (1, "code", "patch view")]
+for minute, kind, prompt in requests:
+    gw.call(kind, prompt, minute)
+for minute, kind, model, outcome, price in gw.log:
+    print(f"min {minute}  {kind:<9} {model:<5}  {outcome:<36} ${price:.4f}")
+print(f"spent ${gw.spent:.4f} of a ${gw.budget:.2f} budget")
+```
+:::
+
+
+Follow the log. Routine steps go to the small model and hard ones to the large one. The third call times out on the first provider and is retried on the backup. The repeated classification is answered from the cache for free. In the first minute the rate limit stops a burst; in the second, the budget cap stops the last two calls before they overspend. Every decision is in the log, which is exactly what you need when someone asks why a call was refused.
+
+# FAQ
+
+## Is the cheapest model the best choice?
+
+Only if it succeeds. A cheap model that fails and retries, or loops for twice as many steps, can cost more than a better one. Compare **cost per successful task**, measured with [evals](evals-for-agents.qmd), not the price per token.
+
+## When is a gateway worth it?
+
+As soon as you have more than one program or more than one provider, or need to answer "who spent this?". Before that, a small wrapper around your model calls, with logging and a budget check, gives most of the benefit.
+
+## How much does prompt caching save?
+
+It depends on how much of each call is a stable prefix and on the provider's prices, often a large share of the input cost for agents with long system prompts and tool lists. Keep the prefix byte-for-byte identical between calls, or the cache will not hit.
 
 # See also
 
 - [LLM inference](/generative/llm-inference.qmd), why tokens cost what they cost
-- [Tokenization and embeddings](/generative/tokenization-and-embeddings.qmd)
+- [Lab#AI01-1: Counting tokens and estimating the cost of a call](ai01-1.qmd)
+- [Lab#AI04-1: Reading a trace](ai04-1.qmd)
+- [Observability: traces, logs and cost](agent-observability.qmd)
 - [Models](/generative/models-index.qmd)
+
+# References
+
+1. Anthropic. [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching){.external target="_blank"}.
+2. OpenAI. [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching){.external target="_blank"}.
+3. [LiteLLM](https://docs.litellm.ai/){.external target="_blank"}: an open-source gateway for many model providers.

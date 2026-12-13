@@ -1,26 +1,190 @@
 ---
 title: "OpenCode"
 subtitle: "An open-source, provider-agnostic coding agent"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# Bring your own engine
 
-This page is a placeholder: the planned outline, not the article yet.
+Some cars only take the manufacturer's own parts. Others are built so that any garage can work on them and any standard part fits. **OpenCode** is the second kind of coding agent. It is open source, it runs in the terminal with a full-screen text interface (a TUI), and also as a desktop and web app, and it is not tied to one model provider: the same harness can drive a frontier model from a large provider or a small model running on your own laptop.
+
+::: {.callout-tip}
+# Everyday example
+
+A universal remote control. One device, one set of buttons you already know, and it works with the television, the sound system and the projector, whichever brand they are. Switching the television does not mean learning a new remote.
 :::
 
-# What this page will cover
+For a team, that means the instructions, permissions and habits you build around the agent survive a change of model. This page maps OpenCode onto the [agent harness](agent-harness.qmd); its [documentation](https://opencode.ai/docs/){.external target="_blank"} is the reference.
 
-OpenCode as an open-source coding agent for the terminal, with a terminal interface (TUI).
+# Open source and provider-agnostic
 
-- Open source, and not tied to one model provider.
-- Local models and frontier models.
-- MCP servers and their tools.
-- Instructions in `AGENTS.md`.
-- Where each part sits on the harness, loop, MCP and guardrails map.
+Two properties set OpenCode apart, and both are about control.
+
+- **Open source.** You can read how the loop, the tools and the permission checks work, and so can your security team. When the agent does something surprising, the answer is in the code, not only in a changelog.
+- **Provider-agnostic.** Models are named `provider/model`, and you can connect many providers: the large commercial ones, gateways, and local runtimes such as Ollama, LM Studio or vLLM. You can switch model in the middle of a session.
+
+# Local models and frontier models
+
+The choice of model is a trade-off that changes from task to task:
+
+::: {tbl-colwidths="[22,39,39]"}
+
+| | Frontier model from a provider | Local model on your machine |
+|---|---|---|
+| Quality on hard tasks | Highest | Lower, improving fast |
+| Cost | Per token | Your hardware and electricity |
+| Privacy | Code leaves your machine | Code stays on your machine |
+| Speed | Fast, depends on the network | Depends on your hardware |
+| Good for | Planning, difficult changes, reviews | Routine edits, offline work, sensitive code |
+
+:::
+
+A local runtime is often only a few lines of configuration. With Ollama running, OpenCode finds its models by itself:
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Using a local model through Ollama</div>
+<div class="code-unit-tags"><span class="code-unit-tag">local-models</span> <span class="code-unit-tag">ollama</span> <span class="code-unit-tag">provider-agnostic</span></div>
+</div>
+
+``` json
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Ollama running on this machine: OpenCode discovers its models.
+  // Pick one with /models, or set it as the default:
+  "model": "ollama/qwen3:8b",
+}
+```
+:::
+
+
+# Configuration and permissions
+
+OpenCode reads a project file, `opencode.json` or `opencode.jsonc` (JSON with comments), plus a global one for your own defaults. The project file below sets a default model, the permission rules and two MCP servers.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A project opencode.jsonc: model, permissions and MCP servers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">opencode-config</span> <span class="code-unit-tag">permissions</span> <span class="code-unit-tag">mcp</span></div>
+</div>
+
+``` json
+{
+  "$schema": "https://opencode.ai/config.json",
+  // The default model: provider/model
+  "model": "anthropic/claude-sonnet-5-5",
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "./mvnw test *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+  ],
+  "mcp": {
+    "servers": {
+      "docs": { "type": "remote", "url": "https://docs.example.com/mcp" },
+      "files": {
+        "type": "local",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "./docs"],
+      },
+    },
+  },
+}
+```
+:::
+
+
+Permissions are an ordered list of rules, each with an action (such as `shell`, `edit` or `read`), a resource pattern and an effect: `allow`, `ask` or `deny`. **The last matching rule wins**, so a broad rule comes first and the exceptions follow it. Here every shell command asks, except the tests and `git diff`, which run freely, and `git push`, which is never allowed. When no rule matches, OpenCode asks. It is the [allow-list idea](guardrails-and-safety.qmd#permissions-and-allow-lists) written as data.
+
+MCP servers are **local** (a command OpenCode starts and talks to over stdio) or **remote** (a URL). Note that the file server above is given only the `./docs` folder, the [least-privilege habit](mcp-and-tools-in-practice.qmd#permissions-per-server) again.
+
+# Instructions in AGENTS.md
+
+OpenCode reads `AGENTS.md` files for project guidance: a global one for your preferences, the one at the repository root, and more specific ones in subfolders nearer the code you are working on. They are combined, from the global file to the nearest folder. It is the same open format described in [Context engineering for coding agents](context-engineering-for-developers.qmd#agents.md), so a well-written `AGENTS.md` serves OpenCode and most other agents at once.
+
+# Agents and subagents
+
+OpenCode comes with a few built-in agents: **Build**, the default coding agent, and **Plan**, which explores and plans without editing project files, plus subagents for research and for exploring code. You can add your own as Markdown files with a short header. A subagent runs in its own child session with a fresh context and reports back to the main agent.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A read-only reviewer subagent</div>
+<div class="code-unit-tags"><span class="code-unit-tag">subagents</span> <span class="code-unit-tag">permissions</span> <span class="code-unit-tag">review</span></div>
+</div>
+
+``` markdown
+---
+description: Reviews the current changes for correctness and missing tests
+mode: subagent
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+---
+Review the current changes. List findings in order of severity, each with
+the file and line. Point out any behaviour change that has no test.
+```
+:::
+
+
+The permissions in the header make the reviewer unable to edit files or run commands: it can only read and report. A reviewer with different instructions and no write access is the cheapest useful [multi-agent setup](multi-agent-setups.qmd#hand-offs-merging-and-reviewers).
+
+# On the nine-concept map
+
+::: {tbl-colwidths="[24,76]"}
+
+| Concept | In OpenCode |
+|---|---|
+| Harness | The open-source CLI, desktop and web app; `opencode.jsonc`, `AGENTS.md`, agents, commands and skills |
+| Loop | Build and Plan agents; switch between them in a session |
+| MCP | Local and remote MCP servers in configuration |
+| Multi-agent | Subagents in child sessions with fresh context |
+| Guardrails | Ordered allow, ask and deny rules per action and resource, per agent |
+| Gateway and economics | Many providers, gateways and local runtimes; model chosen per agent or per session |
+| Observability | Sessions you can review and share |
+
+:::
+
+# FAQ
+
+## Is a local model good enough for coding?
+
+For routine edits, explanations and small refactors, often yes, and improving. For planning a large change or reviewing a subtle bug, a frontier model is usually still clearly better. A common setup is a frontier model for Plan and reviews, and a smaller or local one for routine work.
+
+## Does provider-agnostic mean every model works equally well?
+
+No. The harness is the same, but models differ in how well they follow instructions and use tools. Test a new model on a few of your own tasks before trusting it, which is what [evals](evals-for-agents.qmd) are for.
+
+## Why would a team choose an open-source agent?
+
+To read and audit what it does, to run it with any model including internal ones, and to avoid tying the team's habits to one vendor.
 
 # See also
 
 - [Coding agents compared](coding-agents-index.qmd)
 - [Context engineering for coding agents](context-engineering-for-developers.qmd)
 - [MCP and tools in practice](mcp-and-tools-in-practice.qmd)
+- [Claude Code](claude-code.qmd)
+
+# References
+
+1. [OpenCode documentation](https://opencode.ai/docs/){.external target="_blank"}.
+2. OpenCode. [Permissions](https://opencode.ai/docs/permissions/){.external target="_blank"}.
+3. OpenCode. [MCP servers](https://opencode.ai/docs/mcp-servers/){.external target="_blank"}.
+4. OpenCode. [Agents](https://opencode.ai/docs/agents/){.external target="_blank"}.
+5. OpenCode. [Providers](https://opencode.ai/docs/providers/){.external target="_blank"}.

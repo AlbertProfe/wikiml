@@ -1,28 +1,315 @@
 ---
 title: "Lab#AI04-1: Reading a trace"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI04-1: Reading a trace**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Show a recorded **trace** as a table of steps.
+2. Find the **slowest steps**, and where the time goes.
+3. Find the **most expensive steps**, and where the money goes.
+4. Challenge: compute the **totals** and spot what a reviewer would change.
 :::
 
-# Goal
+This lab is the hands-on side of [Observability: traces, logs and cost](agent-observability.qmd). The editors are live Python in the browser (Pyodide). The trace is recorded data, the same on every run, so nothing calls a model.
 
-Read the trace of an agent run, find the slow and expensive steps, and total the cost and the latency.
+**Before you start.** You should know Python lists, dictionaries, `sorted` with a `key`, and f-strings, and know what a span is from the article.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+The agent fixed the failing test. It took 41 seconds and cost some cents. Was that good? A final answer cannot tell us; only the **trace** can. Before writing code, we think about how to read one.
 
-1. A recorded trace as a table of steps.
-2. Find the slowest steps.
-3. Find the most expensive steps.
-4. Total cost and latency.
+**A trace is a list of steps.** Each step, a **span**, has a name, a start and an end, and, for model calls, the tokens it read and wrote. Spans have parents, so one task contains its steps.
+
+**Two different costs.** Tools usually cost **time**: running tests, searching. Model calls cost **money**, in tokens, and some time. The slowest step and the most expensive one are rarely the same.
+
+**Read it like a bill.** First the whole list, to see the story. Then sort by time, then by money. Then the totals, and the questions: did it repeat itself? Was anything read again and again that could have been cached?
+
+# Step 1: the trace as a table
+
+Thirteen spans: one task and twelve steps, in the order they happened. Showing them as an indented table is the first thing any trace viewer does.
+
+::: {.code-unit #lab-ai04-1 data-id="Lab#AI04-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A recorded trace as a table of spans</div>
+<div class="code-unit-tags"><span class="code-unit-tag">observability</span> <span class="code-unit-tag">traces</span> <span class="code-unit-tag">spans</span></div>
+</div>
+
+[Lab#AI04-1](#lab-ai04-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A recorded trace of one agent task: "fix the failing date test".
+# Times in milliseconds from the start; tokens only on model calls.
+TRACE = [
+    {"id": "s1",  "parent": None, "name": "task: fix failing date test", "kind": "task",  "start": 0,     "end": 41200},
+    {"id": "s2",  "parent": "s1", "name": "plan",                         "kind": "model", "start": 0,     "end": 2600,  "model": "large", "in": 6200,  "out": 350},
+    {"id": "s3",  "parent": "s1", "name": "read_file DateUtil.java",      "kind": "tool",  "start": 2600,  "end": 2700},
+    {"id": "s4",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 2700,  "end": 14700},
+    {"id": "s5",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 14700, "end": 17900, "model": "large", "in": 11800, "out": 420},
+    {"id": "s6",  "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 17900, "end": 18000},
+    {"id": "s7",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 18000, "end": 29600},
+    {"id": "s8",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 29600, "end": 33400, "model": "large", "in": 14900, "out": 380},
+    {"id": "s9",  "parent": "s1", "name": "search_docs timezone",         "kind": "tool",  "start": 33400, "end": 34300},
+    {"id": "s10", "parent": "s1", "name": "summarise docs",               "kind": "model", "start": 34300, "end": 35100, "model": "small", "in": 9000,  "out": 300},
+    {"id": "s11", "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 35100, "end": 35200},
+    {"id": "s12", "parent": "s1", "name": "run_tests (one class)",        "kind": "tool",  "start": 35200, "end": 37000},
+    {"id": "s13", "parent": "s1", "name": "write summary",                "kind": "model", "start": 37000, "end": 41200, "model": "large", "in": 16800, "out": 900},
+]
+PRICE = {"large": (3.00, 15.00), "small": (0.25, 1.25)}     # $ per million tokens: (input, output)
+
+def duration(s):
+    return s["end"] - s["start"]
+
+def cost(s):
+    if s["kind"] != "model":
+        return 0.0
+    pin, pout = PRICE[s["model"]]
+    return (s["in"] * pin + s["out"] * pout) / 1_000_000
+
+
+# Step 1: show the trace as a table, children indented under their parent.
+def depth(s):
+    return 0 if s["parent"] is None else 1
+
+print(f"{'span':<34} {'kind':<6} {'start':>7} {'ms':>7} {'tokens':>8}")
+for s in TRACE:
+    tokens = s.get("in", 0) + s.get("out", 0)
+    name = "  " * depth(s) + s["name"]
+    print(f"{name:<34} {s['kind']:<6} {s['start']:>7} {duration(s):>7} {tokens if tokens else '':>8}")
+print(f"{len(TRACE) - 1} steps under one task")
+```
+:::
+
+
+Read the names from top to bottom and the story appears: plan, read, run the tests, read the output, edit, run the tests again, read again, search the documentation, edit again, run one test class, summarise. The tokens column already shows something: each call to the large model reads more than the one before it.
+
+# Step 2: where the time goes
+
+Sort the steps by duration, and add up the time per kind of step.
+
+::: {.code-unit #ex-ai04-1 data-id="Ex#AI04-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The slowest steps and time by kind</div>
+<div class="code-unit-tags"><span class="code-unit-tag">observability</span> <span class="code-unit-tag">latency</span> <span class="code-unit-tag">sorting</span></div>
+</div>
+
+[Ex#AI04-1](#ex-ai04-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A recorded trace of one agent task: "fix the failing date test".
+# Times in milliseconds from the start; tokens only on model calls.
+TRACE = [
+    {"id": "s1",  "parent": None, "name": "task: fix failing date test", "kind": "task",  "start": 0,     "end": 41200},
+    {"id": "s2",  "parent": "s1", "name": "plan",                         "kind": "model", "start": 0,     "end": 2600,  "model": "large", "in": 6200,  "out": 350},
+    {"id": "s3",  "parent": "s1", "name": "read_file DateUtil.java",      "kind": "tool",  "start": 2600,  "end": 2700},
+    {"id": "s4",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 2700,  "end": 14700},
+    {"id": "s5",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 14700, "end": 17900, "model": "large", "in": 11800, "out": 420},
+    {"id": "s6",  "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 17900, "end": 18000},
+    {"id": "s7",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 18000, "end": 29600},
+    {"id": "s8",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 29600, "end": 33400, "model": "large", "in": 14900, "out": 380},
+    {"id": "s9",  "parent": "s1", "name": "search_docs timezone",         "kind": "tool",  "start": 33400, "end": 34300},
+    {"id": "s10", "parent": "s1", "name": "summarise docs",               "kind": "model", "start": 34300, "end": 35100, "model": "small", "in": 9000,  "out": 300},
+    {"id": "s11", "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 35100, "end": 35200},
+    {"id": "s12", "parent": "s1", "name": "run_tests (one class)",        "kind": "tool",  "start": 35200, "end": 37000},
+    {"id": "s13", "parent": "s1", "name": "write summary",                "kind": "model", "start": 37000, "end": 41200, "model": "large", "in": 16800, "out": 900},
+]
+PRICE = {"large": (3.00, 15.00), "small": (0.25, 1.25)}     # $ per million tokens: (input, output)
+
+def duration(s):
+    return s["end"] - s["start"]
+
+def cost(s):
+    if s["kind"] != "model":
+        return 0.0
+    pin, pout = PRICE[s["model"]]
+    return (s["in"] * pin + s["out"] * pout) / 1_000_000
+
+
+# Step 2: where did the time go?
+steps = [s for s in TRACE if s["parent"]]
+total = duration(TRACE[0])
+print("slowest steps:")
+for s in sorted(steps, key=duration, reverse=True)[:4]:
+    print(f"  {s['name']:<26} {duration(s) / 1000:5.1f} s  {duration(s) / total:4.0%}")
+
+by_kind = {}
+for s in steps:
+    by_kind[s["kind"]] = by_kind.get(s["kind"], 0) + duration(s)
+print("time by kind:", {k: f"{v / 1000:.1f} s" for k, v in by_kind.items()})
+```
+:::
+
+
+The two full test runs take more than half of the task. No model choice would make this task much faster; running only the failing test class, as the agent did at the end, would.
+
+# Step 3: where the money goes
+
+Only model calls cost tokens. Price each one, sort, and see how much of the bill is **reading** rather than writing.
+
+::: {.code-unit #ex-ai04-2 data-id="Ex#AI04-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The most expensive steps and the share of input</div>
+<div class="code-unit-tags"><span class="code-unit-tag">observability</span> <span class="code-unit-tag">cost</span> <span class="code-unit-tag">tokens</span></div>
+</div>
+
+[Ex#AI04-2](#ex-ai04-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A recorded trace of one agent task: "fix the failing date test".
+# Times in milliseconds from the start; tokens only on model calls.
+TRACE = [
+    {"id": "s1",  "parent": None, "name": "task: fix failing date test", "kind": "task",  "start": 0,     "end": 41200},
+    {"id": "s2",  "parent": "s1", "name": "plan",                         "kind": "model", "start": 0,     "end": 2600,  "model": "large", "in": 6200,  "out": 350},
+    {"id": "s3",  "parent": "s1", "name": "read_file DateUtil.java",      "kind": "tool",  "start": 2600,  "end": 2700},
+    {"id": "s4",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 2700,  "end": 14700},
+    {"id": "s5",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 14700, "end": 17900, "model": "large", "in": 11800, "out": 420},
+    {"id": "s6",  "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 17900, "end": 18000},
+    {"id": "s7",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 18000, "end": 29600},
+    {"id": "s8",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 29600, "end": 33400, "model": "large", "in": 14900, "out": 380},
+    {"id": "s9",  "parent": "s1", "name": "search_docs timezone",         "kind": "tool",  "start": 33400, "end": 34300},
+    {"id": "s10", "parent": "s1", "name": "summarise docs",               "kind": "model", "start": 34300, "end": 35100, "model": "small", "in": 9000,  "out": 300},
+    {"id": "s11", "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 35100, "end": 35200},
+    {"id": "s12", "parent": "s1", "name": "run_tests (one class)",        "kind": "tool",  "start": 35200, "end": 37000},
+    {"id": "s13", "parent": "s1", "name": "write summary",                "kind": "model", "start": 37000, "end": 41200, "model": "large", "in": 16800, "out": 900},
+]
+PRICE = {"large": (3.00, 15.00), "small": (0.25, 1.25)}     # $ per million tokens: (input, output)
+
+def duration(s):
+    return s["end"] - s["start"]
+
+def cost(s):
+    if s["kind"] != "model":
+        return 0.0
+    pin, pout = PRICE[s["model"]]
+    return (s["in"] * pin + s["out"] * pout) / 1_000_000
+
+
+# Step 3: where did the money go? Tools cost time; model calls cost tokens.
+calls = [s for s in TRACE if s["kind"] == "model"]
+total = sum(cost(s) for s in calls)
+print("most expensive steps:")
+for s in sorted(calls, key=cost, reverse=True):
+    print(f"  {s['name']:<18} {s['model']:<5} in {s['in']:>6}  out {s['out']:>4}  ${cost(s):.4f}  {cost(s) / total:4.0%}")
+
+tokens_in = sum(s["in"] for s in calls)
+print(f"input tokens {tokens_in}, output tokens {sum(s['out'] for s in calls)}")
+print(f"input is {sum(s['in'] * PRICE[s['model']][0] for s in calls) / 1e6 / total:.0%} of the cost")
+```
+:::
+
+
+The most expensive step is the last one, "write summary", not because it writes a lot but because it **reads** the whole history. More than four fifths of the cost is input: this is the context growing at each step, the effect described in [Inference economics](inference-economics-and-ai-gateway.qmd). The one call to the small model is the cheapest despite reading 9,000 tokens.
+
+# Challenge
+
+Put the totals together, and ask the two questions a reviewer asks of every trace: did it repeat itself, and could part of the input have been cached?
+
+::: {.code-unit #ex-ai04-3 data-id="Ex#AI04-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Totals, repeated tools and caching savings</div>
+<div class="code-unit-tags"><span class="code-unit-tag">observability</span> <span class="code-unit-tag">review</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI04-3](#ex-ai04-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A recorded trace of one agent task: "fix the failing date test".
+# Times in milliseconds from the start; tokens only on model calls.
+TRACE = [
+    {"id": "s1",  "parent": None, "name": "task: fix failing date test", "kind": "task",  "start": 0,     "end": 41200},
+    {"id": "s2",  "parent": "s1", "name": "plan",                         "kind": "model", "start": 0,     "end": 2600,  "model": "large", "in": 6200,  "out": 350},
+    {"id": "s3",  "parent": "s1", "name": "read_file DateUtil.java",      "kind": "tool",  "start": 2600,  "end": 2700},
+    {"id": "s4",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 2700,  "end": 14700},
+    {"id": "s5",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 14700, "end": 17900, "model": "large", "in": 11800, "out": 420},
+    {"id": "s6",  "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 17900, "end": 18000},
+    {"id": "s7",  "parent": "s1", "name": "run_tests",                    "kind": "tool",  "start": 18000, "end": 29600},
+    {"id": "s8",  "parent": "s1", "name": "read test output",             "kind": "model", "start": 29600, "end": 33400, "model": "large", "in": 14900, "out": 380},
+    {"id": "s9",  "parent": "s1", "name": "search_docs timezone",         "kind": "tool",  "start": 33400, "end": 34300},
+    {"id": "s10", "parent": "s1", "name": "summarise docs",               "kind": "model", "start": 34300, "end": 35100, "model": "small", "in": 9000,  "out": 300},
+    {"id": "s11", "parent": "s1", "name": "edit DateUtil.java",           "kind": "tool",  "start": 35100, "end": 35200},
+    {"id": "s12", "parent": "s1", "name": "run_tests (one class)",        "kind": "tool",  "start": 35200, "end": 37000},
+    {"id": "s13", "parent": "s1", "name": "write summary",                "kind": "model", "start": 37000, "end": 41200, "model": "large", "in": 16800, "out": 900},
+]
+PRICE = {"large": (3.00, 15.00), "small": (0.25, 1.25)}     # $ per million tokens: (input, output)
+
+def duration(s):
+    return s["end"] - s["start"]
+
+def cost(s):
+    if s["kind"] != "model":
+        return 0.0
+    pin, pout = PRICE[s["model"]]
+    return (s["in"] * pin + s["out"] * pout) / 1_000_000
+
+
+# Challenge: the totals, and two questions a reviewer asks of every trace.
+calls = [s for s in TRACE if s["kind"] == "model"]
+steps = [s for s in TRACE if s["parent"]]
+total_cost = sum(cost(s) for s in calls)
+print(f"task: {duration(TRACE[0]) / 1000:.1f} s, {len(steps)} steps, {len(calls)} model calls, ${total_cost:.4f}")
+
+# 1. Did it repeat itself? Count tool calls with the same name.
+seen = {}
+for s in steps:
+    if s["kind"] == "tool":
+        key = s["name"].split(" (")[0]
+        seen[key] = seen.get(key, 0) + 1
+print("repeated tools:", {k: n for k, n in seen.items() if n > 1})
+
+# 2. What if the first 6,000 input tokens (system prompt, AGENTS.md, tools) were cached at 10% of the price?
+PREFIX = 6000
+saved = sum(PREFIX * PRICE[s["model"]][0] * 0.9 / 1e6 for s in calls)
+print(f"with a cached prefix: ${total_cost - saved:.4f} ({-saved / total_cost:+.0%})")
+
+# Your turn:
+# 1. The full test suite ran twice (24 s in all), the single class once (1.8 s). What would you change?
+# 2. Move "write summary" to the small model. What is the new total? Is it a good idea?
+# 3. Add a "retry" span that failed after 5 s. How do the totals change, and how would you spot it?
+```
+:::
+
+
+Answer the three questions at the end of the cell. Then write, in two sentences, what you would tell the person who owns this agent.
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| Spans | A trace is a list of timed steps with parents, and model calls carry their tokens |
+| Read the story first | The indented list shows what the agent did before any number does |
+| Time vs money | Tools usually cost time and model calls cost tokens; the top of each list differs |
+| Input dominates | Most of the cost is reading, because each call re-reads the growing history |
+| Repeats | Repeated tool calls are the first place to look for waste |
+| Caching | A stable prefix read at every step is the easiest saving |
+
+:::
 
 # See also
 
-- [Observability: traces, logs and cost](agent-observability.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [Observability: traces, logs and cost](agent-observability.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+- [Lab#AI04-2: Supervisor and specialists](ai04-2.qmd)
+- [Lab#AI03-1: An eval suite that gates a release](ai03-1.qmd)

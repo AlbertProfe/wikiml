@@ -1,28 +1,311 @@
 ---
 title: "Lab#AI04-2: Supervisor and specialists"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI04-2: Supervisor and specialists**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Count what it costs when **one agent** does a whole task.
+2. Let a **supervisor** delegate the parts to specialists with short briefs.
+3. **Merge** the results and catch the conflicts.
+4. Challenge: **compare** steps, tokens, cost and time, and find when each setup wins.
 :::
 
-# Goal
+This lab is the hands-on side of [Multi-agent setups](multi-agent-setups.qmd). The editors are live Python in the browser (Pyodide). There are no agents running here: we count the tokens each setup would read and write, with fixed example sizes and prices, so every run gives the same numbers.
 
-Split a task between a supervisor and specialist agents, merge their results, and compare the cost with one agent.
+**Before you start.** You should know Python functions, loops and dictionaries, and have read about the context growing at each step in [Inference economics](inference-economics-and-ai-gateway.qmd).
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+A task has three parts: a backend endpoint, a button on the page, and the tests. Should one agent do it all, or should a supervisor split it? Before writing code, we think about what changes.
 
-1. One agent does the whole task.
-2. The supervisor delegates to specialists.
-3. Merge the results.
-4. Compare steps, tokens and cost.
+**What does one agent pay for?** Every call re-reads everything: the prefix and the whole history so far. When it writes the tests, it is still reading every line of the backend work. The history grows, and so does each call.
+
+**What does a supervisor change?** Each specialist starts fresh, with the prefix, a short **brief** and its own history only. The supervisor never reads the specialists' histories, just their short **reports**. Less is read, and the parts can run at the same time.
+
+**What does it cost?** Extra calls to plan and to merge, briefs that must be written well, and a new risk: two specialists who change the same file without knowing it. So the merge needs a check.
+
+**So which is better?** It depends on the sizes. That is what we will measure.
+
+# Step 1: one agent does everything
+
+Fifteen steps in a row. Each step reads the prefix plus the history, then adds to the history.
+
+::: {.code-unit #lab-ai04-2 data-id="Lab#AI04-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One agent, one growing context</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">context</span> <span class="code-unit-tag">tokens</span></div>
+</div>
+
+[Lab#AI04-2](#lab-ai04-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The task: "add a CSV export to the reports page", in three parts.
+PARTS = [
+    {"name": "backend",  "steps": 6, "files": ["ReportController.java", "CsvWriter.java"]},
+    {"name": "frontend", "steps": 4, "files": ["ReportsPage.tsx"]},
+    {"name": "tests",    "steps": 5, "files": ["CsvWriterTest.java", "ReportController.java"]},
+]
+PREFIX = 5000        # system prompt, AGENTS.md and tool descriptions, read by every call
+PER_STEP = 1800      # what each step adds to the history: tool results, edits, notes
+OUT = 300            # tokens written per call
+SECONDS = 6          # time per step
+PRICE_IN, PRICE_OUT = 3.00, 15.00   # $ per million tokens
+
+
+# Step 1: one agent does everything. Every call re-reads the whole history.
+def single_agent(parts):
+    history, calls, tokens_in = 0, 0, 0
+    for part in parts:
+        for _ in range(part["steps"]):
+            tokens_in += PREFIX + history
+            history += PER_STEP
+            calls += 1
+    cost = (tokens_in * PRICE_IN + calls * OUT * PRICE_OUT) / 1e6
+    return {"calls": calls, "tokens_in": tokens_in, "last_read": PREFIX + history - PER_STEP,
+            "cost": cost, "seconds": calls * SECONDS}
+
+one = single_agent(PARTS)
+print(one)
+print(f"the last call reads {one['last_read']:,} tokens, most of them about parts already finished")
+```
+:::
+
+
+The last call reads about six times the prefix, and most of that is about parts already finished. The total input is the sum of a growing series: double the steps and it roughly quadruples.
+
+# Step 2: the supervisor delegates
+
+The supervisor writes three briefs. Each specialist works on its part with a fresh context. The supervisor reads three short reports and merges.
+
+::: {.code-unit #ex-ai04-4 data-id="Ex#AI04-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A supervisor with briefs, specialists and reports</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">supervisor</span> <span class="code-unit-tag">delegation</span></div>
+</div>
+
+[Ex#AI04-4](#ex-ai04-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The task: "add a CSV export to the reports page", in three parts.
+PARTS = [
+    {"name": "backend",  "steps": 6, "files": ["ReportController.java", "CsvWriter.java"]},
+    {"name": "frontend", "steps": 4, "files": ["ReportsPage.tsx"]},
+    {"name": "tests",    "steps": 5, "files": ["CsvWriterTest.java", "ReportController.java"]},
+]
+PREFIX = 5000        # system prompt, AGENTS.md and tool descriptions, read by every call
+PER_STEP = 1800      # what each step adds to the history: tool results, edits, notes
+OUT = 300            # tokens written per call
+SECONDS = 6          # time per step
+PRICE_IN, PRICE_OUT = 3.00, 15.00   # $ per million tokens
+
+
+def supervisor(parts, brief=600, report=400):
+    # 1. The supervisor plans and writes one short brief per part.
+    calls, tokens_in, out = 1, PREFIX, len(parts) * brief
+    results = []
+    for part in parts:
+        # 2. Each specialist starts fresh: its prefix, its brief, its own history only.
+        history = 0
+        for _ in range(part["steps"]):
+            tokens_in += PREFIX + brief + history
+            history += PER_STEP
+            calls += 1
+        out += part["steps"] * OUT
+        results.append({"part": part["name"], "files": part["files"], "report": report})
+    # 3. The supervisor reads the short reports, not the specialists' histories, and merges.
+    tokens_in += PREFIX + len(parts) * report
+    calls += 1
+    cost = (tokens_in * PRICE_IN + out * PRICE_OUT) / 1e6
+    seconds = 2 * SECONDS + max(p["steps"] for p in parts) * SECONDS   # specialists run in parallel
+    return {"calls": calls, "tokens_in": tokens_in, "cost": cost, "seconds": seconds}, results
+
+
+summary, results = supervisor(PARTS)
+print(summary)
+for r in results:
+    print(f"  {r['part']:<9} touched {r['files']}")
+```
+:::
+
+
+Two more calls, but far fewer input tokens, and less time, because the specialists work in parallel and the task takes as long as its longest part. Notice the files: the backend and the tests specialists both touched the controller.
+
+# Step 3: merge and catch conflicts
+
+Before the result is accepted, the supervisor checks which files each specialist changed. A file changed twice is a conflict to reconcile, not something to overwrite.
+
+::: {.code-unit #ex-ai04-5 data-id="Ex#AI04-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Merging results and detecting shared files</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">merge</span> <span class="code-unit-tag">conflicts</span></div>
+</div>
+
+[Ex#AI04-5](#ex-ai04-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The task: "add a CSV export to the reports page", in three parts.
+PARTS = [
+    {"name": "backend",  "steps": 6, "files": ["ReportController.java", "CsvWriter.java"]},
+    {"name": "frontend", "steps": 4, "files": ["ReportsPage.tsx"]},
+    {"name": "tests",    "steps": 5, "files": ["CsvWriterTest.java", "ReportController.java"]},
+]
+PREFIX = 5000        # system prompt, AGENTS.md and tool descriptions, read by every call
+PER_STEP = 1800      # what each step adds to the history: tool results, edits, notes
+OUT = 300            # tokens written per call
+SECONDS = 6          # time per step
+PRICE_IN, PRICE_OUT = 3.00, 15.00   # $ per million tokens
+
+
+def supervisor(parts, brief=600, report=400):
+    # 1. The supervisor plans and writes one short brief per part.
+    calls, tokens_in, out = 1, PREFIX, len(parts) * brief
+    results = []
+    for part in parts:
+        # 2. Each specialist starts fresh: its prefix, its brief, its own history only.
+        history = 0
+        for _ in range(part["steps"]):
+            tokens_in += PREFIX + brief + history
+            history += PER_STEP
+            calls += 1
+        out += part["steps"] * OUT
+        results.append({"part": part["name"], "files": part["files"], "report": report})
+    # 3. The supervisor reads the short reports, not the specialists' histories, and merges.
+    tokens_in += PREFIX + len(parts) * report
+    calls += 1
+    cost = (tokens_in * PRICE_IN + out * PRICE_OUT) / 1e6
+    seconds = 2 * SECONDS + max(p["steps"] for p in parts) * SECONDS   # specialists run in parallel
+    return {"calls": calls, "tokens_in": tokens_in, "cost": cost, "seconds": seconds}, results
+
+
+# Step 3: merge. Two specialists may have changed the same file without knowing it.
+def merge(results):
+    owner, conflicts = {}, []
+    for r in results:
+        for f in r["files"]:
+            if f in owner:
+                conflicts.append(f"{f}: changed by {owner[f]} and {r['part']}")
+            else:
+                owner[f] = r["part"]
+    return owner, conflicts
+
+summary, results = supervisor(PARTS)
+owner, conflicts = merge(results)
+print("files:", owner)
+print("conflicts:", conflicts or "none")
+if conflicts:
+    print("-> the supervisor sends one brief to a reviewer: reconcile the shared file, then run all tests")
+```
+:::
+
+
+The check is simple, and it is what makes delegation safe. Without it, the last specialist to finish would silently win. Real harnesses do the same with separate branches or worktrees and a final test run.
+
+# Challenge
+
+Put both setups side by side, on the CSV task and on a task with two tiny parts.
+
+::: {.code-unit #ex-ai04-6 data-id="Ex#AI04-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Comparing one agent with a supervisor</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">comparison</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI04-6](#ex-ai04-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The task: "add a CSV export to the reports page", in three parts.
+PARTS = [
+    {"name": "backend",  "steps": 6, "files": ["ReportController.java", "CsvWriter.java"]},
+    {"name": "frontend", "steps": 4, "files": ["ReportsPage.tsx"]},
+    {"name": "tests",    "steps": 5, "files": ["CsvWriterTest.java", "ReportController.java"]},
+]
+PREFIX = 5000        # system prompt, AGENTS.md and tool descriptions, read by every call
+PER_STEP = 1800      # what each step adds to the history: tool results, edits, notes
+OUT = 300            # tokens written per call
+SECONDS = 6          # time per step
+PRICE_IN, PRICE_OUT = 3.00, 15.00   # $ per million tokens
+
+
+def single_agent(parts):
+    history, calls, tokens_in = 0, 0, 0
+    for part in parts:
+        for _ in range(part["steps"]):
+            tokens_in += PREFIX + history; history += PER_STEP; calls += 1
+    return {"calls": calls, "tokens_in": tokens_in,
+            "cost": (tokens_in * PRICE_IN + calls * OUT * PRICE_OUT) / 1e6, "seconds": calls * SECONDS}
+
+def supervisor(parts, brief=600, report=400):
+    calls, tokens_in, out = 1, PREFIX, len(parts) * brief
+    for part in parts:
+        history = 0
+        for _ in range(part["steps"]):
+            tokens_in += PREFIX + brief + history; history += PER_STEP; calls += 1
+        out += part["steps"] * OUT
+    tokens_in += PREFIX + len(parts) * report; calls += 1
+    return {"calls": calls, "tokens_in": tokens_in, "cost": (tokens_in * PRICE_IN + out * PRICE_OUT) / 1e6,
+            "seconds": 2 * SECONDS + max(p["steps"] for p in parts) * SECONDS}
+
+def compare(parts, label):
+    a, b = single_agent(parts), supervisor(parts)
+    print(f"{label}")
+    for k in ("calls", "tokens_in", "cost", "seconds"):
+        fa, fb = (f"{a[k]:.3f}", f"{b[k]:.3f}") if k == "cost" else (f"{a[k]:,}", f"{b[k]:,}")
+        print(f"  {k:<10} one agent {fa:>9}   supervisor {fb:>9}")
+
+compare(PARTS, "CSV export (3 parts, 15 steps)")
+small = [{"name": "fix typo", "steps": 1, "files": ["README.md"]}, {"name": "bump version", "steps": 1, "files": ["pom.xml"]}]
+compare(small, "two tiny parts (2 steps)")
+
+# Your turn:
+# 1. Set PER_STEP to 300 (steps that add little). Which setup wins now?
+# 2. Give the backend part 20 steps. What happens to the supervisor's time, and why?
+# 3. When would you still choose one agent, even if it costs more?
+```
+:::
+
+
+On the CSV task the supervisor reads far less and finishes sooner. On the tiny task it makes more calls, costs more and even takes longer than one agent: the planning and merging are pure overhead when there is no history to save. Answer the three questions at the end of the cell.
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| Growing context | One agent re-reads its whole history at every step, so cost grows faster than the steps |
+| Fresh contexts | Specialists read only their prefix, their brief and their own work |
+| Briefs and reports | The supervisor writes short briefs and reads short reports, never full histories |
+| Parallel time | Independent parts run at once, so the task takes as long as its longest part |
+| Merge check | Files changed by two specialists are conflicts to reconcile, not to overwrite |
+| It depends on size | For small tasks the extra planning and merging cost more than they save |
+
+:::
 
 # See also
 
-- [Multi-agent setups](multi-agent-setups.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [Multi-agent setups](multi-agent-setups.qmd)
+- [Lab#AI04-1: Reading a trace](ai04-1.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+- [Lab#AI02-3: A context budget for a task](ai02-3.qmd)

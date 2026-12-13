@@ -1,22 +1,134 @@
 ---
 title: "Devin"
 subtitle: "An autonomous cloud software-engineering agent"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# Sending the work away
 
-This page is a placeholder: the planned outline, not the article yet.
+Some jobs you do at your desk with a helper looking over your shoulder. Others you hand to a contractor: you write down what you want, they go away and work in their own workshop, and they come back with the result for you to inspect. **Devin**, from Cognition, is the contractor kind of coding agent. Each task runs in a **session** on its own machine in the cloud, while you do something else, and usually ends in a **pull request**.
+
+::: {.callout-tip}
+# Everyday example
+
+Taking a car to a garage. You describe the problem, agree what they may do without calling you ("anything under 200 euros"), and pick the car up later with a list of what was done. You do not watch them work, but you check the bill and the car before you drive away.
 :::
 
-# What this page will cover
+This page looks at what changes when an agent works asynchronously in the cloud instead of interactively on your machine. Devin's [documentation](https://docs.devin.ai/){.external target="_blank"} is the reference for its features.
 
-Devin as an autonomous agent that works in the cloud.
+# A machine of its own
 
-- A sandboxed virtual machine for each task.
-- An asynchronous workflow that ends in a pull request.
-- Checkpoints where a human reviews the work.
-- Where each part sits on the harness, loop, MCP and guardrails map.
+In each session Devin works on its own sandboxed machine, with a shell, an editor and a browser. It clones the repository, installs what it needs, runs the code and the tests, and can open the app in the browser to check it. Because the machine is separate from yours, a mistake stays inside the sandbox: the [sandbox layer](guardrails-and-safety.qmd#guardrails-in-layers) of the guardrails is built in.
+
+What the agent can reach from that machine is your decision: which repositories, which services, which secrets. The same [least-privilege](mcp-and-tools-in-practice.qmd#permissions-per-server) questions apply as for any tool, only now the whole machine is the tool.
+
+# An asynchronous workflow
+
+You start a session from Devin's web app or from where your team already talks about work, such as a chat thread or a ticket. Then the session runs on its own. A typical flow:
+
+1. **Brief.** You describe the task, ideally with a clear "done when".
+2. **Plan.** Devin explores the code and proposes a plan, which you can correct before it builds.
+3. **Work.** It edits, runs the tests and checks the result, in the [agentic loop](agentic-loop.qmd), without waiting for you at every step.
+4. **Hand back.** It opens a pull request and reports what it did, what it tested and what it is unsure about.
+5. **Review.** A person reviews the pull request, as for any colleague, and asks for changes in the same place.
+
+Because nobody watches each step, the brief carries much more weight than in an interactive session. A good brief looks like a good ticket:
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A brief for a cloud agent</div>
+<div class="code-unit-tags"><span class="code-unit-tag">brief</span> <span class="code-unit-tag">done-when</span> <span class="code-unit-tag">boundaries</span></div>
+</div>
+
+``` markdown
+## Task
+Add CSV export to the orders page (ticket ORD-214).
+
+## Done when
+- GET /orders/export returns text/csv with a header row, also for an empty list.
+- An Export button on /orders downloads the file.
+- ./mvnw test and npm test pass; new tests cover the empty list.
+
+## Boundaries
+- Do not touch db/migrations/.
+- One pull request from a new branch; do not merge it.
+- If the order model needs to change, stop and ask in the ticket.
+
+## Useful context
+- The existing JSON endpoint is OrderController.all(); follow its style.
+```
+:::
+
+
+Every section earns its place. "Done when" gives the agent a [verifier](agentic-loop.qmd#the-verifier-decides). "Boundaries" are guardrails in plain words. "Useful context" saves the agent from guessing the house style.
+
+# Human checkpoints
+
+An autonomous agent is not an unsupervised one. The control simply moves to a few checkpoints:
+
+- **Before:** the brief and its boundaries, and the access the session gets.
+- **During:** the plan you can correct, and questions the agent asks when it is stuck. You can step into a session at any time.
+- **After:** the pull request, reviewed by a person, with the project's usual tests and checks in CI.
+
+Teams also give Devin lasting context so that every session starts better informed: **knowledge** about the codebase and the team's practices, and reusable instructions for repeated kinds of task. It is the same idea as [AGENTS.md and skills](context-engineering-for-developers.qmd#three-kinds-of-instructions), managed in Devin's own app.
+
+# When cloud and async fits
+
+::: {tbl-colwidths="[26,37,37]"}
+
+| | Cloud, asynchronous | Local, interactive |
+|---|---|---|
+| Best tasks | Well-defined tickets, migrations, upgrades, bug fixes with a clear test | Exploratory work, design decisions, subtle bugs |
+| Your time | Write the brief, review the result | Watch and steer as it works |
+| Parallel work | Several sessions at once | One at a time, in practice |
+| Feedback speed | Minutes to hours | Seconds |
+| Main risk | A plausible pull request that solves the wrong problem | Your attention runs out |
+
+:::
+
+A useful rule of thumb from Cognition's documentation: if you could do the task yourself in a few hours and you can say clearly what "done" means, it is a good candidate for a cloud agent. If you are not sure what you want yet, work interactively first.
+
+# On the nine-concept map
+
+::: {tbl-colwidths="[24,76]"}
+
+| Concept | In Devin |
+|---|---|
+| Harness | Sessions, knowledge and reusable instructions, integrations with chat and ticket tools |
+| Loop | Plan, then work and test on its own machine until the task is done |
+| MCP and tools | Shell, editor and browser in the session; integrations and MCP servers |
+| Multi-agent | Many sessions in parallel, each on its own machine |
+| Guardrails | A sandboxed machine, the access you grant, the plan and the pull request as checkpoints |
+| Economics | Usage-based billing for session time |
+| Observability | The session's history: what it ran and why; the pull request as the summary |
+
+:::
+
+# FAQ
+
+## Does a cloud agent replace code review?
+
+No, it makes code review more important. The agent produces the change; a person still decides whether it should be merged, with the same standards as for any colleague.
+
+## What makes a session fail?
+
+Mostly vague briefs and missing context: no clear "done when", no way to run the tests, or access to a system the task needs. Fixing the environment and the brief usually helps more than any other change.
+
+## Can I combine it with a local agent?
+
+Yes, and many teams do: a local, interactive agent for their own hardest work, and a cloud agent for the queue of smaller, well-defined tickets.
 
 # See also
 
@@ -24,3 +136,8 @@ Devin as an autonomous agent that works in the cloud.
 - [The agentic loop](agentic-loop.qmd)
 - [Guardrails and safety](guardrails-and-safety.qmd)
 - [Multi-agent setups](multi-agent-setups.qmd)
+
+# References
+
+1. Cognition. [Introducing Devin](https://docs.devin.ai/){.external target="_blank"}, documentation.
+2. Cognition. [Knowledge onboarding](https://docs.devin.ai/onboard-devin/knowledge-onboarding){.external target="_blank"}.
