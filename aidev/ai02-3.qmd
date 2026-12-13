@@ -1,27 +1,257 @@
 ---
 title: "Lab#AI02-3: A context budget for a task"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI02-3: A context budget for a task**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. **Measure** every candidate piece of context in tokens.
+2. **Pack** the window by priority, keeping room for the reply, and see what is dropped.
+3. **Compact** a long history so a run can keep going.
+4. Challenge: compare packing by **priority** with packing by **value per token**.
 :::
 
-# Goal
+This lab is the hands-on side of [Context engineering for coding agents](context-engineering-for-developers.qmd). The editors are live Python in the browser (Pyodide). Token counts use the "four characters per token" rule of thumb from [Lab#AI01-1](ai01-1.qmd), which is close enough to make decisions with.
 
-Choose what goes into the window for a task, within a token budget, and see what is left out.
+**Before you start.** You should know Python lists, sorting and functions, and have read the article's sections on what to load for each task and on a context budget.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+An agent is about to fix a bug. There is more relevant material than fits in its window. What goes in? We think first, then build.
 
-1. List the pieces: instructions, `AGENTS.md`, files, history.
-2. Give each piece a token count.
-3. Fill the budget in order of priority and see what is dropped.
+**What is there to choose from?** The system prompt, the project's `AGENTS.md`, the task itself, the files involved, a skill, and things that are only loosely related: another controller, the README, an old conversation. Before choosing, we need to know what each one **costs**.
+
+**What matters most?** Some things must always be there: without the task or the instructions, the agent cannot work at all. Then the files the task is about. Then helpful extras. Then things that are probably noise. That is a **priority**.
+
+**What do we forget?** Leaving room for the reply. A window filled to the brim leaves the model no space to answer, and a reply cut off in the middle is a failed step.
+
+**And over time?** Every step adds tool results to the history. Long runs fill the window with old logs unless something **compacts** them.
+
+# Step 1: measure everything
+
+First, a price list. Each candidate item has a name, a priority (1 is most important) and some text. We count its tokens.
+
+::: {.code-unit #lab-ai02-3 data-id="Lab#AI02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Measuring every candidate item in tokens</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context</span> <span class="code-unit-tag">tokens</span> <span class="code-unit-tag">measure</span></div>
+</div>
+
+[Lab#AI02-3](#lab-ai02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def tokens(text):
+    return max(1, len(text) // 4)          # rule of thumb: about 4 characters per token
+
+ITEMS = [  # (name, priority 1 = most important, text)
+    ("system prompt", 1, "You are a careful coding agent. " * 30),
+    ("AGENTS.md", 1, "Build: ./mvnw test. Style: constructor injection. Never push to main. " * 12),
+    ("task", 1, "The CSV export returns nothing for an empty order list; it should return a header row."),
+    ("OrderExport.java", 2, "public class OrderExport { /* ... */ } " * 70),
+    ("OrderExportTest.java", 2, "@Test void exportEmptyList() { /* ... */ } " * 40),
+    ("skill: fix-failing-test", 3, "Run the failing test, read the first error, make the smallest change. " * 10),
+    ("OrderController.java", 4, "@GetMapping(\"/orders\") public List<Order> all() { /* ... */ } " * 60),
+    ("README.md", 5, "Orders service. How to run locally, how to deploy, the team. " * 40),
+    ("old chat about dark mode", 6, "Could the export page have a dark theme too? " * 25),
+]
+
+total = 0
+for name, prio, text in ITEMS:
+    t = tokens(text); total += t
+    print(f"p{prio}  {name:<26} {t:>5} tokens")
+print(f"everything together: {total} tokens")
+```
+:::
+
+
+Two things stand out. The big items are not the important ones: the controller and the README are among the largest, while the task, the most important item of all, is tiny. And everything together is more than fits in the smaller budget we are about to try, once room is kept for the reply. Something will have to stay out.
+
+# Step 2: pack by priority
+
+Now we fill the window: sort by priority, add items one by one while they fit, and keep 500 tokens free for the reply. Items that do not fit are dropped, and the packer carries on with the next one, in case a smaller item still fits.
+
+::: {.code-unit #ex-ai02-16 data-id="Ex#AI02-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Packing the window by priority</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context</span> <span class="code-unit-tag">budget</span> <span class="code-unit-tag">priority</span></div>
+</div>
+
+[Ex#AI02-16](#ex-ai02-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def tokens(text):
+    return max(1, len(text) // 4)          # rule of thumb: about 4 characters per token
+
+ITEMS = [  # (name, priority 1 = most important, text)
+    ("system prompt", 1, "You are a careful coding agent. " * 30),
+    ("AGENTS.md", 1, "Build: ./mvnw test. Style: constructor injection. Never push to main. " * 12),
+    ("task", 1, "The CSV export returns nothing for an empty order list; it should return a header row."),
+    ("OrderExport.java", 2, "public class OrderExport { /* ... */ } " * 70),
+    ("OrderExportTest.java", 2, "@Test void exportEmptyList() { /* ... */ } " * 40),
+    ("skill: fix-failing-test", 3, "Run the failing test, read the first error, make the smallest change. " * 10),
+    ("OrderController.java", 4, "@GetMapping(\"/orders\") public List<Order> all() { /* ... */ } " * 60),
+    ("README.md", 5, "Orders service. How to run locally, how to deploy, the team. " * 40),
+    ("old chat about dark mode", 6, "Could the export page have a dark theme too? " * 25),
+]
+
+def pack(items, budget, reserve_for_reply=500):
+    room = budget - reserve_for_reply
+    loaded, dropped, used = [], [], 0
+    for name, prio, text in sorted(items, key=lambda it: it[1]):   # most important first
+        t = tokens(text)
+        if used + t <= room:
+            loaded.append(name); used += t
+        else:
+            dropped.append(name)
+    return loaded, dropped, used
+
+for budget in (4000, 2500):
+    loaded, dropped, used = pack(ITEMS, budget)
+    print(f"budget {budget} (500 kept for the reply): {used} tokens loaded")
+    print("   in: ", ", ".join(loaded))
+    print("   out:", ", ".join(dropped))
+```
+:::
+
+
+With 4,000 tokens the agent gets everything it needs and some extras; the old chat about dark mode stays out, as it should. With 2,500 tokens the extras go first, and the files the task is about stay in. That is the value of a priority: when the budget shrinks, you lose what matters least, and you know in advance what that will be.
+
+# Step 3: compact the history
+
+Over a long run, the biggest item is often neither a file nor the instructions but the **history**: every test report and every edit so far. Test reports in particular are long and mostly repetitive. **Compaction** keeps the last few steps word for word and replaces older ones with a one-line summary.
+
+::: {.code-unit #ex-ai02-17 data-id="Ex#AI02-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Compacting a long history</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context</span> <span class="code-unit-tag">compaction</span> <span class="code-unit-tag">history</span></div>
+</div>
+
+[Ex#AI02-17](#ex-ai02-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def tokens(text):
+    return max(1, len(text) // 4)
+
+# A long run: the history of tool results grows on every step.
+history = [(f"step {i}", "run_tests" if i % 2 else "edit_file",
+            ("FAILED test_export_empty_list\n" + "  at OrderExport.java line 42\n" * 30) if i % 2
+            else "edited OrderExport.java (12 lines changed)") for i in range(1, 13)]
+
+def history_tokens(h):
+    return sum(tokens(text) for _, _, text in h)
+
+def compact(h, keep_last=4):
+    """Keep the last few steps word for word; replace older ones with one line each."""
+    old, recent = h[:-keep_last], h[-keep_last:]
+    summary = [(s, tool, f"{tool}: {text.splitlines()[0][:40]}") for s, tool, text in old]
+    return summary + recent
+
+print(f"full history:      {len(history)} steps, {history_tokens(history):>5} tokens")
+c = compact(history)
+print(f"compacted history: {len(c)} steps, {history_tokens(c):>5} tokens")
+print("oldest entry now:", c[0][2])
+print("newest entry kept in full:", tokens(c[-1][2]), "tokens")
+```
+:::
+
+
+The compacted history keeps all twelve steps, but the eight older ones shrink to a line each, and the total falls to less than half. The agent still knows *what* happened at every step; it has only forgotten the details of the old ones, which it rarely needs. Real harnesses often ask the model itself to write the summary; the idea is the same.
+
+# Challenge
+
+Priority alone ignores size. A large, moderately useful file can push out two small, useful ones. Another way to choose is by **value per token**: give each item a value, divide by its size, and pack the best bargains first.
+
+::: {.code-unit #ex-ai02-18 data-id="Ex#AI02-18"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Packing by priority or by value per token</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context</span> <span class="code-unit-tag">knapsack</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI02-18](#ex-ai02-18){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def tokens(text):
+    return max(1, len(text) // 4)          # rule of thumb: about 4 characters per token
+
+ITEMS = [  # (name, priority 1 = most important, text)
+    ("system prompt", 1, "You are a careful coding agent. " * 30),
+    ("AGENTS.md", 1, "Build: ./mvnw test. Style: constructor injection. Never push to main. " * 12),
+    ("task", 1, "The CSV export returns nothing for an empty order list; it should return a header row."),
+    ("OrderExport.java", 2, "public class OrderExport { /* ... */ } " * 70),
+    ("OrderExportTest.java", 2, "@Test void exportEmptyList() { /* ... */ } " * 40),
+    ("skill: fix-failing-test", 3, "Run the failing test, read the first error, make the smallest change. " * 10),
+    ("OrderController.java", 4, "@GetMapping(\"/orders\") public List<Order> all() { /* ... */ } " * 60),
+    ("README.md", 5, "Orders service. How to run locally, how to deploy, the team. " * 40),
+    ("old chat about dark mode", 6, "Could the export page have a dark theme too? " * 25),
+]
+
+# Challenge: priority alone ignores size. Value per token is another way to choose.
+VALUE = {"system prompt": 10, "AGENTS.md": 9, "task": 10, "OrderExport.java": 8,
+         "OrderExportTest.java": 8, "skill: fix-failing-test": 5, "OrderController.java": 3,
+         "README.md": 2, "old chat about dark mode": 0}
+
+def pack_by(items, room, key):
+    loaded, used, value = [], 0, 0
+    for name, prio, text in sorted(items, key=key):
+        t = tokens(text)
+        if used + t <= room:
+            loaded.append(name); used += t; value += VALUE[name]
+    return loaded, used, value
+
+room = 1600
+by_priority = pack_by(ITEMS, room, key=lambda it: it[1])
+by_density = pack_by(ITEMS, room, key=lambda it: -VALUE[it[0]] / tokens(it[2]))
+for label, (loaded, used, value) in [("by priority", by_priority), ("by value per token", by_density)]:
+    print(f"{label:<19} {used:>5} tokens, value {value:>2}: {', '.join(loaded)}")
+
+# Your turn:
+# 1. Which file does each method leave out? Which choice would you trust for a bug fix?
+# 2. Give the system prompt and the task a "must load" flag, so no method can drop them.
+# 3. Change room to 3000. Do the two methods agree now?
+```
+:::
+
+
+Answer the three questions at the end of the cell. Then write, in one sentence, why a real harness usually combines both: a few items that must always load, and a smarter choice for the rest.
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| Measure first | You cannot budget what you have not counted; big items are rarely the important ones |
+| Priority | Decide in advance what matters most, so the least important material is what gets dropped |
+| Room for the reply | Always keep part of the window free for the model's answer |
+| Compaction | Keep recent steps in full and summarise older ones, so long runs do not drown in old logs |
+| Value per token | Size matters: a smaller useful item can be worth more than a large one |
+
+:::
 
 # See also
 
-- [Context engineering for coding agents](context-engineering-for-developers.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [Context engineering for coding agents](context-engineering-for-developers.qmd)
+- [LLMs for agents](/rag/llms-for-agents.qmd), context rot and compaction
+- [Lab#AI02-1: A tiny agentic loop](ai02-1.qmd)
+- [Lab#AI01-1: Counting tokens and estimating the cost of a call](ai01-1.qmd)

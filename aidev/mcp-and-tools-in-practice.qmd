@@ -1,23 +1,287 @@
 ---
 title: "MCP and tools in practice"
+subtitle: "Built-in tools, MCP servers and what they cost"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# Plugs and sockets
 
-This page is a placeholder: the planned outline, not the article yet.
+Before standard plugs, every appliance came with its own cable and every country had its own socket. A travel adaptor was a small bag of guesswork. Then the sockets became standard, and a lamp bought anywhere works in any room.
+
+Tools for agents went through the same story. At first every agent had its own way of describing and calling tools, and every tool had to be wired into every agent by hand. The **Model Context Protocol (MCP)** is the standard socket: a tool provider writes one **MCP server**, and any agent that speaks MCP can plug it in. This page is about using that socket well: when to use a built-in tool and when a server, how to configure servers, how to give each one only the permissions it needs, and what tool descriptions cost.
+
+::: {.callout-tip}
+# Everyday example
+
+A power strip on your desk. Each plug is something useful, a lamp, a charger, a heater. But each one also draws power all the time, and the heater can start a fire if nobody watches it. You plug in what you need for the job, you know which ones are dangerous, and you do not leave the heater on overnight.
 :::
 
-# What this page will cover
+What a tool call is, step by step, and why MCP was created, is explained in [Compound AI systems](/rag/compound-ai-systems.qmd#anatomy-of-a-tool-call). This page assumes that and moves to practice.
 
-Connecting an agent to tools, built in or behind the Model Context Protocol.
+# Built-in tools and MCP servers
 
-- Built-in tools (code execution, files) and MCP servers (APIs, databases, GitHub, email).
-- Configuring MCP servers for a coding agent or an app.
-- Permissions for each server.
-- Tool descriptions and what they cost in tokens.
+Every coding agent ships with some **built-in tools**: read and write files, run a shell command, search the code, sometimes run code in a sandbox. They are fast, they are always there, and the agent's makers have tuned their descriptions. **MCP servers** add tools from outside: an issue tracker, a database, a documentation site, a browser.
+
+::: {tbl-colwidths="[24,38,38]"}
+
+| | Built-in tools | MCP servers |
+|---|---|---|
+| Examples | Files, shell, code search | GitHub, a database, a docs site, a browser |
+| Where they run | Inside the agent | A separate process (stdio) or a remote service (HTTP) |
+| Who wrote them | The agent's makers | Anyone: the tool's vendor, the community, your team |
+| Trust | The agent's own permissions | A separate decision for each server |
+| Use when | The job is local: the code, the tests | The job needs a system outside the repository |
+
+:::
+
+A good default: use built-in tools for everything in the repository, and add a server only when a task really needs a system outside it.
+
+# Client, server and the boundary
+
+::: {.light-only}
+![MCP in practice: the host runs one MCP client per server; JSON-RPC crosses a trust boundary; the developer decides permissions.](/images/aidev/mcp-client-server-light.svg){#fig-aidev-mcp-client-server fig-alt="On the left a large Host card: the coding agent or the app, holding the model, the conversation and the action policy, and one MCP client per server. Three chips inside, MCP client 1, 2 and 3, each joined by a two-way arrow to a server card on the right: GitHub server (search issues, read a file, open a pull request), Database server (list tables, run a read-only query) and Files server (read and write files inside one folder). A dashed red vertical line between them is labelled trust boundary. Below: JSON-RPC over stdio (a local process) or HTTP (a remote server), with the chips initialize, tools/list and tools/call. Last row, under What the developer decides: which servers and with which permissions, tool descriptions cost tokens, results are untrusted text." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![MCP in practice: the host runs one MCP client per server; JSON-RPC crosses a trust boundary; the developer decides permissions.](/images/aidev/mcp-client-server-dark.svg){#fig-aidev-mcp-client-server-dark fig-alt="The same MCP client and server diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+The **host** is the application the user runs: a coding agent, an IDE, a chat app. For each server it connects to, it runs an **MCP client**. Client and server talk **JSON-RPC 2.0**, either over **stdio**, when the server is a local process started by the host, or over **HTTP**, when it is a remote service. After a short `initialize` handshake, the two calls that matter are `tools/list` (what can you do?) and `tools/call` (do this). Servers can also offer *resources* (data to read) and *prompts* (templates), but tools are what most agents use.
+
+The dashed line in the diagram is the important part. Everything on the right was written by someone else and may run on someone else's machine. The model sees the server's tool descriptions and results as text, and that text can be wrong, out of date, or written to manipulate it.
+
+## Configuring servers
+
+Most hosts read a small JSON file listing the servers. Local servers are started with a command; remote ones are reached by URL. Secrets come from the environment, never from the file itself.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A typical MCP configuration with three servers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">mcp</span> <span class="code-unit-tag">configuration</span> <span class="code-unit-tag">stdio-and-http</span></div>
+</div>
+
+``` json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+    },
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/projects/orders"]
+    },
+    "docs": {
+      "url": "https://docs.example.com/mcp"
+    }
+  }
+}
+```
+:::
+
+
+The exact file name and location depend on the host; the shape is very similar everywhere. Notice the file server is given **one folder**, not the whole disk. That is a permission, set in configuration.
+
+## The messages
+
+Under the configuration, the conversation is short and readable. This is what the client and a server say to each other to find and call one tool:
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">tools/list and tools/call as JSON-RPC messages</div>
+<div class="code-unit-tags"><span class="code-unit-tag">json-rpc</span> <span class="code-unit-tag">tools/list</span> <span class="code-unit-tag">tools/call</span></div>
+</div>
+
+``` json
+// client -> server: what tools do you have?
+{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+// server -> client
+{"jsonrpc": "2.0", "id": 1, "result": {"tools": [{
+  "name": "search_issues",
+  "description": "Search issues in a repository by text. Returns number and title.",
+  "inputSchema": {"type": "object",
+                  "properties": {"repo": {"type": "string"}, "query": {"type": "string"}},
+                  "required": ["repo", "query"]}}]}}
+
+// client -> server: call it
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+ "params": {"name": "search_issues", "arguments": {"repo": "acme/orders", "query": "csv export"}}}
+
+// server -> client
+{"jsonrpc": "2.0", "id": 2, "result": {
+  "content": [{"type": "text", "text": "#41 CSV export ignores empty orders"}], "isError": false}}
+```
+:::
+
+
+Two details matter for developers. The tool's `description` and `inputSchema` are what the model reads to decide when and how to call it, so they are part of the prompt. And a failed tool call is not a protocol error: it comes back as a normal result with `isError` set, so the model can read the message and try again.
+
+## A server you can read
+
+The cell below is a tiny MCP-style server and client in one page of Python, with no network. It implements `tools/list` and `tools/call` for one tool, checks the required arguments, and answers an unknown method with the standard JSON-RPC error.
+
+::: {.code-unit #ex-ai02-5 data-id="Ex#AI02-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An MCP-style server and client over JSON-RPC</div>
+<div class="code-unit-tags"><span class="code-unit-tag">mcp</span> <span class="code-unit-tag">json-rpc</span> <span class="code-unit-tag">tools</span></div>
+</div>
+
+[Ex#AI02-5](#ex-ai02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+# A tiny MCP-style server: JSON-RPC 2.0 messages in, JSON-RPC messages out.
+ISSUES = {"acme/orders": [(41, "CSV export ignores empty orders"), (52, "Dark mode on the export page")]}
+
+TOOLS = [{
+    "name": "search_issues",
+    "description": "Search issues in a repository by text. Returns number and title.",
+    "inputSchema": {"type": "object",
+                    "properties": {"repo": {"type": "string"}, "query": {"type": "string"}},
+                    "required": ["repo", "query"]},
+}]
+
+def server(message):
+    req = json.loads(message)
+    if req["method"] == "tools/list":
+        result = {"tools": TOOLS}
+    elif req["method"] == "tools/call":
+        args = req["params"]["arguments"]
+        missing = [k for k in TOOLS[0]["inputSchema"]["required"] if k not in args]
+        if req["params"]["name"] != "search_issues" or missing:
+            result = {"content": [{"type": "text", "text": "bad call, missing: " + ", ".join(missing)}], "isError": True}
+        else:
+            hits = [f"#{n} {t}" for n, t in ISSUES.get(args["repo"], []) if args["query"].lower() in t.lower()]
+            result = {"content": [{"type": "text", "text": "; ".join(hits) or "no issues found"}], "isError": False}
+    else:
+        return json.dumps({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "Method not found"}})
+    return json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result})
+
+# The client side: build requests, send them, read the answers.
+next_id = 0
+def call(method, params=None):
+    global next_id
+    next_id += 1
+    msg = {"jsonrpc": "2.0", "id": next_id, "method": method}
+    if params is not None:
+        msg["params"] = params
+    reply = json.loads(server(json.dumps(msg)))
+    return reply.get("result", reply.get("error"))
+
+tools = call("tools/list")["tools"]
+print("tools offered:", [t["name"] for t in tools])
+r = call("tools/call", {"name": "search_issues", "arguments": {"repo": "acme/orders", "query": "csv export"}})
+print("call 1:", r["content"][0]["text"], "| isError:", r["isError"])
+r = call("tools/call", {"name": "search_issues", "arguments": {"query": "csv"}})
+print("call 2:", r["content"][0]["text"], "| isError:", r["isError"])
+print("call 3:", call("resources/delete"))
+```
+:::
+
+
+Call 2 forgets the `repo` argument and gets a tool error the model can read and fix. Call 3 asks for a method the server does not have and gets the JSON-RPC error `-32601`, *Method not found*. A real server adds the handshake, a transport and many tools, but the shape stays this simple.
+
+# Permissions per server
+
+Each server is a separate trust decision, and the questions are the same for all of them:
+
+- **Which tools?** Most hosts let you allow or hide individual tools. A GitHub server with `merge_pull_request` and `delete_branch` is a different thing from one with only `search_issues` and `read_file`.
+- **Which data?** A folder, not the disk; one repository, not the organisation; a read-only database user, not the owner.
+- **Which credentials?** A token with the smallest scopes that work, ideally one per agent, so you can see and revoke what it did.
+- **Who approves?** Tools that write, send, merge or delete should go through an [approval gate](guardrails-and-safety.qmd).
+
+# Tool descriptions cost tokens
+
+Every tool the agent can see is described to the model, with its name, description and input schema, on every turn. Connect five servers with twenty tools each, and a few thousand tokens of descriptions ride along with every call, before the task has even started. They also make the model's choice harder: more tools, more chances to pick the wrong one.
+
+::: {.code-unit #ex-ai02-6 data-id="Ex#AI02-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">What tool descriptions cost, and an allow-list per server</div>
+<div class="code-unit-tags"><span class="code-unit-tag">mcp</span> <span class="code-unit-tag">tokens</span> <span class="code-unit-tag">permissions</span></div>
+</div>
+
+[Ex#AI02-6](#ex-ai02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+# What connecting servers costs: every tool description is sent to the model on every turn.
+def tool(name, words):
+    desc = " ".join(["word"] * words)
+    return {"name": name, "description": desc,
+            "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}
+
+SERVERS = {
+    "github":  [tool(n, 40) for n in ["search_issues", "read_file", "create_pull_request",
+                                      "list_commits", "merge_pull_request", "delete_branch"]],
+    "files":   [tool(n, 25) for n in ["read_file", "write_file", "list_dir"]],
+    "browser": [tool(n, 60) for n in ["open", "click", "type", "screenshot", "scroll"]],
+}
+def tokens(obj):                       # rough rule: about 4 characters per token
+    return len(json.dumps(obj)) // 4
+
+total = 0
+for name, tools in SERVERS.items():
+    t = tokens(tools); total += t
+    print(f"{name:<8} {len(tools)} tools  ~{t:>4} tokens per turn")
+print(f"all three: ~{total} tokens per turn, ~{total * 30:,} over a 30-turn task")
+
+# Permissions per server: the harness filters the tool list before the model sees it.
+ALLOW = {"github": {"search_issues", "read_file", "create_pull_request"},
+         "files": {"read_file", "list_dir"}}          # no browser at all for this task
+visible = [(s, t) for s, tools in SERVERS.items() for t in tools if t["name"] in ALLOW.get(s, set())]
+vt = tokens([t for _, t in visible])
+print(f"after the allow-list: {len(visible)} tools, ~{vt} tokens per turn")
+print("visible:", ", ".join(f"{s}.{t['name']}" for s, t in visible))
+```
+:::
+
+
+Three servers with fourteen tools cost about 1,200 tokens on every turn here, some 35,000 tokens over a 30-turn task, before the model reads a single file. Real tool descriptions are often longer than these, so the true figure can be several times higher. An allow-list for the task cuts the visible tools to five, and the cost by more than two thirds. It is also safer: the model cannot call `merge_pull_request` if it never sees it.
+
+# FAQ
+
+## Is MCP the same as function calling?
+
+No, they work at different levels. Function calling (tool use) is how a model asks for a tool in its reply. MCP is how the host *finds and runs* those tools when they live in another process. A host typically reads tools from MCP servers and offers them to the model through function calling.
+
+## Should I write my own MCP server?
+
+When your team has a system the agents need, an internal API, a database, a deployment tool, a small server is often the cleanest way to give every agent safe access to it, with the permissions in one place. For public services, look for the vendor's official server first.
+
+## Are community servers safe?
+
+Treat them like any other dependency, with one extra concern: their descriptions and results go straight into the model's context. Read the code or use servers from vendors you trust, pin versions, and give them the smallest permissions that work.
 
 # See also
 
 - [Compound AI systems](/rag/compound-ai-systems.qmd#model-context-protocol), MCP as a concept
+- [Guardrails and safety](guardrails-and-safety.qmd)
 - [Lab#AI02-2: A tool-policy checker](ai02-2.qmd)
+- [Context engineering for coding agents](context-engineering-for-developers.qmd)
+- [The agent harness](agent-harness.qmd), where the action layer sits
+
+# References
+
+1. [Model Context Protocol](https://modelcontextprotocol.io/){.external target="_blank"}: specification and documentation.
+2. [MCP specification: tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools){.external target="_blank"}.
+3. [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification){.external target="_blank"}.
+4. [Model Context Protocol servers](https://github.com/modelcontextprotocol/servers){.external target="_blank"}: reference and community servers.

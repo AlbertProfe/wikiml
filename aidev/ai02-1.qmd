@@ -1,28 +1,280 @@
 ---
 title: "Lab#AI02-1: A tiny agentic loop"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI02-1: A tiny agentic loop**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Build a small **world** for an agent: a function with a bug, its tests and some candidate fixes.
+2. Write a stand-in **planner** that proposes one step at a time from what it has seen.
+3. Put plan, act, observe and reflect together in a **loop**, with the test suite as the verifier and a token **budget**.
+4. Challenge: teach the **verifier** to notice when a fix makes things worse.
 :::
 
-# Goal
+This lab is the hands-on side of [The agentic loop](agentic-loop.qmd). The editors are live Python in the browser (Pyodide), so you can change any line and run again. Nothing calls a real model, and no key is needed: the "model" is a few lines of rules, so every run gives the same result.
 
-Run a small loop that plans, acts, observes and checks "goal achieved?", and stops when the budget runs out.
+**Before you start.** You should know Python functions, lists and loops, and have read the sections of the article on the four steps and on the verifier.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+What is the smallest program that deserves the name *agent*? Before writing code, we think about what it must do.
 
-1. The stand-in model and its fixed replies.
-2. One turn: plan, act, observe.
-3. The verifier and the stop condition.
-4. A budget that ends the loop.
+**What makes it more than a script?** A script runs fixed steps in a fixed order. An agent chooses its next step from what it has observed so far. So we need a place to keep observations (a **history**) and something that looks at the history and proposes a step (the **planner**, which in a real agent is the model).
+
+**Who decides that the job is done?** Not the planner. A model that says "fixed!" is offering an opinion. We want a check that does not depend on the model at all. For code, the obvious one is the **test suite**: the job is done when the tests pass.
+
+**What if it never finishes?** Some problems have no fix among the ideas the agent has, and a real model can go round in circles. So the loop needs limits that do not depend on the model either: a maximum number of steps and a **budget**, since every model call costs tokens, and costs more as the history grows.
+
+That gives us four parts to build: a world, a planner, a loop, and the limits. We build them in that order.
+
+# Step 1: a world with a bug
+
+An agent needs something to act on. Ours is a one-line function that should add 21 % VAT to a price, but returns only the VAT. Three tests describe the correct behaviour, and three candidate patches are the ideas our agent will have. In a real agent, the patches would be edits that the model writes; here they are fixed, so we can watch the loop rather than the model.
+
+::: {.code-unit #lab-ai02-1 data-id="Lab#AI02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A function with a bug, its tests and three candidate patches</div>
+<div class="code-unit-tags"><span class="code-unit-tag">world</span> <span class="code-unit-tag">tests</span> <span class="code-unit-tag">verifier</span></div>
+</div>
+
+[Lab#AI02-1](#lab-ai02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The world: a function with a bug, its tests, and some candidate fixes.
+TESTS = [(100, 121.0), (0, 0.0), (19.99, 24.19)]      # price -> price with 21 % VAT
+
+def run_tests(fn):
+    """Return the list of failing tests (empty means all pass)."""
+    return [(p, want, fn(p)) for p, want in TESTS if fn(p) != want]
+
+buggy = lambda p: round(p * 0.21, 2)                   # returns the VAT, not the total
+
+CANDIDATES = {                                         # patches the "model" may try
+    "add 21":           lambda p: round(p + 21, 2),
+    "multiply by 1.21": lambda p: round(p * 1.21, 2),
+    "multiply by 121":  lambda p: round(p * 121, 2),
+}
+
+print("buggy code:", len(run_tests(buggy)), "failing tests")
+for name, fn in CANDIDATES.items():
+    print(f"patch {name:<17} -> {len(run_tests(fn))} failing")
+```
+:::
+
+
+Only one patch fixes all three tests. The other two are wrong in an instructive way: each passes one test by coincidence ("add 21" is right for a price of 100, "multiply by 121" is right for a price of 0), and even the buggy code passes the zero test. A single test proves little; a few well-chosen ones prove a lot. Notice also that the test suite tells us more than yes or no: it tells us *how many* tests fail. We will use that in the challenge.
+
+# Step 2: a planner that proposes one step
+
+The planner is the part a model would play. It reads the history and proposes **one** next step. Our rules are simple and sensible: run the tests first to see what is wrong; after every change, run the tests again; otherwise, try the next patch not yet tried; when there are no ideas left, give up.
+
+::: {.code-unit #ex-ai02-10 data-id="Ex#AI02-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A stand-in planner that reads the history</div>
+<div class="code-unit-tags"><span class="code-unit-tag">planner</span> <span class="code-unit-tag">history</span> <span class="code-unit-tag">one-step</span></div>
+</div>
+
+[Ex#AI02-10](#ex-ai02-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# The planner: a stand-in for the model. It looks at the history and proposes ONE next step.
+CANDIDATES = ["add 21", "multiply by 1.21", "multiply by 121"]
+
+def propose(history):
+    if not history:
+        return ("run_tests",)                          # first, see what is wrong
+    last_action = history[-1][0]
+    if last_action[0] == "apply_patch":
+        return ("run_tests",)                          # after a change, check it
+    tried = {a[1] for a, _ in history if a[0] == "apply_patch"}
+    for name in CANDIDATES:
+        if name not in tried:
+            return ("apply_patch", name)
+    return ("give_up",)
+
+# Three moments of a run, to see how the proposal depends on the history.
+h0 = []
+h1 = [(("run_tests",), "2 failing")]
+h2 = h1 + [(("apply_patch", "add 21"), "patched"), (("run_tests",), "2 failing")]
+for label, h in [("empty history", h0), ("after the first test run", h1), ("after one failed patch", h2)]:
+    print(f"{label:<26} -> {propose(h)}")
+```
+:::
+
+
+The same function gives three different answers, because the history is different. That is the whole difference between an agent and a script. A real model does the same thing with far more freedom, and far less predictability.
+
+# Step 3: the loop, with a verifier and a budget
+
+Now the four steps meet. Each turn the loop **plans** (asks the planner), **acts** (applies a patch or runs the tests), **observes** (records the result in the history) and **reflects** (are zero tests failing?). Each planner call is charged tokens: 300 for the instructions, plus 100 for every entry in the history, because a model re-reads the whole history on every call.
+
+::: {.code-unit #ex-ai02-11 data-id="Ex#AI02-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny agentic loop with a verifier and a token budget</div>
+<div class="code-unit-tags"><span class="code-unit-tag">agentic-loop</span> <span class="code-unit-tag">verifier</span> <span class="code-unit-tag">budget</span></div>
+</div>
+
+[Ex#AI02-11](#ex-ai02-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+TESTS = [(100, 121.0), (0, 0.0), (19.99, 24.19)]
+def run_tests(fn):
+    return [(p, want, fn(p)) for p, want in TESTS if fn(p) != want]
+CANDIDATES = {"add 21": lambda p: round(p + 21, 2),
+              "multiply by 1.21": lambda p: round(p * 1.21, 2),
+              "multiply by 121": lambda p: round(p * 121, 2)}
+
+def propose(history):
+    if not history or history[-1][0][0] == "apply_patch":
+        return ("run_tests",)
+    tried = {a[1] for a, _ in history if a[0] == "apply_patch"}
+    for name in CANDIDATES:
+        if name not in tried:
+            return ("apply_patch", name)
+    return ("give_up",)
+
+def agent(max_steps=10, token_budget=5000):
+    code = lambda p: round(p * 0.21, 2)                # the bug
+    history, used = [], 0
+    for step in range(1, max_steps + 1):
+        cost = 300 + 100 * len(history)                # a model call reads the whole history
+        if used + cost > token_budget:
+            return f"stop: token budget ({used} used, next call {cost})"
+        used += cost
+        action = propose(history)                      # plan
+        if action[0] == "give_up":
+            return "stop: no ideas left, ask a person"
+        if action[0] == "apply_patch":                 # act
+            code = CANDIDATES[action[1]]
+            result = "patched: " + action[1]
+        else:
+            fails = run_tests(code)
+            result = f"{len(fails)} failing"
+        history.append((action, result))               # observe
+        print(f"  step {step}: {' '.join(action):<28} {result:<26} tokens so far {used}")
+        if result == "0 failing":                      # reflect: the verifier is the test suite
+            return f"done in {step} steps, {used} tokens"
+    return "stop: step limit"
+
+for budget in (5000, 1500):
+    print(f"budget {budget}:")
+    print("  ->", agent(token_budget=budget))
+```
+:::
+
+
+With 5,000 tokens the agent tries "add 21", sees it fail, tries "multiply by 1.21" and stops as soon as the tests pass, after five steps. With 1,500 tokens it stops politely before the call that would break the budget, and says so. Notice how the cost per step grows: the fifth call costs 700 tokens, more than twice the first. That is why long agent runs get expensive faster than they get long.
+
+# Challenge
+
+Our verifier only knows "all pass" or "not yet". A better verifier compares the number of failing tests **before and after** a patch: fewer is progress, the same is suspicious, more means the patch made things worse and a person should look.
+
+In the cell below the candidates are in a less lucky order, and the verifier has the before-and-after rule. Run it, then answer the three questions at the end of the cell by changing the code.
+
+::: {.code-unit #ex-ai02-12 data-id="Ex#AI02-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A verifier that compares before and after</div>
+<div class="code-unit-tags"><span class="code-unit-tag">verifier</span> <span class="code-unit-tag">regression</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI02-12](#ex-ai02-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+TESTS = [(100, 121.0), (0, 0.0), (19.99, 24.19)]
+def run_tests(fn):
+    return [(p, want, fn(p)) for p, want in TESTS if fn(p) != want]
+CANDIDATES = {"multiply by 121": lambda p: round(p * 121, 2),
+              "add 21": lambda p: round(p + 21, 2),
+              "multiply by 1.21": lambda p: round(p * 1.21, 2)}
+
+def propose(history):
+    if not history or history[-1][0][0] == "apply_patch":
+        return ("run_tests",)
+    tried = {a[1] for a, _ in history if a[0] == "apply_patch"}
+    for name in CANDIDATES:
+        if name not in tried:
+            return ("apply_patch", name)
+    return ("give_up",)
+
+def verifier(fails_before, fails_now):
+    if fails_now == 0:
+        return "done"
+    if fails_now > fails_before:
+        return "ask"                                   # the patch made things worse
+    return "continue"
+
+def agent(max_steps=10):
+    code = lambda p: round(p * 0.21, 2)
+    history, fails_before = [], None
+    for step in range(1, max_steps + 1):
+        action = propose(history)
+        if action[0] == "give_up":
+            return "stop: no ideas left"
+        if action[0] == "apply_patch":
+            code = CANDIDATES[action[1]]
+            history.append((action, "patched")); continue
+        fails = len(run_tests(code))
+        history.append((action, f"{fails} failing"))
+        if fails_before is not None:
+            verdict = verifier(fails_before, fails)
+            print(f"  after {history[-2][0][1]!r}: {fails_before} -> {fails} failing: {verdict}")
+            if verdict != "continue":
+                return verdict
+        fails_before = fails
+    return "stop: step limit"
+
+print("result:", agent())
+
+# Your turn:
+# 1. The first patch tried here is "multiply by 121". Why does the verifier say "continue"
+#    even though the patch is clearly wrong? Change the rule so that it asks a person.
+# 2. Make the verifier revert a bad patch (go back to the previous code) instead of stopping.
+# 3. Add a "same action twice" check like the one in the article.
+```
+:::
+
+
+Write, in one sentence, why "the number of failing tests went down" is not the same as "the patch is good".
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| History | An agent chooses its next step from what it has observed; a script does not |
+| One step at a time | Proposing a single step, then observing, lets the world correct the plan |
+| The verifier | "Done" is decided by a check outside the model, here the test suite |
+| Budgets | Every call re-reads the history, so cost per step grows as the run gets longer |
+| Polite stops | When a limit is reached, the loop stops and says why, instead of crashing |
+| Before and after | Comparing results across a step tells progress from harm |
+
+:::
 
 # See also
 
-- [The agentic loop](agentic-loop.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [The agentic loop](agentic-loop.qmd)
+- [The agent harness](agent-harness.qmd)
+- [Lab#AI02-2: A tool-policy checker](ai02-2.qmd)
+- [Tasks, verifiers and judges](/generative/tasks-verifiers-and-judges.qmd)

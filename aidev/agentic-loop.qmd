@@ -1,26 +1,254 @@
 ---
 title: "The agentic loop"
 subtitle: "Plan, act, observe, reflect"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# One turn at a time
 
-This page is a placeholder: the planned outline, not the article yet.
+A good mechanic does not fix a car in one go. They listen to the engine, change one thing, start it again and listen once more. Each turn is small; the skill is in deciding what to try next and in knowing when the job is done.
+
+An agent works the same way. The **agentic loop** has four steps: **plan** the next step, **act** by calling one tool, **observe** the result, and **reflect**: is the goal achieved? If not, and there is budget left, it goes round again. The loop is the beating heart of every agent, and it is surprisingly little code. What takes care is the question at the end of each turn, and the limits that stop a loop that will never finish.
+
+::: {.callout-tip}
+# Everyday example
+
+Looking for your keys. You plan ("check the coat"), act (put a hand in the pocket), observe (no keys) and reflect ("not done; try the kitchen"). You also have limits: after ten minutes you stop and take the spare set. An agent without that limit would still be searching the coat pocket tomorrow.
 :::
 
-# What this page will cover
+Why an agent should think before it acts, the ReAct idea and its research, is explained in [Agent architectures](/rag/agent-architectures.qmd#why-reason-before-you-act). This page is the developer's view: how to write the loop, how to decide when it stops, and how to test it.
 
-One turn of the loop at a time, and what decides when it stops.
+::: {.light-only}
+![The agentic loop: plan, act, observe, reflect; the verifier decides, and stop conditions end a runaway loop.](/images/aidev/agentic-loop-light.svg){#fig-aidev-agentic-loop fig-alt="Four cards in a row joined by arrows: Plan (choose the next step towards the goal), Act (call one tool through the action layer), Observe (read the result: output, error, test report) and Reflect (ask the verifier: is the goal achieved?). A dashed arrow runs back from Reflect to Plan, labelled not yet, and there is budget left: next turn. Below, under the heading The verifier decides, three chips: Done (tests, schema and criteria pass), Retry (try another step) and Ask a person (stuck or risky). Under the heading Stop conditions end a runaway loop, four chips: step limit, token budget, time limit, same action twice." .lightbox width="100%" fig-align="center"}
+:::
 
-- Plan, act, observe, reflect.
-- The "Goal achieved?" verifier: tests, schemas and criteria.
-- Stop, retry, or ask a human.
-- Step limits and budgets that stop a runaway loop.
-- Testing a loop with a fixed script of model replies.
+::: {.dark-only}
+![The agentic loop: plan, act, observe, reflect; the verifier decides, and stop conditions end a runaway loop.](/images/aidev/agentic-loop-dark.svg){#fig-aidev-agentic-loop-dark fig-alt="The same agentic loop diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+# The four steps
+
+**Plan.** The model sees the task, the instructions and what has happened so far, and proposes the next step, usually as a tool call. Some harnesses ask for a whole plan first and then work through it; most ask for one step at a time, because the world answers back after every step.
+
+**Act.** The harness runs the proposed call, after the [action policy](guardrails-and-safety.qmd) has checked it. One call per turn keeps the loop easy to follow and easy to stop.
+
+**Observe.** The result goes back into the context: the output of a command, an error message, a test report. Short, clear observations help the model far more than long ones. A thousand lines of log are an observation the model will mostly ignore; the three lines that matter are one it will use.
+
+**Reflect.** Someone has to answer the question "is the goal achieved?". The model can offer an opinion, but the answer should come from a **verifier**.
+
+# The verifier decides
+
+A verifier is a check that does not depend on the model's own judgement. For code, the best verifier is usually the test suite. For a structured answer it is a schema. For a document it may be a list of criteria, or a second model acting as a judge. The idea of verifiers in general is explored in [Tasks, verifiers and judges](/generative/tasks-verifiers-and-judges.qmd); in a loop, the verifier's answer is one of three:
+
+- **Done.** The tests pass, the output matches the schema, the criteria are met. Stop and release the result.
+- **Continue.** Not yet, but progress is possible. Go round again.
+- **Ask a person.** The agent is stuck, or about to do something outside the task. Stop and hand over, with a short report of what was tried.
+
+A loop whose only exit is the model saying "I am done" will sometimes stop too early, and sometimes never.
+
+# Limits, because some loops never end
+
+Even with a good verifier, some loops do not converge. The model misreads an error, tries the same fix again, or wanders off. Every loop needs **stop conditions** that are independent of both the model and the verifier:
+
+::: {tbl-colwidths="[24,40,36]"}
+
+| Limit | What it stops | A typical starting value |
+|---|---|---|
+| Step limit | A loop that keeps going round | 10 to 30 steps for a coding task |
+| Token budget | A run that quietly gets expensive | A fixed number of tokens, or money, per task |
+| Time limit | A run that waits for ever on a slow tool | Minutes, not hours |
+| Same action twice | A model stuck repeating itself | Stop, or force a different step |
+
+:::
+
+When a limit is reached, the loop should stop **politely**: save what it learned, say which limit it hit, and hand over to a person. Hitting a limit is not a crash; it is the harness doing its job.
+
+# A loop you can read
+
+The function `run_loop` below is the whole loop: plan, act, observe, reflect, with three stop conditions. The model is a **script**, a fixed list of replies, so the result is the same every time. Four short stories run through it.
+
+::: {.code-unit #ex-ai02-2 data-id="Ex#AI02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An agentic loop with a verifier and limits</div>
+<div class="code-unit-tags"><span class="code-unit-tag">agentic-loop</span> <span class="code-unit-tag">verifier</span> <span class="code-unit-tag">budget</span></div>
+</div>
+
+[Ex#AI02-2](#ex-ai02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def run_loop(model, verifier, tools, max_steps=6, token_budget=6000):
+    """One turn at a time: plan (model), act (tool), observe, reflect (verifier)."""
+    history, used, last = [], 0, None
+    for step in range(1, max_steps + 1):
+        call, tokens = model(history)                  # plan: the model proposes
+        used += tokens
+        if used > token_budget:
+            return "stop: token budget", step, used
+        if call == last:
+            return "stop: same action twice", step, used
+        last = call
+        result = tools[call[0]](*call[1:])             # act
+        history.append((call, result))                 # observe
+        verdict = verifier(history)                    # reflect
+        if verdict == "done":
+            return "done", step, used
+        if verdict == "ask":
+            return "stop: ask a person", step, used
+    return "stop: step limit", max_steps, used
+
+
+# A toy repository: one bug, fixed by one edit.
+repo = {"fixed": False}
+def run_tests():
+    return "all passed" if repo["fixed"] else "FAILED test_export_empty_list"
+def edit(path):
+    repo["fixed"] = path == "orders/export.py"
+    return "edited " + path
+TOOLS = {"run_tests": run_tests, "edit": edit}
+
+def verifier(history):
+    call, result = history[-1]
+    if result == "all passed":
+        return "done"
+    if call[0] == "edit" and not call[1].startswith("orders/"):
+        return "ask"                                   # editing outside the task
+    return "continue"
+
+def scripted(replies):
+    """A stand-in model: returns the next reply from a fixed script."""
+    it = iter(replies)
+    return lambda history: next(it)
+
+cases = {
+    "a good run": [(("run_tests",), 900), (("edit", "orders/export.py"), 1500), (("run_tests",), 900)],
+    "a wrong edit": [(("run_tests",), 900), (("edit", "billing/tax.py"), 1500)],
+    "a stuck model": [(("run_tests",), 900), (("edit", "orders/view.py"), 1500), (("run_tests",), 900), (("run_tests",), 900)],
+    "an expensive model": [(("run_tests",), 2500), (("edit", "orders/view.py"), 2500), (("run_tests",), 2500)],
+}
+for name, replies in cases.items():
+    repo["fixed"] = False
+    outcome, steps, used = run_loop(scripted(replies), verifier, TOOLS)
+    print(f"{name:<20} {outcome:<26} after {steps} steps, {used:>5} tokens")
+```
+:::
+
+
+Read the four lines from top to bottom:
+
+- **A good run** fixes the bug in three steps, and the verifier stops it as soon as the tests pass.
+- **A wrong edit** touches a file outside the `orders` folder, and the verifier stops to ask a person rather than continue.
+- **A stuck model** edits the wrong file, runs the tests, and then asks to run them again: the same action twice, so the loop stops.
+- **An expensive model** spends its budget before it finishes. The tokens counted include the call that broke the budget, which is why the total is above 6,000.
+
+# Testing a loop
+
+A loop that talks to a real model is hard to test: the replies change from run to run, and every run costs money. The trick is the one used above: replace the model with a **fixed script of replies** and test the harness, not the model. The tests then check the things you own: does it stop when the goal is reached, does it respect every limit, does it ask a person when it should.
+
+::: {.code-unit #ex-ai02-3 data-id="Ex#AI02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Unit tests for a loop, with scripted replies</div>
+<div class="code-unit-tags"><span class="code-unit-tag">testing</span> <span class="code-unit-tag">agentic-loop</span> <span class="code-unit-tag">deterministic</span></div>
+</div>
+
+[Ex#AI02-3](#ex-ai02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def run_loop(model, verifier, tools, max_steps=6, token_budget=6000):
+    """One turn at a time: plan (model), act (tool), observe, reflect (verifier)."""
+    history, used, last = [], 0, None
+    for step in range(1, max_steps + 1):
+        call, tokens = model(history)                  # plan: the model proposes
+        used += tokens
+        if used > token_budget:
+            return "stop: token budget", step, used
+        if call == last:
+            return "stop: same action twice", step, used
+        last = call
+        result = tools[call[0]](*call[1:])             # act
+        history.append((call, result))                 # observe
+        verdict = verifier(history)                    # reflect
+        if verdict == "done":
+            return "done", step, used
+        if verdict == "ask":
+            return "stop: ask a person", step, used
+    return "stop: step limit", max_steps, used
+
+
+# Testing a loop: fixed scripts in, expected outcomes out. No model, no network.
+def tools_for(repo):
+    def run_tests():
+        return "all passed" if repo["fixed"] else "1 failed"
+    def edit(path):
+        repo["fixed"] = path == "orders/export.py"
+        return "edited " + path
+    return {"run_tests": run_tests, "edit": edit}
+
+def verifier(history):
+    return "done" if history[-1][1] == "all passed" else "continue"
+
+def scripted(replies):
+    it = iter(replies)
+    return lambda history: next(it)
+
+T, E = ("run_tests",), ("edit", "orders/export.py")
+W1, W2 = ("edit", "orders/a.py"), ("edit", "orders/b.py")
+tests = [
+    ("stops as soon as the goal is reached", [(T, 500), (E, 500), (T, 500), (T, 500)], dict(), "done"),
+    ("never exceeds the step limit", [(T, 100), (W1, 100), (T, 100), (W2, 100), (T, 100)] * 2, dict(max_steps=4), "stop: step limit"),
+    ("stops when the budget runs out", [(T, 3000), (W1, 3000), (T, 3000)], dict(token_budget=5000), "stop: token budget"),
+    ("stops a model that repeats itself", [(T, 100), (T, 100)], dict(), "stop: same action twice"),
+]
+passed = 0
+for name, replies, kwargs, expected in tests:
+    got, steps, used = run_loop(scripted(replies), verifier, tools_for({"fixed": False}), **kwargs)
+    ok = got == expected
+    passed += ok
+    print(("PASS " if ok else "FAIL ") + f"{name:<36} -> {got}")
+print(f"{passed}/{len(tests)} tests passed")
+```
+:::
+
+
+These tests run in milliseconds and never call a model. They belong in the same test suite as the rest of the code, and they catch the expensive mistakes: a loop that ignores its budget is a bug, whatever model is behind it. Testing the *model's* choices across many tasks is a different job, done with evals, in [Evals for agents](evals-for-agents.qmd).
+
+# FAQ
+
+## Should the model plan all the steps first, or one at a time?
+
+For short tasks, one at a time works well, because each observation can change the next step. For long tasks, a short plan written first, then followed and revised, keeps the agent on track. Many harnesses do both: a plan in memory, and one step per turn.
+
+## How many steps is too many?
+
+There is no single number. Start with a limit that is a little above what a good run needs, and look at the traces of runs that hit it. A run that needs fifty steps for a two-step job is a signal about the instructions or the tools, not a reason to raise the limit.
+
+## Can the model be its own verifier?
+
+It can help, by checking its own output against criteria. But a check that the model writes and the model grades is weak. Prefer something outside the model, tests, schemas, real data, and use a model as a judge only where nothing else can decide.
 
 # See also
 
 - [The agent harness](agent-harness.qmd)
 - [Lab#AI02-1: A tiny agentic loop](ai02-1.qmd)
-- [Agent architectures](/rag/agent-architectures.qmd#why-reason-before-you-act)
+- [Agent architectures](/rag/agent-architectures.qmd), reasoning and acting as a concept
+- [Tasks, verifiers and judges](/generative/tasks-verifiers-and-judges.qmd)
+- [Agent challenges](/rag/agent-challenges.qmd), reliability over long tasks
+
+# References
+
+1. Yao, S. et al. (2022). [ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629){.external target="_blank"}.
+2. Anthropic. [Building effective agents](https://www.anthropic.com/research/building-effective-agents){.external target="_blank"}.

@@ -1,22 +1,229 @@
 ---
 title: "Context engineering for coding agents"
+subtitle: "What the agent sees on every turn"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The briefing before the job
 
-This page is a placeholder: the planned outline, not the article yet.
+Before a surgeon starts, the team runs through a short briefing: the patient, the procedure, the risks, the instruments. Not the hospital's history, not every past operation. A briefing that is too short misses something vital; one that is too long buries it.
+
+**Context engineering** is writing that briefing for an agent, on every turn. The model knows only what is in its context window: the instructions, the task, the files you load, the tool results so far. What you put there, in what order, and what you leave out, decides more about the agent's behaviour than almost anything else you control. Prompting is writing one good message; context engineering is designing the whole set of things the model sees, for every task, and keeping it in a budget.
+
+::: {.callout-tip}
+# Everyday example
+
+Packing for a weekend trip with hand luggage only. Some things always go in (documents, phone charger). Some depend on the trip (a swimsuit for the beach, boots for the mountains). And when the bag is full, something stays at home. Packing the whole wardrobe is not an option, and nor is packing at random.
 :::
 
-# What this page will cover
+Why long contexts hurt, the *context rot* problem, compaction and the cache, is explained from the model's side in [LLMs for agents](/rag/llms-for-agents.qmd#context-engineering). This page is the developer's side: the files you write, what to load for each task, and a budget to keep it all in.
 
-The files and habits a developer uses to decide what an agent can see.
+# Three kinds of instructions
 
-- Writing and versioning `AGENTS.md`, rules and skills.
-- What to load for each task.
-- A context budget for each task.
+Most coding agents read instructions from files kept in the repository. The names differ between tools; the ideas are the same.
+
+::: {tbl-colwidths="[20,40,40]"}
+
+| Kind | What it holds | When it is loaded |
+|---|---|---|
+| `AGENTS.md` | How this project works: build and test commands, code style, boundaries | Always, at the start of every task in the repository |
+| Rules | Short, scoped instructions: "in `web/`, use function components" | When the agent works on matching files or tasks |
+| Skills | A packaged procedure for one kind of job, with its own instructions and sometimes scripts | Only the name and description at first; the full skill when the task needs it |
+
+:::
+
+## AGENTS.md
+
+`AGENTS.md` is an open format: a plain Markdown file at the root of a repository, written for agents the way a README is written for people. Keep it short, concrete and true. Commands should be copy-and-paste correct; rules should be ones you would enforce in a code review.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">An AGENTS.md for a small project</div>
+<div class="code-unit-tags"><span class="code-unit-tag">agents-md</span> <span class="code-unit-tag">instructions</span> <span class="code-unit-tag">boundaries</span></div>
+</div>
+
+``` markdown
+# AGENTS.md
+
+## Project
+Orders service: a Spring Boot API (Java 21) and a React front end.
+
+## Build and test
+- Back end: `./mvnw test` (all tests must pass before a pull request)
+- Front end: `npm test` in `web/`
+- Run one test: `./mvnw test -Dtest=OrderExportTest`
+
+## Code style
+- Constructor injection only; no field injection.
+- One public class per file; tests mirror the package of the class.
+
+## Boundaries
+- Never edit files in `db/migrations/`; ask instead.
+- Never push to `main`; open a pull request from a branch.
+- Do not add dependencies without saying why in the pull request.
+```
+:::
+
+
+A few habits that help:
+
+- **Commands, not descriptions.** "Run `./mvnw test`" beats "we use Maven".
+- **Boundaries are explicit.** What the agent must never do, and what to do instead ("ask instead", "open a pull request").
+- **Short.** Every line is paid for on every task. If a section is only needed for some tasks, it belongs in a rule or a skill.
+- **Versioned and reviewed.** It lives in the repository, so changes go through pull requests like any other code. When the agent's behaviour changes, `git log AGENTS.md` is one of the first places to look.
+
+## Skills
+
+A **skill** is a folder with a `SKILL.md` file: a name, a one-line description that says *when* to use it, and the instructions. The agent sees only the names and descriptions of all its skills at the start, which costs a few tokens each, and loads a full skill only when the task matches. This is called **progressive disclosure**: a short index always, the details on demand.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A skill for fixing a failing test</div>
+<div class="code-unit-tags"><span class="code-unit-tag">skills</span> <span class="code-unit-tag">progressive-disclosure</span> <span class="code-unit-tag">instructions</span></div>
+</div>
+
+``` markdown
+---
+name: fix-failing-test
+description: Use when a test fails. Reproduce it, find the smallest change that makes it pass, and run the whole suite again.
+---
+
+# Fixing a failing test
+
+1. Run only the failing test and read the first error, not the whole log.
+2. Find the code under test; read it before changing anything.
+3. Make the smallest change that makes the test pass. Do not edit the test
+   unless the test itself is wrong, and say so if it is.
+4. Run the whole suite. If something else breaks, undo and think again.
+5. In the pull request, write one sentence on the cause and one on the fix.
+```
+:::
+
+
+The description does most of the work. "Use when a test fails" tells the agent exactly when to open this skill; "Testing helper" would not.
+
+# What to load for each task
+
+On every task, the harness decides what goes into the window. A simple order of priority works well:
+
+1. **Always:** the system prompt and `AGENTS.md`.
+2. **The index:** names and descriptions of the skills and tools.
+3. **What matches the task:** the one or two skills that fit, the rules for the files in play.
+4. **The material:** the files the task is about, most relevant first.
+5. **History:** earlier steps and tool results, summarised when they grow.
+
+The cell below builds the context for one task. It picks the skills whose description matches the task, then adds files in order of priority until the budget is full. Run it, then change the task or the budget.
+
+::: {.code-unit #ex-ai02-4 data-id="Ex#AI02-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Loading only what the task needs</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context</span> <span class="code-unit-tag">skills</span> <span class="code-unit-tag">budget</span></div>
+</div>
+
+[Ex#AI02-4](#ex-ai02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Choosing what goes into the context for one task.
+# Sizes are in tokens; the numbers are realistic but made up.
+
+ALWAYS = [("system prompt", 900), ("AGENTS.md", 650)]
+
+SKILLS = {   # name: (description, size of the full skill)
+    "fix-failing-test": ("use when a test fails reproduce fix run suite", 700),
+    "write-migration":  ("use when the database schema changes migration", 900),
+    "release-notes":    ("use when writing release notes changelog", 600),
+    "react-component":  ("use when building a react component front end", 1100),
+}
+FILES = {"OrderExport.java": 2400, "OrderExportTest.java": 1300,
+         "OrderController.java": 3100, "pom.xml": 1800, "README.md": 1500}
+
+def pick_skills(task):
+    words = set(task.lower().split())
+    return [n for n, (desc, _) in SKILLS.items() if words & set(desc.split()) - {"use", "when", "a", "the"}]
+
+def build_context(task, files_wanted, budget):
+    items = list(ALWAYS)
+    items += [("skill index (names + descriptions)", 15 * len(SKILLS))]
+    items += [("skill: " + s, SKILLS[s][1]) for s in pick_skills(task)]
+    items += [("file: " + f, FILES[f]) for f in files_wanted]       # in priority order
+    loaded, dropped, used = [], [], 0
+    for name, size in items:
+        if used + size <= budget:
+            loaded.append((name, size)); used += size
+        else:
+            dropped.append((name, size))
+    return loaded, dropped, used
+
+task = "the export test fails on an empty list"
+wanted = ["OrderExportTest.java", "OrderExport.java", "OrderController.java", "README.md"]
+for budget in (8000, 6500):
+    loaded, dropped, used = build_context(task, wanted, budget)
+    print(f"budget {budget}: loaded {used} tokens")
+    for name, size in loaded:
+        print(f"   + {name:<36} {size:>5}")
+    for name, size in dropped:
+        print(f"   - {name:<36} {size:>5}  (dropped)")
+```
+:::
+
+
+With 8,000 tokens the large controller does not fit, but the smaller README after it does: the packer skips what does not fit and keeps going. With 6,500, the controller and the README both stay out, but the test and the code under test, the two files that matter most, are still in. That is the point of putting files in order of priority: when the budget is tight, the least important material is what goes. Notice also that only one of the four skills was loaded: the other three cost 15 tokens each in the index, not their full size.
+
+# A context budget
+
+It helps to think of the window as a budget with lines, like a household budget, rather than a bag to fill:
+
+::: {tbl-colwidths="[30,20,50]"}
+
+| Line | Share of the window | Note |
+|---|---|---|
+| System prompt and `AGENTS.md` | about 5 % | Stable; cache it |
+| Skills and tool descriptions | about 5 % | The index always; full text on demand |
+| Task material (files, documents) | 40 to 60 % | Most relevant first |
+| History and tool results | 20 to 40 % | Summarise or trim as it grows |
+| Room for the reply | 10 % or more | A reply that is cut off is a failed step |
+
+:::
+
+The exact shares do not matter. What matters is that you decide them, rather than finding out at step twenty that the window is full of old logs.
+
+# FAQ
+
+## If the model has a million-token window, why bother?
+
+Because a full window is slower, costs more on every turn, and makes the model worse at finding what matters. A large window is room to manoeuvre, not a reason to stop choosing.
+
+## What is the difference between AGENTS.md and a system prompt?
+
+The system prompt is written by whoever built the agent and is the same in every project. `AGENTS.md` is written by the project's team and travels with the code. A coding agent typically combines both.
+
+## Should I write instructions for the agent or for people?
+
+Both read better when the instructions are clear. Many teams find that writing `AGENTS.md` improves their README too, because it forces them to write the commands down correctly.
 
 # See also
 
-- [LLMs for agents](/rag/llms-for-agents.qmd), context engineering, context rot and compaction as concepts
+- [LLMs for agents](/rag/llms-for-agents.qmd), context rot, compaction and the cache
+- [Prompting as a specification](prompting-as-a-specification.qmd)
 - [Lab#AI02-3: A context budget for a task](ai02-3.qmd)
+- [The agent harness](agent-harness.qmd), where instructions live
+- [MCP and tools in practice](mcp-and-tools-in-practice.qmd), what tool descriptions cost
+
+# References
+
+1. [AGENTS.md](https://agents.md/){.external target="_blank"}: a simple, open format for guiding coding agents.
+2. Anthropic. [Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents){.external target="_blank"}.
+3. Anthropic. [Agent Skills](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview){.external target="_blank"}.

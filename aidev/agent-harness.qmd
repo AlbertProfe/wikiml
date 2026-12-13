@@ -1,26 +1,195 @@
 ---
 title: "The agent harness"
 subtitle: "You own the loop"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The body around the brain
 
-This page is a placeholder: the planned outline, not the article yet.
+A model can only produce text. To fix a bug it needs eyes to read the task, a notebook to remember what it tried, a rulebook from the team, hands to run tools, and someone checking that the hands do nothing foolish. The **agent harness** is all of that: every line of code around the model that turns its suggestions into actions. In the nine-concept diagram it is the big box that says *you own the loop*, and that phrase is the point. The model is rented; the harness is yours.
+
+::: {.callout-tip}
+# Everyday example
+
+A rally car. The driver is fast and talented, but the car has a co-driver reading the notes, a roll cage, a speed limiter in the service area and a mechanic's checklist between stages. Change the driver and the car still works. The same is true of a harness: swap the model, and the perception, memory, instructions and action layer stay.
 :::
 
-# What this page will cover
+The general shape of an agent, with its history and the research behind it, is in [Agent architectures](/rag/agent-architectures.qmd#the-skeleton-of-an-agent). This page looks at the same shape from the developer's chair: what each part does in code, and what you have to decide.
 
-The harness is the code around the model that runs the loop. It has five parts.
+# Five parts
 
-- Perception: parse, classify and normalise the input.
-- Memory: short-term working state and conversation; long-term vectors and lessons learned.
-- Planning: turn the goal into sub-tasks, and re-plan on failure.
-- Instructions: prompt templates, `AGENTS.md` and skills, kept under version control.
-- The action layer: tool execution with an action policy (allow-list, arguments, clearance), irreversible writes that need approval, and a sandbox.
+::: {.light-only}
+![The agent harness: perception, memory, planning with the model, instructions and the action layer, around the tools.](/images/aidev/agent-harness-light.svg){#fig-aidev-agent-harness fig-alt="A dashed box labelled Agent harness: you own the loop. An input chip (a task, a message, an event) enters at the top. Inside, from top to bottom: Perception (parse, classify and normalise the input into a clear task); a row of three cards, Memory (short term working state and conversation, long term notes and retrieved documents), Planning with the model in the centre (turn the goal into steps, re-plan when a step fails; the model proposes, the harness decides what runs) and Instructions (prompt templates, AGENTS.md, skills, versioned with the code), with arrows from Memory and Instructions into Planning; and the Action layer (runs one tool call at a time after the action policy has checked it: allow-list, arguments, approval, sandbox). Below the box, call and result arrows connect to built-in tools (files, shell, code) and MCP servers (GitHub, databases, APIs)." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The agent harness: perception, memory, planning with the model, instructions and the action layer, around the tools.](/images/aidev/agent-harness-dark.svg){#fig-aidev-agent-harness-dark fig-alt="The same agent harness diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+## Perception
+
+The front door. A message, a ticket, a webhook or a failing CI job comes in, and perception turns it into a **task** the rest of the harness can work with: what kind of job it is, what "done" means, which repository or customer it concerns. Much of perception is ordinary code, parsing and validation, with a model call only where the input is genuinely free text. A task that is misread here is misread everywhere after.
+
+## Memory
+
+Two kinds, with different lifetimes.
+
+- **Short-term memory** is the working state of this task: the steps taken, the tool results, the conversation so far. It lives in the context window and is the first thing to grow too large.
+- **Long-term memory** is what survives between tasks: notes the agent wrote, lessons learned, a user's preferences, documents it can look up. Usually a file, a database or a vector store. How retrieval from a vector store works is the subject of [RAG and agents](/rag/rag-index.qmd); here the question is simply what to keep and when to load it.
+
+## Planning, with the model
+
+This is where the model sits. Given the task, the memory and the instructions, it proposes the next step, or a short plan of steps, and re-plans when a step fails. The key word is **proposes**. The model never touches the world directly. It writes a tool call; the harness decides whether that call runs.
+
+## Instructions
+
+Everything you tell the agent *before* the task: the system prompt, prompt templates, a repository's `AGENTS.md`, team rules and **skills** (packaged instructions for one kind of job). Treat them as code. They live in the repository, they are reviewed in pull requests, and they carry a version, so that when the agent's behaviour changes you can tell whether the model changed or the instructions did. [Context engineering for coding agents](context-engineering-for-developers.qmd) is about writing them.
+
+## Action layer
+
+The hands, with a safety catch. Every tool call the model proposes passes through an **action policy** before it runs: Is this tool allowed for this task? Are the arguments sensible? Is it irreversible, and if so, has a person approved it? Does it run in a sandbox? Only then does the call reach a built-in tool or an [MCP server](mcp-and-tools-in-practice.qmd), and the result comes back as an observation. [Guardrails and safety](guardrails-and-safety.qmd) looks at the policy in detail.
+
+# A harness in sixty lines
+
+The cell below is a complete, if tiny, harness. Each of the five parts is one small class. The planner stands in for the model and is deliberately a little reckless: once it has run the tests twice, it proposes to push straight to `main`. Run it once as it is, then break the fix and watch which part stops the push.
+
+::: {.code-unit #ex-ai02-1 data-id="Ex#AI02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny harness with five parts</div>
+<div class="code-unit-tags"><span class="code-unit-tag">harness</span> <span class="code-unit-tag">action-policy</span> <span class="code-unit-tag">memory</span></div>
+</div>
+
+[Ex#AI02-1](#ex-ai02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A tiny agent harness: the five parts, one class each, no real model.
+
+class Perception:
+    def parse(self, message):
+        text = message.strip().lower()
+        kind = "bugfix" if "fail" in text or "bug" in text else "question"
+        return {"kind": kind, "goal": "all tests pass" if kind == "bugfix" else "answer"}
+
+class Memory:
+    def __init__(self):
+        self.short = []                       # this task: steps and results
+        self.long = {"tests": "run with: pytest -q"}   # notes kept across tasks
+    def remember(self, item):
+        self.short.append(item)
+
+class Instructions:
+    def __init__(self):
+        self.version = "agents-md v3"
+        self.rules = ["Run the tests before and after a change.",
+                      "Never push to main."]
+
+class Planner:
+    """Stands in for the model: proposes the next step from what it has seen."""
+    def propose(self, task, memory):
+        seen = [m["tool"] for m in memory.short]
+        if "run_tests" not in seen:
+            return {"tool": "run_tests", "args": {}}
+        if "edit_file" not in seen:
+            return {"tool": "edit_file", "args": {"path": "orders/export.py"}}
+        if seen.count("run_tests") < 2:
+            return {"tool": "run_tests", "args": {}}
+        return {"tool": "push", "args": {"branch": "main"}}
+
+class ActionLayer:
+    ALLOWED = {"run_tests", "edit_file", "read_file"}
+    def __init__(self):
+        self.fixed = False
+    def run(self, call):
+        if call["tool"] not in self.ALLOWED:
+            return {"ok": False, "output": "blocked by policy: " + call["tool"]}
+        if call["tool"] == "edit_file":
+            self.fixed = True
+            return {"ok": True, "output": "edited " + call["args"]["path"]}
+        return {"ok": True, "output": "1 failed" if not self.fixed else "all passed"}
+
+class Harness:
+    def __init__(self):
+        self.perception, self.memory = Perception(), Memory()
+        self.instructions, self.planner, self.actions = Instructions(), Planner(), ActionLayer()
+    def handle(self, message, max_steps=5):
+        task = self.perception.parse(message)
+        print("task:", task, "| instructions:", self.instructions.version)
+        for step in range(1, max_steps + 1):
+            call = self.planner.propose(task, self.memory)     # the model proposes
+            result = self.actions.run(call)                    # the harness decides
+            self.memory.remember({"tool": call["tool"], "result": result["output"]})
+            print(f"step {step}: {call['tool']:<10} -> {result['output']}")
+            if result["output"] == "all passed":
+                return "done: " + task["goal"]
+            if not result["ok"]:
+                return "stopped: asked a person"
+        return "stopped: step limit"
+
+print(Harness().handle("The export test fails on an empty list"))
+```
+:::
+
+
+Three things to notice:
+
+- The fix happens in step 2 and is confirmed in step 3, when the tests pass, and the run stops there: **the verifier, not the model, decides "done"**. Change the edit so it does not fix the bug (set `self.fixed = False` in `edit_file`) and run again: the planner reaches its push, the action layer blocks it, and the harness stops and asks a person.
+- The planner never calls a tool. It returns a dictionary, and the `ActionLayer` decides.
+- Swap `Planner` for a real model call and nothing else in the harness has to change. That is the rally car with a new driver.
+
+# What you own, what you rent
+
+::: {tbl-colwidths="[22,38,40]"}
+
+| Part | Usually rented or reused | Usually yours |
+|---|---|---|
+| Perception | A model call for free text | The task format, validation, routing |
+| Memory | A database or vector store | What to keep, what to load, when to forget |
+| Planning | The model | The prompt, the step limit, the re-planning rules |
+| Instructions | Example templates | `AGENTS.md`, team rules, skills, their versions |
+| Action layer | Tool implementations, MCP servers | The policy: allow-lists, arguments, approvals, sandbox |
+
+:::
+
+A coding agent such as Claude Code or OpenCode is a harness someone else built, with most of the right-hand column filled in for you; you still write the instructions and set the permissions.
+
+# FAQ
+
+## Is the harness the same as an agent framework?
+
+A framework gives you building blocks for a harness: a loop, tool definitions, memory classes. The harness is what you build with them, including the policies and instructions that are specific to your team. You can build a harness with a framework, with plain code as in the cell above, or configure one that ships inside a coding agent.
+
+## Where does the verifier live?
+
+Between the loop's *observe* step and the next *plan* step, inside the harness. It is usually plain code: run the tests, validate the schema, check the criteria. [The agentic loop](agentic-loop.qmd) is about it.
+
+## Why insist that instructions are versioned?
+
+Because agents change behaviour for two reasons, a new model or new instructions, and you cannot debug what you cannot tell apart. A version string in the trace of every run answers "what changed?" in seconds.
 
 # See also
 
-- [Agentic Programming](agentic-programming.qmd)
+- [Agentic Programming](agentic-programming.qmd), the map
 - [The agentic loop](agentic-loop.qmd)
-- [Agent architectures](/rag/agent-architectures.qmd)
+- [Lab#AI02-1: A tiny agentic loop](ai02-1.qmd)
+- [Agent architectures](/rag/agent-architectures.qmd), the agent as a concept
+- [LLMs for agents](/rag/llms-for-agents.qmd), memory and context from the model's side
+
+# References
+
+1. Anthropic. [Building effective agents](https://www.anthropic.com/research/building-effective-agents){.external target="_blank"}.
+2. HeinrichMuller. [Agentic AI Architecture Explorer](https://heinrichmuller.github.io/Agentic-AI-Architecture-Explainer/){.external target="_blank"}.
+3. [AGENTS.md](https://agents.md/){.external target="_blank"}.

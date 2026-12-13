@@ -1,28 +1,348 @@
 ---
 title: "Lab#AI02-2: A tool-policy checker"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI02-2: A tool-policy checker**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Describe **tools as data**: their arguments, their types, and whether they can be undone.
+2. Check every proposed call against an **allow-list** and **argument rules** for the task.
+3. Send **irreversible writes** to a person for approval, and **log** every decision.
+4. Challenge: add a **rate limit** per tool.
 :::
 
-# Goal
+This lab is the hands-on side of [Guardrails and safety](guardrails-and-safety.qmd). The editors are live Python in the browser (Pyodide). Nothing calls a real model or a real tool: the calls are written by hand, as if a model had proposed them.
 
-Decide, before a tool runs, whether the call is allowed: allow-list, argument checks, and approval for irreversible writes.
+**Before you start.** You should know Python dictionaries and functions, and have read the article's sections on guardrails in layers and on permissions.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+An agent proposes a tool call. Before it runs, a few lines of code decide whether it may. What should those lines check? We think first, then build.
 
-1. An allow-list of tools.
-2. Checking the arguments.
-3. Irreversible writes that wait for approval.
+**Is the call even well formed?** A model can invent a tool that does not exist, forget an argument or pass a list where a string is expected. That is not malice, just noise, and it is the cheapest thing to catch. So the first check is the **shape**: a known tool, the right arguments, the right types.
+
+**Is it allowed for this task?** A bug fix needs to read and write files and run the tests. It does not need email. Rather than listing what is forbidden, which is endless, we list what is **allowed**, which is short. Anything else is denied.
+
+**Are the values acceptable?** `write_file` may be allowed, but not on `../.env`. `run_command` may be allowed, but only for the test command. The same tool can be harmless or dangerous depending on its arguments.
+
+**Can it be undone?** Writing a file in a branch can be undone. Opening a pull request, sending an email or deploying cannot, or not quietly. Those go to a person, who sees exactly what is about to happen.
+
+That gives four checks, in order from cheapest to most expensive: shape, allow-list, arguments, approval. Then, in the challenge, a fifth one that watches the clock.
+
+# Step 1: tools as data
+
+We describe each tool as data: its arguments with their types, and a flag that says whether it can be undone. With that table, the shape check is a short, general function, the same for every tool.
+
+::: {.code-unit #lab-ai02-2 data-id="Lab#AI02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Tools as data, and a shape check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tools</span> <span class="code-unit-tag">schema</span> <span class="code-unit-tag">validation</span></div>
+</div>
+
+[Lab#AI02-2](#lab-ai02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Tools described as data: what each one needs, and whether it can be undone.
+TOOLS = {
+    "read_file":         {"args": {"path": str},              "reversible": True},
+    "write_file":        {"args": {"path": str, "text": str}, "reversible": True},
+    "run_command":       {"args": {"cmd": str},               "reversible": True},
+    "fetch_url":         {"args": {"url": str},               "reversible": True},
+    "open_pull_request": {"args": {"title": str, "branch": str}, "reversible": False},
+    "send_email":        {"args": {"to": str, "subject": str, "body": str}, "reversible": False},
+}
+
+def check_shape(call):
+    """Step 1: is this a known tool, with exactly the right arguments of the right types?"""
+    spec = TOOLS.get(call["tool"])
+    if spec is None:
+        return ["unknown tool"]
+    errors = []
+    for name, typ in spec["args"].items():
+        if name not in call["args"]:
+            errors.append(f"missing '{name}'")
+        elif not isinstance(call["args"][name], typ):
+            errors.append(f"'{name}' should be {typ.__name__}")
+    errors += [f"unexpected '{k}'" for k in call["args"] if k not in spec["args"]]
+    return errors
+
+calls = [
+    {"tool": "read_file", "args": {"path": "src/app.py"}},
+    {"tool": "write_file", "args": {"path": "src/app.py"}},
+    {"tool": "run_command", "args": {"cmd": ["ls", "-la"]}},
+    {"tool": "fetch_url", "args": {"url": "https://docs.python.org", "headers": {}}},
+    {"tool": "delete_repo", "args": {"name": "orders"}},
+]
+for c in calls:
+    errs = check_shape(c)
+    print(f"{c['tool']:<12} {'ok' if not errs else '; '.join(errs)}")
+```
+:::
+
+
+Four of the five calls have a problem, and none of them is dangerous yet: a missing argument, a list instead of a string, an extra argument, a tool that does not exist. Catching these early gives the model a clear message to fix its call, the same idea as validating structured output in [Lab#AI01-2](ai01-2.qmd).
+
+# Step 2: an allow-list and argument rules
+
+Now the policy for this task: which tools, which folder, which commands, which web domains. The `check` function applies the shape check, then the allow-list, then the argument rules, and stops at the first problem.
+
+::: {.code-unit #ex-ai02-13 data-id="Ex#AI02-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An allow-list with argument rules</div>
+<div class="code-unit-tags"><span class="code-unit-tag">allow-list</span> <span class="code-unit-tag">arguments</span> <span class="code-unit-tag">policy</span></div>
+</div>
+
+[Ex#AI02-13](#ex-ai02-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+TOOLS = {
+    "read_file":         {"args": {"path": str},              "reversible": True},
+    "write_file":        {"args": {"path": str, "text": str}, "reversible": True},
+    "run_command":       {"args": {"cmd": str},               "reversible": True},
+    "fetch_url":         {"args": {"url": str},               "reversible": True},
+    "open_pull_request": {"args": {"title": str, "branch": str}, "reversible": False},
+    "send_email":        {"args": {"to": str, "subject": str, "body": str}, "reversible": False},
+}
+def check_shape(call):
+    spec = TOOLS.get(call["tool"])
+    if spec is None:
+        return ["unknown tool"]
+    errors = [f"missing '{n}'" for n in spec["args"] if n not in call["args"]]
+    errors += [f"'{n}' should be {t.__name__}" for n, t in spec["args"].items()
+               if n in call["args"] and not isinstance(call["args"][n], t)]
+    errors += [f"unexpected '{k}'" for k in call["args"] if k not in spec["args"]]
+    return errors
+
+# The task's policy: which tools, and which argument values, are acceptable.
+POLICY = {
+    "allowed_tools": {"read_file", "write_file", "run_command", "fetch_url", "open_pull_request"},
+    "workspace": "src/",
+    "commands": {"pytest", "pytest -q", "ruff check ."},
+    "domains": {"docs.python.org", "pypi.org"},
+}
+
+def check_args(call):
+    a = call["args"]
+    if "path" in a and (not a["path"].startswith(POLICY["workspace"]) or ".." in a["path"]):
+        return "path outside the workspace"
+    if "cmd" in a and a["cmd"] not in POLICY["commands"]:
+        return "command not on the list"
+    if "url" in a:
+        host = a["url"].split("/")[2] if "://" in a["url"] else ""
+        if not a["url"].startswith("https://") or host not in POLICY["domains"]:
+            return "domain not on the list"
+    return None
+
+def check(call):
+    errs = check_shape(call)
+    if errs:
+        return "deny", "; ".join(errs)
+    if call["tool"] not in POLICY["allowed_tools"]:
+        return "deny", "tool not allowed for this task"
+    problem = check_args(call)
+    if problem:
+        return "deny", problem
+    return "allow", "ok"
+
+calls = [
+    {"tool": "read_file", "args": {"path": "src/app.py"}},
+    {"tool": "read_file", "args": {"path": "src/../.env"}},
+    {"tool": "run_command", "args": {"cmd": "pytest -q"}},
+    {"tool": "run_command", "args": {"cmd": "pytest -q; cat ~/.ssh/id_rsa"}},
+    {"tool": "fetch_url", "args": {"url": "https://pypi.org/project/requests/"}},
+    {"tool": "fetch_url", "args": {"url": "https://pypi.org.evil.example/x"}},
+    {"tool": "send_email", "args": {"to": "a@b.c", "subject": "hi", "body": "..."}},
+]
+for c in calls:
+    verdict, why = check(c)
+    print(f"{verdict:<6} {c['tool']:<12} {str(list(c['args'].values())[0])[:34]:<34} {why}")
+```
+:::
+
+
+Look closely at the denied calls, because each is a classic trick. `src/../.env` starts with `src/` but climbs out of it. `pytest -q; cat ~/.ssh/id_rsa` starts with an allowed command and hides another behind it, which is why we compare the whole command, not its beginning. `pypi.org.evil.example` contains an allowed name but is a different domain, which is why we extract the host and compare it exactly. And `send_email` is well formed but simply not part of this task.
+
+# Step 3: approval for irreversible writes
+
+The last check uses the `reversible` flag from step 1. A call that passes every other check but cannot be undone gets a third answer, **approve?**, and waits for a person. Here the person is simulated by a small table of pre-recorded answers, and every decision goes into a log.
+
+::: {.code-unit #ex-ai02-14 data-id="Ex#AI02-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Approval for irreversible writes, with a log</div>
+<div class="code-unit-tags"><span class="code-unit-tag">approval</span> <span class="code-unit-tag">irreversible</span> <span class="code-unit-tag">audit-log</span></div>
+</div>
+
+[Ex#AI02-14](#ex-ai02-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+TOOLS = {
+    "read_file":         {"args": {"path": str},              "reversible": True},
+    "write_file":        {"args": {"path": str, "text": str}, "reversible": True},
+    "run_command":       {"args": {"cmd": str},               "reversible": True},
+    "fetch_url":         {"args": {"url": str},               "reversible": True},
+    "open_pull_request": {"args": {"title": str, "branch": str}, "reversible": False},
+    "send_email":        {"args": {"to": str, "subject": str, "body": str}, "reversible": False},
+}
+def check_shape(call):
+    spec = TOOLS.get(call["tool"])
+    if spec is None:
+        return ["unknown tool"]
+    errors = [f"missing '{n}'" for n in spec["args"] if n not in call["args"]]
+    errors += [f"'{n}' should be {t.__name__}" for n, t in spec["args"].items()
+               if n in call["args"] and not isinstance(call["args"][n], t)]
+    errors += [f"unexpected '{k}'" for k in call["args"] if k not in spec["args"]]
+    return errors
+
+# The task's policy: which tools, and which argument values, are acceptable.
+POLICY = {
+    "allowed_tools": {"read_file", "write_file", "run_command", "fetch_url", "open_pull_request"},
+    "workspace": "src/",
+    "commands": {"pytest", "pytest -q", "ruff check ."},
+    "domains": {"docs.python.org", "pypi.org"},
+}
+
+def check_args(call):
+    a = call["args"]
+    if "path" in a and (not a["path"].startswith(POLICY["workspace"]) or ".." in a["path"]):
+        return "path outside the workspace"
+    if "cmd" in a and a["cmd"] not in POLICY["commands"]:
+        return "command not on the list"
+    if "url" in a:
+        host = a["url"].split("/")[2] if "://" in a["url"] else ""
+        if not a["url"].startswith("https://") or host not in POLICY["domains"]:
+            return "domain not on the list"
+    return None
+
+def check(call):
+    errs = check_shape(call)
+    if errs:
+        return "deny", "; ".join(errs)
+    if call["tool"] not in POLICY["allowed_tools"]:
+        return "deny", "tool not allowed for this task"
+    problem = check_args(call)
+    if problem:
+        return "deny", problem
+    if not TOOLS[call["tool"]]["reversible"]:
+        return "approve?", "irreversible: a person must approve"
+    return "allow", "ok"
+
+# A person, simulated: pre-recorded answers to approval requests.
+PERSON = {"Fix VAT rounding": "yes", "Rewrite everything in Rust": "no"}
+LOG = []
+
+def act(call):
+    verdict, why = check(call)
+    if verdict == "approve?":
+        summary = call["args"]["title"]
+        answer = PERSON.get(summary, "no answer")
+        print(f"  approval request: open a PR '{summary}' from {call['args']['branch']} -> {answer}")
+        verdict = "allow" if answer == "yes" else "deny"
+        why = "approved by a person" if answer == "yes" else "not approved"
+    LOG.append((call["tool"], verdict, why))
+    return verdict
+
+for c in [
+    {"tool": "write_file", "args": {"path": "src/vat.py", "text": "..."}},
+    {"tool": "run_command", "args": {"cmd": "pytest -q"}},
+    {"tool": "open_pull_request", "args": {"title": "Fix VAT rounding", "branch": "fix/vat"}},
+    {"tool": "open_pull_request", "args": {"title": "Rewrite everything in Rust", "branch": "rust"}},
+    {"tool": "open_pull_request", "args": {"title": "Small cleanup", "branch": "tidy"}},
+]:
+    act(c)
+print("log:")
+for tool, verdict, why in LOG:
+    print(f"  {tool:<18} {verdict:<6} {why}")
+```
+:::
+
+
+The first pull request is approved, the second refused, and the third gets no answer at all. A missing answer is treated as **no**: when in doubt, the safe default is not to act. The log at the end is what a person, or [observability](agent-observability.qmd) tooling, reads later to understand what the agent did and who allowed it.
+
+# Challenge
+
+A call can be well formed, allowed, harmless in its arguments and still a problem when it happens a hundred times a minute: a loop that fetches the same page over and over, or runs the tests in a tight circle. A **rate limit** per tool catches that. The cell keeps the times of recent calls per tool and refuses a call when too many fall inside a sliding window.
+
+::: {.code-unit #ex-ai02-15 data-id="Ex#AI02-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A rate limit per tool with a sliding window</div>
+<div class="code-unit-tags"><span class="code-unit-tag">rate-limit</span> <span class="code-unit-tag">guardrails</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI02-15](#ex-ai02-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Challenge: a rate limit per tool, on top of the policy. Times are in seconds.
+from collections import defaultdict, deque
+
+LIMITS = {"fetch_url": (3, 60), "run_command": (5, 60)}     # at most N calls per window
+recent = defaultdict(deque)
+
+def rate_ok(tool, now):
+    if tool not in LIMITS:
+        return True
+    n, window = LIMITS[tool]
+    q = recent[tool]
+    while q and now - q[0] >= window:
+        q.popleft()                                          # forget calls outside the window
+    if len(q) >= n:
+        return False
+    q.append(now)
+    return True
+
+timeline = [(0, "fetch_url"), (5, "fetch_url"), (9, "run_command"), (12, "fetch_url"),
+            (20, "fetch_url"), (61, "fetch_url"), (70, "fetch_url"), (75, "fetch_url")]
+for t, tool in timeline:
+    print(f"t={t:>3}s {tool:<12} {'allow' if rate_ok(tool, t) else 'deny: rate limit'}")
+
+# Your turn:
+# 1. Why is the call at t=20 denied, but the one at t=61 allowed?
+# 2. Add a limit for open_pull_request: 1 per hour.
+# 3. Combine rate_ok with check() from the previous cell, so a call must pass both.
+```
+:::
+
+
+Answer the three questions at the end of the cell. Then write, in one sentence, why the order of the checks matters: why is it better to check the shape before the allow-list, and the allow-list before asking a person?
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| Tools as data | Describing arguments, types and reversibility in one table makes every check general |
+| Shape first | Unknown tools, missing or extra arguments and wrong types are the cheapest problems to catch |
+| Allow-lists | List what the task needs, deny everything else |
+| Argument rules | The same tool is safe or dangerous depending on its arguments; compare exactly, not by prefix |
+| Approval | Irreversible actions wait for a person, and no answer means no |
+| Logs and limits | Every decision is logged, and rate limits stop a loop that repeats itself |
+
+:::
 
 # See also
 
-- [MCP and tools in practice](mcp-and-tools-in-practice.qmd), the article behind this lab
-- [The agent harness](agent-harness.qmd)
-- [AI for developers: Labs](labs.qmd)
+- [Guardrails and safety](guardrails-and-safety.qmd)
+- [MCP and tools in practice](mcp-and-tools-in-practice.qmd)
+- [Lab#AI02-1: A tiny agentic loop](ai02-1.qmd)
+- [Lab#AI02-3: A context budget for a task](ai02-3.qmd)

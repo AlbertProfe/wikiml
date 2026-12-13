@@ -1,25 +1,166 @@
 ---
 title: "Multi-agent setups"
+subtitle: "When one agent is enough, and when it is not"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# A kitchen brigade
 
-This page is a placeholder: the planned outline, not the article yet.
+A small restaurant has one cook who does everything. A large one has a brigade: a head chef who plans the service and checks every plate, and cooks at stations for sauces, fish and pastry. The brigade is faster on a busy night, and each cook gets very good at one thing. It also needs a head chef, clear orders shouted across the kitchen, and someone to make sure the fish and its sauce reach the table together. For a dinner for four, one good cook is better.
+
+A **multi-agent setup** is a brigade of agents. A **supervisor** agent splits the task and hands parts to **specialist** agents, each with its own instructions, tools and context, then merges their results; often a **reviewer** agent checks the result before a person sees it. It is a powerful pattern, and an expensive one. The first question is always whether you need it.
+
+::: {.callout-tip}
+# Everyday example
+
+Moving house. You can pack everything yourself, slowly, knowing where every box went. Or you can ask three friends to pack a room each: faster, but someone has to say which room is whose, label the boxes the same way, and check that the kitchen knives did not end up with the bedding.
 :::
 
-# What this page will cover
+How multiple agents coordinate as a research topic, and the problems that appear when they do, such as collusion and errors that spread, are covered in [Agent challenges](/rag/agent-challenges.qmd). This page is about deciding and building.
 
-A supervisor agent that drives the loop, delegates and merges, and specialist agents for research, analysis and review.
+# When one agent is enough
 
-- When one agent is enough.
-- The supervisor: drives, reflects, delegates and merges.
-- Specialist agents: research, analysis, reviewer.
-- Hand-offs and merging results.
-- The extra cost and failure points of more agents.
+Start with one. A single agent with good tools, clear instructions and a verifier solves most developer tasks: fixing a bug, adding a field, writing tests, refactoring a module. Reach for more agents only when one of these is true:
+
+- **The context does not fit.** The task touches so much material that one context window cannot hold it well, and the parts are separable.
+- **The parts really are independent** and can run in parallel: three services, three documents, three searches.
+- **Different parts need different permissions or models.** A research agent may browse the web; the agent that writes code must not.
+- **You want an independent check.** A reviewer that did not write the code reads it with fresh eyes.
+
+If none of these is true, a second agent adds cost and failure points and nothing else.
+
+# A supervisor and specialists
+
+::: {.light-only}
+![A supervisor and specialists: split along the seams, hand off with written briefs, merge and review in one place.](/images/aidev/multi-agent-supervisor-light.svg){#fig-aidev-multi-agent fig-alt="A task chip at the top, add CSV export to the orders page, points down to a Supervisor agent card: splits the task, writes one brief per specialist, keeps the whole picture. Three arrows labelled written briefs fan out to three specialist cards: Backend specialist (brief: an endpoint that returns the orders as CSV), Frontend specialist (brief: an Export button that calls the endpoint) and Test specialist (brief: tests for both, including an empty list). Three arrows labelled results fan back in to a Merge and review card: the supervisor merges the results; a reviewer agent checks the diff against the task and the tests. Below it a chip: one pull request, for a person to approve. A last red chip: every extra agent adds tokens, time and a point of failure." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![A supervisor and specialists: split along the seams, hand off with written briefs, merge and review in one place.](/images/aidev/multi-agent-supervisor-dark.svg){#fig-aidev-multi-agent-dark fig-alt="The same supervisor and specialists diagram on a dark background." .lightbox width="100%" fig-align="center"}
+:::
+
+
+The pattern has three moments, and each can go wrong.
+
+**Split.** The supervisor cuts the task along its natural seams: back end, front end, tests. A bad split, two agents editing the same file, creates conflicts that cost more than the parallel work saved.
+
+**Hand off.** Each specialist gets a **written brief**: the goal, the interfaces it must respect, what "done" means, what it must not touch. It does not see the supervisor's whole conversation; it sees the brief. Most multi-agent failures are brief failures: two specialists who each did their job well, against different assumptions.
+
+**Merge and review.** The supervisor puts the parts together and a reviewer, a separate agent or the verifier, checks them against the task and against each other. Then a person approves, as with any pull request.
+
+# Hand-offs, merging and reviewers
+
+A few habits make the difference:
+
+- **Agree the interfaces first.** The supervisor writes the endpoint, the data shape and the file boundaries into every brief before anyone starts.
+- **Make results structured.** A specialist returns a short report in a fixed shape (what changed, which files, what it could not do), not a chat transcript.
+- **One owner per file.** If two specialists must change the same file, they should not run at the same time.
+- **The reviewer has different instructions**, and ideally sees only the task, the diff and the test results, not the specialists' reasoning. A reviewer who reads the author's justification tends to agree with it.
+
+# What it costs
+
+Every agent reads its own instructions, its brief and its material, and every hand-off is another model call. The cell below compares one agent and a supervisor with three specialists on the same task, with the same made-up but realistic sizes.
+
+::: {.code-unit #ex-ai02-7 data-id="Ex#AI02-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One agent or a supervisor with specialists</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multi-agent</span> <span class="code-unit-tag">cost</span> <span class="code-unit-tag">review</span></div>
+</div>
+
+[Ex#AI02-7](#ex-ai02-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One agent or four? Same task, two setups, counted honestly.
+SYSTEM = 1200            # tokens of instructions every agent reads
+FILES = {"backend": 6000, "frontend": 5000, "tests": 3000}
+
+def single_agent():
+    # One agent reads everything once, then works through the steps with a growing context.
+    context = SYSTEM + sum(FILES.values())
+    calls, tokens = 0, 0
+    for step in ["plan", "backend", "frontend", "tests", "check"]:
+        calls += 1; tokens += context
+        context += 800                       # each step adds results to the history
+    return calls, tokens
+
+def supervisor_and_specialists():
+    calls, tokens = 1, SYSTEM + 1500         # the supervisor plans and writes three briefs
+    results = {}
+    for name, size in FILES.items():         # each specialist: instructions + brief + its own files
+        for _ in range(2):                   # two steps each
+            calls += 1; tokens += SYSTEM + 400 + size
+        results[name] = {"backend": {"endpoint": "/orders/csv"},
+                         "frontend": {"calls": "/orders/export"},
+                         "tests": {"covers": ["/orders/csv"]}}[name]
+    calls += 1; tokens += SYSTEM + 2500      # merge and review
+    problems = []
+    if results["frontend"]["calls"] != results["backend"]["endpoint"]:
+        problems.append("frontend calls /orders/export, backend serves /orders/csv")
+    if problems:                             # one round of fixes for the frontend specialist
+        calls += 2; tokens += 2 * (SYSTEM + 400 + FILES["frontend"])
+    return calls, tokens, problems
+
+c1, t1 = single_agent()
+c2, t2, problems = supervisor_and_specialists()
+print(f"single agent:            {c1:>2} calls, {t1:>6,} tokens")
+print(f"supervisor + 3 agents:   {c2:>2} calls, {t2:>6,} tokens")
+print("found at review:", problems[0] if problems else "nothing")
+print(f"cost ratio: {t2 / t1:.2f}x tokens, {c2 / c1:.1f}x calls")
+```
+:::
+
+
+In this example the brigade makes twice as many calls but uses about a third fewer tokens, because each specialist reads only its own files, while the single agent re-reads everything, plus a growing history, on every step. It also pays a price the single agent does not: the review finds that the front end calls one endpoint and the back end serves another, a mismatch that two agents working from loose briefs made and one agent holding both in one context probably would not have. Now make every file 500 tokens and run again: with little material, the overhead of briefs, merges and reviews dominates, and the single agent becomes the cheaper one.
+
+::: {tbl-colwidths="[30,35,35]"}
+
+| | One agent | Supervisor and specialists |
+|---|---|---|
+| Calls | Fewer | More: briefs, merges, reviews |
+| Tokens | Grow with a large, re-read context | Smaller per call; the overhead dominates on small tasks |
+| Context per call | Large, and growing | Small and focused |
+| Parallel work | No | Yes |
+| Typical failure | Lost in a long context | Inconsistent parts, bad briefs |
+| Easier to debug | Yes: one trace | Harder: several traces to join |
+
+:::
+
+# FAQ
+
+## Is a reviewer agent worth it on its own?
+
+Often, yes. One agent that writes and one that reviews, with different instructions, is the cheapest multi-agent setup and catches real mistakes. It is a good first step before any supervisor.
+
+## Can the specialists talk to each other directly?
+
+They can, but every extra channel is a place for misunderstanding and a harder trace to follow. Hub and spoke, everything through the supervisor, is easier to reason about, to log and to stop.
+
+## Do specialists need different models?
+
+Not necessarily. A common setup is a strong model for the supervisor and the reviewer, and a cheaper, faster one for well-briefed specialist work. That is a cost decision, covered in [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd).
 
 # See also
 
-- [Agent architectures](/rag/agent-architectures.qmd), debate and controller with specialists
-- [Key challenges in building agents](/rag/agent-challenges.qmd)
-- [Lab#AI04-2: Supervisor and specialists](ai04-2.qmd)
+- [The agentic loop](agentic-loop.qmd), what each specialist runs
+- [Agent challenges](/rag/agent-challenges.qmd), collusion and reliability across agents
+- [Agent architectures](/rag/agent-architectures.qmd)
+- [Guardrails and safety](guardrails-and-safety.qmd)
+- [Agentic Programming](agentic-programming.qmd), the map
+
+# References
+
+1. Anthropic. [How we built our multi-agent research system](https://www.anthropic.com/research/multi-agent-research-system){.external target="_blank"}.
+2. Anthropic. [Building effective agents](https://www.anthropic.com/research/building-effective-agents){.external target="_blank"}.
