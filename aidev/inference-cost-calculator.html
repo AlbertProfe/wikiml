@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inference cost calculator · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive inference cost calculator for an agent task: prefix, material, history, steps, caching and model choice; tokens per step, cost per task and per day, and when the budget or the context window runs out.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#343a40;--muted:#6c757d;--line:#dee2e6;--accent:#2780e3;--prefix:#2780e3;--cached:#9ec5f8;--material:#2b9a3e;--history:#e0a020;--danger:#b02a37;--ok:#2b9a3e}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--accent:#3e8fb0;--prefix:#3e8fb0;--cached:#9ccfd8;--material:#a6da95;--history:#f6c177;--danger:#eb6f92;--ok:#a6da95}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.grid{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 6px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.sl{display:flex;flex-direction:column;gap:1px;margin-bottom:6px}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted)}
+.sl .lab span{color:var(--fg);font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+select{font:inherit;font-size:.85rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px;width:100%}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+canvas{display:block;width:100%;height:auto;aspect-ratio:2/1}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.78rem;color:var(--muted);margin-top:4px}
+.legend i{display:inline-block;width:12px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.story{font-size:.88rem;margin-top:6px}
+.story p{margin:.2rem 0}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Inference cost calculator</h1>
+    <span class="sub">One agent task, step by step: what each call reads, what the task costs, and when a limit is reached. Prices are examples.</span>
+    <span class="sp"></span>
+    <a class="ghost standalone-only" href="inference-economics-and-ai-gateway.html#interactive-inference-cost-calculator">← Inference economics</a>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+  <div class="grid">
+    <div class="card" id="controls">
+      <h2>The task</h2>
+    </div>
+    <div class="card">
+      <h2>Tokens read at each step</h2>
+      <div class="pills" id="pills"></div>
+      <canvas id="chart" width="900" height="450"></canvas>
+      <div class="legend"><span><i style="background:var(--cached)"></i>prefix, cached</span><span><i style="background:var(--prefix)"></i>prefix, not cached</span><span><i style="background:var(--material)"></i>material</span><span><i style="background:var(--history)"></i>history</span><span><i style="background:var(--danger);height:3px"></i>context window</span></div>
+      <div class="story" id="story"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var MODELS = { small: { name: "Small model", pin: 0.25, pc: 0.025, pout: 1.25 }, medium: { name: "Medium model", pin: 1.0, pc: 0.10, pout: 5.0 }, large: { name: "Large model", pin: 3.0, pc: 0.30, pout: 15.0 } };
+  var S = { prefix: 4000, material: 6000, grow: 1500, out: 400, steps: 12, cached: 80, window: 64000, budget: 0.50, tasks: 200, model: "large" };
+  var SL = [
+    ["prefix", "Prefix: system prompt, AGENTS.md, tools", 500, 20000, 500, function (v) { return v.toLocaleString("en") + " tok"; }],
+    ["material", "Material: files and documents", 0, 40000, 1000, function (v) { return v.toLocaleString("en") + " tok"; }],
+    ["grow", "History added per step", 0, 6000, 100, function (v) { return v.toLocaleString("en") + " tok"; }],
+    ["out", "Tokens written per step", 50, 3000, 50, function (v) { return v.toLocaleString("en") + " tok"; }],
+    ["steps", "Steps in the loop", 1, 40, 1, function (v) { return v; }],
+    ["cached", "Share of the prefix cached", 0, 100, 5, function (v) { return v + " %"; }],
+    ["window", "Context window", 8000, 200000, 4000, function (v) { return v.toLocaleString("en") + " tok"; }],
+    ["budget", "Budget per task", 0.05, 3, 0.05, function (v) { return "$" + v.toFixed(2); }],
+    ["tasks", "Tasks per day", 1, 2000, 1, function (v) { return v; }]
+  ];
+  var ctl = document.getElementById("controls");
+  var sel = document.createElement("div"); sel.className = "sl";
+  sel.innerHTML = '<div class="lab">Model <span id="v_model"></span></div><select id="model"><option value="small">Small model ($0.25 / $1.25 per M)</option><option value="medium">Medium model ($1 / $5 per M)</option><option value="large" selected>Large model ($3 / $15 per M)</option></select>';
+  ctl.appendChild(sel);
+  document.getElementById("model").addEventListener("change", function (e) { S.model = e.target.value; render(); });
+  SL.forEach(function (d) {
+    var w = document.createElement("div"); w.className = "sl";
+    w.innerHTML = '<div class="lab">' + d[1] + ' <span id="v_' + d[0] + '"></span></div><input type="range" id="s_' + d[0] + '" min="' + d[2] + '" max="' + d[3] + '" step="' + d[4] + '" value="' + S[d[0]] + '">';
+    ctl.appendChild(w);
+    w.querySelector("input").addEventListener("input", function (e) { S[d[0]] = parseFloat(e.target.value); render(); });
+  });
+  function compute() {
+    var m = MODELS[S.model], rows = [], total = 0, budgetStep = null, windowStep = null;
+    for (var i = 0; i < S.steps; i++) {
+      var hist = i * S.grow, pc = S.prefix * S.cached / 100, pn = S.prefix - pc;
+      var cost = (pc * m.pc + (pn + S.material + hist) * m.pin + S.out * m.pout) / 1e6;
+      total += cost;
+      var read = S.prefix + S.material + hist;
+      if (budgetStep === null && total > S.budget) budgetStep = i + 1;
+      if (windowStep === null && read + S.out > S.window) windowStep = i + 1;
+      rows.push({ pc: pc, pn: pn, mat: S.material, hist: hist, read: read, cost: cost });
+    }
+    return { rows: rows, total: total, budgetStep: budgetStep, windowStep: windowStep };
+  }
+  var css = {};
+  function readColors() { var cs = getComputedStyle(document.documentElement); ["fg","muted","line","prefix","cached","material","history","danger"].forEach(function (k) { css[k] = cs.getPropertyValue("--" + k).trim(); }); }
+  function draw(r) {
+    var c = document.getElementById("chart"), g = c.getContext("2d"), W = c.width, H = c.height, L = 70, B = 40, T = 14, R = 12;
+    g.clearRect(0, 0, W, H);
+    var maxv = Math.max(S.window * 1.05, r.rows.length ? r.rows[r.rows.length - 1].read + S.out : 1);
+    var y = function (v) { return H - B - (v / maxv) * (H - B - T); };
+    g.strokeStyle = css.line; g.fillStyle = css.muted; g.font = "13px system-ui, sans-serif"; g.lineWidth = 1;
+    for (var k = 0; k <= 4; k++) { var v = maxv * k / 4, yy = y(v); g.beginPath(); g.moveTo(L, yy); g.lineTo(W - R, yy); g.stroke(); g.fillText(Math.round(v / 1000) + "k", 8, yy + 4); }
+    var n = r.rows.length, bw = (W - L - R) / n;
+    r.rows.forEach(function (row, i) {
+      var x = L + i * bw + bw * 0.15, w = bw * 0.7, base = 0;
+      [["pc", css.cached], ["pn", css.prefix], ["mat", css.material], ["hist", css.history]].forEach(function (p) {
+        var v = row[p[0]]; if (v <= 0) return; g.fillStyle = p[1]; g.fillRect(x, y(base + v), w, y(base) - y(base + v)); base += v;
+      });
+      if (n <= 20 || i % Math.ceil(n / 20) === 0) { g.fillStyle = css.muted; g.fillText(String(i + 1), x + w / 2 - 4, H - B + 16); }
+    });
+    g.strokeStyle = css.danger; g.lineWidth = 2.5; g.setLineDash([8, 6]); g.beginPath(); g.moveTo(L, y(S.window)); g.lineTo(W - R, y(S.window)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css.muted; g.fillText("step", W / 2 - 12, H - 6);
+  }
+  function render() {
+    SL.forEach(function (d) { document.getElementById("v_" + d[0]).textContent = d[5](S[d[0]]); });
+    var r = compute(), m = MODELS[S.model];
+    var pills = '<span class="pill"><b>per task</b>$' + r.total.toFixed(3) + '</span>' +
+      '<span class="pill"><b>per day</b>$' + (r.total * S.tasks).toFixed(2) + '</span>' +
+      '<span class="pill"><b>last step reads</b>' + r.rows[r.rows.length - 1].read.toLocaleString("en") + ' tok</span>' +
+      '<span class="pill ' + (r.budgetStep ? "bad" : "good") + '"><b>budget</b>' + (r.budgetStep ? "runs out at step " + r.budgetStep : "enough") + '</span>' +
+      '<span class="pill ' + (r.windowStep ? "bad" : "good") + '"><b>window</b>' + (r.windowStep ? "full at step " + r.windowStep : "enough") + '</span>';
+    document.getElementById("pills").innerHTML = pills;
+    var first = r.rows[0].cost, last = r.rows[r.rows.length - 1].cost;
+    document.getElementById("story").innerHTML = '<p>With the <b>' + m.name.toLowerCase() + '</b>, the first call costs $' + first.toFixed(4) + ' and the last $' + last.toFixed(4) + (S.steps > 1 ? ', ' + (last / first).toFixed(1) + ' times as much, because every call re-reads the history.' : '.') + '</p>' +
+      '<p>Try: switch to the small model; set the cached share to 0 %; double the steps and watch the history (amber) take over; lower the window until the dashed line cuts the bars.</p>';
+    draw(r);
+  }
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null, themeBtn = document.getElementById("themeBtn");
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded) document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function setTheme(dark) { root.setAttribute("data-theme", dark ? "dark" : "light"); themeBtn.textContent = dark ? "Light" : "Dark"; readColors(); render(); }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  themeBtn.addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () { var h = Math.ceil(document.body.getBoundingClientRect().height); if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px"; };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+})();
+</script>
+</body>
+</html>
