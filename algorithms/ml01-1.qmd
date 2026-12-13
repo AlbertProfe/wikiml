@@ -1,0 +1,289 @@
+---
+title: "Lab#ML01-1: Linear regression, solved, diagnosed and tamed"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
+---
+
+::: {.labs}
+📘 **Lab#ML01-1: Linear regression, solved, diagnosed and tamed**
+
+In this lab you will:
+
+1. Fit the same noisy data in two ways, the closed-form least-squares solution and gradient descent, and check that they find the same line.
+2. Score the fit with MAE, RMSE and $R^2$, and read a residual plot.
+3. Fit polynomials of degree 1, 3 and 12, watch the degree-12 model overfit, and tame it with Ridge regularisation chosen on validation data.
+4. Make two features almost identical and see why OLS weights become unstable while Ridge keeps them calm.
+:::
+
+This lab is the hands-on side of the article [Algorithms: Linear regression](algo-linear-regression.qmd). The article explains the ideas; here we **test** them. The editors are live Python in the browser (Pyodide), so you can change any number and run again. The first load takes a few seconds, because it also fetches NumPy and matplotlib.
+
+**Before you start.** You should know what a residual and the mean squared error are, which the article's first sections cover, and be comfortable with NumPy arrays and matrix products. If gradient descent is new, do [Lab#FU02-1](/foundations/mlab02-1.qmd) first.
+
+# The question
+
+The article makes a few promises. Before we trust them, we turn each one into something we can check.
+
+- *"The closed form and gradient descent reach the same line."* If true, two completely different procedures must agree to several decimals on the same data. That is easy to test, and the truth is a good referee: we will **make the data ourselves**, so we know the real $w$ and $b$ and can see how close a fit gets.
+- *"A flexible model can fit the training data beautifully and still be useless."* To see that, we need a second set of points the model never saw. So from now on we keep a **training set** (to fit) and a **validation set** (to judge).
+- *"Near-copies of a feature make the weights unreliable."* A single fit cannot show that, because an unstable weight is only unstable *across* samples. We have to refit on many fresh samples and look at the spread.
+
+That plan fixes the shape of the lab: three small experiments, each one a question, a guess, a run and a reading of the result.
+
+# Step 1: two roads to the same line
+
+**What do we need?** Data with a known answer. We draw 60 values of $x$ between 0 and 10 and build $y = 2.5\,x + 4 + \text{noise}$, where the noise is Gaussian with standard deviation 3. The truth is $w = 2.5$, $b = 4$. The fit will not recover it *exactly*, because the noise pushes every sample a little off, but it should land near it.
+
+**How do we write the model?** As one matrix product, $\hat{\mathbf{y}} = X\mathbf{w}$. The matrix $X$ has one column for $x$ and one column of ones, so the bias is just another weight.
+
+**Road 1, closed form.** We ask NumPy to solve the least-squares problem with `np.linalg.lstsq`. We do not write $(X^\top X)^{-1}X^\top \mathbf{y}$ ourselves: as the article explains, a factorisation is more accurate than an explicit inverse.
+
+**Road 2, gradient descent.** We start at $\mathbf{w} = \mathbf{0}$ and repeat $\mathbf{w} \leftarrow \mathbf{w} - \alpha\,\tfrac{2}{n}X^\top(X\mathbf{w} - \mathbf{y})$. The learning rate is small ($0.01$) because $x$ goes up to 10, so its column is large and big steps would overshoot. This is the scaling issue from the article, felt first hand.
+
+**How do we judge the line?** Three numbers (MAE, RMSE, $R^2$) and one picture. The picture is the more important of the two: residuals against predictions, where we hope to see random scatter.
+
+::: {.code-unit #lab-ml01-1 data-id="Lab#ML01-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Closed form vs. gradient descent, with diagnostics</div>
+<div class="code-unit-tags"><span class="code-unit-tag">linear-regression</span> <span class="code-unit-tag">least-squares</span> <span class="code-unit-tag">gradient-descent</span></div>
+</div>
+
+[Lab#ML01-1](#lab-ml01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 10
+#| fig-height: 3.8
+import numpy as np
+import matplotlib.pyplot as plt
+
+# 1. A noisy straight-line world, with the truth written down so we can check ourselves
+rng = np.random.default_rng(11)
+n = 60
+x = rng.uniform(0, 10, n)
+true_w, true_b = 2.5, 4.0
+y = true_w * x + true_b + rng.normal(0, 3.0, n)
+
+# 2. Design matrix: one column for x, one column of ones for the bias
+X = np.column_stack([x, np.ones(n)])
+
+# 3a. Closed form: least squares, solved by a stable factorisation (no explicit inverse)
+w_cf, *_ = np.linalg.lstsq(X, y, rcond=None)
+
+# 3b. Gradient descent on the MSE, starting from zero
+w_gd = np.zeros(2)
+lr = 0.01
+for step in range(20000):
+    grad = 2 / n * X.T @ (X @ w_gd - y)
+    w_gd -= lr * grad
+
+print(f"truth          w = {true_w:.3f}   b = {true_b:.3f}")
+print(f"closed form    w = {w_cf[0]:.3f}   b = {w_cf[1]:.3f}")
+print(f"grad. descent  w = {w_gd[0]:.3f}   b = {w_gd[1]:.3f}")
+print("same answer?  ", np.allclose(w_cf, w_gd, atol=1e-3))
+
+# 4. Scores
+y_hat = X @ w_cf
+resid = y - y_hat
+mae = np.mean(np.abs(resid))
+rmse = np.sqrt(np.mean(resid ** 2))
+r2 = 1 - np.sum(resid ** 2) / np.sum((y - y.mean()) ** 2)
+print(f"MAE  = {mae:.3f}   RMSE = {rmse:.3f}   R2 = {r2:.3f}   (the noise we added has sd 3.0)")
+
+# 5. The fit, and the diagnostic that matters: residuals against predictions
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8))
+xs = np.array([0, 10])
+a1.scatter(x, y, s=22)
+a1.plot(xs, w_cf[0] * xs + w_cf[1], color="black", lw=2)
+a1.set_title("Data and fitted line")
+a1.set_xlabel("x")
+a1.set_ylabel("y")
+a2.scatter(y_hat, resid, s=22)
+a2.axhline(0, color="black", lw=1.5)
+a2.set_title("Residuals vs predictions: random scatter is good")
+a2.set_xlabel("predicted y")
+a2.set_ylabel("residual")
+plt.tight_layout()
+plt.show()
+```
+:::
+
+
+**Read the result.** The two roads print the same $w$ and $b$ (to three decimals), even though one is a single algebraic solve and the other is twenty thousand small steps. That is the convex bowl doing its job: one minimum, so every sensible method ends up there. Both are close to the truth but not equal to it, and the gap is the price of a noisy sample of only 60 points. The RMSE lands near the noise level we injected (3.0), which is what a good line can achieve: it cannot predict the noise away. In the right-hand plot the residuals form a shapeless cloud around zero, so nothing is left for a straight line to learn. Try making the noise `10.0` or `0.5` and look at what happens to $R^2$ and to the gap between the fit and the truth.
+
+# Step 2: when flexibility backfires
+
+**What goes wrong with curves?** Real data bends. We can keep using linear regression for curves by adding powers of $x$ as new columns (a *polynomial* fit); the model stays linear in its weights. The question is **how many powers**. We generate data from a gentle cubic plus noise, so we know that degree 3 is "right", and fit degrees 1, 3 and 12 on only 16 training points.
+
+**What do we expect?** Degree 1 is too stiff: it cannot follow the bend, so it should be poor on both sets. Degree 3 matches the real shape. Degree 12 has 13 weights for 16 points, so it can chase the noise; we expect a tiny training error and a bad validation error. That gap between the two errors *is* overfitting.
+
+**How do we tame degree 12?** With **Ridge**. We keep the 13 columns but add a penalty $\lambda\sum w_j^2$, which in closed form turns the solve into $(X^\top X + \lambda I)^{-1}X^\top \mathbf{y}$. We leave the intercept out of the penalty. The strength $\lambda$ is not learned by the fit, so we try several values and keep the one with the best **validation** score. Choosing it on the training set would always pick $\lambda = 0$, since training error can only get worse with a penalty.
+
+::: {.code-unit #ex-ml01-2 data-id="Ex#ML01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Polynomial degree and Ridge regularisation</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polynomial</span> <span class="code-unit-tag">ridge</span> <span class="code-unit-tag">overfitting</span></div>
+</div>
+
+[Ex#ML01-2](#ex-ml01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 11
+#| fig-height: 3
+import numpy as np
+import matplotlib.pyplot as plt
+
+def truth(t):
+    return 2.0 * t**3 - 1.3 * t + 0.1
+
+rng = np.random.default_rng(3)
+x_train = np.sort(rng.uniform(-1, 1, 16))
+y_train = truth(x_train) + rng.normal(0, 0.16, 16)
+x_val = rng.uniform(-1, 1, 60)
+y_val = truth(x_val) + rng.normal(0, 0.16, 60)
+
+def design(x, degree):
+    return np.vander(x, degree + 1, increasing=True)   # columns 1, x, x^2, ... x^degree
+
+def ridge_fit(X, y, lam):
+    P = lam * np.eye(X.shape[1])
+    P[0, 0] = 0.0                                      # never shrink the intercept
+    return np.linalg.solve(X.T @ X + P, X.T @ y)       # (X^T X + lambda I)^-1 X^T y
+
+def rmse(X, y, w):
+    return np.sqrt(np.mean((X @ w - y) ** 2))
+
+# Plain least squares is ridge with lambda = 0
+models = [("degree 1", 1, 0.0), ("degree 3", 3, 0.0), ("degree 12", 12, 0.0)]
+
+# Choose lambda for degree 12 with the validation set, never with the training set
+lams = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0]
+X12_train, X12_val = design(x_train, 12), design(x_val, 12)
+val_scores = [rmse(X12_val, y_val, ridge_fit(X12_train, y_train, lam)) for lam in lams]
+best_lam = lams[int(np.argmin(val_scores))]
+print("validation RMSE of degree 12 for each lambda:")
+for lam, sc in zip(lams, val_scores):
+    print(f"  lambda = {lam:<8g} -> {sc:.3f}")
+print()
+models.append((f"degree 12 + ridge (lambda={best_lam:g})", 12, best_lam))
+
+print(f"{'model':<36} {'train RMSE':>10} {'val RMSE':>10}")
+xg = np.linspace(-1, 1, 300)
+fig, axes = plt.subplots(1, 4, figsize=(11, 3), sharex=True, sharey=True)
+for ax, (name, deg, lam) in zip(axes, models):
+    Xt, Xv = design(x_train, deg), design(x_val, deg)
+    w = ridge_fit(Xt, y_train, lam)
+    print(f"{name:<36} {rmse(Xt, y_train, w):10.3f} {rmse(Xv, y_val, w):10.3f}")
+    ax.plot(xg, truth(xg), "--", color="gray", lw=1)
+    ax.scatter(x_train, y_train, s=14)
+    ax.plot(xg, design(xg, deg) @ w, lw=2, color="black")
+    ax.set_title(name, fontsize=8)
+    ax.set_ylim(-1.7, 1.7)
+plt.tight_layout()
+plt.show()
+```
+:::
+
+
+**Read the result.** Degree 1 is poor everywhere (underfit). Degree 3 gives the best honest score on the validation set. Degree 12 has the *lowest* training error of all and a validation error that explodes: the model has memorised the 16 points and goes wild between them. With Ridge, the same 13-column model gives up a little training accuracy and recovers almost all of the validation accuracy. Look at the table of $\lambda$ values: too small and you are back to overfitting, too large and the model is crushed towards a flat line. The sweet spot is a **bias–variance trade-off** you choose with data you did not train on. (Several values near the best are almost tied, so do not read the winner as sacred.)
+
+# Step 3: two features that say the same thing
+
+**What is the worry?** Imagine predicting a flat's price from its area in square metres *and* its area in square feet. They carry the same information. The data cannot tell how to split the credit between them, so many pairs of weights fit equally well. That is **multicollinearity**.
+
+**How do we make it visible?** One fit cannot show it. So we build a world where $x_2$ is almost a copy of $x_1$ (correlation about 0.99), with true weights $w_1 = 3$ and $w_2 = 2$, draw 200 fresh samples and refit each time, once with OLS and once with Ridge. We then plot every pair $(w_1, w_2)$ that each method produced. If the weights are stable, the dots form a tight cluster on the truth.
+
+**What should we expect?** For OLS, an individual weight can swing a lot, one going up exactly as the other goes down, because only their *sum* is pinned down by the data. We will print $w_1 + w_2$ to see that. Ridge should instead split the weight between the two near-copies and stay put. The cost is a small shrinkage of the total. We centre the data, so the intercept needs no penalty, and both features are already on the same scale.
+
+::: {.code-unit #ex-ml01-3 data-id="Ex#ML01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Collinear features: OLS weights vs. Ridge weights</div>
+<div class="code-unit-tags"><span class="code-unit-tag">multicollinearity</span> <span class="code-unit-tag">ridge</span> <span class="code-unit-tag">stability</span></div>
+</div>
+
+[Ex#ML01-3](#ex-ml01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 6
+#| fig-height: 4.2
+import numpy as np
+import matplotlib.pyplot as plt
+
+true_w = np.array([3.0, 2.0])       # the real effect of x1 and of x2
+n_samples, n_rounds, lam = 40, 200, 5.0
+
+def make_data(rng):
+    x1 = rng.normal(0, 1, n_samples)
+    x2 = x1 + rng.normal(0, 0.1, n_samples)     # x2 is almost a copy of x1
+    y = true_w[0] * x1 + true_w[1] * x2 + rng.normal(0, 1.0, n_samples)
+    return np.column_stack([x1, x2]), y
+
+def fit(X, y, lam):
+    Xc, yc = X - X.mean(axis=0), y - y.mean()   # centre, so the intercept is not penalised
+    return np.linalg.solve(Xc.T @ Xc + lam * np.eye(2), Xc.T @ yc)
+
+rng = np.random.default_rng(0)
+X0, _ = make_data(rng)
+r = np.corrcoef(X0[:, 0], X0[:, 1])[0, 1]
+print(f"correlation(x1, x2) = {r:.3f}   VIF = {1 / (1 - r**2):.0f}")
+
+# Refit on many fresh samples from the same world
+ols = np.array([fit(*make_data(rng), 0.0) for _ in range(n_rounds)])
+rdg = np.array([fit(*make_data(rng), lam) for _ in range(n_rounds)])
+for name, W in [("OLS", ols), ("Ridge", rdg)]:
+    print(f"{name:<6} w1 = {W[:,0].mean():5.2f} +/- {W[:,0].std():4.2f}   w2 = {W[:,1].mean():5.2f} +/- {W[:,1].std():4.2f}   w1 + w2 = {W.sum(axis=1).mean():5.2f} +/- {W.sum(axis=1).std():4.2f}")
+
+fig, ax = plt.subplots(figsize=(6, 4.2))
+ax.scatter(ols[:, 0], ols[:, 1], s=14, label="OLS")
+ax.scatter(rdg[:, 0], rdg[:, 1], s=14, label=f"Ridge (lambda={lam:g})")
+ax.scatter(*true_w, marker="*", s=220, color="black", label="truth")
+ax.set_xlabel("w1")
+ax.set_ylabel("w2")
+ax.set_title("200 refits: OLS slides along a line, Ridge stays put", fontsize=9)
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+:::
+
+
+**Read the result.** The VIF is far above the warning level of 5–10. The OLS weights have a spread of more than 1.5 around their average, yet their sum is tight: the data pins down the *total* effect, but not who gets the credit. The scatter plot shows it as a long diagonal smear of OLS dots, running along the line $w_1 + w_2 = \text{constant}$. The Ridge dots form a small cluster, with each weight near half of the total. They sit slightly off the truth, pulled towards each other (a little bias), in exchange for a big drop in variance. That is the Ridge deal, and it is why Ridge is a standard cure for collinear features.
+
+# Your turn
+
+Change one thing at a time, predict what will happen, then run.
+
+1. **Step 1.** Replace the noise level 3.0 by 0.5. Which of MAE, RMSE and $R^2$ changes the most? Then change the learning rate to `0.03` and then `0.05`. What happens to gradient descent, and why? (Hint: the column of $x$ is large.)
+2. **Step 1.** Add an outlier by setting `y[0] = 80` after the data is generated. How far does the fitted line move? Which score reacts most, MAE or RMSE?
+3. **Step 2.** Change the training set size from 16 to 60. Does degree 12 still overfit? What is the best $\lambda$ now?
+4. **Step 3.** Change the noise in $x_2$ from `0.1` to `1.0`. How does the spread of the OLS weights change? What does that tell you about the link between collinearity and instability?
+
+# Summary
+
+| Experiment | What we saw | Idea from the article |
+| --- | --- | --- |
+| Closed form vs. gradient descent | Same $(w, b)$ from an algebraic solve and 20,000 steps | One convex bowl, one minimum |
+| MAE, RMSE, $R^2$ and the residual plot | Scores near the noise level, shapeless residuals | Evaluate on residuals, not on one number |
+| Degree 1, 3, 12 | Underfit, good fit, overfit (huge validation error) | Bias–variance trade-off |
+| Ridge on degree 12 | Almost all validation accuracy recovered with a validated $\lambda$ | L2 penalty shrinks the weights |
+| Two near-copy features | OLS weights wander, their sum is stable, Ridge stays calm | Multicollinearity and VIF |
+
+**Where next.** Back to the [reference article](algo-linear-regression.qmd). For the gradient step in detail, [Lab#FU02-6](/foundations/mlab02-6.qmd). For the same ideas in a framework, `LinearRegression`, `Ridge` and `Lasso` in scikit-learn: see the [Linear Models guide](https://scikit-learn.org/stable/modules/linear_model.html){.external target="_blank"}.

@@ -2,11 +2,282 @@
 title: "Algorithms: Linear regression"
 ---
 
-
 # Overview
 
-`Linear regression` algorithms show or predict the relationship between two variable or factors by fitting a continuous straight line to the data. The line is often calculated using the Squared Error Cost function. Linear regression is one of the most popular types of regression analysis.
+`Linear regression` predicts a number by fitting a straight line to the data. With one feature the "line" is an ordinary line; with many features it is a flat sheet (a *hyperplane*) in higher dimensions. The line is usually chosen with the squared-error cost: of all possible lines, take the one whose total squared miss is smallest. It is one of the oldest and most widely used tools in statistics and machine learning, and the model every other regression model is compared against[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_linear.svg){.lightbox width=100% fig-align="center"}
 :::
+
+Think of a taxi fare. A longer ride costs more, so you plot distance on the horizontal axis and the price on the vertical axis. The dots are not perfectly in line, because of traffic and tips, but they clearly climb. Linear regression draws the one straight line that sits closest to all the dots at once, and then uses it to answer "what would a 7 km ride cost?"
+
+Three words will come back all the time:
+
+- **Feature** ($x$): what you know (distance, floor area, hours studied).
+- **Target** ($y$): the number you want to predict (fare, price, mark).
+- **Weight** ($w$) and **bias** ($b$): the numbers the model learns, the slope of the line and where it starts.
+
+The same model is also a **single neuron without an activation function**: a weighted sum of the inputs plus a bias. Neural networks stack many of these and bend the result with non-linear activations, so linear regression is the natural first step towards [ANN: Gradient](/ann/ann-gradient.qmd) and the rest of Deep Learning.
+
+This page is the reference article. To run the code yourself, with every step explained, go to the [Linear regression lab](ml01-1.qmd) (Lab#ML01-1).
+
+# Simple and multiple linear regression
+
+With one feature, the model is a line:
+
+$$
+\hat{y} = w\,x + b
+$$
+
+$w$ is the **slope**: how much the prediction changes when $x$ grows by one unit. $b$ is the **intercept** (or bias): the prediction when $x = 0$. The hat on $\hat{y}$ means "predicted", to tell it apart from the real value $y$.
+
+With $d$ features, each one gets its own weight:
+
+$$
+\hat{y} = w_1 x_1 + w_2 x_2 + \dots + w_d x_d + b = \mathbf{w}^\top \mathbf{x} + b
+$$
+
+To predict for a whole table at once, stack one example per row into a matrix $X$ and **fold the bias in as a column of ones**. The bias then becomes just another weight, and the whole model is one matrix product:
+
+$$
+\hat{\mathbf{y}} = X\mathbf{w}, \qquad X \in \mathbb{R}^{n\times(d+1)}, \quad \mathbf{w} \in \mathbb{R}^{d+1}
+$$
+
+This is the *forward pass* you meet in [Lab#FU02-5](/foundations/mlab02-5.qmd). There is no Python loop over the rows: one multiplication predicts them all.
+
+**How to read a weight.** In multiple regression, $w_j$ means: *the change in the prediction when feature $j$ grows by one unit, **holding all the other features fixed***. If a flat-price model says $w_{\text{area}} = 1{,}800$, then one extra square metre adds 1,800 to the predicted price, for two flats that are otherwise the same. That last clause matters. If two features move together (area and number of rooms), "holding the other fixed" is a question the data can barely answer, and the weights become unreliable (see [multicollinearity](#assumptions-and-limits-you-should-know)).
+
+# Residuals and ordinary least squares {#residuals-and-ols}
+
+Pick any line. For every data point, measure the vertical gap between the real value and the line's prediction. That gap is the **residual**:
+
+$$
+e_i = y_i - \hat{y}_i
+$$
+
+A point above the line has a positive residual, a point below has a negative one. We want one number that says how bad the whole line is, so we need to combine the residuals. Adding them up does not work (the positives and negatives cancel), so we square each one first and take the average. This is the **mean squared error** (MSE), and choosing the line that minimises it is **ordinary least squares** (OLS):
+
+$$
+\text{MSE}(w, b) = \frac{1}{n}\sum_{i=1}^{n}\big(y_i - (w x_i + b)\big)^2
+$$
+
+**Why vertical, and why squared?** Vertical, because we predict $y$ from $x$: the mistake lives entirely in the $y$ direction. Squared, for three reasons.
+
+1. **No cancelling.** A miss of $+3$ and a miss of $-3$ both count as bad.
+2. **Big misses hurt more.** Off by 10 costs 100; off by 5 costs 25. The line moves to avoid large errors.
+3. **It is smooth.** The square has a slope everywhere, so calculus can find the minimum. The absolute value has a sharp corner at zero.
+
+A picture helps: imagine each residual as a spring joining a point to the line. A spring stores energy proportional to the *square* of its stretch, and the line settles where the total energy of all springs is lowest. That resting position is the least-squares line.
+
+There is also a probabilistic reason, which is worth knowing. If the noise around the true line is Gaussian, the line with maximum likelihood is exactly the one that minimises the squared error: the square comes straight from the Gaussian's exponent. If the noise has heavier tails (a Laplace distribution), the same argument gives the *absolute* error instead, which is why MAE is the more outlier-robust choice[1][5]. Choosing a loss is secretly choosing a noise model.
+
+**One bowl, one minimum.** Fix the data and let only the slope $w$ move: the MSE is a parabola, a smooth bowl. With several weights it becomes a paraboloid, still one bowl. Because the surface is convex, it has a **single global minimum** and no local traps, so any method that walks downhill reaches the same answer.
+
+::: {.light-only}
+![Left: data, the fitted line and its vertical residuals. Right: the mean squared error as the slope moves is a bowl with one minimum, the best-fit slope.](/images/algorithms/linear-regression-residuals-bowl-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: a scatter of eleven dots climbing from bottom left to top right, a straight fitted line through them and short vertical segments from each dot to the line, one labelled residual e equals y minus y-hat. Right: a smooth U-shaped bowl of mean squared error against the slope w, with the lowest point marked as the one global minimum, and a point higher up the side marked as a worse line with bigger MSE."}
+:::
+
+::: {.dark-only}
+![Left: data, the fitted line and its vertical residuals. Right: the mean squared error as the slope moves is a bowl with one minimum, the best-fit slope.](/images/algorithms/linear-regression-residuals-bowl-dark.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: a scatter of eleven dots climbing from bottom left to top right, a straight fitted line through them and short vertical segments from each dot to the line, one labelled residual e equals y minus y-hat. Right: a smooth U-shaped bowl of mean squared error against the slope w, with the lowest point marked as the one global minimum, and a point higher up the side marked as a worse line with bigger MSE."}
+:::
+
+For a single feature, the minimum has a lovely closed form[1]:
+
+$$
+w = \frac{\sum_i (x_i - \bar{x})(y_i - \bar{y})}{\sum_i (x_i - \bar{x})^2} = \frac{\operatorname{cov}(x, y)}{\operatorname{var}(x)}, \qquad b = \bar{y} - w\,\bar{x}
+$$
+
+Read it in words. The slope is *how much $x$ and $y$ move together, per unit of how much $x$ moves on its own*. The intercept then forces the line through the **mean point** $(\bar{x}, \bar{y})$, the centre of mass of the cloud.
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Drag the points, set the line yourself with the $w$ and $b$ sliders, switch on the error squares to see what the MSE averages, or press **Step** to watch gradient descent walk down the bowl one update at a time.
+
+[Open full-screen ↗](../foundations/linear-regression-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="../foundations/linear-regression-interactive.html" title="Interactive linear regression: data and fitted line, MSE loss landscape and training curve" style="width: 100%; height: 720px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+The same diagram, with the matching exercises, lives in [Lab#FU02-6: Linear Regression (Training)](/foundations/mlab02-6.qmd#interactive-linear-regression).
+
+# Two ways to solve it {#two-ways-to-solve-it}
+
+The bowl has a lowest point. There are two families of methods to reach it: jump there with algebra, or walk there step by step.
+
+## Closed form: the normal equation
+
+Write the loss in matrix form, $L(\mathbf{w}) = \lVert \mathbf{y} - X\mathbf{w} \rVert^2$, take the gradient and set it to zero. The result is the **normal equation**[1][5]:
+
+$$
+X^\top X\,\mathbf{w} = X^\top \mathbf{y} \quad\Longrightarrow\quad \mathbf{w}^* = (X^\top X)^{-1} X^\top \mathbf{y}
+$$
+
+There is a nice geometric reading. The columns of $X$ span a flat subspace; the target $\mathbf{y}$ usually sticks out of it. The best prediction $\hat{\mathbf{y}} = X\mathbf{w}^*$ is the **orthogonal projection** of $\mathbf{y}$ onto that subspace, so the residual vector is perpendicular to every column of $X$: $X^\top(\mathbf{y} - X\mathbf{w}^*) = 0$. That is exactly the normal equation, rewritten. The "normal" in the name means perpendicular.
+
+**Do not literally invert.** The formula is perfect for thinking and for small examples. In practice, libraries avoid computing $(X^\top X)^{-1}$ explicitly. Forming $X^\top X$ squares the condition number of the problem (it amplifies rounding errors), and the inverse does not exist at all if the columns are perfectly collinear. Instead they solve the least-squares problem with a **QR** or **SVD** factorisation of $X$, which is more accurate and copes with rank-deficient data. That is what `np.linalg.lstsq` and scikit-learn's `LinearRegression` do[3].
+
+## Iterative: gradient descent
+
+When there are too many features or rows for a factorisation, you walk down the bowl instead. Start with any weights and repeat: compute the gradient of the MSE, $\nabla L = \tfrac{2}{n} X^\top (X\mathbf{w} - \mathbf{y})$, and take a small step against it:
+
+$$
+\mathbf{w} \leftarrow \mathbf{w} - \alpha\,\nabla L
+$$
+
+$\alpha$ is the **learning rate**. **Stochastic gradient descent** (SGD) estimates the gradient from one example or a small mini-batch at each step, which is cheaper still and is the same engine that trains neural networks. The step-by-step derivation is in [Lab#FU02-6](/foundations/mlab02-6.qmd) and the maths notes on [calculus](/foundations/maths/maths-calculus.qmd) and [optimisation](/foundations/maths/maths-optimization.qmd).
+
+## Side by side
+
+| | Normal equation | QR / SVD (`lstsq`) | Gradient descent / SGD |
+| --- | --- | --- | --- |
+| Idea | Solve $X^\top X \mathbf{w} = X^\top \mathbf{y}$ | Factorise $X$, then solve | Walk down the MSE bowl |
+| Exact? | Yes, in exact arithmetic | Yes, and numerically stable | Approximate, stops near the minimum |
+| Cost (n rows, d features) | about $O(nd^2 + d^3)$ | about $O(nd^2)$ | $O(nd)$ per step, many steps |
+| Perfectly collinear features | Fails: $X^\top X$ is singular | Works (minimum-norm solution) | Works, slowly |
+| Feature scaling | Not needed for the predictions | Not needed for the predictions | Matters a lot: unscaled features make it slow or unstable |
+| Hyper-parameters | None | None | Learning rate, number of steps |
+| Use it when | Teaching, tiny problems | The default for small and medium data | Huge data, streaming data, or models that have no closed form |
+
+# Evaluating a regression fit {#evaluating-a-regression-fit}
+
+A fitted line always gives *some* answer. How good is it? Compute the scores on data the model did not train on (see [Model evaluation](/evaluation/evaluation-index.qmd) and [splits and leakage](/bigdata/splits-and-leakage.qmd)).
+
+| Score | Formula | How to read it |
+| --- | --- | --- |
+| **MAE** | $\frac{1}{n}\sum \lvert y_i - \hat{y}_i\rvert$ | The typical miss, in the units of $y$. Treats every error equally, so it is robust to outliers. |
+| **MSE** | $\frac{1}{n}\sum (y_i - \hat{y}_i)^2$ | The quantity OLS minimises. Units are $y^2$, which is hard to picture. |
+| **RMSE** | $\sqrt{\text{MSE}}$ | Back in the units of $y$: "the typical miss, with big misses weighing more." Always $\ge$ MAE. |
+| **$R^2$** | $1 - \dfrac{\sum (y_i-\hat{y}_i)^2}{\sum (y_i-\bar{y})^2}$ | The share of the variance of $y$ the model explains. $1$ is perfect, $0$ is no better than always predicting the mean. |
+| **Adjusted $R^2$** | $1 - (1-R^2)\dfrac{n-1}{n-p-1}$ | Like $R^2$, but it pays a price for each extra feature ($p$ features). |
+
+**$R^2$ always goes up when you add features**, even a column of random noise, because the model gets one more knob to fit the training data with. Adjusted $R^2$ only rises if the new feature helps more than chance would. And a validation score tells you the truth that a training $R^2$ cannot.
+
+**$R^2$ alone can lie.** In 1973 Anscombe built four small datasets with the *same* mean, variance, correlation, fitted line and $R^2$, and wildly different shapes: one a clean cloud, one a curve, one a perfect line with a single outlier, one a vertical stack with a single far point[4]. The numbers say "identical"; a plot says "not at all". So always look at the **residual plot**: residuals on the vertical axis, predictions on the horizontal.
+
+- **Random scatter around zero**: the line is doing its job.
+- **A curve** (a smile or a frown): the relationship is not straight. Add a non-linear term or change the model.
+- **A funnel** (the spread grows with the prediction): the noise is not constant. Try transforming $y$ (for example with a logarithm) or use a method that handles unequal variance.
+- **One point far from the rest**: an outlier that may be pulling the whole line.
+
+# Assumptions and limits you should know {#assumptions-and-limits-you-should-know}
+
+Linear regression is honest about what it assumes. Some assumptions matter for *prediction*, others only for *inference* (confidence intervals and p-values on the weights)[2].
+
+| Assumption | What it means | If it fails |
+| --- | --- | --- |
+| **Linearity** | The target is, on average, a weighted sum of the features. | Systematic misfit; a curved residual plot. Add polynomial or interaction terms. |
+| **Independence** | The errors of different rows do not depend on each other. | Typical with time series. Standard errors are too optimistic. |
+| **Constant variance** (homoscedasticity) | The noise has the same size everywhere. | A funnel-shaped residual plot. The predictions are still fine; the uncertainty estimates are not. |
+| **Normal errors** | The residuals are roughly Gaussian. | Matters only for confidence intervals and tests on small samples. Point predictions do not need it. |
+| **No severe multicollinearity** | Features are not near-copies of each other. | Weights become unstable (see below). |
+
+**Multicollinearity.** If two features carry almost the same information, the data cannot say which one deserves the credit. The fit may give one a huge positive weight and the other a huge negative one that cancel out. Predictions stay fine, but individual weights swing from sample to sample and cannot be interpreted. A useful check is the **variance inflation factor**, $\text{VIF}_j = 1/(1 - R_j^2)$, where $R_j^2$ comes from predicting feature $j$ from all the others. As a rule of thumb, values above 5 or 10 are a warning. The cures are to drop or combine features, or to use [Ridge regularisation](#extending-linear-regression). See also [feature engineering](/bigdata/feature-engineering.qmd).
+
+**Outliers.** Squaring gives a distant point a very loud voice: one wild value can tilt the whole line. Check the residual plot, and consider MAE, a robust loss such as Huber, or simply asking why the point is there.
+
+**Extrapolation.** A line goes on forever, reality does not. A model fitted on flats of 40–120 m² says nothing reliable about a 900 m² palace. Stay inside the range of your training data.
+
+**Correlation is not causation.** A weight describes an association in the data you have. It does not say what would happen if you *changed* that feature.
+
+# Extending linear regression: polynomial features and regularisation {#extending-linear-regression}
+
+## Curves that are still "linear"
+
+What if the data bends? Add columns that are powers of $x$:
+
+$$
+\hat{y} = w_0 + w_1 x + w_2 x^2 + w_3 x^3
+$$
+
+This is a **curve** in $x$, but it is still **linear in the weights** $w$: the model is a weighted sum of the new columns $1, x, x^2, x^3$. Everything above (OLS, the normal equation, gradient descent) works unchanged on this bigger $X$. "Linear" in linear regression refers to the weights, not to the shape of the fitted curve.
+
+## The price of flexibility
+
+More columns give the model more freedom, and freedom has a cost. This is the **bias–variance trade-off**:
+
+- **Underfit** (degree too low): the model is too rigid to follow the pattern. The error is high on the training data *and* on new data. High bias.
+- **Good fit**: it captures the pattern and ignores the noise.
+- **Overfit** (degree too high): the model threads through every noisy point, so its training error is tiny but it swings wildly between and beyond the points. Low training error, high validation error. High variance.
+
+## Regularisation: penalise big weights
+
+Overfit models almost always have **huge weights**, because large weights are what make a curve wiggle. **Regularisation** adds a penalty for large weights to the loss, so the model must *earn* every bit of flexibility. A knob $\lambda \ge 0$ sets the strength: $\lambda = 0$ is plain OLS, and a larger $\lambda$ gives a simpler model[2].
+
+::: {.light-only}
+![The same 16 noisy points fitted four ways: a straight line underfits, a cubic fits well, a degree-12 polynomial overfits, and the same degree-12 polynomial with an L2 (Ridge) penalty is tamed.](/images/algorithms/linear-regression-regularization-light.svg){.lightbox width=100% fig-align="center" fig-alt="Four small panels showing the same sixteen noisy points around a dashed S-shaped curve. Underfit, degree 1: a nearly flat straight line that misses the S shape. Good fit, degree 3: a smooth curve that follows the dashed S. Overfit, degree 12: a wild curve that swings far up and down between and beyond the points. Ridge-tamed, degree 12 with an L2 penalty: a smooth curve close to the S shape."}
+:::
+
+::: {.dark-only}
+![The same 16 noisy points fitted four ways: a straight line underfits, a cubic fits well, a degree-12 polynomial overfits, and the same degree-12 polynomial with an L2 (Ridge) penalty is tamed.](/images/algorithms/linear-regression-regularization-dark.svg){.lightbox width=100% fig-align="center" fig-alt="Four small panels showing the same sixteen noisy points around a dashed S-shaped curve. Underfit, degree 1: a nearly flat straight line that misses the S shape. Good fit, degree 3: a smooth curve that follows the dashed S. Overfit, degree 12: a wild curve that swings far up and down between and beyond the points. Ridge-tamed, degree 12 with an L2 penalty: a smooth curve close to the S shape."}
+:::
+
+| | OLS | Ridge (L2) | Lasso (L1) | Elastic Net |
+| --- | --- | --- | --- | --- |
+| Penalty added to the MSE | none | $\lambda \sum_j w_j^2$ | $\lambda \sum_j \lvert w_j\rvert$ | a mix of both |
+| Effect on weights | free | **shrinks** all weights towards zero, none exactly zero | shrinks and sets some **exactly to zero**: built-in feature selection | shrinks, sparse, and keeps groups of correlated features together |
+| Closed form | $(X^\top X)^{-1}X^\top \mathbf{y}$ | $(X^\top X + \lambda I)^{-1} X^\top \mathbf{y}$ | none (coordinate descent) | none (coordinate descent) |
+| Collinear features | unstable | **stabilises** them, sharing the weight | picks one and drops the rest, arbitrarily | shares and selects |
+| Good when | plenty of data, few features | many features, all a little useful | many features, few really matter | correlated groups plus sparsity |
+
+Three practical rules. **Scale the features first** (for example to zero mean and unit variance), because the penalty treats every weight alike and a feature measured in thousands would be punished less than one measured in units. **Do not penalise the intercept.** And **choose $\lambda$ on validation data**, never on the training data, which would always prefer $\lambda = 0$. All of this is a worked example in the [lab](ml01-1.qmd), and the deep-learning version of the same idea is in [Overfitting and regularisation](/deep/overfitting-and-regularization.qmd).
+
+# FAQ
+
+**Why is polynomial regression still called "linear"?**
+Because it is linear in the *weights*. The curve $w_0 + w_1x + w_2x^2$ is a weighted sum of the columns $1, x, x^2$, so the same least-squares machinery solves it.
+
+**Do I need to scale my features?**
+Not for plain OLS predictions: rescaling a column just rescales its weight, and the fitted values are identical. Yes for gradient descent (otherwise the bowl is a long narrow valley and learning crawls), and yes for Ridge, Lasso and Elastic Net (otherwise the penalty is unfair between features).
+
+**A weight is large and positive. Does that feature cause the target?**
+No. A weight describes an association in your data, holding the other features fixed. Causes need experiments or careful causal reasoning, not just a good fit.
+
+**My $R^2$ is 0.95. Am I done?**
+Not yet. Check it on validation data, look at the residual plot, and ask whether you added features just to push the number up. Anscombe's quartet shows how the same $R^2$ can hide a curve or an outlier.
+
+**When should I move on from linear regression?**
+When the residual plot shows structure that polynomial terms cannot fix, when there are strong interactions between many features, or when the relationship is far from a smooth trend. Trees and ensembles ([decision tree](algo-decision-tree.qmd), [random forest](algo-random-forest.qmd), [gradient boosting](algo-gradient-boosting.qmd)) handle interactions and thresholds, and neural networks ([ANN](/ann/ann-index.qmd)) learn the features themselves. Still, keep linear regression as the **baseline**: if a fancy model cannot beat it, you do not need the fancy model.
+
+**What if I need to predict a category, not a number?**
+Use [logistic regression](algo-logistic-regression.qmd): the same weighted sum, passed through a sigmoid to give a probability.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The [**Linear regression lab (Lab#ML01-1)**](ml01-1.qmd) is the hands-on side of this page: closed form versus gradient descent on the same data, a residual diagnostic, polynomial degree and Ridge, and collinearity. The code runs live in your browser.
+:::
+
+- [Lab#FU01-2: Taxi fare, NumPy and scikit-learn](/foundations/mlab01-2.qmd): the first `LinearRegression` fit.
+- [Lab#FU02-5: Linear Regression (Forward)](/foundations/mlab02-5.qmd): $\hat{y} = Xw$ and the MSE, from scratch.
+- [Lab#FU02-6: Linear Regression (Training)](/foundations/mlab02-6.qmd): the gradient and the training loop, plus the interactive diagram.
+- [Logistic regression](algo-logistic-regression.qmd): the same idea for classification.
+- [Feature engineering](/bigdata/feature-engineering.qmd): scaling, encoding and combining features.
+- Maths behind it: [linear algebra](/foundations/maths/maths-linear-algebra.qmd), [calculus](/foundations/maths/maths-calculus.qmd), [optimisation](/foundations/maths/maths-optimization.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+A natural next idea, from Samarth's notes[1]: *locally weighted regression*. Instead of one global line, fit a fresh weighted line around every query point, giving most weight to the nearest data. It is **non-parametric**: you must keep the training data forever, which is the same trade that [k-nearest neighbours](algo-k-nearest-neighbor.qmd) makes.
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict a number with a weighted sum of the features, $\hat{y} = X\mathbf{w}$ |
+| Loss | Mean squared error of the residuals: one smooth bowl with one minimum |
+| Solve it | Normal equation (in theory), QR/SVD `lstsq` (in practice), gradient descent (at scale) |
+| Slope, one feature | $\operatorname{cov}(x,y)/\operatorname{var}(x)$; the line passes through the mean point |
+| Evaluate | MAE, RMSE, $R^2$ (and adjusted $R^2$) on validation data, plus a residual plot |
+| Assumptions | Linearity, independent errors, constant variance, no severe collinearity; normality only for inference |
+| Extend | Polynomial features; Ridge, Lasso and Elastic Net to control overfitting |
+| Watch out | Outliers, extrapolation, collinear features, and mistaking correlation for causation |
+
+# References
+
+- [1] Samarth, *Linear Regression*, in *Classical ML Study Notes* (DataSciencePreparation): the model, the squared-error loss and its closed form, the trace derivation of the normal equation, the Gaussian-noise reason for squaring, and locally weighted regression. [https://s-samarth.github.io/DataSciencePreparation/ClassicalML/foundations/linear-regression/](https://s-samarth.github.io/DataSciencePreparation/ClassicalML/foundations/linear-regression/){.external target="_blank"}
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 3, *Linear Regression*, and chapter 6, *Linear Model Selection and Regularization*. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] scikit-learn documentation, *Linear Models*. [https://scikit-learn.org/stable/modules/linear_model.html](https://scikit-learn.org/stable/modules/linear_model.html){.external target="_blank"}, and [`sklearn.linear_model.LinearRegression`](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html){.external target="_blank"}
+- [4] F. J. Anscombe, *Graphs in Statistical Analysis*, The American Statistician, 27(1):17–21, 1973. [https://doi.org/10.1080/00031305.1973.10478966](https://doi.org/10.1080/00031305.1973.10478966){.external target="_blank"}
+- [5] Andrew Ng, *CS229 lecture notes: supervised learning, linear regression and the normal equations*, Stanford University. [https://cs229.stanford.edu/main_notes.pdf](https://cs229.stanford.edu/main_notes.pdf){.external target="_blank"}
