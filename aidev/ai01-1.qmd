@@ -1,27 +1,322 @@
 ---
 title: "Lab#AI01-1: Counting tokens and estimating the cost of a call"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI01-1: Counting tokens and estimating the cost of a call**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. Build a small **stand-in tokenizer** and compare it with the "four characters per token" rule of thumb.
+2. Count the tokens of one real-looking **request**: system text, history, question and reply.
+3. Turn tokens into **money** with an example price list.
+4. Watch the cost of a **conversation** grow turn by turn, and cut it by trimming the history.
+5. Challenge: estimate what **prompt caching** saves on a long system prompt.
 :::
 
-# Goal
+This lab is the hands-on side of [Calling a model from code](calling-a-model-from-code.qmd). The editors are live Python in the browser (Pyodide), so you can change any number and run again. Nothing calls a real model, and no key is needed.
 
-Count the tokens of a request and a reply with a simple tokenizer stand-in, and estimate what the call costs.
+**Before you start.** You should know Python strings, lists and loops, and have read the sections on requests and responses in the article.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+"How much will this feature cost?" is one of the first questions anyone asks about a feature built on a model, and one of the hardest to answer by feel. Before writing code, we think about what the bill is made of.
 
-1. Split a request into tokens with the stand-in.
-2. Count input and output tokens.
-3. Estimate the cost, with and without cached input.
+**What do providers charge for?** Not for requests, not for words, but for **tokens**: the pieces of text the model reads and writes. Every call has **input tokens** (everything you send: the system text, the whole history, the question, any documents) and **output tokens** (what the model writes back). Output tokens usually cost several times more than input tokens.
+
+**Why not count words?** Because models do not see words. A tokenizer splits text into pieces: common words are one token, rare or long words become several, punctuation and code symbols are tokens of their own. How tokenizers are built is explained in [Tokenization and embeddings](/generative/tokenization-and-embeddings.qmd). Here we only need a stand-in that behaves roughly the same way.
+
+**So our plan:** count tokens with a stand-in, check it against a rule of thumb, count a full request, put a price on it, and then scale it up from one call to a month of users. Each step answers a question the previous one raised.
+
+# Step 1: a tokenizer stand-in
+
+Real tokenizers learn their pieces from data. Ours is a few lines: split into words and punctuation, then cut long words into chunks of four characters. It is not exact, but it has the two properties that matter: punctuation counts, and long words cost more than short ones.
+
+A common rule of thumb for English text is **about four characters per token**. We compare both on four kinds of text.
+
+::: {.code-unit #lab-ai01-1 data-id="Lab#AI01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A stand-in tokenizer and the four-characters rule</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tokens</span> <span class="code-unit-tag">tokenizer</span> <span class="code-unit-tag">estimation</span></div>
+</div>
+
+[Lab#AI01-1](#lab-ai01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import re
+
+def tokenize(text):
+    """A stand-in tokenizer: words, numbers and punctuation, with long words
+    split into chunks of four characters, roughly like subword tokens."""
+    tokens = []
+    for piece in re.findall(r"\w+|[^\w\s]", text):
+        while len(piece) > 6:
+            tokens.append(piece[:4])
+            piece = piece[4:]
+        tokens.append(piece)
+    return tokens
+
+
+sentence = "Tokenization splits text into pieces; models count, and bill, those pieces."
+print(tokenize(sentence))
+print(len(sentence.split()), "words ->", len(tokenize(sentence)), "tokens")
+print()
+
+samples = {
+    "English prose": "The customer ordered a book on the second of December and it has not arrived yet.",
+    "Catalan prose": "La clienta va demanar un llibre el dos de desembre i encara no ha arribat.",
+    "Python code": "def total(items): return sum(i['price'] * i['qty'] for i in items if i['qty'] > 0)",
+    "JSON": '{"urgency": "high", "order_id": "48213", "refund_requested": false}',
+}
+print(f"{'text':14s} {'chars':>5s} {'words':>5s} {'tokens':>6s} {'chars/4':>7s}")
+for name, text in samples.items():
+    print(f"{name:14s} {len(text):5d} {len(text.split()):5d} {len(tokenize(text)):6d} {len(text) / 4:7.1f}")
+```
+:::
+
+**What to notice.** Code and JSON have many symbols, so they produce more tokens per character than prose, and the four-characters rule underestimates them badly. Our stand-in treats every language alike; real tokenizers, trained mostly on English text, often need more tokens for the same meaning in other languages. Estimates by rule of thumb are fine for planning; for billing, use the token counts that the provider returns in `usage`.
+
+# Step 2: count one request
+
+A call is more than the user's question. The model reads the **system text**, the **history** of the conversation and the **question**, plus a few tokens per message for roles and separators. Then it writes the **reply**.
+
+::: {.code-unit #ex-ai01-10 data-id="Ex#AI01-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Counting the tokens of one request</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tokens</span> <span class="code-unit-tag">request</span> <span class="code-unit-tag">usage</span></div>
+</div>
+
+[Ex#AI01-10](#ex-ai01-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import re
+
+def tokenize(text):
+    """A stand-in tokenizer: words, numbers and punctuation, with long words
+    split into chunks of four characters, roughly like subword tokens."""
+    tokens = []
+    for piece in re.findall(r"\w+|[^\w\s]", text):
+        while len(piece) > 6:
+            tokens.append(piece[:4])
+            piece = piece[4:]
+        tokens.append(piece)
+    return tokens
+
+
+request = {
+    "system": "You are a support assistant for an online bookshop. Answer in English, "
+              "politely, in at most three sentences. Never invent order numbers.",
+    "history": [
+        "Hello, I have a question about my order.",
+        "Of course. What is your order number?",
+    ],
+    "user": "It is 48213. I ordered Clean Code on 2 December and it has not arrived.",
+}
+expected_reply = ("I am sorry for the delay. Order 48213 was shipped on 9 December and "
+                  "should arrive by 16 December. I will send you the tracking link.")
+
+parts = {
+    "system": tokenize(request["system"]),
+    "history": [t for m in request["history"] for t in tokenize(m)],
+    "user": tokenize(request["user"]),
+}
+OVERHEAD_PER_MESSAGE = 4          # roles and separators also cost a few tokens
+input_tokens = sum(len(v) for v in parts.values()) + OVERHEAD_PER_MESSAGE * (2 + len(request["history"]))
+output_tokens = len(tokenize(expected_reply))
+
+for name, toks in parts.items():
+    print(f"{name:8s} {len(toks):4d} tokens")
+print(f"{'overhead':8s} {OVERHEAD_PER_MESSAGE * (2 + len(request['history'])):4d} tokens")
+print(f"input  = {input_tokens} tokens")
+print(f"output = {output_tokens} tokens")
+```
+:::
+
+**What to notice.** The question the user typed is a small part of the input. The system text and the history are paid for on every call, even though the user never sees them.
+
+# Step 3: put a price on it
+
+Providers publish prices per **million tokens**, separately for input and output. The prices below are invented for this lab, in realistic proportions: a small, a medium and a large model, with output several times dearer than input.
+
+::: {.code-unit #ex-ai01-11 data-id="Ex#AI01-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">From tokens to money</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cost</span> <span class="code-unit-tag">pricing</span> <span class="code-unit-tag">models</span></div>
+</div>
+
+[Ex#AI01-11](#ex-ai01-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Example prices in US dollars per million tokens. Invented for the lab,
+# in realistic proportions; they are not any provider's price list.
+PRICES = {
+    "small":  {"input": 0.10, "output": 0.40},
+    "medium": {"input": 1.00, "output": 4.00},
+    "large":  {"input": 5.00, "output": 15.00},
+}
+
+def cost(model, input_tokens, output_tokens):
+    p = PRICES[model]
+    return (input_tokens * p["input"] + output_tokens * p["output"]) / 1_000_000
+
+input_tokens, output_tokens = 90, 35          # the call from step 2, rounded
+
+print(f"{'model':7s} {'one call':>12s} {'1,000 calls':>12s} {'output share':>13s}")
+for model in PRICES:
+    one = cost(model, input_tokens, output_tokens)
+    out_share = output_tokens * PRICES[model]["output"] / 1_000_000 / one
+    print(f"{model:7s} {one:12.6f} {one * 1000:12.4f} {out_share:12.0%}")
+```
+:::
+
+**What to notice.** One call costs a fraction of a cent, which is why cost is easy to ignore in a demo. The large model costs more than forty times as much as the small one here, and output tokens are a large share of the bill even when there are fewer of them. Choosing the smallest model that passes your checks is the biggest cost decision you make.
+
+# Step 4: from one call to a month
+
+Now the surprise. In a conversation, every turn sends the **whole history** again, as we saw in [Calling a model from code](calling-a-model-from-code.qmd). So the input of turn 10 includes turns 1 to 9. The total input of a conversation grows much faster than the number of turns.
+
+The cell compares sending all the history with keeping only the last four messages, then scales one conversation up to a month of users.
+
+::: {.code-unit #ex-ai01-12 data-id="Ex#AI01-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Conversation growth and a month of users</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cost</span> <span class="code-unit-tag">conversation</span> <span class="code-unit-tag">scaling</span></div>
+</div>
+
+[Ex#AI01-12](#ex-ai01-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import re
+
+def tokenize(text):
+    """A stand-in tokenizer: words, numbers and punctuation, with long words
+    split into chunks of four characters, roughly like subword tokens."""
+    tokens = []
+    for piece in re.findall(r"\w+|[^\w\s]", text):
+        while len(piece) > 6:
+            tokens.append(piece[:4])
+            piece = piece[4:]
+        tokens.append(piece)
+    return tokens
+
+
+PRICE_IN, PRICE_OUT = 1.00, 4.00              # the "medium" example model, $ per million
+
+system = tokenize("You are a support assistant for an online bookshop. Answer in English, "
+                  "politely, in at most three sentences. Never invent order numbers.")
+user_msg = tokenize("Here is one more detail about my order and my question for you.")
+reply = tokenize("Thank you. I have checked the order and here is what I found for you today.")
+
+def conversation_cost(turns, keep_last=None):
+    history, total_in, total_out = [], 0, 0
+    for _ in range(turns):
+        history.append(len(user_msg))
+        sent = history if keep_last is None else history[-keep_last:]
+        total_in += len(system) + sum(sent)
+        total_out += len(reply)
+        history.append(len(reply))
+    return total_in, total_out, (total_in * PRICE_IN + total_out * PRICE_OUT) / 1e6
+
+print(f"{'turns':>5s} {'input (all history)':>20s} {'input (last 4)':>15s}")
+for turns in (1, 5, 10, 20, 40):
+    full = conversation_cost(turns)
+    trimmed = conversation_cost(turns, keep_last=4)
+    print(f"{turns:5d} {full[0]:20d} {trimmed[0]:15d}")
+
+users, conversations_per_day, turns, days = 200, 3, 10, 30
+per_conv = conversation_cost(turns)[2]
+print()
+print(f"one 10-turn conversation: {per_conv:.5f} $")
+print(f"{users} users x {conversations_per_day}/day x {days} days: {per_conv * users * conversations_per_day * days:.2f} $ per month")
+```
+:::
+
+**What to notice.** With the full history, the input of a 40-turn conversation is many times larger than with a short window, while the reply tokens grow only in a straight line. Trimming or summarising the history is a cost decision as well as a quality decision; [Context engineering for coding agents](context-engineering-for-developers.qmd) looks at the quality side.
+
+# Challenge: prompt caching
+
+Long system prompts are common: policies, examples, tool descriptions. They are the same on every call. Many providers can **cache** a repeated prefix and bill those input tokens at a fraction of the normal price. The numbers below are examples; check your provider's real terms.
+
+::: {.code-unit #ex-ai01-13 data-id="Ex#AI01-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">What caching a long prefix saves</div>
+<div class="code-unit-tags"><span class="code-unit-tag">caching</span> <span class="code-unit-tag">cost</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI01-13](#ex-ai01-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Challenge: a long, fixed system prompt (instructions, policies, examples)
+# sent with every call. Many providers can cache a repeated prefix and bill
+# cached input tokens at a fraction of the normal price.
+PRICE_IN, PRICE_OUT = 1.00, 4.00      # example $ per million tokens
+CACHED_FACTOR = 0.10                  # example: cached input costs 10 percent
+
+system_tokens = 3000                  # the long, stable prefix
+question_tokens = 60
+output_tokens = 120
+calls_per_month = 50_000
+
+def monthly(cached):
+    if cached:
+        input_cost = system_tokens * PRICE_IN * CACHED_FACTOR + question_tokens * PRICE_IN
+    else:
+        input_cost = (system_tokens + question_tokens) * PRICE_IN
+    per_call = (input_cost + output_tokens * PRICE_OUT) / 1e6
+    return per_call * calls_per_month
+
+no_cache, with_cache = monthly(False), monthly(True)
+print(f"without caching: {no_cache:8.2f} $ per month")
+print(f"with caching:    {with_cache:8.2f} $ per month")
+print(f"saving:          {1 - with_cache / no_cache:8.0%}")
+
+# Your turn:
+# 1. Make the system prompt 300 tokens instead of 3000. Is caching still worth it?
+# 2. Double output_tokens. Which part of the bill grows now?
+# 3. Change calls_per_month to match an app you know.
+```
+:::
+
+Answer the three questions at the end of the cell by changing the numbers. Then write, in one sentence, when caching is worth setting up and when it is not.
+
+# What you learned
+
+::: {tbl-colwidths="[30,70]"}
+
+| Idea | In one sentence |
+|---|---|
+| Tokens | Models read and bill pieces of text, not words; code and other languages often cost more per character |
+| Input and output | Everything you send is input; the reply is output, and output costs more per token |
+| Hidden input | System text and history are paid on every call, even though the user never sees them |
+| Model choice | The price gap between models is the largest lever on cost |
+| Conversations | Resending history makes cost grow much faster than the number of turns; trim or summarise it |
+| Caching | A long, stable prefix can be billed at a fraction of the price |
+
+:::
 
 # See also
 
-- [Calling a model from code](calling-a-model-from-code.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [Calling a model from code](calling-a-model-from-code.qmd)
+- [Lab#AI01-2: Validating structured output against a schema](ai01-2.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+- [Tokenization and embeddings](/generative/tokenization-and-embeddings.qmd)

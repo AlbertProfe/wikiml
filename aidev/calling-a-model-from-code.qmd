@@ -1,26 +1,373 @@
 ---
 title: "Calling a model from code"
 subtitle: "APIs, not magic"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# A model is a function behind a network call
 
-This page is a placeholder: the planned outline, not the article yet.
+From a program's point of view, a large language model is not a mind and not a chat window. It is a **function on someone else's computer**. You send it a request over HTTPS, it sends back a response, and the connection is over. Everything that feels like memory, personality or a conversation is something your code builds on top of that one call.
+
+This page is about that call: what goes in, what comes back, how to keep a conversation going, how to stream, what to do when it fails, and where the key lives. Every provider names the fields a little differently, so the examples use a neutral shape. The ideas carry over to any provider, to [Spring AI](spring-ai.qmd) in Java and to [AWS Bedrock](aws-bedrock.qmd).
+
+On this page the "model" is a small **stand-in** written in plain Python. It gives fixed replies, so every cell runs in your browser with no account, no key and no network.
+
+::: {.light-only}
+![Calling a model from code: one request out, one response back.](/images/aidev/calling-a-model-light.svg){#fig-aidev-calling fig-alt="Three cards joined by arrows. Your code builds the request: model, system text, messages with roles, max tokens, temperature, and reads the API key from the environment. The provider checks the key and the rate limits and runs the model on the conversation it was sent. The response holds the generated text or a tool call, why it stopped, and the usage in input and output tokens. A dashed arrow back says: to continue, append the reply and send the whole conversation again. Below, four failure chips: 400 fix the request; 401 or 403 check the key; 429 back off then retry; 5xx or timeout retry a few times." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![Calling a model from code: one request out, one response back.](/images/aidev/calling-a-model-dark.svg){#fig-aidev-calling-dark fig-alt="The same diagram on a dark background: your code, the provider and the response, the dashed arrow to continue the conversation, and the four failure chips." .lightbox width="100%" fig-align="center"}
+:::
 
-How a program sends a request to a model and reads what comes back.
+::: {.callout-tip}
+# Everyday example
 
-- The request and the response: messages and roles.
-- Streaming the answer as it is written.
-- Errors, retries and timeouts.
-- Keys kept out of the code.
-- On this wiki the model is a small stand-in that gives fixed replies, so the cells run without keys.
+Ordering at a shop by post. You write everything the shop needs on one sheet: what you want, how much, how to send it. The shop reads only that sheet, sends the parcel and a receipt, and forgets you. If you write again tomorrow, you must say again who you are and what you ordered last time.
+:::
+
+# The shape of a request
+
+A request has three parts:
+
+- **The model name.** Which model to run. Different names mean different quality, speed and price.
+- **The messages.** A list, in order. Each message has a **role** and some **content**:
+  - **system**: the standing instructions, such as tone, language and rules. Some APIs put it in its own field instead of the list.
+  - **user**: what the person (or your program) asks.
+  - **assistant**: what the model said before, when you send a conversation back.
+- **The parameters.** The most common are **max tokens** (a hard limit on the length of the answer) and **temperature** (how much the wording may vary; low for code and data, higher for brainstorming).
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A request, in a neutral shape</div>
+<div class="code-unit-tags"><span class="code-unit-tag">json</span> <span class="code-unit-tag">request</span> <span class="code-unit-tag">messages</span></div>
+</div>
+
+``` json
+{
+  "model": "a-model-name",
+  "max_tokens": 300,
+  "temperature": 0.2,
+  "messages": [
+    {"role": "system", "content": "You are a code reviewer. Answer in English, in three bullet points."},
+    {"role": "user", "content": "Review this function: def add(a, b): return a - b"}
+  ]
+}
+```
+:::
+
+# The shape of a response
+
+The response carries more than the text. Three fields matter to a program:
+
+- **content**: the generated text, or, when tools are involved, a request to call a tool.
+- **stop reason**: why the model stopped. *End of turn* means it finished. *Max tokens* means it was cut off, and the answer may be incomplete. *Tool use* means it wants your code to run a tool first.
+- **usage**: how many tokens went in and came out. This is what you pay for, and what [Lab#AI01-1](ai01-1.qmd) counts.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A response, in a neutral shape</div>
+<div class="code-unit-tags"><span class="code-unit-tag">json</span> <span class="code-unit-tag">response</span> <span class="code-unit-tag">usage</span></div>
+</div>
+
+``` json
+{
+  "id": "msg_0123",
+  "model": "a-model-name",
+  "content": "- The name says add but the body subtracts ...",
+  "stop_reason": "end_turn",
+  "usage": {"input_tokens": 41, "output_tokens": 63}
+}
+```
+:::
+
+Here is the whole round trip with the stand-in model. Change the question to ask for a *haiku*, or set `max_tokens` to 5 and watch the stop reason change.
+
+::: {.code-unit #ex-ai01-1 data-id="Ex#AI01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One call: request in, response out</div>
+<div class="code-unit-tags"><span class="code-unit-tag">request</span> <span class="code-unit-tag">response</span> <span class="code-unit-tag">stand-in</span></div>
+</div>
+
+[Ex#AI01-1](#ex-ai01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+class StandInModel:
+    """A tiny, deterministic stand-in for a hosted model. No network, no key."""
+    replies = {
+        "capital": "The capital of Catalonia is Barcelona.",
+        "haiku": "Tests pass at midnight / the diff is small and quiet / ship it in the morning",
+    }
+
+    def create(self, model, messages, max_tokens=100, temperature=0.0):
+        last = messages[-1]["content"].lower()
+        text = next((r for k, r in self.replies.items() if k in last), "I am a stand-in model.")
+        words = text.split()
+        stop = "end_turn"
+        if len(words) > max_tokens:                      # pretend 1 word = 1 token
+            words, stop = words[:max_tokens], "max_tokens"
+        prompt_tokens = sum(len(m["content"].split()) for m in messages)
+        return {
+            "model": model,
+            "content": " ".join(words),
+            "stop_reason": stop,
+            "usage": {"input_tokens": prompt_tokens, "output_tokens": len(words)},
+        }
+
+client = StandInModel()
+request = {
+    "model": "stand-in-small",
+    "messages": [
+        {"role": "system", "content": "You answer in one short sentence."},
+        {"role": "user", "content": "What is the capital of Catalonia?"},
+    ],
+    "max_tokens": 50,
+}
+response = client.create(**request)
+print(json.dumps(response, indent=2))
+print()
+print("Text for the program:", response["content"])
+```
+:::
+
+# A conversation is state you send again
+
+The model is **stateless**. It does not remember the previous call. To hold a conversation, your code keeps the list of messages, appends each reply as an `assistant` message, and sends the **whole list** with the next question.
+
+Two consequences follow, and both matter in production:
+
+- **Cost grows with the conversation.** Every turn pays again for every earlier message.
+- **The window is finite.** Sooner or later the history does not fit, and your code must decide what to keep, summarise or drop. That decision is context engineering, the subject of [Context engineering for coding agents](context-engineering-for-developers.qmd).
+
+::: {.code-unit #ex-ai01-2 data-id="Ex#AI01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">History is sent again on every turn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">conversation</span> <span class="code-unit-tag">stateless</span> <span class="code-unit-tag">tokens</span></div>
+</div>
+
+[Ex#AI01-2](#ex-ai01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+class StandInModel:
+    def create(self, messages):
+        n = sum(len(m["content"].split()) for m in messages)
+        last = messages[-1]["content"]
+        return {"content": f"(reply to: {last[:30]})", "usage": {"input_tokens": n, "output_tokens": 4}}
+
+client = StandInModel()
+history = [{"role": "system", "content": "You are a patient Python tutor for beginners."}]
+
+questions = [
+    "What is a list in Python?",
+    "And how is a tuple different from a list?",
+    "Which one should I use for the days of the week?",
+]
+for turn, q in enumerate(questions, start=1):
+    history.append({"role": "user", "content": q})
+    reply = client.create(history)               # the WHOLE history goes every time
+    history.append({"role": "assistant", "content": reply["content"]})
+    print(f"turn {turn}: sent {len(history) - 1:2d} messages, "
+          f"input tokens = {reply['usage']['input_tokens']}")
+
+print()
+print("The model kept nothing. Your code kept the history and sent it again.")
+```
+:::
+
+# Streaming: start reading before the end
+
+A long answer can take many seconds. With **streaming**, the provider sends the answer in small chunks as it is generated, and your interface shows them as they arrive. The total time is about the same; the **time to the first word** is much shorter, and that is what a person notices.
+
+In Python, a stream behaves like a **generator**: a loop that receives one piece at a time. Your code joins the pieces at the end if it needs the full text.
+
+::: {.code-unit #ex-ai01-3 data-id="Ex#AI01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Streaming as a generator</div>
+<div class="code-unit-tags"><span class="code-unit-tag">streaming</span> <span class="code-unit-tag">generator</span> <span class="code-unit-tag">latency</span></div>
+</div>
+
+[Ex#AI01-3](#ex-ai01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def stream_reply(text, chunk_words=2):
+    """Yield the reply a few words at a time, as a streaming API does."""
+    words = text.split()
+    for i in range(0, len(words), chunk_words):
+        yield " ".join(words[i:i + chunk_words]) + " "
+
+reply = ("A generator gives you one piece at a time, so the user starts reading "
+         "while the rest of the answer is still being written.")
+
+received = []
+for n, chunk in enumerate(stream_reply(reply), start=1):
+    received.append(chunk)
+    print(f"chunk {n:2d}: {chunk!r}")
+
+print()
+print("Full text:", "".join(received).strip())
+print("The first words arrived after chunk 1, not after chunk", n)
+```
+:::
+
+Streaming has one cost: your code only knows the stop reason and the usage at the end of the stream, so checks such as [structured output](structured-output.qmd) validation happen after the last chunk.
+
+# When the call fails
+
+Network calls fail, and calls to a busy model fail more often than most. The useful question is not *whether* it failed but **whether trying again can help**.
+
+::: {tbl-colwidths="[18,32,50]"}
+
+| Status | What it means | What your code does |
+|---|---|---|
+| 400 | The request is wrong: a bad field, too many tokens | Do not retry. Log it and fix the request |
+| 401, 403 | The key is missing, wrong or not allowed | Do not retry. Check the key and its permissions |
+| 429 | Too many requests, or too many tokens per minute | Wait, then retry. Respect a `Retry-After` header if there is one |
+| 500, 502, 503 | A problem on the provider's side | Retry a few times, with growing waits |
+| Timeout | No answer in time | Retry once or twice; make sure a repeat cannot do harm twice |
+
+:::
+
+The standard way to retry is **exponential backoff with jitter**: wait a little, then about twice as long, then twice again, up to a cap, and pick a random wait inside that range so many clients do not all retry at the same moment [4]. Always set a **maximum number of attempts** and a **timeout** on each call, or a stuck request can hold your program forever.
+
+::: {.code-unit #ex-ai01-4 data-id="Ex#AI01-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Retries with exponential backoff and jitter</div>
+<div class="code-unit-tags"><span class="code-unit-tag">errors</span> <span class="code-unit-tag">retry</span> <span class="code-unit-tag">backoff</span></div>
+</div>
+
+[Ex#AI01-4](#ex-ai01-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+class RateLimited(Exception):
+    status = 429
+
+class ServerError(Exception):
+    status = 503
+
+class BadRequest(Exception):
+    status = 400
+
+def flaky_call(attempt):
+    """Fails twice (a 429, then a 503), then succeeds. Deterministic, for the demo."""
+    if attempt == 1:
+        raise RateLimited("slow down")
+    if attempt == 2:
+        raise ServerError("try later")
+    return {"content": "OK on attempt %d" % attempt}
+
+RETRYABLE = (RateLimited, ServerError)
+
+def call_with_retries(call, max_attempts=4, base=0.5, cap=8.0, seed=7):
+    rng = random.Random(seed)
+    waited = 0.0
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = call(attempt)
+            print(f"attempt {attempt}: success after waiting {waited:.2f} s in total")
+            return result
+        except RETRYABLE as err:
+            if attempt == max_attempts:
+                raise
+            delay = rng.uniform(0, min(cap, base * 2 ** attempt))   # full jitter
+            waited += delay
+            print(f"attempt {attempt}: {err.status} {err}; wait {delay:.2f} s and retry")
+        except BadRequest:
+            print("400: our request is wrong; retrying will not help")
+            raise
+
+print(call_with_retries(flaky_call))
+```
+:::
+
+The cell does not really sleep, so it runs instantly; in a real program the `delay` goes into `time.sleep` or its async version.
+
+# Keys stay out of the code
+
+An API key is a password that spends money. Three habits keep it safe:
+
+- **Read it from the environment**, or from a secrets manager in production. Never write it in the source, a notebook or a config file that goes to git.
+- **Keep it on the server.** A key in browser JavaScript or a mobile app is a public key. Front ends call your own back end, and the back end calls the model.
+- **Limit and rotate it.** One key per application, the smallest permissions that work, a spending limit at the provider, and a new key at once if one leaks.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">Reading the key from the environment</div>
+<div class="code-unit-tags"><span class="code-unit-tag">security</span> <span class="code-unit-tag">api-key</span> <span class="code-unit-tag">environment</span></div>
+</div>
+
+``` py
+import os
+
+api_key = os.environ.get("MODEL_API_KEY")
+if not api_key:
+    raise SystemExit("Set MODEL_API_KEY in your environment (or a .env file that git ignores).")
+
+# Pass the key to the client; never print it, log it or commit it.
+# client = SomeProviderClient(api_key=api_key, timeout=30)
+```
+:::
+
+# A checklist for one call
+
+::: {tbl-colwidths="[30,70]"}
+
+| Question | A good answer |
+|---|---|
+| Which model, and why? | Named in configuration, not scattered in the code |
+| What does the model see? | System text, the messages, nothing secret by accident |
+| How long may the answer be? | `max_tokens` set, and a check for the *max tokens* stop reason |
+| What if it fails? | Retries only for 429, 5xx and timeouts, with backoff and a limit |
+| How long may it take? | A timeout on every call; streaming if a person is waiting |
+| What did it cost? | Usage logged per call (tokens in and out) |
+| Where is the key? | In the environment or a secrets manager, never in git |
+
+:::
+
+# FAQ
+
+## Why does the same question give different answers?
+
+Generation samples words with some randomness, controlled mostly by the temperature. A low temperature makes answers more repeatable, but not perfectly identical on every provider. If your program needs the same output every time, check it with code, as on [Structured output](structured-output.qmd), instead of relying on the wording.
+
+## Should I use the provider's SDK or plain HTTP?
+
+Use the SDK when there is one for your language: it handles authentication, retries and streaming details for you. Knowing the plain request and response shape is still worth it, because it is what you read in logs, traces and error messages.
+
+## Where do tools and function calling fit?
+
+A tool call is a response whose content says "please run this function with these arguments". Your code runs it and sends the result back in the next request. It is the first step towards the [agentic loop](agentic-loop.qmd); [Spring AI](spring-ai.qmd) and [AWS Bedrock](aws-bedrock.qmd) show it in practice.
 
 # See also
 
-- [AI for developers](aidev-index.qmd)
-- [Language model inference](/generative/language-model-inference.qmd)
+- [Prompting as a specification](prompting-as-a-specification.qmd)
+- [Structured output](structured-output.qmd)
 - [Lab#AI01-1: Counting tokens and estimating the cost of a call](ai01-1.qmd)
+- [Spring AI](spring-ai.qmd) and [AWS Bedrock](aws-bedrock.qmd)
+- [The developer's cycle](presence-representation-return.qmd)
+
+# References
+
+1. OpenAI. [API reference: chat completions](https://platform.openai.com/docs/api-reference/chat){.external target="_blank"}.
+2. Anthropic. [Messages API](https://docs.anthropic.com/en/api/messages){.external target="_blank"}.
+3. MDN Web Docs. [429 Too Many Requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429){.external target="_blank"}.
+4. Brooker, M. (2015). [Exponential Backoff And Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/){.external target="_blank"}. AWS Architecture Blog.

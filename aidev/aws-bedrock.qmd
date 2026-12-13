@@ -1,27 +1,334 @@
 ---
 title: "AWS Bedrock"
 subtitle: "Managed multi-model inference on AWS"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# Many models behind one AWS door
 
-This page is a placeholder: the planned outline, not the article yet.
+**Amazon Bedrock** is AWS's managed service for foundation models [1]. Instead of a separate account, key and SDK for every model provider, you call models from several providers, Amazon's own and others', through **one AWS API**, with the same IAM permissions, the same region choice, the same CloudWatch metrics and the same bill as the rest of your AWS resources.
+
+That is the main reason teams choose it: not a special model, but the fact that the model lives **inside the cloud account they already govern**. The data stays in a region you choose, access is controlled with IAM roles instead of shared API keys, and cost shows up in AWS Budgets next to everything else.
+
+This page maps the ideas of this section onto Bedrock: one call with the **Converse API**, streaming, tool use, **Guardrails**, **Knowledge Bases**, IAM and cost. The examples use Python and `boto3` and are read-only, because they need an AWS account. One cell at the end runs in your browser with a stand-in that answers in Bedrock's shape.
+
+::: {.callout-tip}
+# Everyday example
+
+A food hall instead of a street of restaurants. Many kitchens, one entrance, one security guard, one payment terminal and one receipt at the end of the month. You still choose the kitchen for each dish.
 :::
 
-# What this page will cover
+# Before the first call
 
-Calling models from several providers through one managed AWS service.
+Three things must be in place, and they cause most first-day errors:
 
-- The Converse API: one request shape for different models.
-- Tool use.
-- Guardrails for Bedrock.
-- Knowledge Bases for retrieval.
-- IAM permissions and cost controls.
+- **Model access.** Models are enabled per account and per region in the Bedrock console. A call to a model you have not enabled fails with an access error, not a missing-model error.
+- **Region.** Not every model is in every region. Some models are reached through **cross-region inference profiles**, ids that start with a geography prefix and route the call within that area.
+- **Credentials.** Your code needs AWS credentials with Bedrock permissions: an IAM role when it runs on AWS (Lambda, ECS, EC2), or a local profile on your laptop. No model API key is involved.
+
+# One call with the Converse API
+
+The **Converse API** gives one request and response shape for all the chat models on Bedrock [2]. It is the neutral shape from [Calling a model from code](calling-a-model-from-code.qmd), in AWS's spelling: `messages` with roles, each message's content as a list of blocks, a separate `system` field, and `inferenceConfig` for the parameters [3].
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">boto3: one Converse call</div>
+<div class="code-unit-tags"><span class="code-unit-tag">boto3</span> <span class="code-unit-tag">converse</span> <span class="code-unit-tag">bedrock-runtime</span></div>
+</div>
+
+``` py
+import boto3
+
+client = boto3.client("bedrock-runtime", region_name="eu-west-1")
+
+response = client.converse(
+    modelId="amazon.nova-lite-v1:0",          # check the model ids enabled in your account
+    system=[{"text": "You are a code reviewer. Answer in three bullet points."}],
+    messages=[
+        {"role": "user", "content": [{"text": "Review: def add(a, b): return a - b"}]},
+    ],
+    inferenceConfig={"maxTokens": 300, "temperature": 0.2},
+)
+
+print(response["output"]["message"]["content"][0]["text"])
+print(response["stopReason"])        # end_turn, max_tokens, tool_use, ...
+print(response["usage"])             # inputTokens, outputTokens, totalTokens
+```
+:::
+
+The response has the three fields a program needs: the message, the `stopReason` and the `usage` in tokens. Change `modelId` and the rest of the code stays the same, which makes Bedrock a convenient place to compare models on your own tasks.
+
+## Streaming
+
+`converse_stream` returns a stream of events. The text arrives in `contentBlockDelta` events, and the usage arrives at the end in a `metadata` event.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">boto3: streaming with converse_stream</div>
+<div class="code-unit-tags"><span class="code-unit-tag">boto3</span> <span class="code-unit-tag">streaming</span> <span class="code-unit-tag">events</span></div>
+</div>
+
+``` py
+response = client.converse_stream(
+    modelId="amazon.nova-lite-v1:0",
+    messages=[{"role": "user", "content": [{"text": "Explain a Python generator in two sentences."}]}],
+)
+for event in response["stream"]:
+    if "contentBlockDelta" in event:
+        print(event["contentBlockDelta"]["delta"]["text"], end="")
+    elif "metadata" in event:
+        print("\n", event["metadata"]["usage"])
+```
+:::
+
+# Tool use
+
+To let a model call your functions, describe each tool with a name, a description and a JSON Schema for its input, and pass them in `toolConfig` [4]. When the model wants a tool, the response has `stopReason` equal to `tool_use` and a `toolUse` block with the arguments. Your code runs the function and sends a `toolResult` back in the next message.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">boto3: describing a tool</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tool-use</span> <span class="code-unit-tag">json-schema</span> <span class="code-unit-tag">converse</span></div>
+</div>
+
+``` py
+tool_config = {
+    "tools": [{
+        "toolSpec": {
+            "name": "order_status",
+            "description": "Find the delivery status of an order by its order id.",
+            "inputSchema": {"json": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+            }},
+        }
+    }]
+}
+
+response = client.converse(modelId=MODEL_ID, messages=messages, toolConfig=tool_config)
+```
+:::
+
+The loop is the same on every provider, so here it is with a stand-in that answers in Bedrock's shape. Read the steps it prints: the model asks for the tool, your code checks and runs it, the model answers in words.
+
+::: {.code-unit #ex-ai01-9 data-id="Ex#AI01-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The Converse tool-use loop, with a stand-in</div>
+<div class="code-unit-tags"><span class="code-unit-tag">bedrock</span> <span class="code-unit-tag">tool-use</span> <span class="code-unit-tag">loop</span></div>
+</div>
+
+[Ex#AI01-9](#ex-ai01-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+ORDERS = {"48213": "SHIPPED, arriving 16 December", "50001": "PROCESSING"}
+
+def order_status(order_id):
+    return {"status": ORDERS.get(order_id, "NOT_FOUND")}
+
+TOOLS = {"order_status": order_status}
+
+def fake_converse(messages, toolConfig):
+    """Answers in the shape of Bedrock's Converse API, without calling AWS."""
+    last = messages[-1]["content"][0]
+    if "text" in last:                                   # a user question: ask for the tool
+        return {"stopReason": "tool_use",
+                "output": {"message": {"role": "assistant", "content": [
+                    {"text": "I will look that order up."},
+                    {"toolUse": {"toolUseId": "tu-1", "name": "order_status",
+                                 "input": {"order_id": "48213"}}}]}},
+                "usage": {"inputTokens": 120, "outputTokens": 30}}
+    result = last["toolResult"]["content"][0]["json"]    # a tool result: answer in words
+    return {"stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": [
+                {"text": f"Your order is {result['status']}."}]}},
+            "usage": {"inputTokens": 180, "outputTokens": 12}}
+
+messages = [{"role": "user", "content": [{"text": "Where is my order 48213?"}]}]
+total = {"inputTokens": 0, "outputTokens": 0}
+
+for step in range(1, 5):                                 # a hard limit on steps
+    response = fake_converse(messages, toolConfig={"tools": ["order_status"]})
+    for k in total:
+        total[k] += response["usage"][k]
+    message = response["output"]["message"]
+    messages.append(message)
+    print(f"step {step}: stopReason = {response['stopReason']}")
+    if response["stopReason"] != "tool_use":
+        print("answer:", message["content"][0]["text"])
+        break
+    results = []
+    for block in message["content"]:
+        if "toolUse" in block:
+            use = block["toolUse"]
+            if use["name"] not in TOOLS:                 # never run a tool you did not offer
+                raise ValueError("unknown tool " + use["name"])
+            output = TOOLS[use["name"]](**use["input"])
+            print(f"   ran {use['name']}({use['input']}) -> {output}")
+            results.append({"toolResult": {"toolUseId": use["toolUseId"],
+                                           "content": [{"json": output}]}})
+    messages.append({"role": "user", "content": results})
+
+print("tokens used:", total)
+print("messages in the conversation:", len(messages))
+```
+:::
+
+Three habits from the cell matter in production: a **hard limit on steps**, a check that the model only calls **tools you offered**, and a running **total of tokens**. They are the beginnings of the harness described in [The agentic loop](agentic-loop.qmd).
+
+# Guardrails
+
+**Amazon Bedrock Guardrails** are policies you configure once and attach to calls: denied topics, content filters, word filters, sensitive-information filters (for example masking personal data) and checks that an answer is grounded in the sources given [5]. Pass the guardrail id and version with the call, and Bedrock applies it to the input and the output.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">boto3: a call with a guardrail</div>
+<div class="code-unit-tags"><span class="code-unit-tag">guardrails</span> <span class="code-unit-tag">safety</span> <span class="code-unit-tag">converse</span></div>
+</div>
+
+``` py
+response = client.converse(
+    modelId=MODEL_ID,
+    messages=messages,
+    guardrailConfig={
+        "guardrailIdentifier": "my-guardrail-id",
+        "guardrailVersion": "1",
+        "trace": "enabled",
+    },
+)
+if response["stopReason"] == "guardrail_intervened":
+    print("Blocked by the guardrail; show a safe message instead.")
+```
+:::
+
+A managed guardrail is a useful layer, not the only one. Permissions, approvals for irreversible actions and checks in your own code still apply; see [Guardrails and safety](guardrails-and-safety.qmd).
+
+# Knowledge Bases: managed RAG
+
+**Knowledge Bases for Amazon Bedrock** run the retrieval pipeline for you: they read documents from a source such as an S3 bucket, split and embed them, store the vectors, and at question time retrieve the matching passages and pass them to the model [6]. One call returns an answer with **citations** to the sources.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">boto3: retrieve and generate from a knowledge base</div>
+<div class="code-unit-tags"><span class="code-unit-tag">knowledge-bases</span> <span class="code-unit-tag">rag</span> <span class="code-unit-tag">citations</span></div>
+</div>
+
+``` py
+agent_runtime = boto3.client("bedrock-agent-runtime", region_name="eu-west-1")
+
+response = agent_runtime.retrieve_and_generate(
+    input={"text": "What is the return policy for e-books?"},
+    retrieveAndGenerateConfiguration={
+        "type": "KNOWLEDGE_BASE",
+        "knowledgeBaseConfiguration": {
+            "knowledgeBaseId": "MY_KB_ID",
+            "modelArn": MODEL_ARN,
+        },
+    },
+)
+print(response["output"]["text"])
+for citation in response.get("citations", []):
+    for ref in citation["retrievedReferences"]:
+        print("source:", ref["location"])
+```
+:::
+
+How retrieval works, and how to judge it, is explained in [RAG and agents](/rag/rag-index.qmd). A managed knowledge base saves building the pipeline; it does not save checking that the right passages come back.
+
+# IAM: who may call which model
+
+On Bedrock, access is an IAM question. Give each application a role that may invoke **only the models it uses**, in the regions it uses. A policy like the one below is much safer than a broad `bedrock:*`.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">An IAM policy for one model</div>
+<div class="code-unit-tags"><span class="code-unit-tag">iam</span> <span class="code-unit-tag">least-privilege</span> <span class="code-unit-tag">policy</span></div>
+</div>
+
+``` json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeOneModelOnly",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": "arn:aws:bedrock:eu-west-1::foundation-model/amazon.nova-lite-v1:0"
+    }
+  ]
+}
+```
+:::
+
+# Cost: tokens, choices and alarms
+
+Bedrock bills on-demand calls by **input and output tokens**, at a price that depends on the model [7]. The habits from [Lab#AI01-1](ai01-1.qmd) apply directly, plus a few AWS-specific ones:
+
+- **Choose the smallest model that passes your checks.** Compare models on your own tasks; price differences between models are large.
+- **Watch the metrics.** Bedrock publishes invocations, latency and token counts per model to CloudWatch. Log the `usage` of each call in your own traces too.
+- **Set a budget with alerts.** An AWS Budget that emails you at a share of the monthly limit catches a runaway loop before the bill does.
+- **Use the cheaper paths when they fit.** Prompt caching for long repeated prefixes and batch inference for work that can wait are offered for many models.
+
+# How it maps onto this section
+
+::: {tbl-colwidths="[32,34,34]"}
+
+| Idea in this section | On Bedrock | Page |
+|---|---|---|
+| One request, one response | `converse` with `messages`, `system`, `inferenceConfig` | [Calling a model from code](calling-a-model-from-code.qmd) |
+| Streaming | `converse_stream` events | [Calling a model from code](calling-a-model-from-code.qmd) |
+| Structured output and tools | `toolConfig` with JSON Schema inputs | [Structured output](structured-output.qmd) |
+| Guardrails | Bedrock Guardrails, `guardrailConfig` | [Guardrails and safety](guardrails-and-safety.qmd) |
+| Retrieval | Knowledge Bases, `retrieve_and_generate` | [RAG and agents](/rag/rag-index.qmd) |
+| Keys and access | IAM roles and policies, no API keys | [Calling a model from code](calling-a-model-from-code.qmd) |
+| Cost | Tokens per model, CloudWatch, AWS Budgets | [Inference economics](inference-economics-and-ai-gateway.qmd) |
+| Java | Spring AI's Bedrock Converse starter | [Spring AI](spring-ai.qmd) |
+
+:::
+
+# FAQ
+
+## Bedrock or the provider's own API?
+
+Choose Bedrock when your application already runs on AWS and you value one place for access, data location, monitoring and billing. Choose the provider's own API when you need its newest features on the first day, or you do not use AWS. The code differs little; the governance differs a lot.
+
+## Can I use Bedrock from Java?
+
+Yes: with the AWS SDK for Java, or with Spring AI's Bedrock Converse starter, so the `ChatClient` code from [Spring AI](spring-ai.qmd) works unchanged.
+
+## Is my data used to train the models?
+
+AWS states that Bedrock does not use your prompts and completions to train models and does not share them with model providers [1]. Read the current terms for your account and region, as you would for any service that handles your data.
 
 # See also
 
 - [Calling a model from code](calling-a-model-from-code.qmd)
-- [Guardrails and safety](guardrails-and-safety.qmd)
+- [Structured output](structured-output.qmd)
+- [Spring AI](spring-ai.qmd)
 - [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
-- [Why RAG](/rag/why-rag.qmd)
+
+# References
+
+1. AWS. [What is Amazon Bedrock?](https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html){.external target="_blank"}
+2. AWS. [Carry out a conversation with the Converse API operations](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html){.external target="_blank"}.
+3. Boto3. [BedrockRuntime.Client.converse](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-runtime/client/converse.html){.external target="_blank"}.
+4. AWS. [Use a tool to complete an Amazon Bedrock model response](https://docs.aws.amazon.com/bedrock/latest/userguide/tool-use.html){.external target="_blank"}.
+5. AWS. [Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html){.external target="_blank"}.
+6. AWS. [Knowledge Bases for Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base.html){.external target="_blank"}.
+7. AWS. [Amazon Bedrock pricing](https://aws.amazon.com/bedrock/pricing/){.external target="_blank"}.
+8. Spring AI. [Bedrock Converse API](https://docs.spring.io/spring-ai/reference/api/chat/bedrock-converse.html){.external target="_blank"}.

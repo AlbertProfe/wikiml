@@ -1,27 +1,373 @@
 ---
 title: "Lab#AI01-2: Validating structured output against a schema"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#AI01-2: Validating structured output against a schema**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will:
+
+1. **Parse** six realistic model replies and read what `json.loads` says about the broken ones.
+2. Write a small **validator** that turns a parsed reply into clear error messages.
+3. Add a **repair** step for mechanical problems, and see which replies it can and cannot save.
+4. Build the full **retry** loop and measure, over twenty tickets, how often a reply is valid first time, after repair, after a retry, or never.
+5. Challenge: add a **grounded** check that catches a reply that is valid but wrong.
 :::
 
-# Goal
+This lab is the hands-on side of [Structured output](structured-output.qmd). The editors are live Python in the browser (Pyodide). The "model" is a stand-in with prepared or seeded replies, so the results are the same every time you run them, and no key is needed.
 
-Check a model reply against a JSON schema, then repair or retry a reply that does not fit.
+**Before you start.** You should know Python dictionaries, `try` and `except`, and have read the sections on schemas and on the pipeline in the article.
 
-This lab will run live in the browser (Pyodide), with a small stand-in model that gives fixed replies, so no API key is needed.
+# The question
 
-# Steps
+A feature summarises support tickets with a model, and the rest of the program stores the summary in a database: urgency, order id, summary. The question for this lab is simple to ask and important to answer: **when can my code trust the reply?**
 
-1. A good reply that passes.
-2. A bad reply: missing fields and extra text.
-3. Repair or retry, and check again.
+We start general. A reply can go wrong at three levels, and each needs a different tool:
+
+- **It is not data at all**: chat around the JSON, a code fence, a missing bracket. The *parser* finds this.
+- **It is data, but the wrong shape**: a missing field, a wrong type, a value outside the allowed list. The *validator* finds this.
+- **It has the right shape, but wrong content**: an order id that is not in the ticket. Only a *check against the input* finds this.
+
+Then we decide what to do with each failure. Some problems are mechanical and can be **repaired** locally for free. Some need the model to try again, with the **error** as feedback. And some never get fixed, so the program needs a **fallback**. Finally, we **measure**: a feature built on a model needs numbers, not a feeling that "it usually works".
+
+# Step 1: parse, and read the error
+
+The first tool is the one you already have: `json.loads`. When it fails, it raises `JSONDecodeError` with a message, a line and a column. Six replies, each typical of what models really send back.
+
+::: {.code-unit #lab-ai01-2 data-id="Lab#AI01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Parsing six realistic replies</div>
+<div class="code-unit-tags"><span class="code-unit-tag">json</span> <span class="code-unit-tag">parsing</span> <span class="code-unit-tag">errors</span></div>
+</div>
+
+[Lab#AI01-2](#lab-ai01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+fence = chr(96) * 3
+replies = {
+    "clean": '{"urgency": "high", "order_id": "48213", "summary": "Late book"}',
+    "chatty": 'Sure! Here is the JSON: {"urgency": "low", "order_id": null, "summary": "Question"}',
+    "fenced": fence + 'json\n{"urgency": "medium", "order_id": "50001", "summary": "Wrong item"}\n' + fence,
+    "trailing comma": '{"urgency": "low", "order_id": null, "summary": "Hi",}',
+    "cut off": '{"urgency": "high", "order_id": "48213", "summary": "The customer ordered',
+    "not JSON": "The urgency is high and the order is 48213.",
+}
+
+for name, text in replies.items():
+    try:
+        obj = json.loads(text)
+        print(f"{name:15s} parsed: {obj}")
+    except json.JSONDecodeError as err:
+        print(f"{name:15s} JSONDecodeError: {err.msg} (line {err.lineno}, column {err.colno})")
+```
+:::
+
+**What to notice.** Only one reply parses as it is. The chatty and fenced replies contain perfectly good JSON, wrapped in something else. The cut-off reply is the dangerous one: it happens when the answer hits `max_tokens`, and no local fix can invent the missing end.
+
+# Step 2: validate the shape
+
+Parsing tells you that you have data. The **validator** tells you whether it is *your* data. Ours checks the required fields, unexpected fields, types and allowed values, and returns a list of plain messages. Those messages have two readers: the person reading the logs, and the model in a retry prompt, so they must be precise.
+
+::: {.code-unit #ex-ai01-14 data-id="Ex#AI01-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A validator with clear messages</div>
+<div class="code-unit-tags"><span class="code-unit-tag">validation</span> <span class="code-unit-tag">schema</span> <span class="code-unit-tag">errors</span></div>
+</div>
+
+[Ex#AI01-14](#ex-ai01-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+SCHEMA = {
+    "urgency": {"type": str, "enum": {"low", "medium", "high"}},
+    "order_id": {"type": (str, type(None))},
+    "summary": {"type": str, "max_len": 120},
+}
+
+def validate(obj):
+    """Return a list of clear error messages; an empty list means valid."""
+    if not isinstance(obj, dict):
+        return [f"expected a JSON object, got {type(obj).__name__}"]
+    errors = [f"missing field '{k}'" for k in SCHEMA if k not in obj]
+    errors += [f"unexpected field '{k}'" for k in obj if k not in SCHEMA]
+    for key, rule in SCHEMA.items():
+        if key not in obj:
+            continue
+        value = obj[key]
+        if not isinstance(value, rule["type"]):
+            errors.append(f"'{key}' has the wrong type ({type(value).__name__})")
+        elif "enum" in rule and value not in rule["enum"]:
+            errors.append(f"'{key}' must be one of {sorted(rule['enum'])}, not {value!r}")
+        elif "max_len" in rule and len(value) > rule["max_len"]:
+            errors.append(f"'{key}' is longer than {rule['max_len']} characters")
+    return errors
+
+
+parsed = {
+    "good": {"urgency": "high", "order_id": "48213", "summary": "Late book"},
+    "wrong value": {"urgency": "URGENT", "order_id": "48213", "summary": "Late book"},
+    "wrong type": {"urgency": "low", "order_id": 48213, "summary": "Late book"},
+    "missing": {"urgency": "low", "summary": "Hi"},
+    "extra": {"urgency": "low", "order_id": None, "summary": "Hi", "mood": "angry"},
+    "a list": ["high", "48213", "Late book"],
+}
+for name, obj in parsed.items():
+    errors = validate(obj)
+    print(f"{name:12s}", "valid" if not errors else "; ".join(errors))
+```
+:::
+
+**What to notice.** `48213` as a number instead of a string is a real and common mistake; a database or another service may reject it, or worse, accept it and lose leading zeros in other ids. The list case shows why the validator first checks that the top level is an object at all.
+
+# Step 3: repair what is mechanical
+
+Before paying for another call, try the free fixes. A **repair** step removes code fences and text around the object, and drops trailing commas. It must never guess: filling in a missing order id would turn a visible error into an invisible one.
+
+::: {.code-unit #ex-ai01-15 data-id="Ex#AI01-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Mechanical repair before a retry</div>
+<div class="code-unit-tags"><span class="code-unit-tag">repair</span> <span class="code-unit-tag">parsing</span> <span class="code-unit-tag">json</span></div>
+</div>
+
+[Ex#AI01-15](#ex-ai01-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json, re
+
+def repair(text):
+    """Mechanical fixes only: drop code fences and text around the object,
+    remove trailing commas. Never guess a missing value."""
+    text = text.replace(chr(96) * 3 + "json", "").replace(chr(96) * 3, "")
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        text = text[start:end + 1]
+    return re.sub(r",\s*([}\]])", r"\1", text).strip()
+
+
+fence = chr(96) * 3
+replies = {
+    "clean": '{"urgency": "high", "order_id": "48213", "summary": "Late book"}',
+    "chatty": 'Sure! Here is the JSON: {"urgency": "low", "order_id": null, "summary": "Question"}',
+    "fenced": fence + 'json\n{"urgency": "medium", "order_id": "50001", "summary": "Wrong item"}\n' + fence,
+    "trailing comma": '{"urgency": "low", "order_id": null, "summary": "Hi",}',
+    "cut off": '{"urgency": "high", "order_id": "48213", "summary": "The customer ordered',
+    "not JSON": "The urgency is high and the order is 48213.",
+}
+
+for name, text in replies.items():
+    for stage, candidate in (("as is", text), ("repaired", repair(text))):
+        try:
+            json.loads(candidate)
+            print(f"{name:15s} parses {stage}")
+            break
+        except json.JSONDecodeError:
+            pass
+    else:
+        print(f"{name:15s} still broken -> needs a retry")
+```
+:::
+
+**What to notice.** Repair saves three of the five broken replies. The cut-off reply and the plain sentence still need the model. That split, free fixes first and paid retries second, is the core of the pipeline.
+
+# Step 4: retry, and measure
+
+Now the whole loop over twenty tickets. For each ticket the stand-in model sends a first reply, broken about half the time in one of six ways. When our code sends the error back, the model fixes it most of the time, as real models usually do with a clear message. After three attempts we give up and count a failure.
+
+The point of this step is the **tally** at the end: these four numbers are what you would track for a real feature, before and after every change of prompt or model.
+
+::: {.code-unit #ex-ai01-16 data-id="Ex#AI01-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The retry loop over twenty tickets</div>
+<div class="code-unit-tags"><span class="code-unit-tag">retry</span> <span class="code-unit-tag">measurement</span> <span class="code-unit-tag">pipeline</span></div>
+</div>
+
+[Ex#AI01-16](#ex-ai01-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+SCHEMA = {
+    "urgency": {"type": str, "enum": {"low", "medium", "high"}},
+    "order_id": {"type": (str, type(None))},
+    "summary": {"type": str, "max_len": 120},
+}
+
+def validate(obj):
+    """Return a list of clear error messages; an empty list means valid."""
+    if not isinstance(obj, dict):
+        return [f"expected a JSON object, got {type(obj).__name__}"]
+    errors = [f"missing field '{k}'" for k in SCHEMA if k not in obj]
+    errors += [f"unexpected field '{k}'" for k in obj if k not in SCHEMA]
+    for key, rule in SCHEMA.items():
+        if key not in obj:
+            continue
+        value = obj[key]
+        if not isinstance(value, rule["type"]):
+            errors.append(f"'{key}' has the wrong type ({type(value).__name__})")
+        elif "enum" in rule and value not in rule["enum"]:
+            errors.append(f"'{key}' must be one of {sorted(rule['enum'])}, not {value!r}")
+        elif "max_len" in rule and len(value) > rule["max_len"]:
+            errors.append(f"'{key}' is longer than {rule['max_len']} characters")
+    return errors
+
+import json, re
+
+def repair(text):
+    """Mechanical fixes only: drop code fences and text around the object,
+    remove trailing commas. Never guess a missing value."""
+    text = text.replace(chr(96) * 3 + "json", "").replace(chr(96) * 3, "")
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        text = text[start:end + 1]
+    return re.sub(r",\s*([}\]])", r"\1", text).strip()
+
+
+import random
+
+GOOD = '{"urgency": "%s", "order_id": "%s", "summary": "Customer asks about the order"}'
+BAD_KINDS = ["fenced", "trailing", "chatty", "wrong_enum", "missing", "prose"]
+
+class StandInModel:
+    """Each ticket gets a first reply that may be broken in one of six ways.
+    When the error is sent back, it fixes the reply with some probability."""
+    def __init__(self, seed=3, first_ok=0.55, fix_rate=0.7):
+        self.rng = random.Random(seed)
+        self.first_ok, self.fix_rate = first_ok, fix_rate
+
+    def reply(self, order_id, feedback=None):
+        good = GOOD % (self.rng.choice(["low", "medium", "high"]), order_id)
+        if (feedback is None and self.rng.random() < self.first_ok) or \
+           (feedback is not None and self.rng.random() < self.fix_rate):
+            return good
+        kind = self.rng.choice(BAD_KINDS)
+        return {
+            "fenced": chr(96) * 3 + "json\n" + good + "\n" + chr(96) * 3,
+            "trailing": good[:-1] + ",}",
+            "chatty": "Sure! " + good,
+            "wrong_enum": good.replace('"low"', '"URGENT"').replace('"medium"', '"URGENT"').replace('"high"', '"URGENT"'),
+            "missing": '{"urgency": "low", "summary": "No order id here"}',
+            "prose": "The urgency is high.",
+        }[kind]
+
+def get_structured(model, order_id, max_attempts=3):
+    feedback = None
+    for attempt in range(1, max_attempts + 1):
+        raw = model.reply(order_id, feedback)
+        for stage, text in (("first", raw), ("repair", repair(raw))):
+            try:
+                obj = json.loads(text)
+            except json.JSONDecodeError as err:
+                feedback = f"invalid JSON: {err.msg}"
+                continue
+            errors = validate(obj)
+            if not errors:
+                if attempt > 1:
+                    return "after retry", attempt
+                return ("first try" if stage == "first" else "after repair"), attempt
+            feedback = "; ".join(errors)
+    return "failed", max_attempts
+
+model = StandInModel()
+tally, attempts = {}, 0
+for i in range(20):
+    outcome, used = get_structured(model, order_id=str(48200 + i))
+    tally[outcome] = tally.get(outcome, 0) + 1
+    attempts += used
+
+for outcome in ("first try", "after repair", "after retry", "failed"):
+    print(f"{outcome:13s} {tally.get(outcome, 0):3d}")
+print(f"average model calls per ticket: {attempts / 20:.2f}")
+```
+:::
+
+**What to notice.** Change `first_ok` (a better prompt or model), `fix_rate` (clearer error messages) or `max_attempts` and watch the tally and the average number of calls. Every retry is another paid call and more waiting for the user, so a pipeline that "always works in the end" can still be too slow or too expensive.
+
+# Challenge: valid but wrong
+
+The last level of failure is the one the schema cannot see. A reply can have the right fields and types and still contain an order id the customer never wrote. Add a **grounded** check: the order id must be null, or appear word for word in the ticket.
+
+::: {.code-unit #ex-ai01-17 data-id="Ex#AI01-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A grounded check against the input</div>
+<div class="code-unit-tags"><span class="code-unit-tag">grounding</span> <span class="code-unit-tag">validation</span> <span class="code-unit-tag">challenge</span></div>
+</div>
+
+[Ex#AI01-17](#ex-ai01-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+# Challenge: a reply can be valid and still wrong. Add a check against the input.
+tickets = {
+    "48213": "Hi, order 48213 has not arrived and I need it before my exam.",
+    "50001": "My order 50001 came with the wrong book inside.",
+    "none":  "Do you ship to the Canary Islands?",
+}
+replies = {
+    "48213": '{"urgency": "high", "order_id": "48213", "summary": "Late delivery before an exam"}',
+    "50001": '{"urgency": "medium", "order_id": "50010", "summary": "Wrong book delivered"}',
+    "none":  '{"urgency": "low", "order_id": "12345", "summary": "Shipping question"}',
+}
+
+def grounded(obj, ticket):
+    """The order id must be null, or appear word for word in the ticket."""
+    oid = obj.get("order_id")
+    if oid is None:
+        return True, "no order id"
+    return (oid in ticket), (f"{oid} found in the ticket" if oid in ticket else f"{oid} is NOT in the ticket")
+
+for key, ticket in tickets.items():
+    obj = json.loads(replies[key])
+    ok, why = grounded(obj, ticket)
+    print(f"ticket {key:6s} -> {'ok    ' if ok else 'REJECT'} ({why})")
+
+# Your turn:
+# 1. Add this check to get_structured() in the previous cell, as one more error
+#    message, and run it again. Does the tally change?
+# 2. Write one more grounded check: the summary must not mention a date
+#    that is not in the ticket.
+```
+:::
+
+Do the two tasks at the end of the cell. Then write down, in one sentence, which of the three levels (parse, shape, content) your own project would most likely get wrong, and how you would notice.
+
+# What you learned
+
+::: {tbl-colwidths="[25,75]"}
+
+| Step | In one sentence |
+|---|---|
+| Parse | `json.loads` tells you whether you have data, and where it broke |
+| Validate | A validator tells you whether it is your data, with messages a person and a model can act on |
+| Repair | Fix only what is mechanical, for free, before asking again |
+| Retry | Send the exact error back, with a limit on attempts |
+| Measure | First try, after repair, after retry and failed are the numbers to track |
+| Ground | A valid reply is not a true reply; check content against the input |
+
+:::
 
 # See also
 
-- [Structured output](structured-output.qmd), the article behind this lab
-- [AI for developers: Labs](labs.qmd)
+- [Structured output](structured-output.qmd)
+- [Prompting as a specification](prompting-as-a-specification.qmd)
+- [Lab#AI01-1: Counting tokens and estimating the cost of a call](ai01-1.qmd)
+- [Evals as a release gate](evals-for-agents.qmd)

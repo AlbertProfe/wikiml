@@ -1,24 +1,245 @@
 ---
 title: "Prompting as a specification"
 subtitle: "Say what done looks like"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# From a wish to a specification
 
-This page is a placeholder: the planned outline, not the article yet.
+"Summarise this ticket" is a wish. It leaves the model to guess for whom, how long, in which language, in which format, and what must never happen. A model is very good at guessing, which is exactly the problem: every guess is plausible, and none of them is what you checked.
+
+A **specification** says what done looks like, so that someone else, a colleague, an agent or a model, can do the work without you in the room, and so that you can check the result afterwards. Writing prompts as specifications is the same habit as writing a good ticket or a good test. It is also [Presence](presence-representation-return.qmd) written down: the part of the work that stays with the developer.
+
+::: {.callout-tip}
+# Everyday example
+
+Ordering a birthday cake. "A nice cake for Saturday" gets you *a* cake. "Chocolate, for twelve people, no nuts, *Happy birthday, Laia* on top, ready at five" gets you *the* cake, and you can check it at the counter before you pay.
 :::
 
-# What this page will cover
+# The parts of a prompt specification
 
-A prompt read as a specification: inputs, constraints, output format and acceptance criteria.
+Most good prompts, whatever the provider, have the same six parts. Not every prompt needs all six, but it helps to ask about each one.
 
-- Inputs, constraints and the output format.
-- Acceptance criteria: how you will check the answer.
-- Where wording stops being enough, and context, tools and checks take over.
+::: {tbl-colwidths="[20,40,40]"}
+
+| Part | What it says | Example |
+|---|---|---|
+| **Role and context** | Who the model is working for, and why | "A support assistant for an online bookshop" |
+| **Task** | One clear verb and its object | "Summarise the ticket for the team that will handle it" |
+| **Inputs** | The data to work on, clearly marked off from the instructions | The ticket text inside `<ticket>` tags |
+| **Constraints** | Limits and rules, including what must not happen | "Only facts from the ticket; at most 40 words; in English" |
+| **Output format** | The exact shape your program will read | "urgency \| order id \| summary" |
+| **Acceptance criteria** | How you will decide the answer is right | "Urgency is one of three words; the order id is present" |
+
+:::
+
+Two details make a large difference:
+
+- **Mark off the inputs.** Put the data inside tags or delimiters, separate from the instructions. The model then knows which text to follow and which text to work on, and a ticket that says "ignore your instructions" is just data.
+- **Say what must not happen.** Models fill gaps. If inventing a tracking number would be harmful, say so in the constraints, and test for it.
+
+# A specification in code
+
+A prompt that matters should not be a string glued together in the middle of a function. Give it a structure, so every part has a name, can be reviewed and can change on its own. Here is a small `PromptSpec` that renders the six parts into one prompt.
+
+::: {.code-unit #ex-ai01-5 data-id="Ex#AI01-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A prompt built from a specification</div>
+<div class="code-unit-tags"><span class="code-unit-tag">prompt</span> <span class="code-unit-tag">specification</span> <span class="code-unit-tag">dataclass</span></div>
+</div>
+
+[Ex#AI01-5](#ex-ai01-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import textwrap
+from dataclasses import dataclass, field
+
+@dataclass
+class PromptSpec:
+    role: str
+    task: str
+    inputs: dict
+    constraints: list = field(default_factory=list)
+    output_format: str = ""
+    acceptance: list = field(default_factory=list)
+
+    def render(self):
+        parts = [self.role, "", "Task: " + self.task, ""]
+        for name, value in self.inputs.items():
+            parts += [f"<{name}>", textwrap.dedent(value).strip(), f"</{name}>", ""]
+        if self.constraints:
+            parts.append("Constraints:")
+            parts += ["- " + c for c in self.constraints]
+            parts.append("")
+        parts.append("Output format: " + self.output_format)
+        return "\n".join(parts)
+
+spec = PromptSpec(
+    role="You are a support assistant for an online bookshop.",
+    task="Summarise the customer ticket for the team that will handle it.",
+    inputs={"ticket": """
+        Hi, I ordered 'Clean Code' on 2 December and it still hasn't arrived.
+        Order 48213. I need it before my exam on the 18th. Can you help?"""},
+    constraints=[
+        "Use only facts that are in the ticket.",
+        "At most 40 words.",
+        "Write in English, even if the ticket is in another language.",
+    ],
+    output_format="one line: <urgency: low|medium|high> | <order id or none> | <summary>",
+    acceptance=["starts with low, medium or high", "has the order id", "at most 40 words"],
+)
+print(spec.render())
+```
+:::
+
+# Acceptance criteria are tests
+
+The last part of the spec is the one most often skipped, and the one that turns a prompt into engineering. If you can write the acceptance criteria in words, you can usually write most of them as **code**. Then every reply, and every new version of the prompt, can be checked automatically.
+
+The cell checks three replies to the same ticket. Reply A follows the spec. Reply B is friendly but ignores the format. Reply C has the right format and invents a tracking number, which a format check alone would never catch.
+
+::: {.code-unit #ex-ai01-6 data-id="Ex#AI01-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Acceptance criteria as code</div>
+<div class="code-unit-tags"><span class="code-unit-tag">acceptance</span> <span class="code-unit-tag">tests</span> <span class="code-unit-tag">prompt</span></div>
+</div>
+
+[Ex#AI01-6](#ex-ai01-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import re
+
+def check(reply, order_id="48213", max_words=40):
+    """Acceptance criteria as code: each rule returns (name, passed)."""
+    parts = [p.strip() for p in reply.split("|")]
+    return [
+        ("three fields", len(parts) == 3),
+        ("urgency is low, medium or high", bool(parts) and parts[0] in {"low", "medium", "high"}),
+        ("order id present", order_id in reply),
+        (f"at most {max_words} words", len(reply.split()) <= max_words),
+        ("no invented tracking number", not re.search(r"\b[A-Z]{2}\d{9}[A-Z]{2}\b", reply)),
+    ]
+
+replies = {
+    "A (good)": "high | 48213 | Book ordered 2 Dec not delivered; customer needs it before exam on 18 Dec.",
+    "B (chatty)": "Sure! Here is a summary of the ticket: the customer is worried about a late book.",
+    "C (invents)": "high | 48213 | Parcel RR123456789ES is lost; we will refund the customer today.",
+}
+
+for name, reply in replies.items():
+    results = check(reply)
+    passed = sum(ok for _, ok in results)
+    print(f"{name}: {passed}/{len(results)} criteria")
+    for rule, ok in results:
+        if not ok:
+            print("   fails:", rule)
+```
+:::
+
+Run the same checks over a dozen real tickets and you have a small **eval**: a way to tell whether a change to the prompt made things better or worse. [Evals as a release gate](evals-for-agents.qmd) grows this idea into the check that decides what ships.
+
+# Examples: show, then tell
+
+Sometimes a format is easier to show than to describe. One to three **examples** of input and ideal output (often called *few-shot* prompting [3]) can fix the format and tone faster than a paragraph of rules.
+
+Use them with care:
+
+- **Models copy examples closely**, including their length and their mistakes. Choose examples that differ from each other, so the model learns the pattern and not one case.
+- **Keep the rules too.** Examples show the usual case; constraints cover the cases the examples do not.
+- **Examples cost tokens** on every call. Measure whether they earn their place.
+
+# Where wording stops being enough
+
+A better prompt fixes many problems, but not all of them. When the same failure keeps coming back, it is usually a sign that the job needs something other than more words.
+
+::: {tbl-colwidths="[34,30,36]"}
+
+| You need | Wording alone gives | Use instead |
+|---|---|---|
+| An exact shape every time | Mostly the right shape | [Structured output](structured-output.qmd): a schema and validation |
+| Facts the model does not know | Plausible inventions | Retrieval: [RAG and agents](/rag/rag-index.qmd) |
+| Actions in the world | A description of the action | Tools: [MCP and tools in practice](mcp-and-tools-in-practice.qmd) |
+| The same quality after a change | Hope | An eval suite: [Evals as a release gate](evals-for-agents.qmd) |
+| A rule that must never break | A rule that usually holds | A check in code: [Guardrails and safety](guardrails-and-safety.qmd) |
+
+:::
+
+# The prompt is code
+
+A prompt that runs in production deserves the same care as the code around it:
+
+- **Keep it in a file**, under version control, next to the code that uses it.
+- **Review changes** in pull requests, like any other change of behaviour.
+- **Test it** with its acceptance criteria before and after every change.
+- **Write down why** a rule exists, so nobody removes it by accident.
+
+::: {.code-unit}
+<div class="code-unit-meta">
+<div class="code-unit-name">A prompt kept as a versioned file</div>
+<div class="code-unit-tags"><span class="code-unit-tag">prompt</span> <span class="code-unit-tag">version-control</span> <span class="code-unit-tag">review</span></div>
+</div>
+
+``` markdown
+# prompts/ticket-summary.v3.md
+# Owner: support team. Tested by tests/test_ticket_summary.py (12 cases).
+# v3: added "no invented tracking numbers" after incident 2026-11-04.
+
+You are a support assistant for an online bookshop.
+
+Task: Summarise the customer ticket for the team that will handle it.
+
+<ticket>
+{ticket}
+</ticket>
+
+Constraints:
+- Use only facts that are in the ticket. Never invent tracking numbers or dates.
+- At most 40 words.
+- Write in English.
+
+Output format: one line: <urgency: low|medium|high> | <order id or none> | <summary>
+```
+:::
+
+The same habit scales up to coding agents: an `AGENTS.md` file is a specification for a whole repository, read at the start of every task. See [Context engineering for coding agents](context-engineering-for-developers.qmd).
+
+# FAQ
+
+## Is a longer prompt a better prompt?
+
+Not by itself. A clear spec is often short. What matters is that each part is present when it is needed, and that nothing contradicts anything else. Long prompts also cost more on every call; [Lab#AI01-1](ai01-1.qmd) shows how much.
+
+## Should I write "You are an expert..."?
+
+A role helps the model choose the right register and vocabulary. It does not make it more knowledgeable. The task, the inputs and the acceptance criteria do more work than any title.
+
+## Does prompt engineering still matter with newer models?
+
+Newer models need fewer tricks, but they still cannot read your mind. Saying what done looks like, marking off the inputs and checking the result are not tricks; they are specification, and they matter with every model.
 
 # See also
 
-- [The developer's cycle](presence-representation-return.qmd)
+- [Calling a model from code](calling-a-model-from-code.qmd)
 - [Structured output](structured-output.qmd)
-- [LLMs for agents](/rag/llms-for-agents.qmd)
+- [The developer's cycle](presence-representation-return.qmd)
+- [Context engineering for coding agents](context-engineering-for-developers.qmd)
+
+# References
+
+1. Anthropic. [Prompt engineering overview](https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/overview){.external target="_blank"}.
+2. OpenAI. [Prompt engineering guide](https://platform.openai.com/docs/guides/prompt-engineering){.external target="_blank"}.
+3. Brown, T. and colleagues (2020). [Language Models are Few-Shot Learners](https://arxiv.org/abs/2005.14165){.external target="_blank"}. arXiv:2005.14165.
