@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Linear regression by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Linear regression by hand in five steps: averages, deviations, slope and intercept, errors and a prediction, on 5 students and 5 tiny examples, with a live chart.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--mean:#2780e3;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--mean:#9ccfd8;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.bar{text-decoration:overline}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.badge.ok{--c:var(--pos);--cb:var(--s5b)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.locked{color:var(--muted);font-size:.88rem;border:1px dashed var(--line);border-radius:8px;padding:8px 10px}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Linear regression by hand</h1>
+    <span class="sub">five steps, no software: <span class="mono">ŷ = w·x + b</span></span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The data and the best straight line <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it · click the chart to move the prediction</span></h2>
+        <svg id="chart" viewBox="0 0 640 420" role="img" aria-label="Scatter plot with the mean point, the best-fit line, the errors and the prediction"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  var PRESETS = [
+    { id: "main", name: "5 students", tag: "★", color: "--s1", xs: [1,2,3,4,5], ys: [52,55,61,64,68],
+      xLab: "Hours", yLab: "Marks", xOne: "hour", xMany: "hours", yUnit: "marks", sub: "Study hours → marks", pred: 6, step: 0.5 },
+    { id: "taxi", name: "Taxi", tag: "1", color: "--s2", xs: [1,2,3], ys: [5,7,9],
+      xLab: "Distance", yLab: "Fare", xOne: "km", xMany: "km", yUnit: "€", sub: "Distance → fare", pred: 4, step: 0.5 },
+    { id: "ice", name: "Ice creams", tag: "2", color: "--s3", xs: [20,25,30], ys: [40,55,70],
+      xLab: "Temperature", yLab: "Sold", xOne: "°C", xMany: "°C", yUnit: "ice creams sold", sub: "Temperature → ice creams sold", pred: 35, step: 1 },
+    { id: "flat", name: "Flat price", tag: "3", color: "--s5", xs: [50,70,90], ys: [150,200,250],
+      xLab: "Area", yLab: "Price", xOne: "m²", xMany: "m²", yUnit: "k€", sub: "Area → price", pred: 110, step: 5 },
+    { id: "phone", name: "Phone battery", tag: "4", color: "--s4", xs: [1,2,3], ys: [88,76,64],
+      xLab: "Hours", yLab: "Battery", xOne: "hour", xMany: "hours", yUnit: "%", sub: "Hours of use → battery left (slopes down)", pred: 4, step: 0.5 },
+    { id: "plant", name: "Plant height", tag: "5", color: "--s3", challenge: true, xs: [1,2,3], ys: [4,7,8],
+      xLab: "Weeks", yLab: "Height", xOne: "week", xMany: "weeks", yUnit: "cm", sub: "Weeks → height (real data has some error)", pred: 4, step: 0.5 }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { zero: false, p: 0, focus: 0, px: 6, revealed: false, hover: -1, gw: "", gb: "", fb: null };
+
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function fmt(v) { var x = r3(v); if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function sgn(v) { return v < -1e-9 ? "n" : (v > 1e-9 ? "p" : ""); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  function calc() {
+    var P = PRESETS[S.p], n = P.xs.length, i;
+    var mx = 0, my = 0;
+    for (i = 0; i < n; i++) { mx += P.xs[i]; my += P.ys[i]; }
+    mx /= n; my /= n;
+    var dx = [], dy = [], pr = [], sq = [], sxy = 0, sxx = 0;
+    for (i = 0; i < n; i++) {
+      dx.push(P.xs[i] - mx); dy.push(P.ys[i] - my); pr.push(dx[i] * dy[i]); sq.push(dx[i] * dx[i]);
+      sxy += pr[i]; sxx += sq[i];
+    }
+    var w = sxy / sxx, b = my - w * mx;
+    var pred = [], err = [], e2 = [], sse = 0;
+    for (i = 0; i < n; i++) { pred.push(w * P.xs[i] + b); err.push(P.ys[i] - pred[i]); e2.push(err[i] * err[i]); sse += e2[i]; }
+    return { P: P, n: n, mx: mx, my: my, dx: dx, dy: dy, pr: pr, sq: sq, sxy: sxy, sxx: sxx, w: w, b: b,
+             pred: pred, err: err, e2: e2, sse: sse, mse: sse / n };
+  }
+
+  function lineText(w, b) {
+    var ws = Math.abs(w - 1) < 1e-9 ? "" : fmt(w);
+    var bs = Math.abs(b) < 5e-4 ? "" : (b < 0 ? " − " : " + ") + fmt(Math.abs(b));
+    return "y = " + ws + "x" + bs;
+  }
+
+  // ---------- chart ----------
+  function niceStep(span, target) {
+    var raw = span / target, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+    var m = f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10; return m * mag;
+  }
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function drawChart(C) {
+    var svg = $("chart"), P = C.P, W = 640, H = 420, L = 62, R = 22, T = 26, B = 52;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var show = S.revealed || !P.challenge;
+    var xs2 = P.xs.concat([S.px]), x0, xmax, ymin, ymax;
+    var xlo = Math.min.apply(null, xs2), xhi = Math.max.apply(null, xs2);
+    if (S.zero) { x0 = 0; xmax = xhi * 1.12; } else { var pd = (xhi - xlo) * 0.12 || 1; x0 = xlo - pd; xmax = xhi + pd; }
+    var ys = P.ys.concat(show ? [C.w * S.px + C.b, C.w * x0 + C.b, C.w * xmax + C.b] : []);
+    if (S.zero) { ymin = Math.min(0, Math.min.apply(null, ys)); ymax = Math.max.apply(null, ys) * 1.12; if (ymin < 0) ymin *= 1.15; }
+    else { var ylo = Math.min.apply(null, P.ys.concat(show ? C.pred.concat([C.w * S.px + C.b]) : [])), yhi = Math.max.apply(null, P.ys.concat(show ? C.pred.concat([C.w * S.px + C.b]) : []));
+      var py2 = (yhi - ylo) * 0.2 || 1; ymin = ylo - py2; ymax = yhi + py2; }
+    var clip = el("clipPath", { id: "plotclip" }); clip.appendChild(el("rect", { x: L, y: T, width: W - L - R, height: H - T - B })); svg.appendChild(clip);
+    function X(v) { return L + ((v - x0) / (xmax - x0)) * (W - L - R); }
+    function Y(v) { return H - B - ((v - ymin) / (ymax - ymin)) * (H - T - B); }
+    var f = S.focus;
+    function lay(k, extra) { var g = el("g", { "clip-path": "url(#plotclip)" }); var on = f === 0 || f === k || (extra && extra.indexOf(f) >= 0); g.setAttribute("opacity", on ? 1 : 0.14); svg.appendChild(g); return g; }
+    // grid + axes
+    var gx = niceStep(xmax - x0, 6), gy = niceStep(ymax - ymin, 5), v;
+    var base = el("g", {}); svg.appendChild(base);
+    for (v = Math.ceil(x0 / gx - 1e-9) * gx; v <= xmax + 1e-9; v += gx) {
+      base.appendChild(el("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--grid)", "stroke-width": 1 }));
+      base.appendChild(el("text", { x: X(v), y: H - B + 18, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12 }, fmt(v)));
+    }
+    for (v = Math.ceil(ymin / gy) * gy; v <= ymax + 1e-9; v += gy) {
+      base.appendChild(el("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: v === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": v === 0 ? 1.5 : 1 }));
+      base.appendChild(el("text", { x: L - 8, y: Y(v) + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 12 }, fmt(v)));
+    }
+    base.appendChild(el("line", { x1: L, x2: L, y1: T, y2: H - B, stroke: "var(--axis)", "stroke-width": 1.5 }));
+    base.appendChild(el("text", { x: (L + W - R) / 2, y: H - 10, "text-anchor": "middle", fill: "var(--fg)", "font-size": 13, "font-weight": 600 }, P.xLab + " (" + P.xMany + ")"));
+    var yl = el("text", { x: 14, y: (T + H - B) / 2, "text-anchor": "middle", fill: "var(--fg)", "font-size": 13, "font-weight": 600, transform: "rotate(-90 14 " + ((T + H - B) / 2) + ")" }, P.yLab + " (" + P.yUnit + ")");
+    base.appendChild(yl);
+
+    if (show) {
+      // step 2: deviation rectangles (the product dx*dy as area)
+      var g2 = lay(2);
+      for (var i = 0; i < C.n; i++) {
+        var ax0 = X(C.mx), ay0 = Y(C.my), ax1 = X(P.xs[i]), ay1 = Y(P.ys[i]);
+        if (Math.abs(C.dx[i]) < 1e-9 || Math.abs(C.dy[i]) < 1e-9) {
+          g2.appendChild(el("line", { x1: ax0, y1: ay0, x2: ax1, y2: ay1, stroke: "var(--s2)", "stroke-width": 1.5, "stroke-dasharray": "4 3" })); continue;
+        }
+        g2.appendChild(el("rect", { x: Math.min(ax0, ax1), y: Math.min(ay0, ay1), width: Math.abs(ax1 - ax0), height: Math.abs(ay1 - ay0),
+          fill: C.pr[i] > 0 ? "var(--s2)" : "var(--s4)", "fill-opacity": S.hover === i ? 0.32 : 0.16, stroke: "var(--s2)", "stroke-opacity": 0.55, "stroke-dasharray": "4 3" }));
+      }
+      // step 1: mean crosshair
+      var g1 = lay(1);
+      g1.appendChild(el("line", { x1: X(C.mx), x2: X(C.mx), y1: T, y2: H - B, stroke: "var(--s1)", "stroke-width": 1.4, "stroke-dasharray": "2 5" }));
+      g1.appendChild(el("line", { x1: L, x2: W - R, y1: Y(C.my), y2: Y(C.my), stroke: "var(--s1)", "stroke-width": 1.4, "stroke-dasharray": "2 5" }));
+      g1.appendChild(el("circle", { cx: X(C.mx), cy: Y(C.my), r: 7, fill: "var(--bg)", stroke: "var(--s1)", "stroke-width": 3 }));
+      g1.appendChild(el("text", { x: X(C.mx) + 11, y: Y(C.my) + (C.w >= 0 ? 20 : -12), fill: "var(--s1)", "font-size": 12, "font-weight": 700, "paint-order": "stroke", stroke: "var(--bg)", "stroke-width": 4 }, "mean (" + fmt(C.mx) + ", " + fmt(C.my) + ")"));
+      // step 3: fitted line
+      var g3 = lay(3, [4, 5]);
+      g3.appendChild(el("line", { x1: X(x0), y1: Y(C.w * x0 + C.b), x2: X(xmax), y2: Y(C.w * xmax + C.b), stroke: "var(--s3)", "stroke-width": 3.5, "stroke-linecap": "round" }));
+      if (S.zero) g3.appendChild(el("circle", { cx: X(0), cy: Y(C.b), r: 5, fill: "var(--s3)" }));
+      if (S.zero) g3.appendChild(el("text", { x: X(0) + 9, y: Y(C.b) - 9, fill: "var(--s3)", "font-size": 12, "font-weight": 700, "paint-order": "stroke", stroke: "var(--bg)", "stroke-width": 4 }, "b = " + fmt(C.b)));
+      // step 4: residuals
+      var g4 = lay(4);
+      for (i = 0; i < C.n; i++) {
+        if (Math.abs(C.err[i]) < 1e-9) continue;
+        g4.appendChild(el("line", { x1: X(P.xs[i]), x2: X(P.xs[i]), y1: Y(C.pred[i]), y2: Y(P.ys[i]), stroke: C.err[i] > 0 ? "var(--pos)" : "var(--neg)", "stroke-width": 5, "stroke-linecap": "round" }));
+        g4.appendChild(el("text", { x: X(P.xs[i]) + 14, y: Y((C.pred[i] + P.ys[i]) / 2) + 4, fill: C.err[i] > 0 ? "var(--pos)" : "var(--neg)", "font-size": 11, "font-weight": 800, "paint-order": "stroke", stroke: "var(--bg)", "stroke-width": 3 }, (C.err[i] > 0 ? "+" : "") + fmt(C.err[i])));
+        g4.appendChild(el("circle", { cx: X(P.xs[i]), cy: Y(C.pred[i]), r: 3.5, fill: "var(--s3)" }));
+      }
+      // step 5: prediction
+      var g5 = lay(5), py = C.w * S.px + C.b;
+      g5.appendChild(el("line", { x1: X(S.px), x2: X(S.px), y1: H - B, y2: Y(py), stroke: "var(--s5)", "stroke-width": 2, "stroke-dasharray": "5 4" }));
+      g5.appendChild(el("line", { x1: L, x2: X(S.px), y1: Y(py), y2: Y(py), stroke: "var(--s5)", "stroke-width": 2, "stroke-dasharray": "5 4" }));
+      var dm = el("path", { d: "M" + X(S.px) + " " + (Y(py) - 10) + " L" + (X(S.px) + 10) + " " + Y(py) + " L" + X(S.px) + " " + (Y(py) + 10) + " L" + (X(S.px) - 10) + " " + Y(py) + " Z", fill: "var(--s5)", stroke: "var(--bg)", "stroke-width": 2 });
+      g5.appendChild(dm);
+      var lx = C.w >= 0 || X(S.px) > W * 0.7, below = C.w < 0 && lx;
+      g5.appendChild(el("text", { x: X(S.px) + (lx ? -14 : 14), y: Y(py) + (below ? 24 : -12), "text-anchor": lx ? "end" : "start", fill: "var(--s5)", "font-size": 13, "font-weight": 800, "paint-order": "stroke", stroke: "var(--bg)", "stroke-width": 4 }, fmt(S.px) + " " + P.xMany + " → " + fmt(py)));
+    } else {
+      // challenge, not revealed: the student's own line
+      var gw = parseFloat(String(S.gw).replace(",", ".")), gb = parseFloat(String(S.gb).replace(",", "."));
+      if (isFinite(gw) && isFinite(gb)) {
+        var gg = el("g", {}); svg.appendChild(gg);
+        gg.appendChild(el("line", { x1: X(x0), y1: Y(gw * x0 + gb), x2: X(xmax), y2: Y(gw * xmax + gb), "clip-path": "url(#plotclip)", stroke: "var(--guess)", "stroke-width": 3, "stroke-dasharray": "8 6", "stroke-linecap": "round" }));
+        gg.appendChild(el("text", { x: W - R - 4, y: T + 14, "text-anchor": "end", fill: "var(--guess)", "font-size": 12, "font-weight": 700 }, "your line: " + lineText(gw, gb)));
+      }
+    }
+    // points on top
+    var gp = el("g", {}); svg.appendChild(gp);
+    for (var j = 0; j < C.n; j++) {
+      gp.appendChild(el("circle", { cx: X(P.xs[j]), cy: Y(P.ys[j]), r: S.hover === j ? 9 : 7, fill: "var(--pt)", stroke: "var(--pt-stroke)", "stroke-width": 2.5 }));
+    }
+    // equation badge
+    if (show) {
+      var txt = "ŷ = " + lineText(C.w, C.b).slice(4) + "   ·   MSE = " + fmt(C.mse);
+      var wbox = 14 + txt.length * 7.3;
+      var gb2 = el("g", {}); svg.appendChild(gb2);
+      gb2.appendChild(el("rect", { x: L + 10, y: T + 4, width: wbox, height: 26, rx: 13, fill: "var(--s3b)", stroke: "var(--s3)", "stroke-width": 1.5 }));
+      gb2.appendChild(el("text", { x: L + 10 + wbox / 2, y: T + 22, "text-anchor": "middle", fill: "var(--s3)", "font-size": 13, "font-weight": 800, "font-family": "ui-monospace,Menlo,Consolas,monospace" }, txt));
+    }
+    svg._map = { L: L, R: R, W: W, xmax: xmax };
+  }
+
+  // ---------- cards ----------
+  function lockedText(n) {
+    var hints = { 1: "Add the values and divide by how many there are. Do it for x and for y.",
+      2: "Subtract each average from each value, multiply the two gaps, and square the x gap.",
+      3: "w = (sum of the products) ÷ (sum of the squared x gaps). Then b = mean y − w × mean x.",
+      4: "Unlocks with the answer: compare each real value with w·x + b.",
+      5: "Unlocks with the answer: put a new x into w·x + b." };
+    return '<div class="locked">🔒 Try it first. ' + hints[n] + "</div>";
+  }
+  function head(n, t, f) { return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + t + '</span><span class="fm">' + f + "</span></div>"; }
+
+  function predOut(C) {
+    var P = C.P, xmin = Math.min.apply(null, P.xs), xmx = Math.max.apply(null, P.xs), py = C.w * S.px + C.b, inside = S.px >= xmin && S.px <= xmx;
+    return '<div class="big">' + fmt(C.w) + " × " + fmt(S.px) + " + " + fmt(C.b) + ' = <span class="result">' + fmt(py) + " " + esc(P.yUnit) + "</span></div>" +
+      '<div class="tag">' + (inside ? "Inside the data range: a safe interpolation." : "Beyond the data range (" + fmt(xmin) + " to " + fmt(xmx) + "): extrapolating, trust it less.") + "</div>";
+  }
+
+  function render() {
+    var C = calc(), P = C.P, locked = P.challenge && !S.revealed, i;
+    // pills
+    $("pills").innerHTML = PRESETS.map(function (q, k) {
+      return '<button type="button" class="pp' + (k === S.p ? " on" : "") + '" data-p="' + k + '" style="--c:var(' + q.color + ')">' + q.tag + " " + esc(q.name) + (q.challenge ? "<small>your turn!</small>" : "") + "</button>";
+    }).join("");
+    $("dataLine").innerHTML = "<span><b>" + esc(P.sub) + "</b></span>" +
+      "<span class='mono'>" + esc(P.xLab.toLowerCase()) + ": " + P.xs.map(fmt).join(", ") + "</span><span class='mono'>" + esc(P.yLab.toLowerCase()) + ": " + P.ys.map(fmt).join(", ") + "</span>" +
+      (P.challenge ? "" : "<span class='mono'>→ " + lineText(C.w, C.b) + "</span>");
+    // challenge banner
+    var tb = "";
+    if (P.challenge) {
+      tb = '<div class="turn"><span class="t">Your turn!</span><span>Solve this example with steps 1–3. What do you get for <b>w</b> and <b>b</b>?</span>' +
+        (locked ? '<span class="guess"><label>w = <input id="gw" inputmode="decimal" value="' + esc(S.gw) + '"></label><label>b = <input id="gb" inputmode="decimal" value="' + esc(S.gb) + '"></label>' +
+          '<button class="btn" type="button" id="chk">Check</button><button class="btn alt" type="button" id="rev">Reveal steps</button></span>' +
+          '<span class="fb ' + (S.fb ? S.fb.k : "") + '" id="fb">' + (S.fb ? S.fb.t : "") + "</span>"
+          : '<span class="fb ok">Steps revealed.</span><button class="btn alt" type="button" id="hidebtn">Try it first again</button>') + "</div>";
+    }
+    $("turnBox").innerHTML = tb;
+
+    // step 1
+    $("st1").innerHTML = head(1, "Find the averages", '<span class="bar">x</span> = Σx ÷ n, <span class="bar">y</span> = Σy ÷ n') + '<div class="bd">' + (locked ? lockedText(1) :
+      '<div class="avgs"><span class="chip">' + esc(P.xLab) + ": " + P.xs.map(fmt).join(", ") + " → average <b>" + fmt(C.mx) + "</b></span>" +
+      '<span class="chip">' + esc(P.yLab) + ": " + P.ys.map(fmt).join(", ") + " → average <b>" + fmt(C.my) + "</b></span></div>" +
+      '<div class="note">The best line always passes through the mean point (' + fmt(C.mx) + ", " + fmt(C.my) + "), the centre of the cloud.</div>") + "</div>";
+    // step 2
+    var rows = "";
+    for (i = 0; i < C.n; i++) {
+      rows += '<tr data-i="' + i + '"' + (S.hover === i ? ' class="hl"' : "") + "><td>" + (i + 1) + '</td><td class="num ' + sgn(C.dx[i]) + '">' + fmt(C.dx[i]) + '</td><td class="num ' + sgn(C.dy[i]) + '">' + fmt(C.dy[i]) +
+        '</td><td class="num ' + sgn(C.pr[i]) + '">' + fmt(C.pr[i]) + '</td><td class="num">' + fmt(C.sq[i]) + "</td></tr>";
+    }
+    $("st2").innerHTML = head(2, "How far from the average?", "Σ(x−<span class='bar'>x</span>)(y−<span class='bar'>y</span>), Σ(x−<span class='bar'>x</span>)²") + '<div class="bd">' + (locked ? lockedText(2) :
+      "<table><thead><tr><th>#</th><th>" + esc(P.xLab) + " − " + fmt(C.mx) + "</th><th>" + esc(P.yLab) + " − " + fmt(C.my) + "</th><th>Multiply</th><th>Square the " + esc(P.xLab.toLowerCase()) + " gap</th></tr></thead><tbody>" + rows +
+      '<tr class="sum"><td>Σ</td><td></td><td></td><td class="num">' + fmt(C.sxy) + '</td><td class="num">' + fmt(C.sxx) + "</td></tr></tbody></table>") + "</div>";
+    // step 3
+    var dir = C.w >= 0 ? "adds" : "removes";
+    $("st3").innerHTML = head(3, "Slope and starting point", "w = Σ(dx·dy) ÷ Σ(dx²) · b = <span class='bar'>y</span> − w·<span class='bar'>x</span>") + '<div class="bd">' + (locked ? lockedText(3) :
+      '<div class="big">w = ' + fmt(C.sxy) + " ÷ " + fmt(C.sxx) + ' = <span class="v">' + fmt(C.w) + "</span></div>" +
+      '<div class="note" style="margin:-2px 0 8px">Each extra ' + esc(P.xOne) + " " + dir + " " + fmt(Math.abs(C.w)) + " " + esc(P.yUnit) + (C.w < 0 ? " (the line slopes down)" : "") + ".</div>" +
+      '<div class="big">b = ' + fmt(C.my) + " − " + fmt(C.w) + " × " + fmt(C.mx) + ' = <span class="v">' + fmt(C.b) + "</span></div>" +
+      '<div class="note" style="margin:-2px 0 8px">At 0 ' + esc(P.xMany) + " the line starts at " + fmt(C.b) + " " + esc(P.yUnit) + (C.b < 0 ? " (below zero: just where the line starts, not a real prediction)" : "") + ".</div>" +
+      '<span class="badge">' + lineText(C.w, C.b).replace("y = ", "ŷ = ").replace(/x/, "x") + "</span>") + "</div>";
+    // step 4
+    var r4 = "";
+    for (i = 0; i < C.n; i++) {
+      r4 += '<tr data-i="' + i + '"' + (S.hover === i ? ' class="hl"' : "") + "><td>" + (i + 1) + '</td><td class="num">' + fmt(P.ys[i]) + '</td><td class="num">' + fmt(C.pred[i]) + '</td><td class="num ' + sgn(C.err[i]) + '">' + fmt(C.err[i]) + '</td><td class="num">' + fmt(C.e2[i]) + "</td></tr>";
+    }
+    var perfect = C.mse < 1e-9;
+    $("st4").innerHTML = head(4, "Check the errors", "error = real − predicted · MSE = Σerror² ÷ n") + '<div class="bd">' + (locked ? lockedText(4) :
+      "<table><thead><tr><th>#</th><th>Real</th><th>Predicted</th><th>Error</th><th>Error²</th></tr></thead><tbody>" + r4 +
+      '<tr class="sum"><td>Σ</td><td></td><td></td><td></td><td class="num">' + fmt(C.sse) + "</td></tr></tbody></table>" +
+      '<div style="margin-top:8px">' + (perfect ? '<span class="badge ok">Perfect fit · MSE = 0</span>' : '<span class="badge">MSE = ' + fmt(C.sse) + " ÷ " + C.n + " = " + fmt(C.mse) + "</span>") + "</div>" +
+      '<div class="note">' + (perfect ? "Every point sits exactly on the line, so there is nothing left to square." : "No other straight line gets a lower MSE.") + "</div>") + "</div>";
+    // step 5
+    var xmx = Math.max.apply(null, P.xs);
+    var smax = Math.round(xmx * 1.6 / P.step) * P.step;
+    $("st5").innerHTML = head(5, "Predict", "ŷ = w · x + b") + '<div class="bd">' + (locked ? lockedText(5) :
+      '<div class="pred"><div class="in"><label>x = <input type="number" id="pxn" step="' + P.step + '" value="' + S.px + '"> ' + esc(P.xMany) +
+      '</label><input type="range" id="pxr" min="0" max="' + smax + '" step="' + P.step + '" value="' + Math.min(S.px, smax) + '"></div>' +
+      '<div id="predOut">' + predOut(C) + "</div></div>") + "</div>";
+
+    ["st1", "st2", "st3", "st4", "st5"].forEach(function (id, k) { $(id).classList.toggle("act", S.focus === k + 1); });
+    $("legend").innerHTML = '<span><i style="background:var(--pt)"></i>data</span><span><i style="background:transparent;border:2.5px solid var(--s1);width:9px;height:9px"></i>mean point</span>' +
+      '<span><i style="background:var(--s2);opacity:.45"></i>gap × gap</span><span><i class="ln" style="background:var(--s3)"></i>best line</span>' +
+      '<span><i class="ln" style="background:var(--pos)"></i>error: real above line</span><span><i class="ln" style="background:var(--neg)"></i>error: real below line</span>' +
+      '<span><i style="background:var(--s5);border-radius:2px;transform:rotate(45deg)"></i>prediction</span>' +
+      '<label style="margin-left:auto;cursor:pointer"><input type="checkbox" id="zr"' + (S.zero ? " checked" : "") + '> show the start (x = 0)</label>';
+    drawChart(C);
+  }
+
+  // ---------- events ----------
+  function selectPreset(k) {
+    S.p = k; S.focus = 0; S.hover = -1; S.px = PRESETS[k].pred; S.revealed = false; S.gw = ""; S.gb = ""; S.fb = null; render();
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    var pp = t.closest && t.closest(".pp");
+    if (pp) { selectPreset(+pp.getAttribute("data-p")); return; }
+    if (t.id === "chk") { checkGuess(); return; }
+    if (t.id === "rev") { S.revealed = true; S.fb = null; render(); return; }
+    if (t.id === "hidebtn") { S.revealed = false; render(); return; }
+    if (t.closest && (t.closest("input") || t.closest("button"))) return;
+    var st = t.closest && t.closest(".step");
+    if (st) { var n = +st.getAttribute("data-step"); S.focus = S.focus === n ? 0 : n; render(); }
+  });
+  function checkGuess() {
+    var w = parseFloat(String($("gw").value).replace(",", ".")), b = parseFloat(String($("gb").value).replace(",", "."));
+    S.gw = $("gw").value; S.gb = $("gb").value;
+    var C = calc();
+    if (!isFinite(w) || !isFinite(b)) { S.fb = { k: "no", t: "Type a number for both w and b." }; }
+    else {
+      var okw = Math.abs(w - C.w) <= 0.02, okb = Math.abs(b - C.b) <= 0.02;
+      if (okw && okb) { S.fb = { k: "ok", t: "✓ Correct! w = " + fmt(C.w) + ", b ≈ " + fmt(C.b) + ". Reveal the steps to compare." }; }
+      else if (okw) { S.fb = { k: "mid", t: "w is right. Now b = mean y − w × mean x." }; }
+      else { S.fb = { k: "no", t: "Not yet. w = Σ(dx·dy) ÷ Σ(dx²): first the averages, then the gaps." }; }
+    }
+    render();
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t.id === "pxr" || t.id === "pxn") {
+      var v = parseFloat(t.value); if (!isFinite(v)) return;
+      S.px = v; var C2 = calc();
+      if (t.id === "pxr") $("pxn").value = v; else $("pxr").value = v;
+      $("predOut").innerHTML = predOut(C2); drawChart(C2);
+    } else if (t.id === "gw" || t.id === "gb") {
+      S.gw = $("gw").value; S.gb = $("gb").value; drawChart(calc());
+    }
+  });
+  document.addEventListener("change", function (e) { if (e.target.id === "zr") { S.zero = e.target.checked; drawChart(calc()); } });
+  document.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.target.id === "gw" || e.target.id === "gb")) checkGuess(); });
+  function hoverRow(e) {
+    var tr = e.target.closest && e.target.closest("tr[data-i]"), i = tr ? +tr.getAttribute("data-i") : -1;
+    if (i !== S.hover) { S.hover = i; document.querySelectorAll("tr[data-i]").forEach(function (r) { r.classList.toggle("hl", +r.getAttribute("data-i") === i); }); drawChart(calc()); }
+  }
+  document.addEventListener("mouseover", hoverRow);
+  $("chart").addEventListener("click", function (e) {
+    var C = calc(); if (C.P.challenge && !S.revealed) return;
+    var svg = $("chart"), m = svg._map, rc = svg.getBoundingClientRect();
+    var vx = (e.clientX - rc.left) / rc.width * m.W;
+    var v = (vx - m.L) / (m.W - m.L - m.R) * m.xmax;
+    v = Math.round(v / C.P.step) * C.P.step; if (v < 0) v = 0;
+    S.px = v; render();
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  if (qs.get("reveal") === "1") { S.revealed = true; render(); }
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc };
+})();
+</script>
+</body>
+</html>
