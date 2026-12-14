@@ -1,0 +1,612 @@
+---
+title: "Differentiation"
+subtitle: "How fast something changes, and how Python computes it"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - matplotlib
+    - sympy
+resources:
+  - ../../images/foundations/derivative-sliding-tangent-poster.jpg
+---
+
+```{=html}
+<figure class="mdp-explainer-video figure">
+  <video class="mdp-explainer-video__player" autoplay="" muted="" loop="" playsinline="" webkit-playsinline="" poster="/images/foundations/derivative-sliding-tangent-poster.jpg" width="480" height="852" aria-label="A short looping animation, Derivative: Sliding a Tangent. A red car drives along a curve on the top graph. Its tilt is the slope of the tangent, and a dotted line plots that slope on the graph below. Five shapes in turn: a parabola, a wave, a triangle, a box and a smooth step.">
+    <source src="/images/foundations/derivative-sliding-tangent.mp4" type="video/mp4">
+  </video>
+  <figcaption>Derivative: sliding a tangent. The car's tilt is the slope; the dotted line draws it below.</figcaption>
+</figure>
+```
+
+# The idea: how fast is it changing?
+
+<mark>A **derivative** is a rate of change: how fast one thing changes when another thing moves a little.</mark>
+
+::: {.callout-tip}
+# Everyday example
+
+You are driving. The **odometer** says how far you have gone. The **speedometer** says how fast the odometer is changing *right now*. The speedometer is the derivative of the odometer. And the needle that shows how quickly your speed is changing, the push you feel in the seat, is the derivative of the speedometer.
+:::
+
+On a graph, the same idea is a **slope**. A steep part of the curve means "changing fast". A flat part means "not changing at all". The derivative gives you that slope at every point of the curve, as a new curve of its own. That is what the animation above is drawing: the car's tilt on top, and the slope it reads, below.
+
+| You watch | Its derivative | In words |
+| --- | --- | --- |
+| Distance $s(t)$ | Speed $s'(t)$ | how fast the distance grows |
+| Speed $v(t)$ | Acceleration $v'(t)$ | how fast the speed grows |
+| Loss $L(w)$ | Slope $L'(w)$ | how much the error moves if I nudge the weight |
+
+The last row is the reason this page is in Foundations: a model learns by reading that slope.
+
+# From secant to tangent
+
+Pick a point on a curve, $x$. Pick a second point a little further along, $x+h$. The straight line through the two points is a **secant**. Its slope is easy: rise over run.
+
+$$
+\text{slope of the secant}=\frac{f(x+h)-f(x)}{h}
+$$
+
+It is the *average* speed between two moments. Now slide the second point towards the first, so that $h$ gets smaller and smaller. The secant turns into the **tangent**: the line that just touches the curve at $x$. Its slope is the speed *at* that moment, the speedometer reading.
+
+::: {.light-only}
+![Secant to tangent: as h shrinks, Q slides down the curve to P and the secant becomes the tangent.](/images/foundations/secant-to-tangent-light.svg){fig-alt="A curve y equals f of x with two points, P at x and Q at x plus h. A solid secant line passes through both. A dashed tangent line touches the curve only at P and is less steep. A horizontal segment of length h and a vertical segment f of x plus h minus f of x show the run and the rise of the secant." .lightbox width="85%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Secant to tangent: as h shrinks, Q slides down the curve to P and the secant becomes the tangent.](/images/foundations/secant-to-tangent-dark.svg){fig-alt="A curve y equals f of x with two points, P at x and Q at x plus h. A solid secant line passes through both. A dashed tangent line touches the curve only at P and is less steep. A horizontal segment of length h and a vertical segment f of x plus h minus f of x show the run and the rise of the secant." .lightbox width="85%" fig-align="center"}
+:::
+
+This is the definition of the derivative, written with a **limit**:
+
+$$
+f'(x)=\lim_{h\to 0}\frac{f(x+h)-f(x)}{h}
+$$
+
+Why not just put $h=0$? Because then the fraction is $0/0$, which means nothing. The limit asks a gentler question: *what number does the slope settle on as $h$ gets as small as we like?*
+
+**A tiny example.** Take $f(x)=x^2$. Then $f(x+h)-f(x)=2xh+h^2$. Divide by $h$ and you get $2x+h$. As $h\to 0$, the last $h$ disappears and we are left with $f'(x)=2x$. At $x=1$ the slope is $2$.
+
+Python can show the same thing without any algebra. Shrink $h$ and watch the secant slopes close in on $2$.
+
+::: {.code-unit #ex-fu-0003 data-id="Ex#FU-0003"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Secant slopes shrink to the tangent slope</div>
+<div class="code-unit-tags"><span class="code-unit-tag">derivative</span> <span class="code-unit-tag">secant</span> <span class="code-unit-tag">limit</span></div>
+</div>
+
+[Ex#FU-0003](#ex-fu-0003){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def f(x):
+    return x ** 2
+
+x = 1.0
+print("     h   slope between x and x+h")
+for h in [1, 0.5, 0.1, 0.01, 0.001, 0.0001]:
+    slope = (f(x + h) - f(x)) / h
+    print(f"{h:>6}   {slope:.4f}")
+
+print("\nthe limit, by hand: f'(x) = 2x =", 2 * x)
+```
+
+:::
+
+# Notation
+
+Several names mean the same thing. You will meet all of them, so it helps to read them calmly once.
+
+| Written | Read as | Where you see it |
+| --- | --- | --- |
+| $f'(x)$ | "f prime of x" | school maths, most textbooks |
+| $\dfrac{dy}{dx}$ or $\dfrac{d}{dx}f(x)$ | "d y d x" | physics, and the chain rule |
+| $\dot{x}$ | "x dot" | speed of something with respect to time |
+| $\dfrac{\partial f}{\partial x}$ | "partial f partial x" | several inputs: see [Calculus essentials](maths-calculus.qmd) |
+
+::: {.column-margin}
+$\frac{dy}{dx}$ is not a fraction, but it behaves like one when you chain slopes together: $\frac{dy}{dx}=\frac{dy}{du}\cdot\frac{du}{dx}$.
+:::
+
+Both $f'(x)$ and $\frac{dy}{dx}$ say: "the slope of $f$ at $x$." The first is shorter, the second says what changes with what. The symbol cards in [ML math symbols, explained easy](maths-symbols.qmd) cover $\nabla$ and $\partial$.
+
+# Three ways to compute a derivative in Python
+
+| Way | What you get | Good for | Watch out for |
+| --- | --- | --- | --- |
+| **Numerical** (NumPy) | An approximate number | Any function, a quick check | Rounding error, a choice of $h$ |
+| **Symbolic** (SymPy) | An exact formula | Learning, checking rules, plotting | Long formulas for big functions |
+| **Automatic** (autodiff) | An exact number, from any program | Training neural networks | Needs a library, or a tiny class like the one below |
+
+We try them in that order.
+
+# Way 1: numerical, with a small step
+
+The definition already is a recipe: choose a small $h$ and compute the fraction. That is the **forward difference**. A slightly smarter version looks on both sides of $x$, the **central difference**:
+
+$$
+\frac{f(x+h)-f(x)}{h}\qquad\text{and}\qquad\frac{f(x+h)-f(x-h)}{2h}
+$$
+
+The central one leans neither forward nor backward, so its errors cancel better. Below, both are tried on $\sin x$ at $x=1$, where we know the true answer: $\cos 1$.
+
+::: {.code-unit #ex-fu-0004 data-id="Ex#FU-0004"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Forward and central differences: the error against h</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numerical</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">error</span></div>
+</div>
+
+[Ex#FU-0004](#ex-fu-0004){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 7
+#| fig-height: 4
+import numpy as np
+import matplotlib.pyplot as plt
+
+f = np.sin
+x = 1.0
+exact = np.cos(x)                       # we know that d/dx sin(x) = cos(x)
+
+h = 10.0 ** -np.arange(1, 13)           # 0.1, 0.01, ... 1e-12
+forward = (f(x + h) - f(x)) / h
+central = (f(x + h) - f(x - h)) / (2 * h)
+err_forward = np.abs(forward - exact)
+err_central = np.abs(central - exact)
+
+print("      h    forward error   central error")
+for i in range(0, 12, 2):
+    print(f"{h[i]:7.0e}    {err_forward[i]:11.2e}    {err_central[i]:11.2e}")
+
+plt.figure(figsize=(7, 4))
+plt.loglog(h, err_forward, "o-", label="forward  (f(x+h) - f(x)) / h")
+plt.loglog(h, err_central, "s-", label="central  (f(x+h) - f(x-h)) / 2h")
+plt.gca().invert_xaxis()                # read it left to right: h shrinks
+plt.xlabel("h")
+plt.ylabel("absolute error")
+plt.title("d/dx sin(x) at x = 1")
+plt.legend()
+plt.show()
+```
+
+:::
+
+Read the plot from left to right, as $h$ shrinks.
+
+- The **forward** error falls in proportion to $h$: ten times smaller step, ten times smaller error.
+- The **central** error falls in proportion to $h^2$: ten times smaller step, a hundred times smaller error.
+- Then both curves turn **up** again: the forward one past about $h=10^{-8}$, the central one past about $h=10^{-5}$. The computer is subtracting two numbers that are almost equal, and rounding noise takes over. A smaller $h$ is not always a better $h$.
+
+A good rule of thumb for ordinary decimal numbers in Python is a central difference with $h$ around $10^{-5}$ to $10^{-6}$.
+
+# The basic rules, and Way 2: symbolic
+
+Nobody takes a limit by hand each time. A few rules cover most of what you will see in machine learning. For each one: the maths, the idea, and the Python line that does it.
+
+**Constant rule.**
+
+$$
+\frac{d}{dx}\,c=0
+$$
+
+A constant never changes, so its slope is zero. A flat line is flat. Python: `sp.diff(7, x)` gives `0`.
+
+**Power rule.**
+
+$$
+\frac{d}{dx}\,x^n=n\,x^{n-1}
+$$
+
+Bring the power down in front, then lower the power by one. $x^2$ becomes $2x$, and $x^5$ becomes $5x^4$. Python: `sp.diff(x**5, x)` gives `5*x**4`.
+
+**Sum and constant-multiple rule.**
+
+$$
+\frac{d}{dx}\bigl(a\,f(x)+b\,g(x)\bigr)=a\,f'(x)+b\,g'(x)
+$$
+
+Differentiate piece by piece, and keep the multipliers. $x^3+4x$ becomes $3x^2+4$. Python: `sp.diff(x**3 + 4*x, x)`.
+
+**Chain rule.**
+
+$$
+\frac{d}{dx}\,f\bigl(g(x)\bigr)=f'\bigl(g(x)\bigr)\cdot g'(x)
+$$
+
+A function inside a function: the slopes **multiply**. Think of gears. If the inner gear turns twice as fast as the handle, and the outer gear turns three times as fast as the inner one, the outer one turns six times as fast as the handle. For $(2x+1)^2$ the outer slope is $2u$, the inner slope is $2$, and the answer is $4(2x+1)$: at $x=1$ that is $12$. Python: `sp.diff((2*x + 1)**2, x)`.
+
+The chain rule is the one that matters most later: a neural network is a long chain of functions. The page [Calculus essentials](maths-calculus.qmd#the-chain-rule-which-backpropagation-rests-on) shows it once more, with backpropagation in mind.
+
+SymPy does the algebra for you and returns the exact formula. Next to each answer we put the numerical check from Way 1, so you can see that the two agree.
+
+::: {.code-unit #ex-fu-0005 data-id="Ex#FU-0005"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The four rules: SymPy and a numerical check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sympy</span> <span class="code-unit-tag">rules</span> <span class="code-unit-tag">derivative</span></div>
+</div>
+
+[Ex#FU-0005](#ex-fu-0005){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sympy as sp
+
+x = sp.symbols("x")
+rules = {
+    "constant   7":            sp.Integer(7),
+    "power      x**5":         x ** 5,
+    "sum        x**3 + 4*x":   x ** 3 + 4 * x,
+    "chain      (2*x + 1)**2": (2 * x + 1) ** 2,
+}
+
+def central(expr, at, h=1e-6):
+    g = sp.lambdify(x, expr)
+    return (g(at + h) - g(at - h)) / (2 * h)
+
+at = 1.0
+for name, expr in rules.items():
+    d = sp.diff(expr, x)                 # exact formula
+    print(f"{name:26s} d/dx = {str(d):12s} at x=1: sympy {float(d.subs(x, at)):7.4f}   numeric {central(expr, at):7.4f}")
+```
+
+:::
+
+A SymPy result is a formula, and `sp.lambdify` turns that formula into an ordinary fast function. That lets you plot a function and its derivative together. Where $f'(x)=0$, the curve $f$ is flat: the top of a hill, or the bottom of a valley.
+
+::: {.code-unit #ex-fu-0006 data-id="Ex#FU-0006"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">From a SymPy formula to a plot (lambdify)</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sympy</span> <span class="code-unit-tag">lambdify</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU-0006](#ex-fu-0006){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 7
+#| fig-height: 5
+import numpy as np
+import matplotlib.pyplot as plt
+import sympy as sp
+
+x = sp.symbols("x")
+f = x ** 3 - 3 * x
+df = sp.diff(f, x)
+print("f(x)  =", f)
+print("f'(x) =", df)
+
+f_num = sp.lambdify(x, f, "numpy")       # a symbolic formula becomes a fast function
+df_num = sp.lambdify(x, df, "numpy")
+
+xs = np.linspace(-2.5, 2.5, 200)
+fig, (top, bottom) = plt.subplots(2, 1, sharex=True, figsize=(7, 5))
+top.plot(xs, f_num(xs))
+top.set_ylabel("f(x)")
+bottom.plot(xs, df_num(xs), color="tab:orange")
+bottom.axhline(0, color="gray", lw=0.8)
+bottom.set_ylabel("f'(x)")
+for flat in (-1, 1):                      # where f'(x) = 0, f is flat
+    top.plot(flat, f_num(flat), "ro")
+    bottom.plot(flat, 0, "ro")
+plt.show()
+```
+
+:::
+
+That "flat means slope zero" idea is what an optimiser looks for: the bottom of the valley is where a loss stops falling.
+
+# Way 3: automatic differentiation, in a few lines
+
+The numerical way is approximate. The symbolic way needs a formula that stays tidy. **Automatic differentiation** (autodiff) takes a third route: every number carries its slope along with it, and each operation updates both by a known rule. No $h$, no big formula, and the answer is exact.
+
+The smallest version is a **dual number**: a pair (value, slope). Adding two pairs adds the slopes. Multiplying uses the product rule. A sigmoid uses the chain rule. Start with the slope $1$ for $x$ itself (because $dx/dx=1$) and the answer comes out at the other end.
+
+::: {.code-unit #ex-fu-0007 data-id="Ex#FU-0007"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny autodiff: numbers that carry their slope</div>
+<div class="code-unit-tags"><span class="code-unit-tag">autodiff</span> <span class="code-unit-tag">dual-numbers</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#FU-0007](#ex-fu-0007){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+
+class Dual:
+    """A number that carries its value and its slope d(value)/dx."""
+    def __init__(self, value, slope=0.0):
+        self.value = value
+        self.slope = slope
+
+    def __add__(self, other):
+        other = other if isinstance(other, Dual) else Dual(other)
+        return Dual(self.value + other.value, self.slope + other.slope)
+    __radd__ = __add__
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Dual) else Dual(other)
+        # product rule: (u v)' = u' v + u v'
+        return Dual(self.value * other.value,
+                    self.slope * other.value + self.value * other.slope)
+    __rmul__ = __mul__
+
+def sigmoid(d):
+    s = 1 / (1 + math.exp(-d.value))
+    return Dual(s, s * (1 - s) * d.slope)        # chain rule: sigma' times inner slope
+
+def f(x):
+    return (2 * x + 1) * (2 * x + 1)             # the same (2x+1)**2 as before
+
+x = Dual(1.0, 1.0)                               # seed: dx/dx = 1
+y = f(x)
+print("f(1)  =", y.value)                        # 9
+print("f'(1) =", y.slope)                        # 12, no h and no formula
+
+z = sigmoid(Dual(0.0, 1.0))
+print("sigmoid(0) =", z.value, "  slope =", z.slope)   # 0.5 and 0.25
+```
+
+:::
+
+This is a toy, forward-mode version, enough to see the idea. PyTorch and JAX use the reverse-mode relative of it: that is **backpropagation**. If you want to build the real thing from scratch, the lab [Building micrograd](/deep/dl01-3-building-micrograd.qmd) does it step by step, and [Derivatives and the computation graph](/deep/dl01-1-derivatives-and-the-computation-graph.qmd) comes first.
+
+# The five shapes from the animation
+
+The animation at the top slides a tangent along five shapes. The top graph is $f$. The bottom graph is the slope it reads, $f'$. Here are the five, with what each one teaches.
+
+::: {.column-margin .margin-clear}
+![](/images/foundations/derivative-still-parabola-peak.png){fig-alt="A frame from the animation: a red car at the very top of a parabola, with a dotted line down to the slope graph, where the dot sits on the zero line." .lightbox width="100%"}
+
+At the top of the parabola the car is level: the slope is zero, and the dot on $f'$ crosses the axis.
+:::
+
+**1. Parabola.** The slope falls in a straight line, from positive, through zero at the top, to negative. It is a hill shape, like $-x^2$, whose derivative $-2x$ is a straight line. Going up means a positive slope, going down a negative one, and the peak is the moment of zero.
+
+**2. Wave.** $\sin$ becomes $\cos$: the slope of a wave is another wave, shifted by a quarter turn. When the wave is at its top or bottom, the slope is zero. When it crosses the middle, it is at its steepest.
+
+::: {.column-margin .margin-clear}
+![](/images/foundations/derivative-still-triangle-constant-slope.png){fig-alt="A frame from the animation: a red car on the rising side of a triangle, and on the slope graph below a flat step at a constant positive value." .lightbox width="100%"}
+
+On a straight ramp the slope never changes, so $f'$ is a flat line. At the tip it jumps.
+:::
+
+**3. Triangle.** A straight ramp has the same slope all the way up, so $f'$ is flat. Then, at the tip, the slope flips from positive to negative in one go, and $f'$ jumps. The tip itself has no derivative: the left slope and the right slope disagree. Keep this picture, because it is the **ReLU** kink we meet below.
+
+**4. Box.** A sudden jump up is a huge slope for a moment, so $f'$ is a spike, then another spike down. In theory the slope at a true jump is infinite, so there is no derivative there. On a computer grid the spike just gets taller as the grid gets finer.
+
+::: {.column-margin .margin-clear}
+![](/images/foundations/derivative-still-sigmoid-steepest.png){fig-alt="A frame from the animation: a red car on the steepest middle part of a smooth step, and on the slope graph below the dot climbing the side of a bell shape." .lightbox width="100%"}
+
+The smooth step is steepest in the middle, so its slope graph peaks there: a bell.
+:::
+
+**5. Smooth step.** A curve that rises gently, then quickly, then gently again: the **sigmoid**. Its slope is a bell, highest at the steepest point and close to zero on both flat sides. We will use this one in a moment.
+
+The cell redraws the five shapes with NumPy. `np.gradient` estimates the slope of every little piece, a numerical derivative on a grid.
+
+::: {.code-unit #ex-fu-0008 data-id="Ex#FU-0008"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The five shapes from the animation, numerically</div>
+<div class="code-unit-tags"><span class="code-unit-tag">derivative</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">matplotlib</span></div>
+</div>
+
+[Ex#FU-0008](#ex-fu-0008){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+#| fig-width: 11
+#| fig-height: 4.6
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(-3, 3, 601)
+shapes = {
+    "Parabola":    1 - x ** 2 / 9,
+    "Wave":        np.sin(2 * x),
+    "Triangle":    1 - np.abs(x) / 3,
+    "Box":         np.where(np.abs(x) < 1, 1.0, 0.0),
+    "Smooth step": 1 / (1 + np.exp(-3 * x)),
+}
+
+fig, axes = plt.subplots(2, 5, figsize=(11, 4.6), sharex=True)
+for col, (name, y) in enumerate(shapes.items()):
+    dy = np.gradient(y, x)               # slope of every little piece
+    axes[0, col].plot(x, y)
+    axes[0, col].set_title(name)
+    axes[1, col].plot(x, dy, color="tab:orange")
+    axes[1, col].axhline(0, color="gray", lw=0.6)
+axes[0, 0].set_ylabel("f")
+axes[1, 0].set_ylabel("f'")
+plt.tight_layout()
+plt.show()
+
+print("tallest spike on the Box:", np.abs(np.gradient(shapes["Box"], x)).max())
+```
+
+:::
+
+# Why it matters in machine learning
+
+Training a model is a loop: predict, measure the error, nudge the weights so the error falls. The derivative tells us which way to nudge. Three small ideas from this page come back again and again.
+
+## The gradient and one step of descent
+
+With one weight $w$ and a loss $L(w)$, the slope $L'(w)$ says whether the loss rises or falls when $w$ grows. To go downhill we step the other way:
+
+$$
+w \leftarrow w - \eta\,L'(w)
+$$
+
+Here $\eta$ is the learning rate, a small step size. With many weights, the list of all the slopes is the **gradient** $\nabla L$. The step is the same, applied to every weight. Here is one weight, with $L(w)=(w-3)^2$:
+
+::: {.code-unit #ex-fu-0009 data-id="Ex#FU-0009"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">One gradient descent step, with a derivative</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">derivative</span> <span class="code-unit-tag">python</span></div>
+</div>
+
+[Ex#FU-0009](#ex-fu-0009){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def loss(w):
+    return (w - 3) ** 2
+
+def slope(f, w, h=1e-6):
+    return (f(w + h) - f(w - h)) / (2 * h)       # the central difference from before
+
+w, lr = 5.0, 0.1
+print("step     w     slope    loss")
+for step in range(1, 4):
+    g = slope(loss, w)
+    w = w - lr * g                               # go against the slope
+    print(f"{step:>4}  {w:6.3f}  {g:7.3f}  {loss(w):7.4f}")
+```
+
+:::
+
+The values 4.6, 4.28 and 4.024 are the ones worked by hand in [Calculus essentials](maths-calculus.qmd#gradient-descent-one-step). The whole loop, with its learning rate, is in [Optimization essentials](maths-optimization.qmd), and the picture of a steep slope against a gentle one is the [gradient primer](/ann/ann-activation-functions.qmd#a-gradient-primer).
+
+## The sigmoid slope: $\sigma(1-\sigma)$
+
+The smooth step above is the sigmoid $\sigma(x)=\dfrac{1}{1+e^{-x}}$. Its derivative has a neat form that you can write with $\sigma$ itself:
+
+$$
+\sigma'(x)=\sigma(x)\,\bigl(1-\sigma(x)\bigr)
+$$
+
+It peaks at $0.25$ in the middle, and shrinks towards $0$ on both flat sides. Check that with SymPy. It may write the derivative in another but equal form, so the cell also subtracts $\sigma(1-\sigma)$ and expects $0$:
+
+::: {.code-unit #ex-fu-0010 data-id="Ex#FU-0010"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The sigmoid derivative is sigma times (1 - sigma)</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sigmoid</span> <span class="code-unit-tag">sympy</span> <span class="code-unit-tag">gradient</span></div>
+</div>
+
+[Ex#FU-0010](#ex-fu-0010){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import sympy as sp
+
+x = sp.symbols("x")
+sigma = 1 / (1 + sp.exp(-x))
+d = sp.diff(sigma, x)
+
+print("d/dx sigma =", sp.simplify(d))
+print("minus sigma*(1 - sigma) =", sp.simplify(d - sigma * (1 - sigma)))   # 0 means they agree
+
+print("\n   x    sigma(x)   slope")
+for v in [-4, -2, 0, 2, 4]:
+    print(f"{v:>4}    {float(sigma.subs(x, v)):.4f}    {float(d.subs(x, v)):.4f}")
+```
+
+:::
+
+Look at the last column. At $x=\pm 4$ the slope is already tiny. A deep chain of sigmoids multiplies many small slopes together, so the product vanishes. This is the **vanishing gradient**, told in full in [ANN: Activation Functions](/ann/ann-activation-functions.qmd) and [ANN: Gradient](/ann/ann-gradient.qmd).
+
+## The ReLU kink
+
+$\text{ReLU}(x)=\max(0,x)$ is the triangle's cousin: flat at $0$ for negative inputs, a straight ramp with slope $1$ for positive ones, and a corner at $0$.
+
+::: {.code-unit #ex-fu-0011 data-id="Ex#FU-0011"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">The ReLU kink at zero</div>
+<div class="code-unit-tags"><span class="code-unit-tag">relu</span> <span class="code-unit-tag">kink</span> <span class="code-unit-tag">derivative</span></div>
+</div>
+
+[Ex#FU-0011](#ex-fu-0011){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+def relu(x):
+    return max(0.0, x)
+
+h = 1e-6
+print("     x    slope from the left   from the right   central")
+for x in [-2.0, -0.5, 0.0, 0.5, 2.0]:
+    left = (relu(x) - relu(x - h)) / h
+    right = (relu(x + h) - relu(x)) / h
+    middle = (relu(x + h) - relu(x - h)) / (2 * h)
+    print(f"{x:>6}    {left:12.2f}   {right:14.2f}   {middle:8.2f}")
+
+print("\nAt 0 the two sides disagree, so there is no derivative there.")
+print("Frameworks simply pick 0 (or 1) for that single point.")
+```
+
+:::
+
+So the slope of ReLU is $0$ or $1$ and nothing in between. That keeps the slopes from shrinking as they pass through layers, which is one reason ReLU replaced the sigmoid in hidden layers. The single point at $0$ has no derivative, but an input lands exactly there so rarely that frameworks just pick a value and carry on.
+
+# Summary
+
+| Idea | In one line |
+| --- | --- |
+| Derivative | The rate of change of $f$ at $x$: the slope of the tangent |
+| Secant, tangent | Slope between two points, and the limit when the points meet |
+| Definition | $f'(x)=\lim_{h\to 0}\dfrac{f(x+h)-f(x)}{h}$ |
+| Notation | $f'(x)$ and $\dfrac{dy}{dx}$ mean the same |
+| Rules | Constant $\to 0$; power $\to n x^{n-1}$; sums go piece by piece; chain: slopes multiply |
+| Numerical | Small $h$; central difference is better than forward; too small an $h$ adds rounding noise |
+| Symbolic | SymPy `diff` gives the exact formula; `lambdify` makes it plottable |
+| Autodiff | Every number carries its slope; the base of backpropagation |
+| Five shapes | Parabola, wave, triangle, box, smooth step: how the slope reads each one |
+| In ML | Slope of the loss tells the step; $\sigma'=\sigma(1-\sigma)$; ReLU slope is $0$ or $1$ |
+
+# FAQ
+
+**Is the derivative the same as the slope?**
+Yes, the slope of the tangent line at one point. A straight line has the same slope everywhere. A curve has a different slope at each point, and the derivative is that whole list.
+
+**Why do we use a limit and not just a tiny $h$?**
+A tiny $h$ is an approximation. The limit is the exact value that the approximations approach. On a computer we only ever use a tiny $h$, which is why Way 1 is approximate.
+
+**Which of the three ways should I use?**
+To learn and to check by hand: SymPy. For a quick sanity check of anything: a central difference. For training a model: autodiff, because the library does it for you.
+
+**What if the curve has a corner or a jump?**
+Then there is no derivative at that single point, like the triangle's tip, the box's edges and the ReLU at $0$. Everywhere else it is fine.
+
+**What about functions with many inputs?**
+You take a derivative for each input while holding the others still. These are partial derivatives, and the list of them is the gradient. See [Calculus essentials](maths-calculus.qmd).
+
+**Do I need to do all this by hand?**
+No. Libraries do it. But knowing the four rules lets you read a formula and see why a model trains the way it does.
+
+# See also
+
+- [Calculus essentials](maths-calculus.qmd) — partial derivatives, the gradient, the chain rule and one step of descent
+- [Optimization essentials](maths-optimization.qmd) — the update rule, the learning rate, momentum and Adam
+- [ML math symbols, explained easy](maths-symbols.qmd) — $\nabla$, $\partial$ and friends
+- [ANN: Activation Functions](/ann/ann-activation-functions.qmd) — sigmoid, ReLU, and why some slopes vanish
+- [ANN: Gradient](/ann/ann-gradient.qmd) — the gradient seen from a neural network
+- [Lab#DL01-1: Derivatives and the computation graph](/deep/dl01-1-derivatives-and-the-computation-graph.qmd) and [Lab#DL01-3: Building micrograd](/deep/dl01-3-building-micrograd.qmd) — autodiff, built from scratch
+- [Maths for machine learning](maths-index.qmd)
+
+::: {.shot-credit}
+Animation and screenshots: reference clip shared by Albert Profe
+:::
