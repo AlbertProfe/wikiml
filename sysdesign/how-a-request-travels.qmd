@@ -16,6 +16,20 @@ format:
       - ../tools/copy-code.html
 ---
 
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/request-travels-hero-light.png){fig-alt="The Designed to Scale diagram of one page load: a laptop, a DNS resolver, a web server and a database, with the metrics DNS lookup 20 ms, connect 60 ms, request and server 55 ms, download 20 ms, total 155 ms, and the page marked ready after 155 ms." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/request-travels-hero-dark.png){fig-alt="The Designed to Scale diagram of one page load: a laptop, a DNS resolver, a web server and a database, with the metrics DNS lookup 20 ms, connect 60 ms, request and server 55 ms, download 20 ms, total 155 ms, and the page marked ready after 155 ms." .lightbox width="100%" fig-align="center"}
+:::
+:::
+
+::: {.shot-credit}
+Diagram: [Designed to Scale, How a Request Travels](https://designed-to-scale.vercel.app/#/request-lifecycle/6){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
 # A phone call to the pizzeria
 
 You want a pizza. You look up the number, you dial, the other side picks up and you say hello, you place the order, the kitchen checks what is in the fridge, and the pizza comes back to your door. Every one of those steps takes a little time, and the time adds up before you eat anything.
@@ -69,6 +83,26 @@ sequenceDiagram
     S-->>B: 200 OK + HTML
 ```
 
+::: {.fig-on-white}
+![Clients (a workstation, a smartphone, a laptop) talk to a server through the internet.](../images/sysdesign/sister-client-server.png){fig-alt="Clients (a workstation, a smartphone, a laptop) talk to a server through the internet" .lightbox width="55%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}
+:::
+
+The same idea, drawn on our sister wiki: clients on the left, the internet in the middle, the server on the right.
+
+::: {.fig-on-white}
+![Three tiers: presentation (web server), application and database.](../images/sysdesign/sister-three-tier.png){fig-alt="Three tiers: presentation (web server), application and database" .lightbox width="80%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}
+:::
+
+Most web applications split the server side into three tiers: presentation, application and database. The request we follow crosses all three.
+
 # Step 1: find the address
 
 Networks route by number, not by name. The browser first asks a **DNS resolver** where `shop.example` lives, and gets back an address such as `203.0.113.7`. This takes in the order of 20 ms.
@@ -81,17 +115,89 @@ Knowing the address is not enough. The browser must also agree with the server t
 
 If one round trip takes 30 ms, connecting costs about 60 ms before a single byte of the page has been asked for. And a round trip depends on **distance and the network, not on how fast your server is**. A server twice as fast does nothing for it. You can feel a round trip yourself with [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}, and the basics of the layers underneath are in [Network: Basics](https://albertprofe.dev/devops/devops-network-basics.html){.external target="_blank"}.
 
+![A ping to google.com: four replies, each with a round-trip time of about 56 to 63 milliseconds.](../images/sysdesign/sister-ping.png){fig-alt="A ping to google" .lightbox width="85%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}
+:::
+
+A `ping` shows the round-trip time in milliseconds. Here it is about 60 ms, the number used above for one round trip.
+
 # Step 3: send the request
 
 Over the open connection, the browser sends an **HTTP request**. It has three parts: a *method and path* (`GET /products`), some *headers* (who I am, which formats I understand, my cookies) and sometimes a *body* (the JSON of a form). The server parses it, checks the session and runs your code.
 
 In a Spring application, that is where the front controller hands the request to the right controller method; the path is described in [Spring MVC](https://albertprofe.dev/spring/spring-mvc.html){.external target="_blank"} and [Servlets](https://albertprofe.dev/spring/spring-servlets.html){.external target="_blank"}, and the controller itself in [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"}. If the client is another program rather than a person, the same request carries JSON and the server follows the REST style: [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} and [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}. This step costs one more round trip plus a little server time, about 10 ms for a light request.
 
+::: {.callout-note}
+# Real example: a Spring Boot controller
+
+Take a small Spring Boot API, the kind built in [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}. A browser or a React page asks for the list of books with `GET /api/books`. Inside the server, "the server runs your code" means a short chain:
+
+1. **Tomcat**, the web server built into Spring Boot, accepts the connection and hands the request to the `DispatcherServlet`, the front controller.
+2. The `DispatcherServlet` looks up which method handles `GET /api/books` and calls it.
+3. The **controller** calls a **service**, and the service asks a **repository** (Spring Data JPA) for the rows.
+4. The repository sends SQL to the database, the rows come back, and the controller returns them as JSON with `200 OK`.
+
+~~~java
+@RestController
+@RequestMapping("/api/books")
+public class BookController {
+    private final BookService service;
+
+    public BookController(BookService service) { this.service = service; }
+
+    @GetMapping
+    public List<Book> all() {          // GET /api/books
+        return service.findAll();      // service -> repository -> database
+    }
+}
+~~~
+
+This is the same loop as the pizzeria: the request arrives, the kitchen looks in the fridge, and the answer goes back. The Spring side is described step by step in [Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"} and [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"}.
+
+::: {.fig-on-white}
+![The Spring MVC request-response cycle, numbered 1 to 10: incoming request, front controller, controller, view template, return response, running in a servlet engine such as Tomcat.](../images/sysdesign/sister-spring-mvc-cycle.png){fig-alt="The Spring MVC request-response cycle, numbered 1 to 10: incoming request, front controller, controller, view template, return response, running in a servlet engine such as Tomcat" .lightbox width="85%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"}
+:::
+
+The numbered cycle on the sister wiki: the request enters at step 1, reaches the controller, and the response leaves at step 10.
+
+::: {.fig-on-white}
+![The Spring MVC flow in detail: filters, the DispatcherServlet, handler mapping, the handler, exception handling and view handling.](../images/sysdesign/sister-spring-mvc-flow.png){fig-alt="The Spring MVC flow in detail: filters, the DispatcherServlet, handler mapping, the handler, exception handling and view handling" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"}
+:::
+
+The same flow with more detail: filters, the `DispatcherServlet`, the handler and the view.
+:::
+
 # Step 4: the server asks the database
 
 The products do not live in the web server. They live in a database, so the server sends a query and waits for the rows. Keeping the server free of its own data (a **stateless** server) is a choice worth remembering: it is what later lets us run many identical servers behind a load balancer. How the data layer is written in Spring is in [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"} and [Spring Boot: Data](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}; the vocabulary is in the [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
 
 A healthy query takes a few milliseconds. We will use 15 ms.
+
+::: {.callout-note}
+# Real example: a React page fetches the same list
+
+On the browser side the request is often made by code, not by typing a URL. A React component asks for the list when it appears on the screen:
+
+~~~jsx
+useEffect(() => {
+  fetch("/api/books")
+    .then((res) => res.json())
+    .then((books) => setBooks(books));
+}, []);
+~~~
+
+For the system, nothing changes: it is still one HTTP request and one response, and it still pays for DNS, the connection and the server. The difference is that the page can send several of these calls, one per component, so the number of requests per page grows. How React loads data from an API is shown in the React pages on [React: async](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}.
+:::
 
 # Step 5: the response comes home
 
@@ -224,4 +330,5 @@ The rule from both cases: **measure before you optimise.** The browser's develop
 
 ::: {.shot-credit}
 Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
 :::

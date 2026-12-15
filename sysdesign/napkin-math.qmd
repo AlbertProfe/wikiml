@@ -16,6 +16,20 @@ format:
       - ../tools/copy-code.html
 ---
 
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/napkin-hero-light.png){fig-alt="The Designed to Scale diagram Napkin Math at step 1: 10 million daily users sending requests to a server labelled One server?, with a question mark reading enough?, and the brief of the PhotoShare example." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/napkin-hero-dark.png){fig-alt="The Designed to Scale diagram Napkin Math at step 1: 10 million daily users sending requests to a server labelled One server?, with a question mark reading enough?, and the brief of the PhotoShare example." .lightbox width="100%" fig-align="center"}
+:::
+:::
+
+::: {.shot-credit}
+Diagram: [Designed to Scale, Napkin Math](https://designed-to-scale.vercel.app/#/napkin-math/1){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
 # How many pizzas for the party?
 
 Before you invite friends, you do not weigh the flour. You think: twenty people, about two slices each, eight slices per pizza, so five pizzas, and one more in case somebody is hungry. That took ten seconds, it is not exact, and it is enough to know that the answer is "a few pizzas", not "one" and not "a hundred".
@@ -84,6 +98,19 @@ Here you need one number you do not guess: what *one* server can do. A load test
 
 Adding servers is how a client-server system grows ([Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"} lists scalability planning among its challenges), and [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} shows the same question from a Java application. Splitting one application into several services is another way, see [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}. How the traffic reaches those six machines is the job of a load balancer, the next chapter. How to build and run those machines is in [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}, [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} and [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} on the main wiki.
 
+::: {.callout-note}
+# Real example: sizing a Spring Boot service
+
+Suppose the recipe app of this page is a Spring Boot API, deployed as a container, as in [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}. The peak is 1,500 requests per second. How many instances?
+
+1. **Measure one instance.** Run a load test against one container and note the requests per second it serves while the p99 stays acceptable. Say it is 500.
+2. **Leave headroom.** Plan each instance at 65% of that, about 325 requests per second, because of the hockey stick in [Latency and throughput](latency-and-throughput.qmd).
+3. **Divide.** 1,500 ÷ 325 ≈ 4.6, so 5 instances, plus one for a failure: **6**.
+4. **Check the database.** Each instance opens a pool of connections, often 10 by default. Six instances make 60 connections, and the database has a maximum. If the maximum is lower, the pool, not the CPU, is the limit.
+
+The same arithmetic works for any framework. What changes is the measured number in step 1. Scaling a Spring Boot application is discussed in [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}.
+:::
+
 # How much storage?
 
 Storage is the number that never resets: requests come and go, but bytes stay.
@@ -93,6 +120,32 @@ Storage is the number that never resets: requests come and go, but bytes stay.
 - Data is usually stored in **three copies**, so a dead disk loses nothing: about **200 TB** in the first year.
 
 That settles a design question at once: photos do not belong in the database next to the recipes. They go to *object storage*, and the database keeps only a link. The text of 40,000 recipes a day is tiny by comparison, around 200 MB a day. Files and file systems are in [Linux: File System](https://albertprofe.dev/linux/linux-what-fsys.html){.external target="_blank"}, and the details of this design are in [Files and media](files-and-media.qmd).
+
+::: {.fig-on-white}
+![Building and running a Spring Boot application with Docker: the Dockerfile, the jar file, the base image, and the image turned into a container.](../images/sysdesign/sister-springboot-docker.png){fig-alt="Building and running a Spring Boot application with Docker: the Dockerfile, the jar file, the base image, and the image turned into a container" .lightbox width="85%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
+:::
+
+From a Spring Boot jar to a running container, as drawn on the sister wiki.
+
+::: {.fig-on-white}
+![Docker: a Dockerfile is built into an image, the image is pushed to a registry and pulled, and an image runs as a container.](../images/sysdesign/sister-docker-image-container.png){fig-alt="Docker: a Dockerfile is built into an image, the image is pushed to a registry and pulled, and an image runs as a container" .lightbox width="80%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
+:::
+
+The same idea in general: build an image, store it in a registry, run it as a container.
+
+::: {.callout-note}
+# Real example: containers and replicas
+
+The six instances above are usually six **containers** made from one image. A container holds the application and its libraries, and the same image runs the same way on a laptop, a server or the cloud. When the estimate says six, the deployment starts six copies of that image, and a platform such as [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} keeps that number running. The sister pages are [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Lab: Spring Boot with Docker](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}.
+:::
 
 # How much bandwidth?
 
@@ -114,6 +167,28 @@ Uploads are the small part. Reading is the big part.
 - 12 TB ÷ 100,000 s = **120 MB/s**, about **1 Gbit/s** on average and about 3 Gbit/s at the peak.
 
 Six web servers should not be sending photos at this rate. This is a job for a **CDN**, a network of caches near the users, which we meet in [Content delivery](content-delivery.qmd). A read-heavy media app is usually limited by bandwidth before it is limited by CPU, so **estimate the bytes out, not only the requests**.
+
+::: {.fig-on-white}
+![A web application on AWS: the browser loads HTML, CSS and JavaScript from Amazon S3, authenticates with Amazon Cognito, and sends API calls over HTTP to API Gateway, Lambda and DynamoDB.](../images/sysdesign/sister-aws-architecture.png){fig-alt="A web application on AWS: the browser loads HTML, CSS and JavaScript from Amazon S3, authenticates with Amazon Cognito, and sends API calls over HTTP to API Gateway, Lambda and DynamoDB" .lightbox width="80%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}
+:::
+
+A small web application on AWS, from the sister wiki. Each box is a service that has its own limits and its own bill.
+
+::: {.callout-note}
+# Real example: the same estimate on AWS
+
+Napkin math also tells you which cloud pieces you need. Take the diagram above:
+
+- **Static files** (HTML, CSS, JavaScript) come from S3, and are often served through a CDN, which is the bandwidth question of this page.
+- **The API** goes through API Gateway to Lambda. A serverless function scales by itself, but it has limits on concurrency, so the peak requests per second still matter.
+- **The data** sits in DynamoDB, and storage is billed by the gigabyte, so the storage estimate becomes a cost estimate.
+
+The estimate does not choose the services, but it tells you whether one small service is enough. See [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} and [Lab: Spring Boot deployed on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}.
+:::
 
 # Will it fit in memory?
 
@@ -242,4 +317,5 @@ So "will it fit on one GPU, and how many users can it serve at once?" is napkin 
 
 ::: {.shot-credit}
 Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
 :::
