@@ -1,21 +1,245 @@
 ---
 title: "Napkin math"
 subtitle: "From a product idea to servers and storage"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# How many pizzas for the party?
 
-This page is a placeholder: the planned outline, not the article yet.
+Before you invite friends, you do not weigh the flour. You think: twenty people, about two slices each, eight slices per pizza, so five pizzas, and one more in case somebody is hungry. That took ten seconds, it is not exact, and it is enough to know that the answer is "a few pizzas", not "one" and not "a hundred".
+
+**Napkin math** is the same habit for software. Before choosing any technology, you work out roughly how big the problem is: one server or a hundred, gigabytes or petabytes, a database on a laptop or a whole cluster. You do not need exact numbers, only the right **order of magnitude**, in minutes, on the back of a napkin.
+
+::: {.callout-tip}
+# Everyday example
+
+Planning a road trip. 600 km at about 100 km/h is six hours, plus a stop for lunch. You did not open a map. The estimate is enough to decide whether to leave at 6 a.m. or at noon, and that is the point of it.
 :::
 
-# What this page will cover
+Why do it first? Because the numbers decide the design. If a feature needs 20 requests per second, almost any stack will do. If it needs 20,000, the stack, the database and the shape of the whole system change. And a rough number found early costs a minute, while the same discovery after launch costs a weekend. The page [Latency and throughput](latency-and-throughput.qmd) explained why a server cannot be run at 100%; this page asks the question before that one: *how much traffic is coming?*
 
-- Users to requests per second, storage and number of servers.
-- The few numbers worth remembering.
-- A small runnable estimate of memory and throughput for a model service.
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson Napkin Math at step 3: 10 million daily users, an average of 2,300 requests per second, a peak of 7,000 requests per second, and one overloaded server.](../images/sysdesign/napkin-peak-light.png){fig-alt="The Designed to Scale lesson Napkin Math at step 3: 10 million daily users, an average of 2,300 requests per second, a peak of 7,000 requests per second, and one overloaded server." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson Napkin Math at step 3: 10 million daily users, an average of 2,300 requests per second, a peak of 7,000 requests per second, and one overloaded server.](../images/sysdesign/napkin-peak-dark.png){fig-alt="The Designed to Scale lesson Napkin Math at step 3: 10 million daily users, an average of 2,300 requests per second, a peak of 7,000 requests per second, and one overloaded server." .lightbox width="100%"}
+:::
+
+Plan for the peak, not the average: one server is overwhelmed at three times the average. Open the lesson, press Replay and follow the numbers. [Napkin Math, step 3.](https://designed-to-scale.vercel.app/#/napkin-math/3){.external target="_blank"}
+:::::
+
+# The recipe
+
+The estimate follows the same chain every time. Each link answers one question, and each answer feeds the next:
+
+```{mermaid}
+flowchart LR
+    A["Users and<br/>what they do"] --> B["Requests<br/>per second"]
+    B --> C["Peak<br/>(2–3 × average)"]
+    C --> D["Servers"]
+    A --> E["Data written<br/>per day"]
+    E --> F["Storage<br/>per year"]
+    A --> G["Bytes sent<br/>per second"]
+    G --> H["Bandwidth<br/>and CDN"]
+    A --> I["Hot data"]
+    I --> J["Memory<br/>for a cache"]
+```
+
+We use one example throughout: **a recipe-sharing app** with 2 million daily users. Every number is invented, and that is allowed. Napkin math is about the method, so when a number turns out to be wrong, you change it and the chain recomputes.
+
+# From users to requests per second
+
+Start from what you know: how many people, and how often they do something.
+
+- 2 million daily users, each making about 25 requests a day (opening pages, searching, loading a recipe), is **50 million requests a day**.
+- A day has 86,400 seconds. Round it to **100,000**. You lose 14% and gain a number you can divide in your head.
+- 50,000,000 ÷ 100,000 = **500 requests per second** on average.
+
+A shortcut worth remembering: **one million requests a day is about 12 requests per second**.
+
+# Plan for the peak, not the average
+
+Traffic is not flat. People browse recipes in the evening and before holidays. A typical peak is two to three times the daily average, so we size for **3 × 500 = 1,500 requests per second**. A system sized for the average is down at exactly the moment most people use it.
+
+# How many servers?
+
+Here you need one number you do not guess: what *one* server can do. A load test says that one server handles about 500 requests per second of this kind. The [previous page](latency-and-throughput.qmd) told us not to run above 60–70% busy at peak, so:
+
+- 1,500 ÷ (500 × 0.65) ≈ 4.6, so **5 servers**;
+- plus one, so that the service survives a machine failing: **6 servers**.
+
+Adding servers is how a client-server system grows ([Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"} lists scalability planning among its challenges), and [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} shows the same question from a Java application. Splitting one application into several services is another way, see [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}. How the traffic reaches those six machines is the job of a load balancer, the next chapter. How to build and run those machines is in [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}, [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} and [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} on the main wiki.
+
+# How much storage?
+
+Storage is the number that never resets: requests come and go, but bytes stay.
+
+- Suppose 2% of the users upload a recipe each day, with three photos of 1.5 MB each: 40,000 recipes × 4.5 MB ≈ **180 GB per day**.
+- Over a year: 180 GB × 365 ≈ **66 TB**.
+- Data is usually stored in **three copies**, so a dead disk loses nothing: about **200 TB** in the first year.
+
+That settles a design question at once: photos do not belong in the database next to the recipes. They go to *object storage*, and the database keeps only a link. The text of 40,000 recipes a day is tiny by comparison, around 200 MB a day. Files and file systems are in [Linux: File System](https://albertprofe.dev/linux/linux-what-fsys.html){.external target="_blank"}, and the details of this design are in [Files and media](files-and-media.qmd).
+
+# How much bandwidth?
+
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN.](../images/sysdesign/napkin-bandwidth-light.png){fig-alt="The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN.](../images/sysdesign/napkin-bandwidth-dark.png){fig-alt="The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN." .lightbox width="100%"}
+:::
+
+Reading is the big part: estimate the bytes going out, not only the requests. Open the lesson and press Replay. [Napkin Math, step 6.](https://designed-to-scale.vercel.app/#/napkin-math/6){.external target="_blank"}
+:::::
+
+Uploads are the small part. Reading is the big part.
+
+- If each user looks at 20 recipes a day and each recipe page sends 300 KB of thumbnails, that is 2,000,000 × 20 × 300 KB = **12 TB going out every day**.
+- 12 TB ÷ 100,000 s = **120 MB/s**, about **1 Gbit/s** on average and about 3 Gbit/s at the peak.
+
+Six web servers should not be sending photos at this rate. This is a job for a **CDN**, a network of caches near the users, which we meet in [Content delivery](content-delivery.qmd). A read-heavy media app is usually limited by bandwidth before it is limited by CPU, so **estimate the bytes out, not only the requests**.
+
+# Will it fit in memory?
+
+Pages read the same recipes over and over. Could a cache hold the hot part? If the most popular million recipes take 5 KB of text each, that is 5 GB, which fits in the memory of a single cache server (a second one for redundancy). Napkin math often says "this is smaller than you think", and that answer is just as valuable as finding something big. The page on [Caching](caching.qmd) says what to remember and for how long.
+
+# Numbers worth memorising
+
+A handful of numbers make most estimates possible. Remember the orders of magnitude, not the decimals:
+
+| Thing | Order of magnitude |
+|---|---|
+| Read from memory | 100 ns |
+| Read from an SSD | 100 µs |
+| Round trip inside one data centre | 0.5 ms |
+| Round trip across an ocean | 75–150 ms |
+| Seconds in a day | about 100,000 |
+| Requests per day → per second | 1 million a day ≈ 12 per second |
+| 1 KB, 1 MB, 1 GB, 1 TB | each is 1,000 times the previous one |
+
+A memory read is about a thousand times faster than an SSD read, and thousands of times faster than a network round trip. That gap is why a cache in front of a database matters, and why [How a request travels](how-a-request-travels.qmd) spent most of its time on the network.
+
+# Put it in a cell
+
+The cell below runs the whole chain for the recipe app. Change a number, such as the users, the requests per user or the capacity per server, and the six outputs follow.
+
+::: {.code-unit #ex-sd01-3 data-id="Ex#SD01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Napkin math for a recipe-sharing app</div>
+<div class="code-unit-tags"><span class="code-unit-tag">estimation</span> <span class="code-unit-tag">capacity</span> <span class="code-unit-tag">storage</span></div>
+</div>
+
+[Ex#SD01-3](#ex-sd01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Napkin math: one chain, from users to servers, storage and bandwidth.
+import math
+
+DAY = 100_000                 # seconds in a day, rounded on purpose
+
+users = 2_000_000             # daily users
+requests_per_user = 25
+peak_factor = 3               # evenings and events are 2-3x the average
+per_server = 500              # requests per second, from a load test
+target_busy = 0.65            # do not plan above 65% busy at the peak
+
+uploaders = 0.02              # share of users who upload each day
+photos, photo_mb = 3, 1.5
+copies = 3                    # every byte is stored three times
+views_per_user, page_kb = 20, 300
+
+avg_rps = users * requests_per_user / DAY
+peak_rps = avg_rps * peak_factor
+servers = math.ceil(peak_rps / (per_server * target_busy)) + 1     # +1 for a failure
+
+gb_per_day = users * uploaders * photos * photo_mb / 1000
+tb_per_year = gb_per_day * 365 / 1000
+egress_mb_s = users * views_per_user * page_kb / 1000 / DAY        # KB -> MB per second
+
+print(f"average load:   {avg_rps:,.0f} requests/s")
+print(f"peak load:      {peak_rps:,.0f} requests/s")
+print(f"web servers:    {servers}  (one spare for a failure)")
+print(f"new photos:     {gb_per_day:,.0f} GB/day")
+print(f"storage:        {tb_per_year:,.0f} TB/year, {tb_per_year * copies:,.0f} TB with {copies} copies")
+print(f"bandwidth out:  {egress_mb_s:,.0f} MB/s = {egress_mb_s * 8 / 1000:.1f} Gbit/s on average -> CDN")
+```
+:::
+
+**What to notice.** The answers are round, and none of them is "one small server". Change `users` to 200,000 and the servers drop to 2, while the storage is still counted in terabytes. Different numbers decide different parts of the design: the *requests* decide the servers, the *photos* decide storage, and the *views* decide bandwidth.
+
+# The same method for a model service
+
+For a service that runs a language model, the chain has two extra links, and the first is memory.
+
+- **Weights.** Memory for the model is the number of parameters times the bytes per parameter. A model with 7 billion parameters in 16-bit numbers needs 7 × 10⁹ × 2 bytes = **14 GB**, in 8-bit **7 GB**, in 4-bit about **3.5 GB**. On top come the working memory of each active conversation (the KV cache) and some headroom.
+- **Throughput.** Count *tokens* per second, not requests: a request is a prompt plus a reply, and the reply is generated one token at a time.
+
+So "will it fit on one GPU, and how many users can it serve at once?" is napkin math too. The ideas behind these numbers are in [LLM inference](/generative/llm-inference.qmd) and [Tools and hardware](/deep/tools-and-hardware.qmd), the price side is in [Inference economics and the AI gateway](/aidev/inference-economics-and-ai-gateway.qmd), and [Lab#SD01-2](sd01-2.qmd) turns it into an estimate you can run.
+
+# Summary
+
+| Question | How to estimate it | Result for the recipe app |
+|---|---|---|
+| Requests per second | users × requests ÷ 100,000 | 500 on average |
+| Peak | × 2–3 | 1,500 |
+| Servers | peak ÷ (capacity × 0.65), plus one | 6 |
+| Storage per year | items per day × size × 365 × copies | about 200 TB |
+| Bandwidth | views × bytes ÷ 100,000 | about 1 Gbit/s, CDN |
+| Cache | hot items × size | 5 GB, one machine |
+
+# Questions people ask
+
+**How exact should I be?** Round to one significant digit and keep the units in every line. If two ways of estimating the same thing agree within a factor of two, trust them. A wrong order of magnitude is a mistake; a 30% error is not.
+
+**Where do the per-server numbers come from?** From a load test, not from a guess. Everything else on this page can be rounded, but the capacity of one server is the number the plan stands on.
+
+**Is it only for interviews?** It is common in interviews because it shows how you think, but architects and teams use it every time a product is sized: before a launch, before buying, and before moving to the cloud.
+
+**What if the numbers say it is small?** Then say so. A design for one server and one database, with a backup, is a good design when the numbers fit.
 
 # See also
 
-- [Lab#SD01-2: Napkin math for a model service](sd01-2.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Latency and throughput](latency-and-throughput.qmd), why you keep headroom.
+- [Lab#SD01-2: Napkin math for a model service](sd01-2.qmd), the hands-on version.
+- [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd), what to do when the numbers say that one machine is not enough.
+- [Load balancing](load-balancing.qmd), the next chapter.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}, [Digital Ocean](https://albertprofe.dev/devops/devops-tools-digitalocean.html){.external target="_blank"}, [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: where the servers you just counted actually run.
+- [Infrastructure as code (IaC)](https://albertprofe.dev/devops/devops-what-infraascode.html){.external target="_blank"}: creating those servers from code.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: a Java application facing more load.
+- [Linux: File System](https://albertprofe.dev/linux/linux-what-fsys.html){.external target="_blank"}: how the storage you estimated is organised.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+- [Blitzscaling](https://albertprofe.dev/books/Blitzscaling.html){.external target="_blank"}: growing fast, in a book note.
+
+**Elsewhere**
+
+- [Designed to Scale: Napkin Math](https://designed-to-scale.vercel.app/#/napkin-math/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: System Design for Beginners](https://www.vidya-bodha.com/articles/system-design-for-beginners-how-to-start-with-hld-and-lld){.external target="_blank"}, the section on back-of-the-envelope estimation, and the path [System Design Fundamentals](https://www.vidya-bodha.com/paths/system-design-fundamentals){.external target="_blank"}.
+- [Latency Numbers Every Programmer Should Know](https://colin-scott.github.io/personal_website/research/interactive_latency.html){.external target="_blank"} and Jeff Dean's [original table](https://gist.github.com/jboner/2841832){.external target="_blank"}.
+- [System Design Primer: back-of-the-envelope calculations](https://github.com/donnemartin/system-design-primer#back-of-the-envelope-calculations){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

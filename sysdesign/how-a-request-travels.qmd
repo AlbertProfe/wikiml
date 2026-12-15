@@ -1,21 +1,227 @@
 ---
 title: "How a request travels"
 subtitle: "One page load, hop by hop"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# A phone call to the pizzeria
 
-This page is a placeholder: the planned outline, not the article yet.
+You want a pizza. You look up the number, you dial, the other side picks up and you say hello, you place the order, the kitchen checks what is in the fridge, and the pizza comes back to your door. Every one of those steps takes a little time, and the time adds up before you eat anything.
+
+Opening a web page is the same call. You type an address and press Enter, and a fraction of a second later the page is there. In between, your browser and a few machines hold a short conversation. **Before we can make anything faster, we need to know where the time goes**, and that is what this page follows, hop by hop.
+
+::: {.callout-tip}
+# Everyday example
+
+Ordering a pizza by phone. *Find the number* is DNS, *dial and say hello* is the connection, *place the order* is the request, *the kitchen checks the fridge* is the database, and *the delivery* is the response. If the pizzeria is on the other side of the city, the delivery takes longer however fast the cook is.
 :::
 
-# What this page will cover
+This is the first page of the System Design chapter on foundations. It is the base for everything that follows: caching, load balancing and CDNs all exist to make this one loop faster, more reliable, or able to survive more traffic. The same loop is behind every call to a model API; how a model answers once the request arrives is in [LLM inference](/generative/llm-inference.qmd).
 
-- DNS, the TCP and TLS handshakes, the request, the database and the response.
-- Where the time of a page load really goes.
-- A slow query and a distant user as two cases.
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson How a Request Travels in its final state: a laptop, a DNS resolver, a web server and a database, with the panel Where the time went adding up to 155 milliseconds.](../images/sysdesign/request-travels-total-light.png){fig-alt="The Designed to Scale lesson How a Request Travels in its final state: a laptop, a DNS resolver, a web server and a database, with the panel Where the time went adding up to 155 milliseconds." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson How a Request Travels in its final state: a laptop, a DNS resolver, a web server and a database, with the panel Where the time went adding up to 155 milliseconds.](../images/sysdesign/request-travels-total-dark.png){fig-alt="The Designed to Scale lesson How a Request Travels in its final state: a laptop, a DNS resolver, a web server and a database, with the panel Where the time went adding up to 155 milliseconds." .lightbox width="100%"}
+:::
+
+The whole page load as an animation: 155 ms, and most of it waiting on the network. Open the lesson, press Replay and follow the dots. [How a Request Travels, step 10.](https://designed-to-scale.vercel.app/#/request-lifecycle/10){.external target="_blank"}
+:::::
+
+# The cast
+
+Four actors take part in one page load:
+
+- **The browser** (the client). It knows a name, such as `shop.example`, and wants a page.
+- **A DNS resolver.** A phone book that turns the name into a numeric address.
+- **A web server.** A program on a machine that waits for requests and answers them.
+- **A database.** Where the data lives, so the server does not have to remember it.
+
+The idea of one side asking and the other answering is the **client-server model**, and the exchange is called the **request-response cycle**. If you have built a web app, you have seen it from the server side already: in [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"} I describe the model, and in [Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"} I follow one request from the browser, through the controller, the service and the repository, and back as HTML. Here we zoom out and look at what happens *before* your controller runs and *after* it returns.
+
+```{mermaid}
+sequenceDiagram
+    participant B as Browser
+    participant D as DNS resolver
+    participant S as Web server
+    participant DB as Database
+    B->>D: Where is shop.example?
+    D-->>B: 203.0.113.7
+    B->>S: Hello (TCP and TLS handshakes)
+    S-->>B: Hello, ready
+    B->>S: GET /products
+    S->>DB: SELECT ... FROM products
+    DB-->>S: rows
+    S-->>B: 200 OK + HTML
+```
+
+# Step 1: find the address
+
+Networks route by number, not by name. The browser first asks a **DNS resolver** where `shop.example` lives, and gets back an address such as `203.0.113.7`. This takes in the order of 20 ms.
+
+Resolvers and browsers remember the answer for a while, the **time to live** (TTL). For the next few minutes, a repeat visit skips this step completely. That is the first small lesson of the page: **the fastest request is the one you do not make.** More on DNS in [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"}, and the larger map of protocols in [Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}.
+
+# Step 2: open a connection
+
+Knowing the address is not enough. The browser must also agree with the server to talk (a **TCP handshake**) and, for `https`, set up encryption (a **TLS handshake**). Each needs a **round trip**: a message there and the answer back.
+
+If one round trip takes 30 ms, connecting costs about 60 ms before a single byte of the page has been asked for. And a round trip depends on **distance and the network, not on how fast your server is**. A server twice as fast does nothing for it. You can feel a round trip yourself with [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}, and the basics of the layers underneath are in [Network: Basics](https://albertprofe.dev/devops/devops-network-basics.html){.external target="_blank"}.
+
+# Step 3: send the request
+
+Over the open connection, the browser sends an **HTTP request**. It has three parts: a *method and path* (`GET /products`), some *headers* (who I am, which formats I understand, my cookies) and sometimes a *body* (the JSON of a form). The server parses it, checks the session and runs your code.
+
+In a Spring application, that is where the front controller hands the request to the right controller method; the path is described in [Spring MVC](https://albertprofe.dev/spring/spring-mvc.html){.external target="_blank"} and [Servlets](https://albertprofe.dev/spring/spring-servlets.html){.external target="_blank"}, and the controller itself in [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"}. If the client is another program rather than a person, the same request carries JSON and the server follows the REST style: [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} and [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}. This step costs one more round trip plus a little server time, about 10 ms for a light request.
+
+# Step 4: the server asks the database
+
+The products do not live in the web server. They live in a database, so the server sends a query and waits for the rows. Keeping the server free of its own data (a **stateless** server) is a choice worth remembering: it is what later lets us run many identical servers behind a load balancer. How the data layer is written in Spring is in [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"} and [Spring Boot: Data](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}; the vocabulary is in the [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+A healthy query takes a few milliseconds. We will use 15 ms.
+
+# Step 5: the response comes home
+
+The server turns the rows into HTML and sends back a **response**, which also has three parts: a *status line* (`200 OK`), *headers* (`Content-Type`, `Cache-Control`) and a *body*. The status codes group by their first digit:
+
+| Family | Meaning | Example |
+|---|---|---|
+| 2xx | It worked | 200 OK, 201 Created |
+| 3xx | Look somewhere else | 301 Moved Permanently, 304 Not Modified |
+| 4xx | The client asked wrongly | 400 Bad Request, 404 Not Found, 429 Too Many Requests |
+| 5xx | The server failed | 500 Internal Server Error, 503 Service Unavailable |
+
+Downloading the HTML takes another 20 ms. The browser then reads it, finds the images, the styles and the scripts, and fetches them too, often forty or more requests for one page. Old HTTP/1.1 carried one request at a time on a connection, so browsers opened several in parallel; HTTP/2 sends them together on the one connection we already opened. Fewer, smaller files still help.
+
+# Where the time goes
+
+Add up what we followed:
+
+| Step | What happens | Time |
+|---|---|---|
+| DNS lookup | Name to address | 20 ms |
+| Connect | TCP and TLS handshakes, two round trips | 60 ms |
+| Request and server | One round trip, 10 ms of code, 15 ms of database | 55 ms |
+| Download | The HTML comes back | 20 ms |
+| **Total** | The page is ready | **155 ms** |
+
+Look at the proportions. Of 155 ms, about 130 ms is **waiting on the network**; our own code and database took 25 ms. That is why people who only tune their code are often disappointed.
+
+The cell below is the same table as a small function. Change the numbers, and run it again.
+
+::: {.code-unit #ex-sd01-1 data-id="Ex#SD01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One page load, step by step</div>
+<div class="code-unit-tags"><span class="code-unit-tag">latency</span> <span class="code-unit-tag">dns</span> <span class="code-unit-tag">round-trip</span></div>
+</div>
+
+[Ex#SD01-1](#ex-sd01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One page load, step by step. All times in milliseconds.
+def page_load(rtt=30, dns=20, server=10, db=15, download=20, dns_cached=False):
+    steps = {
+        "DNS lookup": 0 if dns_cached else dns,
+        "TCP + TLS handshakes": 2 * rtt,       # two round trips
+        "Request + server + db": rtt + server + db,
+        "Download": download,
+    }
+    return steps
+
+def show(name, steps):
+    total = sum(steps.values())
+    print(f"{name}: {total} ms")
+    for step, ms in steps.items():
+        print(f"   {step:24s} {ms:4d} ms")
+    print()
+
+show("Today", page_load())
+show("Second visit (DNS cached)", page_load(dns_cached=True))
+show("Slow query (db = 400 ms)", page_load(db=400))
+show("User far away (rtt = 150 ms)", page_load(rtt=150))
+```
+:::
+
+**What to notice.** A cached DNS answer saves 20 ms for free. A slow query adds exactly what it costs, and nothing else changes. A distant user pays *three* round trips, so a longer round trip is multiplied, which is why distance is a different problem from slowness.
+
+# Two cases
+
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson How a Request Travels with a slow query: the database box shows 400 ms scanning, and the total in the top bar is 540 milliseconds.](../images/sysdesign/request-travels-slow-query-light.png){fig-alt="The Designed to Scale lesson How a Request Travels with a slow query: the database box shows 400 ms scanning, and the total in the top bar is 540 milliseconds." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson How a Request Travels with a slow query: the database box shows 400 ms scanning, and the total in the top bar is 540 milliseconds.](../images/sysdesign/request-travels-slow-query-dark.png){fig-alt="The Designed to Scale lesson How a Request Travels with a slow query: the database box shows 400 ms scanning, and the total in the top bar is 540 milliseconds." .lightbox width="100%"}
+:::
+
+Same network, same handshakes, but the database now takes 400 ms. Open the lesson and watch requests wait at the database. [Step 8, a slow query.](https://designed-to-scale.vercel.app/#/request-lifecycle/8){.external target="_blank"}
+:::::
+
+**A slow query.** A new "recommended for you" box ships. Its query sorts every product on each page view, and the database now needs 400 ms. The page jumps from 155 ms to 540 ms, with the same network and the same handshakes. The fix is in the data layer, usually an index, which is the topic of [Indexes](indexes.qmd).
+
+**A distant user.** Nothing in the server is slow, but the user is on another continent and each round trip takes 150 ms. Three round trips already cost 450 ms. No faster server can beat the distance. The fix is to move the content closer: [Caching](caching.qmd) and [Content delivery](content-delivery.qmd) in the next chapter.
+
+The rule from both cases: **measure before you optimise.** The browser's developer tools show every phase of a request in a waterfall, and that picture tells you which of the two cases you are in.
+
+# Summary
+
+| Hop | What it costs | What makes it cheaper |
+|---|---|---|
+| DNS | A lookup, about one round trip | Caching with a TTL |
+| Connection | Two round trips | Keep the connection open; put the server near the user |
+| Request | One round trip plus server work | Do less work per request; cache responses |
+| Database | A query | Indexes, fewer queries, a cache in front |
+| Response | Bytes over the network | Compress, send less, serve from a CDN |
+
+# Questions people ask
+
+**Is the server the slow part?** Rarely, for a healthy service. The network, the connection set-up and the database tend to dominate, so look at the waterfall first.
+
+**Why does the first visit feel slower than the next ones?** The first visit pays for the DNS lookup, the handshakes and the downloads. Later visits reuse cached answers, open connections and cached files.
+
+**Where does an API call to a model fit in?** It is the same cycle. The request carries a prompt, the "server work" is the model generating tokens, and the response comes back, often as a stream. The model part is explained in [LLM inference](/generative/llm-inference.qmd), and a call from code in [Calling a model from code](/aidev/calling-a-model-from-code.qmd).
 
 # See also
 
-- [Latency and throughput](latency-and-throughput.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Latency and throughput](latency-and-throughput.qmd), the next page: two questions about speed.
+- [Napkin math](napkin-math.qmd), then how many requests a product has to serve.
+- [Training versus serving](/mlops/training-versus-serving.qmd), where a model service meets this loop.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}: clients, servers and three tiers.
+- [Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"}: the request-response cycle, step by step, in Spring Boot.
+- [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"} and [Network: Basics](https://albertprofe.dev/devops/devops-network-basics.html){.external target="_blank"}.
+- [Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}, [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}, [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}.
+- [Spring MVC](https://albertprofe.dev/spring/spring-mvc.html){.external target="_blank"}, [Servlets](https://albertprofe.dev/spring/spring-servlets.html){.external target="_blank"}, [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"} and [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}.
+- [Web Vocabulary](https://albertprofe.dev/learning/learning-vocab-web.html){.external target="_blank"} and [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: How a Request Travels](https://designed-to-scale.vercel.app/#/request-lifecycle/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: HTTP & Routing](https://www.vidya-bodha.com/articles/http-and-routing){.external target="_blank"} and [System Design for Beginners](https://www.vidya-bodha.com/articles/system-design-for-beginners-how-to-start-with-hld-and-lld){.external target="_blank"}, written explanations of the same path.
+- [MDN: An overview of HTTP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview){.external target="_blank"}, [How the Web works](https://developer.mozilla.org/en-US/docs/Learn_web_development/Getting_started/Web_standards/How_the_Web_works){.external target="_blank"} and [HTTP response status codes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status){.external target="_blank"}.
+- [MDN: DNS](https://developer.mozilla.org/en-US/docs/Glossary/DNS){.external target="_blank"}, [Transport Layer Security](https://developer.mozilla.org/en-US/docs/Web/Security/Transport_Layer_Security){.external target="_blank"} and [Round-trip time](https://developer.mozilla.org/en-US/docs/Glossary/Round_trip_time){.external target="_blank"}.
+- [web.dev: Time to First Byte](https://web.dev/articles/ttfb){.external target="_blank"}, how to read where a page load spends its time.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

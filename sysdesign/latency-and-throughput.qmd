@@ -1,22 +1,240 @@
 ---
 title: "Latency and throughput"
 subtitle: "Two questions about speed"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# One barista, one queue
 
-This page is a placeholder: the planned outline, not the article yet.
+A small café has one barista. A coffee takes two minutes to make. Two questions describe how the café performs:
+
+- **How long do I wait for my coffee?** This is **latency**: the time one request takes, from the moment it leaves you until the answer comes back.
+- **How many coffees leave the counter per hour?** This is **throughput**: how many requests the system finishes in a period of time.
+
+They sound like one question, and they are not. Hire a second barista and the café finishes more coffees per hour, but a customer who walks into an empty café waits exactly the same two minutes. More lanes let more cars through a road; on an empty road they do not get you there sooner.
+
+::: {.callout-tip}
+# Everyday example
+
+The motorway. Latency is how long *your* drive takes, and throughput is how many cars pass per hour. A road can be quick for each car and still carry few of them if it has one lane. Rush hour is the third thing: the road is not full, but the traffic jam makes every drive longer.
 :::
 
-# What this page will cover
+This page is about those two numbers, and about one surprise that every service meets: **latency does not grow gently as a server gets busier, it explodes just before the server is full.**
 
-- Averages versus percentiles: p50, p95 and p99.
-- Why busy servers slow down before they are full.
-- A small runnable simulation of a queue and its percentiles.
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds.](../images/sysdesign/latency-hockey-stick-light.png){fig-alt="The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds.](../images/sysdesign/latency-hockey-stick-dark.png){fig-alt="The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds." .lightbox width="100%"}
+:::
+
+The server is 96% busy and the queue explodes. Open the lesson, press Replay and watch the line grow. [Latency and Throughput, step 3.](https://designed-to-scale.vercel.app/#/latency-throughput/3){.external target="_blank"}
+:::::
+
+# What is inside a latency
+
+A request spends its time in three places:
+
+1. **Travelling.** The network: distance, handshakes, the number of hops. We followed these in [How a request travels](how-a-request-travels.qmd).
+2. **Working.** The server runs code, asks a database, calls another service. This is the *service time*.
+3. **Waiting.** The request sits in a queue because the server is busy with someone else.
+
+Waiting is the part that surprises people, because it is invisible when the system is quiet. At 2 a.m. a request finds the server free and only pays for travelling and working. At rush hour it also pays for waiting, and *waiting is latency too*.
+
+# Why a busy server slows down before it is full
+
+**Utilisation** is the fraction of time the server is busy. At 50% the barista is idle half of the time, and a new customer often finds nobody ahead. At 95% there is almost always somebody being served.
+
+Requests do not arrive evenly spaced. They come in bursts, and a burst needs a little free time to drain. With 30% spare, a burst clears quickly. With 5% spare, each burst piles up behind work that is already waiting, and the queue takes a long time to clear. For one server and random arrivals, queueing theory gives a simple rule of thumb:
+
+> time in the system ≈ service time ÷ (1 − utilisation)
+
+With a service time of 10 ms:
+
+| Utilisation | Average latency |
+|---|---|
+| 50% | 20 ms |
+| 70% | 33 ms |
+| 90% | 100 ms |
+| 95% | 200 ms |
+| 99% | 1,000 ms |
+
+From 90% to 99%, throughput grew by 10%, and latency by ten times. This is the **hockey stick**: flat, flat, flat, then straight up. The practical advice follows from it: **run around 60–70% busy at the peak and keep the rest as headroom.**
+
+```{mermaid}
+flowchart LR
+    A["Requests arrive<br/>in bursts"] --> B["Queue<br/>(waiting)"]
+    B --> C["Server<br/>(working)"]
+    C --> D["Response"]
+```
+
+The cell below makes the effect visible. It simulates one server with random arrivals at different utilisations and prints the median and the tail.
+
+::: {.code-unit #ex-sd01-2 data-id="Ex#SD01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One server, one queue: latency against utilisation</div>
+<div class="code-unit-tags"><span class="code-unit-tag">queue</span> <span class="code-unit-tag">percentiles</span> <span class="code-unit-tag">simulation</span></div>
+</div>
+
+[Ex#SD01-2](#ex-sd01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One server with random arrivals. Time in milliseconds.
+import random
+
+def simulate(utilisation, service_ms=10, n=30000, seed=7):
+    rnd = random.Random(seed)
+    arrival_rate = utilisation / service_ms      # requests per ms
+    waiting = 0.0                                # how long the next request has to wait
+    latencies = []
+    for _ in range(n):
+        service = rnd.expovariate(1 / service_ms)
+        latencies.append(waiting + service)      # latency = waiting + working
+        gap = rnd.expovariate(arrival_rate)      # time until the next request arrives
+        waiting = max(0.0, waiting + service - gap)
+    latencies.sort()
+    pick = lambda p: latencies[int(p / 100 * (len(latencies) - 1))]
+    return sum(latencies) / len(latencies), pick(50), pick(95), pick(99)
+
+print(f"{'busy':>5s} {'average':>8s} {'p50':>7s} {'p95':>7s} {'p99':>7s}")
+for busy in (0.3, 0.5, 0.7, 0.8, 0.9, 0.95):
+    avg, p50, p95, p99 = simulate(busy)
+    print(f"{busy:5.0%} {avg:7.0f}ms {p50:5.0f}ms {p95:5.0f}ms {p99:5.0f}ms")
+```
+:::
+
+**What to notice.** At 30% busy the median is about the service time. At 90% the median has already multiplied by about seven, and the p99 is over a third of a second. Change `service_ms` and the ratios stay the same: it is the *utilisation*, not the speed of the machine, that makes the shape.
+
+# Percentiles: why the average lies
+
+A number that summarises a thousand requests hides the ones that hurt. The usual way to describe latency is with **percentiles**:
+
+- **p50**, the median: half of the requests are faster.
+- **p95**: 95 of every 100 are faster. One in twenty is slower.
+- **p99**: one in a hundred is slower. Often called the *tail*.
+
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson Latency and Throughput with a percentiles box: average 180 milliseconds looks fine, p50 is 160 milliseconds, and p99 is 600 milliseconds, one in a hundred is slower.](../images/sysdesign/latency-percentiles-light.png){fig-alt="The Designed to Scale lesson Latency and Throughput with a percentiles box: average 180 milliseconds looks fine, p50 is 160 milliseconds, and p99 is 600 milliseconds, one in a hundred is slower." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson Latency and Throughput with a percentiles box: average 180 milliseconds looks fine, p50 is 160 milliseconds, and p99 is 600 milliseconds, one in a hundred is slower.](../images/sysdesign/latency-percentiles-dark.png){fig-alt="The Designed to Scale lesson Latency and Throughput with a percentiles box: average 180 milliseconds looks fine, p50 is 160 milliseconds, and p99 is 600 milliseconds, one in a hundred is slower." .lightbox width="100%"}
+:::
+
+The average says 180 ms and looks fine, while one request in a hundred takes 600 ms. Open the lesson to see why. [Latency and Throughput, step 4.](https://designed-to-scale.vercel.app/#/latency-throughput/4){.external target="_blank"}
+:::::
+
+A service can have an average of 180 ms and a p99 of 600 ms. The dashboard says "fine" and one user in a hundred is waiting more than half a second. Because one page load fires many requests (we counted forty in the previous page), those users are not rare: if each request has a 1% chance of being slow, a page with 100 requests meets at least one slow request 63 times in 100 (1 − 0.99¹⁰⁰). The same maths applies when one request fans out to many servers and waits for the slowest. Jeff Dean and Luiz Barroso called this *the tail at scale*.
+
+For this reason, write latency targets in percentiles ("p99 under 300 ms"), and watch p95 and p99 before the average. The [Observability](observability.qmd) page returns to this when we measure.
+
+# Throughput, and what limits it
+
+Throughput is usually written in **requests per second**. A server has a **capacity**, the throughput at which it is 100% busy. Everything we said above can be written in one sentence: **throughput can climb until it meets capacity, but latency starts climbing long before.**
+
+Two ways to buy latency back, once a server is in the steep part of the curve:
+
+- **More capacity.** Double the cores and the same traffic is 35% utilisation instead of 70%. The queue drains and both the median and the tail fall. Throughput did not change; demand did not. What changed is the headroom for bursts. On the Spring side, this is what the scaling page discusses: [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}.
+- **Less work per request.** A cache, an index, a smaller response. Each millisecond saved in service time lowers the whole curve.
+
+# Distance is latency too
+
+::::: {.column-margin}
+::: {.light-only}
+![The Designed to Scale lesson Latency and Throughput showing users in New York and an app server in London, with a label that each round trip costs 75 more milliseconds.](../images/sysdesign/latency-distance-light.png){fig-alt="The Designed to Scale lesson Latency and Throughput showing users in New York and an app server in London, with a label that each round trip costs 75 more milliseconds." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![The Designed to Scale lesson Latency and Throughput showing users in New York and an app server in London, with a label that each round trip costs 75 more milliseconds.](../images/sysdesign/latency-distance-dark.png){fig-alt="The Designed to Scale lesson Latency and Throughput showing users in New York and an app server in London, with a label that each round trip costs 75 more milliseconds." .lightbox width="100%"}
+:::
+
+Move the server across an ocean and every round trip gets longer. Open the lesson and watch the dots travel. [Latency and Throughput, step 6.](https://designed-to-scale.vercel.app/#/latency-throughput/6){.external target="_blank"}
+:::::
+
+Move the server from New York to London and nothing in it got slower, but every round trip now takes longer. Light in optical fibre covers about 200 km per millisecond, and New York to London is about 5,600 km, so one round trip takes at least 56 ms, and closer to 75 ms in practice. A handshake and a request are three round trips, so a page of one request can pay about 225 ms for the distance alone.
+
+No server upgrade beats physics. To cut this latency, **move the data closer to the users**: caches, CDNs and regions. We follow these in [Caching](caching.qmd) and [Content delivery](content-delivery.qmd). To feel the difference between a near and a far machine, [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"} measures a round trip in a minute. When latency matters more than every packet arriving, protocols make different trade-offs, see [Network: UDP](https://albertprofe.dev/devops/devops-network-udp.html){.external target="_blank"}, [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"} and [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"}.
+
+# Little's law: how much is in flight
+
+One more relation ties the numbers together:
+
+> requests in flight = throughput × latency
+
+At 350 requests per second and 0.12 s each, about 42 requests are being worked on at any moment. Every one of them holds a thread, a connection or some memory. If latency rises to one second at the same throughput, 350 requests are in flight, and a pool sized for 50 runs dry. The law is useful to size thread pools, connection pools and worker counts, and to see why a slow dependency can bring down a healthy service: its slowness becomes your in-flight count.
+
+# Batching: more throughput, a little more latency
+
+Writing events to a database one row at a time may manage 2,000 inserts per second, because most of the cost is the overhead of each statement. Collect events for up to 50 ms and write 100 rows in one statement, and throughput jumps by an order of magnitude, while each event waits up to 50 ms longer.
+
+**Batching trades latency for throughput.** It is a good deal for logs, analytics and bulk imports, and a bad deal for a person waiting for an answer. The same trade-off is at the centre of serving language models, where batching many users' requests together keeps the GPU busy: see [LLM inference](/generative/llm-inference.qmd) and [Training versus serving](/mlops/training-versus-serving.qmd).
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Latency | Time for one request | Report percentiles, not only the average |
+| Throughput | Requests finished per second | Measure it against a tested capacity |
+| Hockey stick | Latency explodes near 100% busy | Keep 30–40% headroom at peak |
+| Tail | p99 is what many users feel | Fewer requests per page, hedged requests |
+| Distance | A round trip has a floor | Move data closer: cache, CDN, regions |
+| Little's law | In flight = throughput × latency | Size pools with it |
+| Batching | More throughput, a little more latency | Use it for work nobody is waiting for |
+
+# Questions people ask
+
+**What is a good latency?** It depends on who is waiting. A person clicking feels delays above about 100–300 ms, an API called a thousand times in a loop cares about milliseconds, and a nightly report does not care at all. Set the target from the user's need, then measure it as a percentile.
+
+**Why not run servers at 95%, to save money?** Because the hockey stick makes it expensive in another currency: users. A server at 70% has room for a burst, a server at 95% has a queue. A cluster also needs room for the day one machine fails.
+
+**Does adding servers always reduce latency?** Only if the delay was waiting. If requests were already served at once, extra servers raise throughput but not speed. If the delay is distance or a slow query, more servers do nothing.
+
+**How do these ideas apply to a language model?** A model server has the same two numbers: time to the first token and time per token (latency), and tokens per second across all users (throughput). The same trade-off with batching applies.
 
 # See also
 
-- [Napkin math](napkin-math.qmd)
-- [Lab#SD01-1: Latency percentiles and a queue](sd01-1.qmd)
-- [System Design](sysdesign-index.qmd)
+- [How a request travels](how-a-request-travels.qmd), the path that latency is measured on.
+- [Napkin math](napkin-math.qmd), the next page: how much capacity to plan for.
+- [Lab#SD01-1: Latency percentiles and a queue](sd01-1.qmd), the hands-on version.
+- [Load balancing](load-balancing.qmd), [Timeouts and retries](timeouts-and-retries.qmd) and [Observability](observability.qmd), later in this section.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: what happens when one instance is not enough.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"} and [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}: where reliability and performance enter the cycle.
+- [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: monitoring a service.
+- [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}, [Network: UDP](https://albertprofe.dev/devops/devops-network-udp.html){.external target="_blank"}, [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"} and [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"}: round trips and the protocols that save them.
+- [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}: latency as a challenge of the model, and [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: adding capacity with replicas.
+- [Web Vocabulary](https://albertprofe.dev/learning/learning-vocab-web.html){.external target="_blank"} and [DevOps Vocabulary](https://albertprofe.dev/learning/learning-vocab-devops.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Latency & Throughput](https://designed-to-scale.vercel.app/#/latency-throughput/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: System Design for Beginners](https://www.vidya-bodha.com/articles/system-design-for-beginners-how-to-start-with-hld-and-lld){.external target="_blank"}, the section on latency and throughput, and [Vidya: Security, Scaling & Performance](https://www.vidya-bodha.com/articles/security-scaling-and-performance-concurrency-and-parallelism){.external target="_blank"}.
+- Dean and Barroso, [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/){.external target="_blank"} (Google, 2013).
+- [Google SRE Book: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/){.external target="_blank"}, the four golden signals: latency, traffic, errors and saturation.
+- [Latency Numbers Every Programmer Should Know](https://colin-scott.github.io/personal_website/research/interactive_latency.html){.external target="_blank"}, an interactive version of Jeff Dean's table.
+- [Little's law](https://en.wikipedia.org/wiki/Little%27s_law){.external target="_blank"} and [Percentile](https://en.wikipedia.org/wiki/Percentile){.external target="_blank"} on Wikipedia.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::
