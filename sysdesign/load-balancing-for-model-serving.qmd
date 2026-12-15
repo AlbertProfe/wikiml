@@ -1,24 +1,260 @@
 ---
 title: "Load balancing for model serving"
 subtitle: "Inference requests are not all equal"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/lb-uneven-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: with round robin, heavy requests pile onto server B, which is 97 percent busy with 23 requests queued while servers A and C sit at about a quarter; p95 latency 1.2 seconds." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/lb-uneven-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: with round robin, heavy requests pile onto server B, which is 97 percent busy with 23 requests queued while servers A and C sit at about a quarter; p95 latency 1.2 seconds." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Long generations, streaming tokens and GPU memory.
-- Routing by queue length or by KV-cache locality.
-- Autoscaling on queue depth.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The kitchen with long and short orders
+
+A restaurant kitchen gets two kinds of orders: a coffee, ready in a minute, and a slow-roasted lamb, ready in an hour. Give the cooks orders strictly in turn and one cook ends up with three lambs while the coffees wait behind them. A good head chef looks at what each cook already has on the stove, not at how many tickets each one has received.
+
+A language model server is that kitchen at its most extreme. One request asks for a yes or no; the next asks for a two-thousand-word essay. Both look the same when they arrive. This page applies the previous pages of the chapter, [Load balancing](load-balancing.qmd), [Load balancing algorithms](load-balancing-algorithms.qmd) and [Health checks and failover](health-checks-and-failover.qmd), to that kitchen.
+
+::: {.callout-tip}
+# Everyday example
+
+The queue at the post office, where one customer sends a postcard and the next brings forty parcels for customs. A single line with several counters, and a clerk who sends you to the counter with the shortest queue, works far better than one line per counter chosen at the door.
+:::
+
+# What makes inference different
+
+The page [LLM inference](../generative/llm-inference.qmd) explains the mechanics; here is what they mean for the balancer.
+
+- **Very uneven requests.** The cost of a request is its input tokens (the *prefill*, fast and parallel) plus its output tokens (the *decode*, one token at a time). Output length is unknown at the door, and it ranges from a few tokens to thousands.
+- **Long requests.** A web request lasts milliseconds; a generation lasts seconds or minutes. Least connections is no longer an optimisation, it is essential.
+- **Streaming.** Answers are streamed token by token (server-sent events). The connection stays open for the whole generation, so balancer timeouts must be long, and a client that disconnects should cancel the work.
+- **Memory, not CPU, is the limit.** Each running request holds its **KV cache** in GPU memory. A replica can be "40% busy" on compute and still unable to take one more long request.
+- **Batching.** A model server runs many requests together (*continuous batching*). One more request costs little while the batch has room, and a lot once it does not.
+- **Expensive, slow replicas.** A GPU replica costs dollars per hour and takes minutes to start and load the weights. You cannot add one per second like a web server.
+
+::: {.callout-note}
+# Real example: a Spring Boot application calling a model server
+
+A Spring Boot back end that adds AI features usually calls a model server over HTTP: a hosted API, or your own **vLLM** or **Ollama** servers that speak the OpenAI-compatible API. With **Spring AI**, a `ChatClient` is configured with `spring.ai.openai.base-url` pointing at the balancer in front of those servers, and `chatClient.prompt(question).stream().content()` returns a `Flux<String>` that a controller can relay to a React front end as server-sent events.
+
+Three settings follow from this page: a read timeout long enough for a full generation (minutes, not the usual seconds), a balancer idle timeout that does not cut long streams (an AWS ALB closes idle connections after 60 seconds by default), and a limit on concurrent calls per instance so that one Spring Boot pod cannot flood the GPUs. The same controller patterns are in [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} on the sister wiki.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-least-conn-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer sends the next request to the server with the fewest requests in flight." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-least-conn-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer sends the next request to the server with the fewest requests in flight." .lightbox width="100%"}
+:::
+
+For model servers, count what is in flight, not what was sent. Open step 5: the same idea, with tokens instead of reports. [Load Balancing, step 5.](https://designed-to-scale.vercel.app/#/load-balancing/5){.external target="_blank"}
+:::::
+
+# Route by queue, not by turn
+
+Round robin sends one essay after another to the same replica by bad luck, and every short question that follows waits behind them. The rule that works is to send each request to the replica with the **shortest queue**: the fewest requests running plus waiting. Model servers publish exactly these numbers; vLLM, for example, exposes `vllm:num_requests_running` and `vllm:num_requests_waiting` as metrics.
+
+The cell below simulates four replicas, each running up to 8 requests at once, with output lengths drawn from a long-tailed distribution (most answers are short, a few are very long). It measures how long a request waits before its generation starts, which the user feels as the time to the first token.
+
+::: {.code-unit #ex-sd03-4 data-id="Ex#SD03-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Four model replicas: round robin against queue-aware routing</div>
+<div class="code-unit-tags"><span class="code-unit-tag">model serving</span> <span class="code-unit-tag">queue length</span> <span class="code-unit-tag">time to first token</span></div>
+</div>
+
+[Ex#SD03-4](#ex-sd03-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Four model replicas. Each generates for up to 8 requests at once (its batch).
+# Output lengths are uneven: most answers are short, a few are very long.
+import random
+
+TOKENS_PER_S = 40          # decode speed per request
+BATCH = 8
+
+def simulate(policy, n=4000, replicas=4, rate=4.6, seed=11):
+    rnd = random.Random(seed)
+    running = [[] for _ in range(replicas)]    # finish times on each replica
+    queued = [[] for _ in range(replicas)]     # waiting (arrival, length)
+    t, rr, waits = 0.0, 0, []
+    def advance(now):
+        for i in range(replicas):
+            running[i] = [f for f in running[i] if f > now]
+            while queued[i] and len(running[i]) < BATCH:
+                arr, toks = queued[i].pop(0)
+                start = max(now, arr)
+                waits.append(start - arr)
+                running[i].append(start + toks / TOKENS_PER_S)
+    for _ in range(n):
+        t += rnd.expovariate(rate)
+        advance(t)
+        toks = int(rnd.lognormvariate(5, 1.0))  # median ~150 tokens, long tail
+        if policy == "round robin":
+            i = rr % replicas; rr += 1
+        elif policy == "least requests":
+            i = min(range(replicas), key=lambda k: len(running[k]) + len(queued[k]))
+        else:                                   # power of two choices on the queue
+            a, b = rnd.sample(range(replicas), 2)
+            i = a if len(running[a]) + len(queued[a]) <= len(running[b]) + len(queued[b]) else b
+        queued[i].append((t, toks))
+    advance(t + 10_000)
+    waits.sort()
+    return waits[len(waits) // 2], waits[int(0.95 * len(waits))]
+
+for p in ("round robin", "power of 2", "least requests"):
+    p50, p95 = simulate(p)
+    print(f"{p:15s} wait before the first token: p50 {p50:5.2f} s   p95 {p95:5.2f} s")
+```
+:::
+
+**What to notice.** With round robin the median request waits more than two seconds before its first token, and one in twenty waits around fifteen. Sending to the shortest queue cuts the median to about half a second and halves the p95. Power of two choices gets most of the gain with one random comparison. Change `rate=4.6` to `3.0` (a quieter hour) and the difference shrinks; push it to `5.0` and round robin falls apart first.
+
+# Route by memory: KV-cache locality
+
+The second idea is newer. Many requests share a beginning: the same long system prompt, the same document in a RAG application, or the earlier turns of the same conversation. A replica that has just processed that beginning may still hold its KV cache, and can skip most of the prefill (*prefix caching*). Sending the next turn of a conversation to the same replica can save a large part of the work.
+
+That is the hash-based routing of [Load balancing algorithms](load-balancing-algorithms.qmd), with a new key: hash the conversation id or the prefix, and use [consistent hashing](consistent-hashing.qmd) so that adding a replica does not scatter every conversation. Pure affinity, though, brings back the problem of sticky sessions: a popular prefix can overload one replica. Production routers combine the two signals, cache locality *and* queue length, and break affinity when a replica is too busy.
+
+```{mermaid}
+flowchart LR
+    U["Clients"] --> GW["AI gateway<br/>keys, limits, budgets"]
+    GW --> R{"Inference router"}
+    R -- "same prefix, queue short" --> G1["Replica 1<br/>KV cache warm"]
+    R -- "shortest queue" --> G2["Replica 2"]
+    R -- "shortest queue" --> G3["Replica 3"]
+    G1 -. "metrics: running, waiting,<br/>KV cache use" .-> R
+    G2 -.-> R
+    G3 -.-> R
+```
+
+::: {.callout-note}
+# Real example: Kubernetes, the Gateway API Inference Extension and autoscaling on queue depth
+
+On Kubernetes, an ordinary Service spreads connections at random, which is the worst case for model servers. The **Gateway API Inference Extension** adds an *endpoint picker* to a gateway (such as Envoy Gateway or the GKE gateway) that reads each model server's metrics (queue length, KV-cache use, loaded adapters) and sends each request to the best replica.
+
+Autoscaling also changes signal. CPU says little about a GPU server; **queue depth** says a lot. A Horizontal Pod Autoscaler on a custom metric, or **KEDA** reading `vllm:num_requests_waiting` from Prometheus, adds replicas when requests start to wait. Because a new replica needs minutes to load the model, keep a minimum warm, scale on a schedule for known peaks, and make the readiness probe pass only once the weights are in GPU memory, as in [Health checks and failover](health-checks-and-failover.qmd).
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/scaling-flash-sale-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 9, the flash sale: traffic jumps five times in two minutes and the autoscaler reacts, but a new server takes about three minutes to boot and warm up." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/scaling-flash-sale-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 9, the flash sale: traffic jumps five times in two minutes and the autoscaler reacts, but a new server takes about three minutes to boot and warm up." .lightbox width="100%"}
+:::
+
+A new server takes minutes to warm up, and a GPU replica far longer. Open the flash-sale case and watch the gap. [Vertical vs Horizontal Scaling, step 9.](https://designed-to-scale.vercel.app/#/vertical-horizontal/9){.external target="_blank"}
+:::::
+
+# Autoscaling slowly growing machines
+
+The flash sale of [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd) is harder with GPUs: a web server boots in a minute, a model replica may need several minutes to start, download and load tens of gigabytes of weights. So:
+
+- **Scale on the queue, early.** Waiting requests are the first sign of trouble; by the time latency is bad, it is too late to start a replica.
+- **Keep a warm minimum**, and a little headroom, because capacity cannot arrive in seconds.
+- **Shed or queue load deliberately.** When every replica is full, a fair queue with limits per client (tokens per minute, requests in flight) is better than overloading the GPUs for everyone. This is the job of [Rate limiting](rate-limiting.qmd) and of an AI gateway.
+- **Fall back.** A smaller model, or another provider, for overflow traffic, as described in [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd).
+
+# A production checklist
+
+Sumit Jha's last card is a production checklist for any load-balanced service. Read it with a model server in mind: timeouts long enough for a generation but not infinite; retries with backoff and a budget, never a blind retry of a long generation; autoscaling on requests or queue per target; and the four numbers to watch: p99 latency (for a model, time to the first token), 5xx rate, active connections and unhealthy hosts.
+
+::: {.fig-on-white}
+![Production checklist: users reach a GSLB or DNS that sends them to the nearest region, each with a load balancer and autoscaled servers; resilience with timeouts on every hop, retries with exponential backoff, jitter and a retry budget, circuit breakers and per-backend connection limits; TLS at the LB and X-Forwarded-For or PROXY protocol; WAF and rate limiting at the edge; GSLB or latency-based DNS; autoscale on CPU or requests per target; observe p99 latency, 5xx rate, active connections and unhealthy host count; learn next: service mesh, xDS, consistent hashing.](../images/sysdesign/sumit-lb-5-checklist.webp){fig-alt="Production checklist: users reach a GSLB or DNS that sends them to the nearest region, each with a load balancer and autoscaled servers; resilience with timeouts on every hop, retries with exponential backoff, jitter and a retry budget, circuit breakers and per-backend connection limits; TLS at the LB and X-Forwarded-For or PROXY protocol; WAF and rate limiting at the edge; GSLB or latency-based DNS; autoscale on CPU or requests per target; observe p99 latency, 5xx rate, active connections and unhealthy host count; learn next: service mesh, xDS, consistent hashing" .lightbox width="65%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Card 5 of 5: [Sumit Jha (@_sumitjha_) on X, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}
+:::
+
+::: {.fig-on-white}
+![Kubernetes schedules containers of different kinds onto a node.](../images/sysdesign/sister-k8s-hub.webp){fig-alt="Kubernetes schedules containers of different kinds onto a node" .lightbox width="50%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+On a cluster, each model replica is one of these containers placed on a node with a GPU; the router and the autoscaler decide how many there are and which one gets the next request.
+
+# Summary
+
+| Problem | Web service | Model service | What to do |
+|---|---|---|---|
+| Request cost | Similar | From 10 to thousands of tokens | Route by queue length, not by turn |
+| Duration | Milliseconds | Seconds to minutes, streamed | Long timeouts, cancel on disconnect |
+| Limit | CPU | GPU memory, KV cache | Watch running and waiting requests |
+| Reuse | Cache by key | Prefix and KV-cache locality | Hash the conversation, break affinity when busy |
+| Scale signal | CPU, requests per target | Queue depth | Autoscale on waiting requests |
+| New capacity | About a minute | Several minutes | Keep a warm minimum, scale early |
+| Overload | Rate limit | Tokens per minute, fair queue | AI gateway with limits and fallbacks |
+
+# Questions people ask
+
+**Can I put a normal load balancer in front of vLLM?** Yes, and it works, especially with least connections or least outstanding requests rather than round robin. A model-aware router adds queue and cache signals on top, which matters more as traffic grows.
+
+**Why not one huge batch on one huge GPU?** Larger batches raise throughput but each request waits longer and uses memory for its KV cache. Past a point, one more request in the batch hurts everybody in it. The balancer's job is to keep every replica in its good zone, the same headroom idea as the hockey stick in [Latency and throughput](latency-and-throughput.qmd).
+
+**Should requests to different models share a pool?** Usually each model has its own pool, because loading a model takes minutes. Small adapters (LoRA) on one base model can share replicas, and routers then prefer a replica that already has the adapter loaded.
+
+**What about hosted APIs?** The provider balances its own GPUs. You still balance between providers or regions, respect their rate limits, and queue your own traffic: that is the AI gateway.
 
 # See also
 
-- [Load balancing algorithms](load-balancing-algorithms.qmd)
-- [LLM and RAG serving](../rag/llm-and-rag-serving.qmd)
-- [LLM inference](../generative/llm-inference.qmd)
-- [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd)
-- [System Design](sysdesign-index.qmd)
+- [LLM inference](../generative/llm-inference.qmd), prefill, decode, the KV cache and batching.
+- [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd), routing, caching, limits and budgets.
+- [Load balancing algorithms](load-balancing-algorithms.qmd) and [Health checks and failover](health-checks-and-failover.qmd).
+- [Vector databases at scale](vector-databases-at-scale.qmd), the retrieval side of a RAG service.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: pods, Services and replicas, the base of most model serving platforms.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: model servers ship as containers too.
+- [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} and [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"}: the back end that calls the model.
+- [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}: a front end that consumes a streamed answer.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: managed load balancers and GPU instances.
+- [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}: long-lived connections, like streamed generations.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/4){.external target="_blank"} and [Designed to Scale: Vertical vs Horizontal Scaling](https://designed-to-scale.vercel.app/#/vertical-horizontal/9){.external target="_blank"}, the interactive lessons behind the screenshots.
+- [Sumit Jha, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}, the production checklist card.
+- [vLLM: Production metrics](https://docs.vllm.ai/en/latest/usage/metrics.html){.external target="_blank"}.
+- [Gateway API Inference Extension](https://gateway-api-inference-extension.sigs.k8s.io/){.external target="_blank"}.
+- [KEDA: Prometheus scaler](https://keda.sh/docs/latest/scalers/prometheus/){.external target="_blank"}.
+- [Spring AI: Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html){.external target="_blank"}.
+- Kwon et al., [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180){.external target="_blank"} (2023).
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+Cards: [load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"} by Sumit Jha (@_sumitjha_) on X.
+:::

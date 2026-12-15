@@ -1,24 +1,281 @@
 ---
 title: "Health checks and failover"
 subtitle: "Taking a slow or dead server out of the rotation"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/health-hero-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 6: the load balancer probes each server with GET /health every few seconds; server C has crashed, misses its checks and is pulled out of the pool while A and B carry the traffic." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/health-hero-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 6: the load balancer probes each server with GET /health every few seconds; server C has crashed, misses its checks and is pulled out of the pool while A and B carry the traffic." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Active and passive health checks.
-- Draining a server before it stops.
-- Sticky sessions, and why stateless services avoid them.
-- The balancer as a pair, so it is not a single point of failure.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/6){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The roll call
+
+Every morning a teacher calls the roll. Whoever does not answer is marked absent, and nobody hands that student an exercise to correct that day. When the student comes back and answers, the name goes back on the list. Nobody waits for the absent student to send a letter.
+
+A load balancer does the same with its servers. It asks each one "are you there?" every few seconds, takes out the ones that do not answer, and puts them back when they answer again. That is a **health check**, and it is what turns a pool of servers into a service that survives a failure.
+
+::: {.callout-tip}
+# Everyday example
+
+A lift with a sign that says "out of order". The building does not close: people take the other lifts. What matters is that the sign goes up quickly, before people get stuck inside, and comes down only when the lift really works again.
+:::
+
+# Active checks: asking
+
+With **active health checks** the balancer sends a probe to each server on a schedule, for example `GET /health` every 5 seconds, and expects a quick `200 OK`. Three numbers tune it:
+
+- **Interval**: how often to ask. Shorter notices failures sooner and costs more probes.
+- **Fall** (or *unhealthy threshold*): how many failed checks in a row before the server is taken out. Three is common, so that one slow answer does not eject a healthy server.
+- **Rise** (or *healthy threshold*): how many good checks before it is put back. Two or three, so that a server that flaps is not readmitted at once.
+
+The worst-case time to notice a dead server is about *interval × fall*: 5 s × 3 = 15 seconds, during which some requests still go to it.
+
+# Passive checks: watching
+
+With **passive health checks**, also called *outlier detection*, the balancer watches real traffic: a server that returns too many 5xx errors or timeouts is ejected for a while, without any probe. It notices problems that a simple probe misses (the `/health` endpoint answers, but real requests fail), and it reacts within a few requests. NGINX open source does this with `max_fails=3 fail_timeout=30s` on each server; Envoy calls it outlier detection. The two kinds work best together.
+
+Sumit Jha's fourth card gathers health, deploys, state and the balancer's own availability on one page.
+
+::: {.fig-on-white}
+![Health, failover and state: a load balancer checks /health every 5 seconds and removes server 2 after 3 failed checks, sending traffic only to healthy servers; active and passive health checks; connection draining and slow start for deploys; sticky sessions skew load, keep services stateless with Redis or signed JWTs; LB high availability with an active-passive pair, VRRP and keepalived, anycast or a managed LB.](../images/sysdesign/sumit-lb-4-health.webp){fig-alt="Health, failover and state: a load balancer checks /health every 5 seconds and removes server 2 after 3 failed checks, sending traffic only to healthy servers; active and passive health checks; connection draining and slow start for deploys; sticky sessions skew load, keep services stateless with Redis or signed JWTs; LB high availability with an active-passive pair, VRRP and keepalived, anycast or a managed LB" .lightbox width="65%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Card 4 of 5: [Sumit Jha (@_sumitjha_) on X, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}
+:::
+
+# What should /health check?
+
+A health endpoint is a small promise: "send me traffic, I can serve it". Two mistakes are common.
+
+- **Too shallow.** It returns 200 because the process is alive, while the database connection pool is exhausted. The balancer keeps sending requests that fail.
+- **Too deep.** It checks the database, the cache and three other services. The day the shared database has a hiccup, *every* server fails its health check at once, the balancer ejects them all, and a small problem becomes a total outage.
+
+The usual answer is to split it, as Kubernetes does: a **liveness** check (is the process stuck? restart it) that checks only the process itself, and a **readiness** check (can it take traffic now?) that includes what this instance needs, such as its own connection pool, and that goes false during start-up and shutdown.
+
+::: {.callout-note}
+# Real example: Spring Boot Actuator health, liveness and readiness
+
+Spring Boot gives you all of this with **Actuator**, which the sister wiki mentions in [Spring Boot: basics](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}. Add `spring-boot-starter-actuator`, and:
+
+- `GET /actuator/health` returns `{"status":"UP"}`, and includes the database, Redis and disk space when those starters are present.
+- With `management.endpoint.health.probes.enabled=true` (on by default inside Kubernetes) you also get `/actuator/health/liveness` and `/actuator/health/readiness`.
+- Point the load balancer at it: the AWS ALB target group health check path `/actuator/health`, or in Kubernetes a `livenessProbe` on `/actuator/health/liveness` and a `readinessProbe` on `/actuator/health/readiness` in the Deployment.
+
+Keep the liveness group small, so that a slow database restarts nothing, and let readiness say whether this instance should receive traffic.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/health-failover-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 9: the active load balancer dies, the standby notices the missing heartbeats, claims the virtual IP and starts forwarding traffic." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/health-failover-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 9: the active load balancer dies, the standby notices the missing heartbeats, claims the virtual IP and starts forwarding traffic." .lightbox width="100%"}
+:::
+
+Failover in seconds: the standby claims the virtual IP. Open step 9 and watch the heartbeats stop. [Load Balancing, step 9.](https://designed-to-scale.vercel.app/#/load-balancing/9){.external target="_blank"}
+:::::
+
+# Failover: when the balancer itself fails
+
+Health checks protect the servers; the balancer needs protection too. The common patterns:
+
+- **An active-passive pair.** Two balancers share a virtual IP and send heartbeats every second (VRRP, with keepalived on Linux). When the active one stops, the standby claims the IP within a few seconds. Clients keep the same address.
+- **Several active balancers.** Behind DNS with several addresses, or **anycast**, where all of them announce the same address and the network delivers each client to one that is alive.
+- **A managed balancer.** Cloud load balancers (AWS ALB and NLB, Google Cloud Load Balancing) run across several availability zones; the provider replaces failed nodes.
+
+The general idea, *no single failure takes you down*, is the subject of [Redundancy and failover](redundancy-and-failover.qmd).
+
+```{mermaid}
+stateDiagram-v2
+    [*] --> Healthy
+    Healthy --> Suspect: a check fails
+    Suspect --> Healthy: a check passes
+    Suspect --> Ejected: fall = 3 failures
+    Ejected --> Recovering: a check passes
+    Recovering --> Ejected: a check fails
+    Recovering --> Healthy: rise = 2 passes
+    Healthy --> Draining: deploy starts
+    Draining --> [*]: in-flight requests done
+```
+
+# Try it: eject and readmit
+
+Three servers behind round robin, 30 requests a second for 90 seconds. Server B dies at second 20 and comes back at second 60. The cell compares no health checks with active checks every 5 seconds (fall 3, rise 2), then with a 2-second interval.
+
+::: {.code-unit #ex-sd03-3 data-id="Ex#SD03-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Health checks: eject a dead server, bring it back</div>
+<div class="code-unit-tags"><span class="code-unit-tag">health check</span> <span class="code-unit-tag">failover</span> <span class="code-unit-tag">fall and rise</span></div>
+</div>
+
+[Ex#SD03-3](#ex-sd03-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Three servers. Server B dies at second 20 and comes back at second 60.
+# Requests arrive evenly; the balancer probes GET /health every 5 seconds.
+def run(health_checks, interval=5, fall=3, rise=2, rps=30, seconds=90):
+    servers = ["A", "B", "C"]
+    in_pool = set(servers)
+    fails = {s: 0 for s in servers}
+    oks = {s: 0 for s in servers}
+    errors, rr, log = 0, 0, []
+    for t in range(seconds):
+        b_up = not (20 <= t < 60)
+        up = {"A": True, "B": b_up, "C": True}
+        if health_checks and t % interval == 0:
+            for s in servers:
+                if up[s]:
+                    fails[s], oks[s] = 0, oks[s] + 1
+                    if s not in in_pool and oks[s] >= rise:
+                        in_pool.add(s); log.append(f"t={t:2d}s {s} back in the pool")
+                else:
+                    oks[s], fails[s] = 0, fails[s] + 1
+                    if s in in_pool and fails[s] >= fall:
+                        in_pool.discard(s); log.append(f"t={t:2d}s {s} ejected after {fall} failed checks")
+        pool = sorted(in_pool)
+        for _ in range(rps):
+            s = pool[rr % len(pool)]; rr += 1
+            if not up[s]:
+                errors += 1
+    return errors, log
+
+total = 30 * 90
+for hc in (False, True):
+    errors, log = run(hc)
+    print(f"health checks {'on ' if hc else 'off'}: {errors} errors of {total} requests ({errors / total:.1%})")
+    for line in log:
+        print("   ", line)
+e_fast, _ = run(True, interval=2)
+print(f"probe every 2 s instead of 5: {e_fast} errors")
+```
+:::
+
+**What to notice.** Without checks, a third of the requests fail for the whole 40 seconds that B is down. With checks every 5 seconds, B is ejected at second 30, after three failed probes, and failures stop: still 100 errors, the price of *interval × fall*. When B returns, it is readmitted only after two good probes, at second 65. A 2-second interval cuts the errors to 40. Try `fall=1`: fewer errors, but in real life one slow probe would eject a healthy server. Passive checks and retries on another server (see [Timeouts and retries](timeouts-and-retries.qmd)) close the rest of the gap.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/health-rolling-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 11: a rolling deploy updates one server at a time; the load balancer first drains it, no new requests while in-flight ones finish, then it is updated, passes its health check and rejoins." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/health-rolling-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 11: a rolling deploy updates one server at a time; the load balancer first drains it, no new requests while in-flight ones finish, then it is updated, passes its health check and rejoins." .lightbox width="100%"}
+:::
+
+Deploy without downtime: drain, update, check, rejoin. Open step 11 and watch version 2 roll out. [Load Balancing, step 11.](https://designed-to-scale.vercel.app/#/load-balancing/11){.external target="_blank"}
+:::::
+
+# Draining and slow start: deploys without errors
+
+Health checks also make deploys calm. A **rolling deploy** updates one server at a time:
+
+1. **Drain.** The balancer stops sending new requests to the server, but lets the requests in flight finish (*connection draining* or *deregistration delay*).
+2. **Update and restart** the server.
+3. **Check.** It joins the pool again only when its readiness check passes.
+4. **Slow start.** For the first seconds it gets a small share of traffic, so that a cold JVM and empty caches are not hit with a full load at once.
+
+::: {.callout-note}
+# Real example: graceful shutdown in Spring Boot behind a load balancer
+
+For draining to work, the application must stop politely. In Spring Boot, `server.shutdown=graceful` makes Tomcat stop accepting new requests and wait for the active ones, up to `spring.lifecycle.timeout-per-shutdown-phase=30s`. During shutdown Actuator's readiness goes to *refusing traffic*, so Kubernetes or the balancer stops routing to the pod.
+
+On AWS, the target group's **deregistration delay** (300 seconds by default, often lowered to 30 for quick APIs) is the drain window, and **slow start** can ramp a new target for up to 15 minutes. In Kubernetes, a short `preStop` sleep gives the Service time to remove the pod before the shutdown begins. Together: no failed requests during a deploy.
+:::
+
+::: {.fig-on-white}
+![Building and running a Spring Boot application with Docker: the Dockerfile, the jar file, the base image, and the image turned into a container.](../images/sysdesign/sister-springboot-docker.webp){fig-alt="Building and running a Spring Boot application with Docker: the Dockerfile, the jar file, the base image, and the image turned into a container" .lightbox width="80%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
+:::
+
+Every server in a rolling deploy is a container like this one, started from a new image: which is why it must be stateless, and why its health endpoint decides when it may serve.
+
+# Sticky sessions and failover
+
+A balancer can pin each user to one server with a cookie (*sticky sessions*). It makes failover worse: when that server is ejected, its users lose whatever it held in memory, and the load stays uneven because heavy users are stuck where they started. The fix is in the servers, not in the balancer: keep them stateless, with sessions in Redis or in signed tokens, as explained in [Stateless services](stateless-services.qmd).
+
+# Summary
+
+| Idea | In one line | Typical setting |
+|---|---|---|
+| Active check | The balancer asks `GET /health` | Every 5–10 s |
+| Fall and rise | Failures to eject, passes to readmit | 3 and 2 |
+| Passive check | Eject on errors seen in real traffic | 5xx or timeouts in a row |
+| Liveness | Is the process stuck? Restart it | Process only |
+| Readiness | Can it take traffic now? | Its own pool, start-up, shutdown |
+| Draining | Finish in-flight requests before removal | 30–300 s |
+| Slow start | Ramp traffic to a new server | 30 s to a few minutes |
+| Balancer failover | The balancer is a pair, or managed | VRRP, anycast, cloud LB |
+
+# Questions people ask
+
+**How often should the balancer check?** Every few seconds is the usual range. Faster probes detect failure sooner but multiply the probe traffic by the number of balancers and servers. Combine a moderate interval with passive checks and retries.
+
+**What should happen when every server fails its check?** Many balancers then send traffic to all of them anyway (*fail open*), on the theory that a partial service is better than none and the checks may be wrong. Know what yours does.
+
+**Should /health need authentication?** The simple `UP` or `DOWN` can be public to the balancer's network; the detailed view with component status should not be public. Spring Boot shows details only when `management.endpoint.health.show-details` allows it.
+
+**How does this apply to model servers?** A GPU replica can be alive but out of memory, or warming a model for minutes. Its readiness must say so, and a new replica must not receive traffic until the model is loaded. See [Load balancing for model serving](load-balancing-for-model-serving.qmd).
 
 # See also
 
-- [Stateless services](stateless-services.qmd)
-- [Lab#SD02-2: Health checks](sd02-2.qmd)
-- [Redundancy and failover](redundancy-and-failover.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Load balancing](load-balancing.qmd) and [Load balancing algorithms](load-balancing-algorithms.qmd).
+- [Redundancy and failover](redundancy-and-failover.qmd), no single point of failure.
+- [Timeouts and retries](timeouts-and-retries.qmd), what the client does when a server fails.
+- [Observability](observability.qmd), watching unhealthy hosts and 5xx rates.
+- [Lab#SD02-2: Health checks](sd02-2.qmd), the hands-on version.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: basics](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}: Actuator, health checks and metrics.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Deployments, replicas and rolling updates.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Lab: Spring Boot and Docker](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: the containers that come and go.
+- [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: monitoring hosts and services from outside.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} and [Lab: Spring Boot deploy on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}.
+- [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}: the simplest "are you there?".
+- [DevOps: Lifecycle](https://albertprofe.dev/devops/devops-what-lifecycle.html){.external target="_blank"}: deploy and operate in the cycle.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/6){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Sumit Jha, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}, the health, failover and state card.
+- [Vidya: Design a Load Balancer](https://www.vidya-bodha.com/articles/design-a-load-balancer){.external target="_blank"}, active and passive health checks.
+- [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes){.external target="_blank"} and [Spring Boot: Graceful shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html){.external target="_blank"}.
+- [Kubernetes: Liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/){.external target="_blank"}.
+- [AWS: Health checks for Application Load Balancer target groups](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html){.external target="_blank"}.
+- [Envoy: Outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+Cards: [load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"} by Sumit Jha (@_sumitjha_) on X.
+:::

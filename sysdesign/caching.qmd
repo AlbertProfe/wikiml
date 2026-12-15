@@ -1,23 +1,304 @@
 ---
 title: "Caching"
 subtitle: "Keep popular answers somewhere faster"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/caching-hero-light.webp){fig-alt="The Designed to Scale lesson Caching at step 3: an in-memory cache such as Redis in front of the database; the server checks the cache first, a hit returns in about a millisecond and a miss reads the database and saves a copy." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/caching-hero-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 3: an in-memory cache such as Redis in front of the database; the server checks the cache first, a hit returns in about a millisecond and a miss reads the database and saves a copy." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Cache-aside and write-through.
-- Time to live, eviction (LRU), and how a stale cache becomes a wrong answer.
-- ML link: caching generations and embeddings.
-- A small runnable LRU cache and its hit rate.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Caching](https://designed-to-scale.vercel.app/#/caching/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The notebook on the desk
+
+A teacher answers the same questions every course: the exam date, the pass mark, the link to the labs. The first time, she looks them up in the school's system, which is slow. After that she writes the answers on a sticky note on her desk. Most questions are now answered in a second, and the slow system is only opened for new ones.
+
+That sticky note is a **cache**: a small, fast copy of answers that are read often and change rarely, kept in front of a slower source of truth. The note can be wrong if the exam date changes, and the desk only has room for so many notes. Those two problems, *staleness* and *space*, are most of what this page is about.
+
+::: {.callout-tip}
+# Everyday example
+
+Your kitchen. The supermarket has everything, but it is twenty minutes away. The fridge holds what you use every day, and you go to the shop for the rest. When the fridge is full, the yoghurt nobody has touched for weeks goes first. And now and then you open the milk and it has gone off: a stale cache entry.
+:::
+
+# Why it works
+
+Real traffic is not spread evenly. A small set of popular products, profiles or pages gets most of the reads; a long tail of items is read once in a while. If the database computes the same few answers thousands of times a minute, a cache that holds only those few answers removes most of the work.
+
+The number that matters is the **hit rate**: the share of reads answered by the cache. Because a miss is so much slower than a hit, small changes in hit rate change a lot:
+
+| Hit rate | Average read (cache 1 ms, database 40 ms) | Reads reaching the database |
+|---|---|---|
+| 0% | 41 ms | 100% |
+| 80% | 9 ms | 20% |
+| 95% | 3 ms | 5% |
+| 99% | 1.4 ms | 1% |
+
+Going from 80% to 95% hits divides the database load by four.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-hit-rate-light.webp){fig-alt="The Designed to Scale lesson Caching at step 4: the hit rate, the share of reads answered by the cache; going from 80 to 95 percent hits more than halves the average read time." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-hit-rate-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 4: the hit rate, the share of reads answered by the cache; going from 80 to 95 percent hits more than halves the average read time." .lightbox width="100%"}
+:::
+
+Hit rate is everything. Open the lesson and move from 80% to 95% hits. [Caching, step 4.](https://designed-to-scale.vercel.app/#/caching/4){.external target="_blank"}
+:::::
+
+# Cache-aside, the usual pattern
+
+The most common pattern is **cache-aside**, also called *lazy loading*. The application does the work:
+
+1. Look for the key in the cache.
+2. On a **hit**, return it.
+3. On a **miss**, read the database, store a copy in the cache, then return it.
+
+Only what is actually read gets cached, and if the cache goes down the application still works, only slower. The first request for each key is always slow.
+
+Two other patterns appear in the literature. **Write-through** writes to the cache and the database together, so the cache is never stale, at the price of slower writes. **Write-behind** writes to the cache and saves to the database later: very fast, and dangerous if the cache dies before it saves. For read-heavy web applications, cache-aside is the default.
+
+```{mermaid}
+flowchart LR
+    A["Request"] --> B{"In the cache?"}
+    B -- "hit, ~1 ms" --> R["Response"]
+    B -- "miss" --> D[("Database<br/>~40 ms")]
+    D --> W["Save a copy<br/>in the cache, with TTL"]
+    W --> R
+```
+
+::: {.callout-note}
+# Real example: @Cacheable in Spring Boot, backed by Redis
+
+Spring Boot gives you cache-aside with annotations. Add `spring-boot-starter-cache` (and `spring-boot-starter-data-redis` to share the cache across instances), put `@EnableCaching` on a configuration class, and mark the service methods:
+
+- `@Cacheable("products")` on `findById(id)`: the first call reads the database, the next ones come from the cache.
+- `@CacheEvict(value = "products", key = "#product.id")` on `update(product)`: the write deletes the cached copy, so the next read fetches the new price.
+- `spring.cache.redis.time-to-live=10m`: every entry expires after ten minutes, as a safety net.
+
+Without Redis, Spring uses an in-memory map inside each instance, which is fast but different on every server: fine for data that is the same everywhere and changes rarely, wrong for anything that must be consistent. The sister wiki introduces caching among the strategies of [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}.
+:::
+
+::: {.fig-on-white}
+![How to improve API performance: pagination, async logging, caching, payload compression and connection pool.](../images/sysdesign/sister-api-performance.webp){fig-alt="How to improve API performance: pagination, async logging, caching, payload compression and connection pool" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-invalidate-light.webp){fig-alt="The Designed to Scale lesson Caching at step 6: when data changes, the server writes the database and deletes the cached copy; every entry also gets a TTL as a safety net." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-invalidate-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 6: when data changes, the server writes the database and deletes the cached copy; every entry also gets a TTL as a safety net." .lightbox width="100%"}
+:::
+
+Invalidate on write, expire with a TTL. Step through the price change from 20 to 25 dollars. [Caching, step 6.](https://designed-to-scale.vercel.app/#/caching/6){.external target="_blank"}
+:::::
+
+# The price changed, the cache did not
+
+A cache is a second copy of the truth, and keeping two copies in agreement is the hard part. An admin updates a price from 20 to 25 euros. The database has the new price, but the cache still holds the old copy, and that is what users see.
+
+Two habits, used together:
+
+- **Invalidate on write.** When the application changes the data, it also deletes (or updates) the cached copy. The next read misses and fetches the fresh value.
+- **Expire with a TTL.** Every entry gets a *time to live*: after ten minutes, or an hour, it disappears on its own. If some write path forgot to invalidate, the TTL limits how long the mistake lasts.
+
+Then decide, per kind of data, how stale is acceptable. A product description can be an hour old; a stock count shown at checkout cannot. Some data should not be cached at all.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-lru-light.webp){fig-alt="The Designed to Scale lesson Caching at step 7: the cache is full, and the least recently used entry is evicted to make room; hot items stay and the long tail cycles through." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-lru-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 7: the cache is full, and the least recently used entry is evicted to make room; hot items stay and the long tail cycles through." .lightbox width="100%"}
+:::
+
+When memory runs out, LRU evicts the least recently used. Open the lesson and watch the tail cycle through. [Caching, step 7.](https://designed-to-scale.vercel.app/#/caching/7){.external target="_blank"}
+:::::
+
+# Memory runs out: eviction
+
+A cache cannot hold everything; memory is expensive. When it is full, something must go. The usual rule is **LRU**, *least recently used*: evict the entry nobody has asked for for the longest time. Hot items stay; the long tail cycles through. Variants exist (LFU, least *frequently* used; or simply the shortest TTL first), and Redis lets you choose with `maxmemory-policy`, for example `allkeys-lru`.
+
+How big should the cache be? Big enough to hold the popular set. Because popularity is so uneven, a cache that holds a small fraction of the items can answer most of the reads. The cell below shows it.
+
+# Try it: an LRU cache and its hit rate
+
+Fifty thousand reads over ten thousand products, where a few products are much more popular than the rest (a Zipf distribution, the usual shape of real traffic). The cell measures hit rate, average read time and database reads for different cache sizes.
+
+::: {.code-unit #ex-sd02-3 data-id="Ex#SD02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An LRU cache: hit rate, average read and database load</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LRU</span> <span class="code-unit-tag">hit rate</span> <span class="code-unit-tag">cache-aside</span></div>
+</div>
+
+[Ex#SD02-3](#ex-sd02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# An LRU cache in front of a slow database, with popular and rare items.
+import random
+from collections import OrderedDict
+
+class LRU:
+    def __init__(self, capacity):
+        self.capacity, self.data = capacity, OrderedDict()
+    def get(self, key):
+        if key in self.data:
+            self.data.move_to_end(key)      # mark as recently used
+            return True
+        return False
+    def put(self, key):
+        self.data[key] = True
+        self.data.move_to_end(key)
+        if len(self.data) > self.capacity:
+            self.data.popitem(last=False)   # evict the least recently used
+
+def zipf_requests(n_items, n_requests, s=1.1, seed=3):
+    rnd = random.Random(seed)
+    weights = [1 / (rank ** s) for rank in range(1, n_items + 1)]
+    return rnd.choices(range(n_items), weights=weights, k=n_requests)
+
+CACHE_MS, DB_MS = 1, 40
+reqs = zipf_requests(n_items=10_000, n_requests=50_000)
+print(f"{'cache size':>10s} {'hit rate':>9s} {'avg read':>9s} {'DB reads':>9s}")
+for size in (0, 50, 200, 1000, 3000):
+    cache, hits = LRU(size), 0
+    for key in reqs:
+        if cache.get(key):
+            hits += 1
+        elif size:
+            cache.put(key)                  # cache-aside: read the DB, then fill
+    rate = hits / len(reqs)
+    avg = rate * CACHE_MS + (1 - rate) * (CACHE_MS + DB_MS)
+    print(f"{size:10d} {rate:9.0%} {avg:7.1f}ms {len(reqs) - hits:9d}")
+```
+:::
+
+**What to notice.** A cache for 1,000 of the 10,000 products, a tenth of them, answers about three quarters of the reads and divides the database load by four. Going from 1,000 to 3,000 entries helps less than going from 50 to 200: past the popular set, each extra entry earns little. Change `s=1.1` to `0.7` (popularity less uneven) and see how much the cache loses.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-stampede-light.webp){fig-alt="The Designed to Scale lesson Caching at step 9: request coalescing, where the first miss takes a short lock and fetches from the database while every other request waits a few milliseconds for that one result." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-stampede-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 9: request coalescing, where the first miss takes a short lock and fetches from the database while every other request waits a few milliseconds for that one result." .lightbox width="100%"}
+:::
+
+When the hottest key expires, let one request refill it. Open the stampede case and watch the lock. [Caching, step 9.](https://designed-to-scale.vercel.app/#/caching/9){.external target="_blank"}
+:::::
+
+# Two classic accidents
+
+**The stampede.** The home page is the hottest key, read 2,000 times a second. Its TTL expires, and in the next instant every one of those requests misses and asks the database for the same answer. The database, protected for an hour, takes a punch it cannot handle. The fixes: let only the first miss fetch while the others wait for its result (*request coalescing*, or a short lock); refresh hot keys a little before they expire; add a small random *jitter* to TTLs so that keys do not expire together.
+
+**Asking for what isn't there.** A crawler requests product ids that do not exist. Each one misses the cache, goes to the database, finds nothing, and leaves nothing to cache. The fix is *negative caching*: store "not found" too, with a short TTL. For keys that never repeat, a compact filter of the ids that do exist (a Bloom filter) stops them before the database.
+
+# Caches everywhere
+
+The cache of this page is one layer of many. A single request can be answered by:
+
+1. **The browser cache**, governed by the `Cache-Control` header.
+2. **A CDN** edge near the user, the next page: [Content delivery](content-delivery.qmd).
+3. **A reverse proxy** in front of the application, such as NGINX.
+4. **An in-process cache** inside each instance.
+5. **A shared cache** such as Redis or Memcached.
+6. **The database's own memory**, its buffer pool.
+
+The closer to the user, the faster and cheaper the hit, and the harder it is to invalidate. [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"} on the sister wiki lists caching among the ways to improve an API, and the HTTP side of it is in [Network: Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}.
+
+::: {.callout-note}
+# Real example: caching in an LLM application
+
+The same ideas save money with language models, where a "database read" is a model call that costs seconds and cents.
+
+- **Exact-match cache.** The same prompt with the same settings returns the stored answer. Cheap and safe for repeated questions.
+- **Semantic cache.** Store the [embedding](../generative/embeddings.qmd) of each question; a new question close enough to an old one gets the old answer. Higher hit rate, with the risk of answering a slightly different question.
+- **Prompt caching** at the provider. A long system prompt or document that repeats is processed once and reused, at a lower price, and the model server's KV cache does the same inside one conversation, as explained in [LLM inference](../generative/llm-inference.qmd).
+
+A gateway that caches, routes and limits model calls is described in [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd).
+:::
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Cache | A fast copy of popular answers | Cache what is read often and changes rarely |
+| Hit rate | Share of reads served by the cache | Measure it; small gains matter |
+| Cache-aside | Check, fall back, fill | The default for read-heavy services |
+| Staleness | The copy can be old | Invalidate on write, add a TTL |
+| Eviction | Memory is finite | LRU keeps the hot set |
+| Stampede | A hot key expires | Coalesce misses, jitter TTLs |
+| Layers | Browser, CDN, proxy, app, Redis, DB | Cache as close to the user as is safe |
+
+# Questions people ask
+
+**What should never be cached?** Anything that is different for each user and could be served to another user by mistake, at least in a shared cache. And data that must be exact at the moment of reading, such as a balance at payment time.
+
+**Redis or an in-process cache?** In-process is fastest and simplest, but each instance has its own copy, so invalidation reaches only one of them. Redis is shared by all instances and survives a restart of the application. Many systems use both: a small in-process layer with a short TTL in front of Redis.
+
+**Is a cache a database?** No. Everything in a cache must exist somewhere else. If losing the cache loses data, it was not a cache.
+
+**What happens when the cache is empty, after a restart?** Every read misses at once and the database takes the full load: a *cold start*. Warm the cache before sending traffic, or bring cache nodes back one at a time.
 
 # See also
 
-- [Lab#SD03-2: Cache hit rate and LRU eviction](sd03-2.qmd)
-- [Content delivery](content-delivery.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Stateless services](stateless-services.qmd), sessions in Redis.
+- [Content delivery](content-delivery.qmd), the next page: caching at the edge.
+- [Consistent hashing](consistent-hashing.qmd), spreading keys across many cache servers.
+- [Lab#SD03-2: Cache hit rate and LRU eviction](sd03-2.qmd), the hands-on version.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: caching with Spring Boot's annotations, among other scaling strategies.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: caching among the ways to improve API performance.
+- [Network: Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"} and [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"}: HTTP and DNS, two protocols that cache by design.
+- [Spring Boot: Data](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} and [Spring Boot: JPA](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: the database behind the cache.
+- [Data Base vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"} and [Web Vocabulary](https://albertprofe.dev/learning/learning-vocab-web.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Caching](https://designed-to-scale.vercel.app/#/caching/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Distributed Cache](https://www.vidya-bodha.com/articles/design-a-distributed-cache){.external target="_blank"}, cache-aside, write-through and write-behind, and [Vidya: A Complete Guide to Redis](https://www.vidya-bodha.com/articles/a-complete-guide-to-redis){.external target="_blank"}.
+- [Spring Framework: Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html){.external target="_blank"}.
+- [Redis: Key eviction](https://redis.io/docs/latest/develop/reference/eviction/){.external target="_blank"}.
+- [MDN: HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching){.external target="_blank"}.
+- [AWS: Caching best practices](https://aws.amazon.com/caching/best-practices/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

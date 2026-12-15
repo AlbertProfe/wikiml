@@ -1,22 +1,297 @@
 ---
 title: "Vertical versus horizontal scaling"
 subtitle: "A bigger server, or more of them?"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/scaling-hero-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 6, scale out: four mid-size servers of 96 vCPU each, side by side, all running the same code and sharing the traffic." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/scaling-hero-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 6, scale out: four mid-size servers of 96 vCPU each, side by side, all running the same code and sharing the traffic." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Scaling up one machine, and its limits.
-- Scaling out to many machines, and what that asks of the software.
-- Where a bottleneck actually sits.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Vertical vs Horizontal Scaling](https://designed-to-scale.vercel.app/#/vertical-horizontal/6){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One shop, more customers
+
+A bakery opens with one oven and one baker. The shop gets popular and a queue forms on the pavement. There are two ways to sell more bread.
+
+- **Buy a bigger oven.** Same shop, same baker, more bread per hour. Nothing else changes. This is **vertical scaling**, or *scaling up*.
+- **Open more counters, with more ovens and more bakers.** Each one bakes the same bread, and customers can go to any counter. This is **horizontal scaling**, or *scaling out*.
+
+The first is easy until the biggest oven on the market is not big enough, and when that one oven breaks, the whole shop stops. The second has no real ceiling and survives a broken oven, but now somebody has to send customers to a counter, and every counter must know the same recipes.
+
+::: {.callout-tip}
+# Everyday example
+
+A school with one classroom that keeps getting more students. You can knock down a wall and make the room bigger, up to the size of the building. Or you can open a second and a third group, with the same syllabus in each. The second way needs a secretary at the door who tells each new student which room to go to: that secretary is the load balancer of the next chapter.
+:::
+
+This page is about that choice: what each way gives you, where it stops, and what scaling out asks of the software.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/scaling-ceiling-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 4: the single server upgraded again and again until even the largest machine cannot keep up with the traffic." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/scaling-ceiling-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 4: the single server upgraded again and again until even the largest machine cannot keep up with the traffic." .lightbox width="100%"}
+:::
+
+Scaling up works until the biggest machine is not enough. Open the lesson and press Next to watch the upgrades run out. [Vertical vs Horizontal Scaling, step 4.](https://designed-to-scale.vercel.app/#/vertical-horizontal/4){.external target="_blank"}
+:::::
+
+# Scaling up: a bigger machine
+
+When a server is busy, the first answer is usually a bigger one: more cores, more memory, faster disks. In the cloud it is a few clicks and a restart. The code does not change; the code does not even know.
+
+That is why scaling up is the right first move for most young systems. It is cheap in engineering time, and one machine is easy to reason about: one log, one process, no network between the parts.
+
+It has three limits.
+
+1. **The ceiling.** Machines only get so big. And software rarely uses 192 cores as well as it used 16: locks, garbage collection and shared memory get in the way.
+2. **The price.** Big machines cost more per core than mid-size ones. The last step up is always the most expensive.
+3. **The single point of failure.** One machine means one bad deploy, one full disk or one dead power supply away from a total outage.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/scaling-spof-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 5: the one big server fails and the whole product goes offline; it is a single point of failure." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/scaling-spof-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 5: the one big server fails and the whole product goes offline; it is a single point of failure." .lightbox width="100%"}
+:::
+
+One machine is one point of failure. Step through and see what a dead power supply does. [Vertical vs Horizontal Scaling, step 5.](https://designed-to-scale.vercel.app/#/vertical-horizontal/5){.external target="_blank"}
+:::::
+
+# Scaling out: more machines
+
+Scaling out runs several machines side by side, each with the same code. Need more capacity? Add another one. Mid-size machines are the best value per core, and when one of them dies the others keep serving: users see a slower service for a while, not a dead one.
+
+The price is paid in design, not in hardware. Three things must be true before you can scale out.
+
+- **Something must spread the traffic.** Clients know one address. A [load balancer](load-balancing.qmd) is that address and chooses a server for each request.
+- **Any server must be able to answer any request.** If a server keeps the user's session or files in its own memory or disk, the next request on another server will not find them. That is the subject of [Stateless services](stateless-services.qmd).
+- **The data must keep up.** Ten application servers in front of one database just move the queue to the database. [Caching](caching.qmd), [replicas](replication.qmd) and [shards](sharding.qmd) come later in this section.
+
+The sister wiki draws the same trade-off for architectures: in a monolith everything scales together; with independent services each part scales on its own, at the cost of more moving parts.
+
+::: {.fig-on-white}
+![Comparing microservices and monolithic architectures: flexible extensions, reduced single points of failure and independent scaling on one side; rigid extensions, potential single points of failure and unified scaling on the other.](../images/sysdesign/sister-microservices-scaling.webp){fig-alt="Comparing microservices and monolithic architectures: flexible extensions, reduced single points of failure and independent scaling on one side; rigid extensions, potential single points of failure and unified scaling on the other" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}
+:::
+
+```{mermaid}
+flowchart LR
+    subgraph UP["Scale up"]
+        U1["Users"] --> B1["One big server<br/>192 cores"]
+    end
+    subgraph OUT["Scale out"]
+        U2["Users"] --> LB["Load balancer"]
+        LB --> S1["Server 1"]
+        LB --> S2["Server 2"]
+        LB --> S3["Server 3"]
+        LB --> S4["Server 4"]
+    end
+```
+
+# How much do we need?
+
+The [napkin math](napkin-math.qmd) of the previous chapter gives the first number. Take the peak requests per second, divide by what one core handles, and leave headroom: around 60% busy at the peak, because of the hockey stick we met in [Latency and throughput](latency-and-throughput.qmd).
+
+Then add one more machine than you need, so that the day one machine fails the others still carry the peak. This is called **N+1**.
+
+The cell below does that sum for a service that peaks at 4,800 requests per second. Change the numbers and run it again: try a smaller peak, and see when one machine is enough.
+
+::: {.code-unit #ex-sd02-1 data-id="Ex#SD02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Scale up or scale out: cores, machines and cost</div>
+<div class="code-unit-tags"><span class="code-unit-tag">capacity</span> <span class="code-unit-tag">N+1</span> <span class="code-unit-tag">autoscaling</span></div>
+</div>
+
+[Ex#SD02-1](#ex-sd02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Peak traffic against two ways of buying capacity.
+peak_rps      = 4800      # requests per second at the evening peak
+rps_per_core  = 25        # what one core handles for this service
+target_busy   = 0.6       # keep 40% headroom (see the hockey stick)
+
+cores_needed = peak_rps / (rps_per_core * target_busy)
+print(f"cores needed at peak: {cores_needed:.0f}")
+
+# Scale up: one machine. Prices are rough, per month, and grow faster than size.
+big = [(16, 600), (48, 2000), (96, 4600), (192, 11500)]
+fit = [m for m in big if m[0] >= cores_needed]
+if fit:
+    c, cost = fit[0]
+    print(f"scale up : one {c}-core machine, {cost} EUR/month, one failure = total outage")
+else:
+    print("scale up : no single machine is big enough. This is the ceiling.")
+
+# Scale out: mid-size machines, plus one spare (N+1) so a failure is survivable.
+size, price = 16, 600
+n = -(-cores_needed // size)            # ceiling division
+n_total = int(n) + 1
+print(f"scale out: {n_total} x {size} cores (N+1), {n_total * price} EUR/month")
+print(f"           one machine down -> {int(n)} left, still {int(n) * size} cores")
+
+# Autoscaling: night traffic is a tenth of the peak, keep at least 2 machines.
+night = max(2, -(-int(n) // 10))
+avg_machines = (8 * n_total + 16 * night) / 24   # 8 busy hours, 16 quiet ones
+print(f"autoscaled: about {avg_machines:.1f} machines on average, "
+      f"{avg_machines * price:.0f} EUR/month")
+```
+:::
+
+**What to notice.** At this peak no single machine is big enough: that is the ceiling. Twenty-one mid-size machines carry the peak with one spare. And because traffic follows the clock, an autoscaler that keeps only two machines at night pays for about eight on average, not twenty-one. The prices are rough on purpose; the shape is what matters.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/scaling-autoscale-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 8: an autoscaler adds and removes servers to keep average CPU near 50 percent, scaling in to two servers at night." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/scaling-autoscale-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 8: an autoscaler adds and removes servers to keep average CPU near 50 percent, scaling in to two servers at night." .lightbox width="100%"}
+:::
+
+Interchangeable servers can follow the demand. Open the lesson and watch the night scale in to two. [Vertical vs Horizontal Scaling, step 8.](https://designed-to-scale.vercel.app/#/vertical-horizontal/8){.external target="_blank"}
+:::::
+
+# Autoscaling: follow the demand
+
+Traffic is not flat. At 8 p.m. a shop needs all its servers; at 4 a.m. a tenth of them sit at 5% CPU. Because the servers of a scaled-out service are interchangeable, an **autoscaler** can add and remove them automatically, for example to keep the average CPU near 50%, or the requests per server under a target.
+
+Two habits keep autoscaling honest:
+
+- **Never scale in to one.** Keep a minimum of two, so one failure at night is not an outage.
+- **Scale before you need it.** A new server takes minutes to boot, start the JVM and warm its caches. A flash sale that grows five times in two minutes beats any autoscaler. Scale on a schedule for known peaks, and keep headroom for the unknown ones.
+
+::: {.callout-note}
+# Real example: more copies of a Spring Boot service with Docker and Kubernetes
+
+A Spring Boot application packed as a jar runs the same way on one machine or on ten. With Docker Compose, `docker compose up -d --scale api=3` starts three copies of the same image.
+
+On Kubernetes the number of copies is one line of the Deployment, `replicas`, exactly the field you see in the sister wiki's `springdevops` example below. Change it from 1 to 3, or run `kubectl scale deployment springdevops --replicas=3`, and Kubernetes starts two more pods; a Service spreads the traffic across all three.
+
+Then `kubectl autoscale deployment springdevops --cpu-percent=50 --min=2 --max=10` creates a **Horizontal Pod Autoscaler**: between 2 and 10 pods, aiming at 50% CPU. The service must already be stateless for this to be safe, which is the next page.
+:::
+
+::: {.fig-on-white}
+![A Kubernetes Deployment for the springdevops application: one replica of the container image images/springdevops listening on port 8080.](../images/sysdesign/sister-k8s-deployment.webp){fig-alt="A Kubernetes Deployment for the springdevops application: one replica of the container image images/springdevops listening on port 8080" .lightbox width="45%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+::: {.callout-note}
+# Real example: an Auto Scaling group on AWS
+
+On AWS the same idea is an **EC2 Auto Scaling group** behind an Application Load Balancer: a launch template says how to build one server (for example, an image with Java and your Spring Boot jar), and the group keeps between a minimum and a maximum number of them running, adding servers when average CPU or requests per target pass a threshold. The [Spring Boot deploy on AWS lab](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"} on the sister wiki is the one-server starting point.
+:::
+
+# When should I scale up, and when out?
+
+Start up, plan out. A single bigger server is the honest answer while it fits with headroom and an outage of a few minutes is acceptable. Move out when one of these becomes true:
+
+- the peak needs more than the biggest sensible machine, at 60% busy;
+- a single failure is no longer acceptable;
+- traffic swings enough between day and night that paying for the peak all day hurts;
+- you deploy often and want to update servers one at a time without downtime.
+
+Most real systems do both: they scale out the stateless application servers, and scale up the database for as long as they can, because scaling data out is much harder.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/scaling-who-sends-light.webp){fig-alt="The Designed to Scale lesson on scaling at step 10: each group of users is hard-wired to one server's address, and when server B dies a quarter of the users get errors while three healthy servers sit idle." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/scaling-who-sends-dark.webp){fig-alt="The Designed to Scale lesson on scaling at step 10: each group of users is hard-wired to one server's address, and when server B dies a quarter of the users get errors while three healthy servers sit idle." .lightbox width="100%"}
+:::
+
+Four servers are not enough on their own: somebody must send users where. Open the last steps and meet the problem the load balancer solves. [Vertical vs Horizontal Scaling, step 10.](https://designed-to-scale.vercel.app/#/vertical-horizontal/10){.external target="_blank"}
+:::::
+
+# The bridge to load balancing
+
+Scaling out leaves one question open. If every user is wired to one server's address, the day Server B dies a quarter of the users get errors while three healthy servers sit right there. Clients cannot tell which servers are alive. Something in the middle must know, and choose. That is the [Load balancing](load-balancing.qmd) chapter.
+
+# Summary
+
+| | Scale up | Scale out |
+|---|---|---|
+| How | A bigger machine | More machines |
+| Code changes | None | Some: stateless servers, shared data |
+| Ceiling | The biggest machine | Practically none |
+| One failure | Total outage | Partial, the others carry on |
+| To grow | Migrate and restart | Add a server |
+| Cost | Premium at the top end | Mid-size machines, best value |
+| Follows demand | No | Yes, with autoscaling |
+
+# Questions people ask
+
+**Is scaling up old-fashioned?** No. It is the cheapest way to grow while it fits, and many databases are scaled up for years before anyone shards them. The mistake is to plan as if it never ends.
+
+**Does scaling out make each request faster?** Not by itself. It raises throughput and keeps each server out of the steep part of the hockey stick. If a request is slow because of a slow query or a long distance, more servers do not help.
+
+**Why "N+1" and not just N?** Because servers fail, and they are also taken out on purpose for every deploy. With exactly N, either event pushes the others above their safe utilisation at the peak.
+
+**How does this apply to machine learning?** Training usually scales up first (bigger GPUs, more memory) and then out across many GPUs. Serving a model scales out with replicas, but each replica is expensive and slow to start, which is why [Load balancing for model serving](load-balancing-for-model-serving.qmd) has its own page.
 
 # See also
 
-- [Load balancing](load-balancing.qmd)
-- [Stateless services](stateless-services.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Napkin math](napkin-math.qmd), the sums behind "how many servers".
+- [Stateless services](stateless-services.qmd), the next page: what scaling out asks of the code.
+- [Load balancing](load-balancing.qmd), the front door for many servers.
+- [Redundancy and failover](redundancy-and-failover.qmd), more on single points of failure.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: what to do inside a Spring Boot application when one instance is not enough.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Deployments, replicas and Services, with the `springdevops` example.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Lab: Spring Boot and Docker](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: one image, many containers.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}, [Lab: Spring Boot deploy on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"} and [DigitalOcean](https://albertprofe.dev/devops/devops-tools-digitalocean.html){.external target="_blank"}: where the machines come from.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: independent scaling versus unified scaling.
+- [Linux: virtual machines](https://albertprofe.dev/linux/linux-what-vm.html){.external target="_blank"}: what a cloud server really is.
+- Book notes: [Blitzscaling](https://albertprofe.dev/books/Blitzscaling.html){.external target="_blank"} and [Microservices Patterns](https://albertprofe.dev/books/MicroservicesPatterns.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Vertical vs Horizontal Scaling](https://designed-to-scale.vercel.app/#/vertical-horizontal/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Security, Scaling & Performance](https://www.vidya-bodha.com/articles/security-scaling-and-performance-concurrency-and-parallelism){.external target="_blank"}, vertical and horizontal scaling, and [Vidya: System Design for Beginners](https://www.vidya-bodha.com/articles/system-design-for-beginners-how-to-start-with-hld-and-lld){.external target="_blank"}, the sections on scaling and auto scaling.
+- [Kubernetes: Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/){.external target="_blank"}.
+- [AWS: What is Amazon EC2 Auto Scaling?](https://docs.aws.amazon.com/autoscaling/ec2/userguide/what-is-amazon-ec2-auto-scaling.html){.external target="_blank"}.
+- [The System Design Primer](https://github.com/donnemartin/system-design-primer){.external target="_blank"}, the section on scalability.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

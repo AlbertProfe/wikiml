@@ -1,24 +1,270 @@
 ---
 title: "Load balancing algorithms"
 subtitle: "The rules for who gets which request"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/lb-algorithms-hero-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 3, round robin: the load balancer sends requests to servers A, B and C in turn." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/lb-algorithms-hero-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 3, round robin: the load balancer sends requests to servers A, B and C in turn." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Round robin and weighted round robin.
-- Least connections and least response time.
-- Hashing by key, and when each rule fits.
-- A small runnable comparison of round robin and least connections with uneven requests.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Taking turns
+
+A teacher hands out the exercises to correct among three assistants: one for you, one for you, one for you, and again. That is fair if every exercise takes the same time. But one student has handed in forty pages, and the assistant who gets it is buried while the others are free. A wiser teacher looks at the piles before handing out the next one.
+
+That is the whole subject of this page. A load balancer needs a rule to choose a server for each request, and the rule matters most when **requests are not equal**.
+
+::: {.callout-tip}
+# Everyday example
+
+The checkout at the supermarket. Round robin is a till assigned to you by ticket number. Least connections is looking at the queues and joining the shortest. Power of two choices is glancing at the two nearest tills and joining the shorter one: nearly as good, and you do not have to walk the whole line of tills.
+:::
+
+# The static rules
+
+These rules do not look at the servers' load at all.
+
+- **Round robin.** A, then B, then C, then A again. Cheap, fair in count, stateless. Fine when all servers are equal and all requests cost about the same.
+- **Weighted round robin.** Like round robin, but a server with twice the capacity gets twice the turns. Useful when the pool mixes machine sizes, or to send a little traffic to a new version.
+- **Random.** Choose any server. On average it is fair; in the short run it makes small queues by bad luck.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-uneven-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: every third request is heavy and by luck they pile onto server B, which is 97 percent busy with 23 requests queued while A and C sit at about a quarter." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-uneven-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: every third request is heavy and by luck they pile onto server B, which is 97 percent busy with 23 requests queued while A and C sit at about a quarter." .lightbox width="100%"}
+:::
+
+Round robin counts requests, not work. Open step 4 and watch server B drown in heavy requests. [Load Balancing, step 4.](https://designed-to-scale.vercel.app/#/load-balancing/4){.external target="_blank"}
+:::::
+
+# When requests aren't equal
+
+Real traffic is lumpy. Loading a page takes 5 ms; exporting a year of reports takes 5 seconds. Round robin counts requests, not work. If by bad luck the heavy requests pile onto one server, it is 97% busy with a queue while the others sit at a quarter, and every quick request sent to it waits behind the heavy ones.
+
+The cure is to look at the servers.
+
+# The load-aware rules
+
+- **Least connections.** The balancer counts how many requests each server is busy with and sends the next one to the least busy. A server stuck on slow work holds more open connections, so it automatically receives fewer new ones. The best default for uneven or long-lived requests. NGINX calls it `least_conn`; AWS ALB calls it *least outstanding requests*.
+- **Least response time.** Choose the server that has been answering fastest lately, usually a moving average (an EWMA). It notices a server that is slow for reasons the connection count does not show, such as a noisy neighbour.
+- **Power of two choices.** Pick two servers at random and send the request to the less busy of the two. It sounds too simple to work, and it is nearly as good as least connections. Its real advantage appears with *many* balancers: if ten balancers all send to "the least busy server", they all pick the same one at the same moment and bury it (the *herd effect*); two random choices spread them out.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-least-conn-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer tracks how many requests each server is busy with and sends the next one to the least busy, so a server stuck on slow work receives fewer new requests." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-least-conn-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer tracks how many requests each server is busy with and sends the next one to the least busy, so a server stuck on slow work receives fewer new requests." .lightbox width="100%"}
+:::
+
+Least connections adapts to uneven work. Open step 5 and compare it with step 4. [Load Balancing, step 5.](https://designed-to-scale.vercel.app/#/load-balancing/5){.external target="_blank"}
+:::::
+
+Sumit Jha's second card puts the families side by side: static, load-aware, and hash-based.
+
+::: {.fig-on-white}
+![Algorithms: round robin sends requests 1 to 6 to servers A, B, C in turn; static: round robin and weighted round robin; load aware: least connections and least response time (EWMA); hash based: IP or key hash and consistent hashing, where adding or removing a node remaps only about 1/N of keys; pro tip: power of two choices.](../images/sysdesign/sumit-lb-2-algorithms.webp){fig-alt="Algorithms: round robin sends requests 1 to 6 to servers A, B, C in turn; static: round robin and weighted round robin; load aware: least connections and least response time (EWMA); hash based: IP or key hash and consistent hashing, where adding or removing a node remaps only about 1/N of keys; pro tip: power of two choices" .lightbox width="65%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Card 2 of 5: [Sumit Jha (@_sumitjha_) on X, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}
+:::
+
+# The hash-based rules
+
+Sometimes you *want* the same client or the same key to reach the same server: a cache server that already holds that user's data, or a WebSocket that must find its connection.
+
+- **IP hash or key hash.** `server = hash(key) % N`. The same key always lands on the same server, without a session table. The catch: when N changes, almost every key moves.
+- **Consistent hashing.** Servers and keys are placed on a ring; a key belongs to the next server clockwise. Adding or removing a server moves only the keys of one arc, about **1/N** of them. With *virtual nodes* (each server at many points of the ring) the arcs even out. This is how distributed caches and many databases spread their keys, the subject of [Consistent hashing](consistent-hashing.qmd).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-ring-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 4: server E joins the hash ring between C and B and takes over only the keys of one arc; 17 percent of the keys move." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-ring-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 4: server E joins the hash ring between C and B and takes over only the keys of one arc; 17 percent of the keys move." .lightbox width="100%"}
+:::
+
+Adding a server moves one arc, not every key. Open the ring and add server E yourself. [Consistent Hashing, step 4.](https://designed-to-scale.vercel.app/#/consistent-hashing/4){.external target="_blank"}
+:::::
+
+```{mermaid}
+flowchart TD
+    Q{"Are requests about<br/>the same cost?"} -- "yes, servers equal" --> RR["Round robin"]
+    Q -- "yes, servers differ" --> WRR["Weighted round robin"]
+    Q -- "no, uneven or long" --> LC["Least connections<br/>or power of two choices"]
+    Q -- "the same key must<br/>reach the same server" --> CH["Consistent hashing"]
+```
+
+# Try it: four rules, uneven requests
+
+Four servers, 85% busy on average. Nine requests in ten take 10 ms; one in ten takes 200 ms. The cell sends twenty thousand requests with each rule and prints the median and the p99 latency. The second part counts how many keys move when a fifth cache server joins, with `hash % N` and with a consistent-hashing ring.
+
+::: {.code-unit #ex-sd03-2 data-id="Ex#SD03-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Round robin, random, least connections and power of two choices</div>
+<div class="code-unit-tags"><span class="code-unit-tag">algorithms</span> <span class="code-unit-tag">p99</span> <span class="code-unit-tag">consistent hashing</span></div>
+</div>
+
+[Ex#SD03-2](#ex-sd03-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Four servers, uneven requests: most are quick, a few are very slow.
+import random
+
+def simulate(policy, n=20000, servers=4, busy=0.85, seed=5):
+    rnd = random.Random(seed)
+    mean = 0.9 * 10 + 0.1 * 200                 # 90% take 10 ms, 10% take 200 ms
+    gap = mean / (servers * busy)               # average ms between arrivals
+    free_at = [[] for _ in range(servers)]      # finish times of requests on each server
+    t, rr, lat = 0.0, 0, []
+    for _ in range(n):
+        t += rnd.expovariate(1 / gap)
+        for q in free_at:                       # forget finished requests
+            while q and q[0] <= t:
+                q.pop(0)
+        if policy == "round robin":
+            s = rr % servers; rr += 1
+        elif policy == "random":
+            s = rnd.randrange(servers)
+        elif policy == "least conn":
+            s = min(range(servers), key=lambda i: len(free_at[i]))
+        else:                                   # power of two choices
+            a, b = rnd.sample(range(servers), 2)
+            s = a if len(free_at[a]) <= len(free_at[b]) else b
+        work = 200 if rnd.random() < 0.1 else 10
+        start = free_at[s][-1] if free_at[s] else t   # one request at a time, FIFO
+        free_at[s].append(max(start, t) + work)
+        lat.append(free_at[s][-1] - t)
+    lat.sort()
+    return lat[len(lat) // 2], lat[int(0.99 * len(lat))]
+
+for p in ("round robin", "random", "least conn", "power of 2"):
+    p50, p99 = simulate(p)
+    print(f"{p:12s} p50 {p50:6.0f} ms   p99 {p99:6.0f} ms")
+
+# Bonus: how many keys move when a fifth cache server joins?
+import hashlib, bisect
+h = lambda s: int(hashlib.md5(s.encode()).hexdigest(), 16)
+keys = [f"user:{i}" for i in range(20000)]
+moved_mod = sum(h(k) % 4 != h(k) % 5 for k in keys) / len(keys)
+def ring(nodes, vnodes=100):
+    pts = sorted((h(f"{n}#{v}"), n) for n in nodes for v in range(vnodes))
+    return [p for p, _ in pts], [n for _, n in pts]
+def owner(r, k):
+    pos, names = r
+    return names[bisect.bisect(pos, h(k)) % len(pos)]
+r4, r5 = ring("ABCD"), ring("ABCDE")
+moved_ring = sum(owner(r4, k) != owner(r5, k) for k in keys) / len(keys)
+print(f"4 -> 5 servers: hash % N moves {moved_mod:.0%} of keys, the ring moves {moved_ring:.0%} (about 1/5)")
+```
+:::
+
+**What to notice.** Random is the worst: bad luck builds queues. Round robin is better but still sends quick requests behind slow ones. Least connections cuts the median from about 200 ms to under 30 and more than halves the p99. Power of two choices sits in between with a single random comparison, and it scales to many balancers. In the second part, `hash % N` moves about four keys in five; the ring moves about one in five, close to 1/N. Change `busy=0.85` to `0.5`: when servers are relaxed, the rules matter much less.
+
+::: {.callout-note}
+# Real example: choosing the algorithm in NGINX, AWS and Kubernetes
+
+In front of a Spring Boot pool, the algorithm is usually one line.
+
+- **NGINX.** Round robin by default. Add `least_conn;` inside the `upstream` block for least connections, `ip_hash;` for client affinity, `hash $request_uri consistent;` for consistent hashing on the URL, and `random two least_conn;` for power of two choices. A `weight=3` on a server line gives it three turns.
+- **AWS Application Load Balancer.** Round robin by default; switch the target group to *least outstanding requests* when the Spring Boot endpoints have very different costs, such as a quick `GET /products` and a slow `POST /reports`.
+- **Kubernetes.** A plain Service spreads connections across pods more or less at random (kube-proxy). Long-lived HTTP/2 or gRPC connections then stick to one pod, which is why meshes such as Istio or Linkerd balance per request instead.
+:::
+
+::: {.fig-on-white}
+![A Kubernetes cluster: the control plane with the API server, scheduler, controller manager and etcd, and three nodes each running a kubelet and a kube-proxy.](../images/sysdesign/sister-k8s-cluster.webp){fig-alt="A Kubernetes cluster: the control plane with the API server, scheduler, controller manager and etcd, and three nodes each running a kubelet and a kube-proxy" .lightbox width="85%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+The *kube-proxy* on every node of the diagram is the piece that turns a Service address into one of its pods: a small load balancer on each machine.
+
+# Summary
+
+| Rule | Looks at | Best for | Weak spot |
+|---|---|---|---|
+| Round robin | Nothing | Equal servers, equal requests | Uneven work |
+| Weighted round robin | Fixed weights | Mixed machine sizes, canaries | Uneven work |
+| Random | Nothing | Very large pools | Bad-luck queues |
+| Least connections | Requests in flight | Uneven or long requests | Herd effect with many balancers |
+| Least response time | Recent latency | Servers slowed by outside causes | Needs smoothing |
+| Power of two choices | Two random servers | Many balancers, large pools | Slightly behind least connections |
+| IP or key hash | The key | Affinity without a table | Remaps almost all keys on change |
+| Consistent hashing | The key, on a ring | Caches, sharded data | Uneven arcs without virtual nodes |
+
+# Questions people ask
+
+**Which one should I use?** Least connections (or least outstanding requests) when requests vary in cost, which is most real APIs. Round robin when they do not. Consistent hashing when the same key must reach the same server.
+
+**Does least connections work for HTTP/2 and gRPC?** Only if the balancer works per request (layer 7). A layer 4 balancer sees one long connection that carries thousands of requests, and balances connections, not requests.
+
+**Why not always route to the fastest server?** Because the fastest server attracts all the traffic and stops being the fastest; then the next one does. Without smoothing, the load swings. Least response time uses averages for that reason.
+
+**Where else does this matter?** Everywhere a request has an uneven cost, and language models are the extreme case: one answer is ten tokens, the next is two thousand. See [Load balancing for model serving](load-balancing-for-model-serving.qmd).
 
 # See also
 
-- [Load balancing](load-balancing.qmd)
-- [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd)
-- [Consistent hashing](consistent-hashing.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Load balancing](load-balancing.qmd), the front door.
+- [Health checks and failover](health-checks-and-failover.qmd), the next page.
+- [Consistent hashing](consistent-hashing.qmd), the ring in depth.
+- [Latency and throughput](latency-and-throughput.qmd), why p99 matters.
+- [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd), the hands-on version.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Services, kube-proxy and replicas.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: an NGINX container in front of several application containers.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: where target groups and load balancers live.
+- [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"} and [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}: long connections and their balancing.
+- [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: endpoints with very different costs.
+- Book notes: [Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/3){.external target="_blank"} and [Designed to Scale: Consistent Hashing](https://designed-to-scale.vercel.app/#/consistent-hashing/1){.external target="_blank"}, the interactive lessons behind the screenshots.
+- [Sumit Jha, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}, the algorithms card.
+- [Vidya: Design a Load Balancer](https://www.vidya-bodha.com/articles/design-a-load-balancer){.external target="_blank"}, the five algorithms, and [Vidya: Design Consistent Hashing](https://www.vidya-bodha.com/articles/design-consistent-hashing){.external target="_blank"}.
+- [NGINX: HTTP upstream module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html){.external target="_blank"}, every algorithm directive.
+- Mitzenmacher, [The Power of Two Choices in Randomized Load Balancing](https://www.eecs.harvard.edu/~michaelm/postscripts/mythesis.pdf){.external target="_blank"} (1996).
+- [Google SRE Book: Load Balancing in the Datacenter](https://sre.google/sre-book/load-balancing-datacenter/){.external target="_blank"}.
+- [AWS: Target group routing algorithms](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html#modify-routing-algorithm){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+Cards: [load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"} by Sumit Jha (@_sumitjha_) on X.
+:::

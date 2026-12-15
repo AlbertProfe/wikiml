@@ -1,23 +1,291 @@
 ---
 title: "Load balancing"
 subtitle: "One front door for many servers"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/lb-hero-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 2: 200,000 users send 6,000 requests per second to one load balancer, which forwards them to servers A, B and C, each about a third busy, with p95 latency of 90 ms and 3 of 3 servers healthy." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/lb-hero-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 2: 200,000 users send 6,000 requests per second to one load balancer, which forwards them to servers A, B and C, each about a third busy, with p95 latency of 90 ms and 3 of 3 servers healthy." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why requests need to be spread, and what happens when one replica is slow or dead.
-- Layer 4 versus layer 7 balancing.
-- DNS and client-side balancing.
-- Where the balancer itself can fail.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/2){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The reception desk
+
+A large hospital has many doctors, but patients do not walk the corridors looking for a free one. They go to one reception desk. The receptionist knows which doctors are in today, which are busy, and which have gone home ill, and sends each patient to one of them. When a doctor leaves, patients keep coming to the same desk and never notice.
+
+A **load balancer** is that reception desk. It is the single address that clients know, it forwards each request to one of the servers behind it, and it relays the answer back. Behind it, servers can come and go.
+
+::: {.callout-tip}
+# Everyday example
+
+The queue at the supermarket with one line and many tills. Everybody waits in one line, and the screen calls "till 4", "till 7". Nobody gets stuck behind the customer with three trolleys while another till is free. The screen is a load balancer; the order in which it calls the tills is its algorithm, the next page.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-one-address-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 1: three servers but one address in DNS; every request lands on server B while A and C sit idle." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-one-address-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 1: three servers but one address in DNS; every request lands on server B while A and C sit idle." .lightbox width="100%"}
+:::
+
+Three servers, one address: the extra hardware buys nothing. Open the lesson and start from step 1. [Load Balancing, step 1.](https://designed-to-scale.vercel.app/#/load-balancing/1){.external target="_blank"}
+:::::
+
+# Why we need one
+
+In [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd) we scaled out to three servers. But users only know one address, the one in DNS. Every request lands on Server B while A and C sit idle: the extra hardware bought nothing. And if we hand out three addresses, the day one server dies a third of the users get errors.
+
+A load balancer solves both problems at once:
+
+- **It spreads the work.** Each request goes to one server in the **pool** (also called the *upstream* or *target group*), by a rule called the **algorithm**.
+- **It hides failures.** It probes each server with a **health check** and stops sending traffic to one that does not answer. Clients see one stable address, often a **virtual IP (VIP)** or a DNS name.
+- **It makes deploys calm.** Servers can be taken out one by one, updated and put back, while the address never changes.
+
+Sumit Jha's first card says it in one line: a reverse proxy that distributes requests across a pool of backends behind one VIP or DNS name.
+
+::: {.fig-on-white}
+![What a load balancer is: clients send requests to one entry point, which forwards them to servers 1, 2 and 3; a reverse proxy behind one VIP or DNS name that gives horizontal scaling, fault tolerance and zero-downtime deploys; it sits at the edge and internally; terms: upstream pool, VIP, health probe, connection draining, RPS.](../images/sysdesign/sumit-lb-1-what.webp){fig-alt="What a load balancer is: clients send requests to one entry point, which forwards them to servers 1, 2 and 3; a reverse proxy behind one VIP or DNS name that gives horizontal scaling, fault tolerance and zero-downtime deploys; it sits at the edge and internally; terms: upstream pool, VIP, health probe, connection draining, RPS" .lightbox width="65%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Card 1 of 5: [Sumit Jha (@_sumitjha_) on X, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}
+:::
+
+# Where load balancers sit
+
+There is rarely only one. A typical web system has several layers of them:
+
+- **At the edge**, between the internet and the application: the public address, TLS, often a firewall and rate limiting.
+- **Inside**, between services: the API calls the orders service through a balancer, and the orders service reads from several database replicas through another.
+- **In the client**, sometimes: a service that knows the list of servers (from a registry) and chooses one itself, called *client-side load balancing*. It saves a hop and is common inside a microservice platform, see [Service discovery and gateways](service-discovery-and-gateways.qmd).
+- **In DNS**: a name that answers with several addresses, or with the address of the nearest region. Simple and global, but slow to react, because clients and resolvers cache the answer.
+
+```{mermaid}
+flowchart LR
+    U["Users"] --> DNS["DNS<br/>one name"]
+    DNS --> EDGE["Edge load balancer<br/>TLS, firewall"]
+    EDGE --> A1["App 1"]
+    EDGE --> A2["App 2"]
+    EDGE --> A3["App 3"]
+    A1 --> INT["Internal load balancer"]
+    A2 --> INT
+    A3 --> INT
+    INT --> O1["Orders 1"]
+    INT --> O2["Orders 2"]
+```
+
+::: {.callout-note}
+# Real example: Spring Boot behind NGINX
+
+The classic setup on one or a few machines: several copies of a Spring Boot application (for example containers on ports 8081, 8082 and 8083, as in the sister wiki's [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} page) and NGINX in front on port 80 or 443. In the NGINX configuration, an `upstream springboot` block lists the three servers, and a `location /` block sends requests there with `proxy_pass http://springboot;`. NGINX uses round robin by default.
+
+Two details make the application behave well behind a proxy:
+
+- NGINX should pass the original client address and scheme with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
+- Spring Boot should trust them: `server.forward-headers-strategy=native` (or `framework`). Then redirects, generated links and logs show the real client and `https`, not the proxy.
+:::
+
+::: {.fig-on-white}
+![A Kubernetes Service of type NodePort for the springdevops application: it selects the pods labelled app springdevops and exposes port 8080 over TCP on node port 30011.](../images/sysdesign/sister-k8s-service.webp){fig-alt="A Kubernetes Service of type NodePort for the springdevops application: it selects the pods labelled app springdevops and exposes port 8080 over TCP on node port 30011" .lightbox width="45%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+On Kubernetes the same role is played by a **Service**, like the one above from the sister wiki: one stable name and port in front of all the pods with the label `app: springdevops`, however many replicas there are. For traffic from outside, an **Ingress** or a cloud load balancer sits in front of the Service.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-layer7-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 10: a layer 4 balancer sees only addresses and ports and forwards whole connections; a layer 7 balancer reads the HTTP request and routes by path, sending /api and /images to different pools." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-layer7-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 10: a layer 4 balancer sees only addresses and ports and forwards whole connections; a layer 7 balancer reads the HTTP request and routes by path, sending /api and /images to different pools." .lightbox width="100%"}
+:::
+
+Layer 4 sees addresses, layer 7 reads the request. Open the lesson and watch /api and /images take different roads. [Load Balancing, step 10.](https://designed-to-scale.vercel.app/#/load-balancing/10){.external target="_blank"}
+:::::
+
+# Layer 4 and layer 7
+
+Load balancers come in two kinds, named after the layers of the network model that the sister wiki describes in [Network: Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}.
+
+- A **layer 4** balancer works at the transport layer. It sees IP addresses and ports (the TCP or UDP *5-tuple*) and forwards whole connections, without reading what is inside. Very fast, very cheap, content-blind. Good for raw TCP, databases, gRPC passthrough, and millions of connections.
+- A **layer 7** balancer works at the application layer. It ends the client's connection, reads the HTTP request, and opens its own connection to a server. It can route by host name, path, header or cookie (`/api` to the API pool, `/images` to the image pool), send 5% of users to a new version (a *canary*), terminate TLS, compress, rewrite headers and limit rates. It costs more CPU and adds a hop.
+
+A common pattern is both: **layer 4 at the edge, layer 7 behind it**. Tools you will meet: HAProxy, NGINX, Envoy and Traefik; on AWS, the Network Load Balancer (layer 4) and the Application Load Balancer (layer 7).
+
+::: {.fig-on-white}
+![Layer 4 versus layer 7: layer 4 sees IP and port, TCP and UDP packets, fast, cheap and content-blind; layer 7 sees URL, host, headers and cookies, routes /api to the api pool and /static to the cdn pool, smart routing with more CPU; tools HAProxy, NGINX, Envoy, Traefik, AWS NLB and ALB; common pattern: L4 at the edge, L7 behind it.](../images/sysdesign/sumit-lb-3-layers.webp){fig-alt="Layer 4 versus layer 7: layer 4 sees IP and port, TCP and UDP packets, fast, cheap and content-blind; layer 7 sees URL, host, headers and cookies, routes /api to the api pool and /static to the cdn pool, smart routing with more CPU; tools HAProxy, NGINX, Envoy, Traefik, AWS NLB and ALB; common pattern: L4 at the edge, L7 behind it" .lightbox width="65%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Card 3 of 5: [Sumit Jha (@_sumitjha_) on X, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}
+:::
+
+# Try it: a tiny layer 7 router
+
+The cell routes a few requests the way a layer 7 balancer does: static files to one pool, a beta header to the canary, about 10% of users to the new version by a stable hash of their id, everybody else round robin across the API pool. The last lines show what a layer 4 balancer sees instead: only addresses and ports.
+
+::: {.code-unit #ex-sd03-1 data-id="Ex#SD03-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny layer 7 balancer: pools, a header, a canary</div>
+<div class="code-unit-tags"><span class="code-unit-tag">layer 7</span> <span class="code-unit-tag">canary</span> <span class="code-unit-tag">routing</span></div>
+</div>
+
+[Ex#SD03-1](#ex-sd03-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A tiny layer 7 balancer: read the request, pick a pool, then a server.
+import hashlib
+import itertools
+
+pools = {
+    "api":    itertools.cycle(["api-1", "api-2", "api-3"]),
+    "static": itertools.cycle(["static-1"]),
+    "canary": itertools.cycle(["api-v2"]),
+}
+
+def l7_route(req):
+    if req["path"].startswith("/static/"):
+        return "static"
+    if req["headers"].get("X-Beta") == "on":
+        return "canary"                     # route on a header
+    # Canary: about 10% of users, chosen by a stable hash of the user id.
+    bucket = int(hashlib.md5(req["user"].encode()).hexdigest(), 16) % 100
+    return "canary" if bucket < 10 else "api"
+
+def l4_route(src_ip, src_port, servers=("api-1", "api-2", "api-3")):
+    # A layer 4 balancer sees only addresses and ports, never the URL.
+    key = f"{src_ip}:{src_port}->10.0.0.1:443/tcp".encode()
+    return servers[int(hashlib.md5(key).hexdigest(), 16) % len(servers)]
+
+requests = [
+    {"path": "/static/logo.3f9a.png", "headers": {}, "user": "ana"},
+    {"path": "/api/cart", "headers": {}, "user": "ana"},
+    {"path": "/api/cart", "headers": {"X-Beta": "on"}, "user": "joan"},
+    {"path": "/api/orders", "headers": {}, "user": "marta"},
+    {"path": "/api/orders", "headers": {}, "user": "pau"},
+]
+for r in requests:
+    pool = l7_route(r)
+    print(f"L7 {r['path']:24s} user={r['user']:6s} -> {pool:6s} -> {next(pools[pool])}")
+
+print("L4 203.0.113.7:51514 ->", l4_route("203.0.113.7", 51514))
+share = sum(l7_route({"path": "/api", "headers": {}, "user": f"u{i}"}) == "canary"
+            for i in range(10_000)) / 10_000
+print(f"canary share over 10,000 users: {share:.1%}")
+```
+:::
+
+**What to notice.** The same user always lands in the same group, because the canary decision is a hash of the user id, not a coin toss per request: a user does not flip between versions on every click. Change `bucket < 10` to `bucket < 50` and half of the users get the new version. The layer 4 function cannot do any of this: it never sees the path or the header.
+
+::: {.callout-note}
+# Real example: an AWS Application Load Balancer in front of Spring Boot
+
+On AWS, an **Application Load Balancer** (ALB) is a managed layer 7 balancer. You create a **target group** with the EC2 instances or ECS tasks running your Spring Boot application on port 8080, set its health check path to `/actuator/health`, and add a **listener** on port 443 with a TLS certificate. Listener **rules** route by path or host: `/api/*` to the Spring Boot target group, everything else to a group serving the React front end, or to CloudFront.
+
+The ALB itself runs in at least two availability zones, so it is not a single machine that can fail; AWS replaces its nodes for you. The sister wiki's [Lab: Spring Boot deploy on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"} starts from one instance; an ALB is how it becomes several.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-standby-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 8: two load balancers, an active one serving traffic and a passive standby, share a virtual IP and exchange heartbeats every second." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-standby-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 8: two load balancers, an active one serving traffic and a passive standby, share a virtual IP and exchange heartbeats every second." .lightbox width="100%"}
+:::
+
+Who balances the balancer? Add a standby. Open the lesson and press Next to see the failover. [Load Balancing, step 8.](https://designed-to-scale.vercel.app/#/load-balancing/8){.external target="_blank"}
+:::::
+
+# Who balances the balancer?
+
+We removed one single point of failure and created another. Every request now passes through one load balancer; when it dies, everything behind it is unreachable, even though the servers are perfectly healthy.
+
+The answer is a pair. Two load balancers, an **active** one serving traffic and a **passive standby**, share a virtual IP and exchange heartbeats every second (on Linux, with VRRP and keepalived). When the active one stops answering, the standby claims the virtual IP and carries on. Clients keep using the same address; at worst a few requests in flight are retried. Other answers: several active balancers behind DNS or anycast, or a managed cloud balancer, which is redundant by construction. More in [Health checks and failover](health-checks-and-failover.qmd).
+
+# Summary
+
+| Idea | In one line | Example |
+|---|---|---|
+| Load balancer | One address, many servers | NGINX, HAProxy, AWS ALB |
+| Pool | The servers behind it | NGINX `upstream`, AWS target group |
+| Health check | Stop sending to dead servers | `GET /actuator/health` |
+| Layer 4 | Forwards connections by address and port | AWS NLB, HAProxy in TCP mode |
+| Layer 7 | Reads HTTP, routes by path, header, cookie | AWS ALB, NGINX, Envoy |
+| Client-side | The caller chooses the server | gRPC clients, service mesh |
+| High availability | The balancer is a pair too | keepalived, managed balancers |
+
+# Questions people ask
+
+**Is a load balancer the same as a reverse proxy?** A layer 7 load balancer is a reverse proxy with a pool behind it. A reverse proxy can also front a single server, just for TLS, caching or compression. NGINX does both.
+
+**Is an API gateway a load balancer?** It includes one. A gateway adds authentication, rate limits per client, request transformation and routing to many services. See [Service discovery and gateways](service-discovery-and-gateways.qmd).
+
+**Does the load balancer slow requests down?** A little: one extra hop inside the data centre, well under a millisecond for a layer 4 balancer and around a millisecond for layer 7. It is almost always repaid by keeping servers out of the steep part of the hockey stick.
+
+**Do I need one with a single server?** Often yes, as a reverse proxy for TLS and a stable address, so that adding a second server later is a change behind the balancer, not a change for clients.
 
 # See also
 
-- [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd)
-- [Load balancing algorithms](load-balancing-algorithms.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Load balancing algorithms](load-balancing-algorithms.qmd), the next page: how it chooses.
+- [Health checks and failover](health-checks-and-failover.qmd), how it notices failures.
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd), when requests are long and uneven.
+- [Stateless services](stateless-services.qmd), what the servers behind it must be.
+- [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd).
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Services, Deployments and Ingress for the `springdevops` application.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running several containers and an NGINX in front of them.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} and [Lab: Spring Boot deploy on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}.
+- [Network: Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}, [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"} and [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}: layers, names and the request path.
+- [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"} and [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}: long connections that change how balancing works.
+- [Spring Boot: cycle](https://albertprofe.dev/springboot/boot-what-cycle.html){.external target="_blank"}: what happens after the balancer hands the request to Spring.
+- [DevOps Vocabulary](https://albertprofe.dev/learning/learning-vocab-devops.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Sumit Jha, load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"}, the cards on this page.
+- [Vidya: Design a Load Balancer](https://www.vidya-bodha.com/articles/design-a-load-balancer){.external target="_blank"}, layer 4 and layer 7, VIP and DNS, and [Vidya: System Design for Beginners](https://www.vidya-bodha.com/articles/system-design-for-beginners-how-to-start-with-hld-and-lld){.external target="_blank"}, the sections on load balancers and proxies.
+- [NGINX: Using nginx as HTTP load balancer](https://nginx.org/en/docs/http/load_balancing.html){.external target="_blank"}.
+- [AWS: What is an Application Load Balancer?](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html){.external target="_blank"}.
+- [Spring Boot: Running behind a front-end proxy server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server){.external target="_blank"}.
+- [Google SRE Book: Load Balancing at the Frontend](https://sre.google/sre-book/load-balancing-frontend/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+Cards: [load balancing in 5 pages](https://x.com/_sumitjha_/status/2132135706650665361){.external target="_blank"} by Sumit Jha (@_sumitjha_) on X.
+:::

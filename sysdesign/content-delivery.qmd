@@ -1,21 +1,265 @@
 ---
 title: "Content delivery"
 subtitle: "Copies close to the users"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/cdn-hero-light.webp){fig-alt="The Designed to Scale lesson CDN at step 3: edge servers in many cities hold copies of the static files; London gets images in about 10 ms and only misses travel to the origin in Virginia." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/cdn-hero-dark.webp){fig-alt="The Designed to Scale lesson CDN at step 3: edge servers in many cities hold copies of the static files; London gets images in about 10 ms and only misses travel to the origin in Virginia." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Edge servers that hold what everyone downloads.
-- Cache keys, invalidation and freshness at the edge.
-- ML link: model artefacts and embeddings served from the edge.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Content Delivery](https://designed-to-scale.vercel.app/#/cdn/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The newspaper kiosk
+
+A newspaper is printed in one city, but nobody travels to the printing house to buy it. Lorries take copies to kiosks in every neighbourhood the night before, and you walk two minutes to the nearest one. The paper is the same for everybody, so it can be copied in advance. Your bank statement is not, so it still comes from the bank.
+
+A **content delivery network (CDN)** is that network of kiosks for the web: **edge servers** in hundreds of cities that keep copies of files which are the same for every user, so each user is served by the nearest one.
+
+::: {.callout-tip}
+# Everyday example
+
+A bookshop chain. The warehouse has every title, but each shop keeps the bestsellers on its shelves. A customer asks for a rare book: the shop orders it from the warehouse once, keeps a copy, and the next customer gets it at once. That is a pull-through cache, exactly how a CDN edge works.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cdn-distance-light.webp){fig-alt="The Designed to Scale lesson CDN at step 1: servers in Virginia; a user in London waits about 75 ms per round trip and a user in Sydney about 200 ms, and a page needs many round trips." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cdn-distance-dark.webp){fig-alt="The Designed to Scale lesson CDN at step 1: servers in Virginia; a user in London waits about 75 ms per round trip and a user in Sydney about 200 ms, and a page needs many round trips." .lightbox width="100%"}
+:::
+
+Distance adds latency, and a page needs many round trips. Open the lesson and compare London with Sydney. [Content Delivery, step 1.](https://designed-to-scale.vercel.app/#/cdn/1){.external target="_blank"}
+:::::
+
+# Distance is the problem
+
+The servers are in Virginia. A user in London waits about 75 ms for each round trip; a user in Sydney about 200 ms. That is the speed of light in fibre, and no faster server changes it, as we saw in [How a request travels](how-a-request-travels.qmd) and [Latency and throughput](latency-and-throughput.qmd). A page needs several round trips (connection, TLS, the HTML, then the files it lists), so Sydney waits well over a second before the page appears.
+
+Look inside a page load, though. The HTML is personal, but the images, scripts, stylesheets, fonts and videos are **identical for every user**, and they are most of the bytes. Identical, rarely changing files are perfect for caching, anywhere, including far from the origin.
+
+# Copies at the edge
+
+A CDN runs edge servers close to users. You point your static files at it (often a separate host name such as `static.example.com`, or the whole site), and each user's request reaches the nearest edge. The two common ways to get there: **GeoDNS**, which answers the same name with the address of a nearby edge, and **anycast**, where every edge announces the same address and the internet's routing delivers each user to the closest one.
+
+Edges are **pull-through caches**. They start empty. The first request for a file misses, the edge fetches it from the **origin** (your servers or your storage bucket), keeps a copy, and serves everyone after that. It is the [cache-aside](caching.qmd) pattern, spread over the world.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cdn-pull-light.webp){fig-alt="The Designed to Scale lesson CDN at step 4: edges are pull-through caches; the London edge is warm while the Sydney edge has just started and is still filling up from the origin." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cdn-pull-dark.webp){fig-alt="The Designed to Scale lesson CDN at step 4: edges are pull-through caches; the London edge is warm while the Sydney edge has just started and is still filling up from the origin." .lightbox width="100%"}
+:::
+
+First requests are misses. Watch the Sydney edge fill up while London is already warm. [Content Delivery, step 4.](https://designed-to-scale.vercel.app/#/cdn/4){.external target="_blank"}
+:::::
+
+```{mermaid}
+flowchart LR
+    U1["User in London"] --> E1["Edge London"]
+    U2["User in Sydney"] --> E2["Edge Sydney"]
+    U3["User in Mumbai"] --> E3["Edge Mumbai"]
+    E1 -- "miss" --> SH["Origin shield<br/>(regional cache)"]
+    E2 -- "miss" --> SH
+    E3 -- "miss" --> SH
+    SH -- "miss" --> O[("Origin<br/>Virginia")]
+```
+
+A large CDN adds a middle layer, the **origin shield**: a regional cache in front of the origin. When a new file goes viral, hundreds of edges miss at the same moment; with a shield they all ask the shield, and only one request reaches your origin.
+
+# Try it: what an edge saves
+
+The cell estimates the time to load a page in four cities, with and without a CDN, for different edge hit ratios. The HTML always comes from the origin; the static files come from the edge on a hit, and from the origin through the edge on a miss.
+
+::: {.code-unit #ex-sd02-4 data-id="Ex#SD02-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Page load time by city and edge hit ratio</div>
+<div class="code-unit-tags"><span class="code-unit-tag">CDN</span> <span class="code-unit-tag">latency</span> <span class="code-unit-tag">hit ratio</span></div>
+</div>
+
+[Ex#SD02-4](#ex-sd02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One page: an HTML document plus static files, fetched in a few rounds.
+# Round trips in ms to an origin in Virginia, and to the nearest edge.
+cities = {"New York": (10, 5), "London": (75, 8), "Mumbai": (190, 12), "Sydney": (200, 10)}
+rounds_html, rounds_static = 3, 4      # connection + HTML, then files in parallel rounds
+
+def page_ms(origin_rtt, edge_rtt, edge_hit):
+    html = rounds_html * origin_rtt                    # personal HTML: always from origin
+    one_round = edge_hit * edge_rtt + (1 - edge_hit) * (edge_rtt + origin_rtt)
+    return html + rounds_static * one_round
+
+print(f"{'city':9s} {'no CDN':>8s} {'hit 80%':>8s} {'hit 95%':>8s} {'hit 99%':>8s}")
+for city, (o, e) in cities.items():
+    no_cdn = (rounds_html + rounds_static) * o
+    row = [page_ms(o, e, h) for h in (0.80, 0.95, 0.99)]
+    print(f"{city:9s} {no_cdn:6.0f}ms " + " ".join(f"{v:6.0f}ms" for v in row))
+
+files_per_day = 50_000_000
+for h in (0.80, 0.95, 0.99):
+    print(f"edge hit {h:.0%}: origin serves {files_per_day * (1 - h):>12,.0f} files a day")
+```
+:::
+
+**What to notice.** New York, next to the origin, gains almost nothing. Sydney goes from 1.4 seconds to about 0.7, and the rest is the personal HTML, which still crosses the ocean. And the origin's work falls with every point of hit ratio: from 95% to 99% the files it serves fall by five times. Try `rounds_html = 1`, as if the HTML were also cached or the connection reused, and see Sydney drop again.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cdn-versioned-light.webp){fig-alt="The Designed to Scale lesson CDN at step 6: a fingerprint of the file's contents in its name, logo.3f9a.png, so a new version gets a new name and files can be cached for a year." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cdn-versioned-dark.webp){fig-alt="The Designed to Scale lesson CDN at step 6: a fingerprint of the file's contents in its name, logo.3f9a.png, so a new version gets a new name and files can be cached for a year." .lightbox width="100%"}
+:::
+
+Give every version a new name, and cache it for a year. Step through the new-logo case. [Content Delivery, step 6.](https://designed-to-scale.vercel.app/#/cdn/6){.external target="_blank"}
+:::::
+
+# You ship a new logo, nobody sees it
+
+You replace `logo.png` on the origin. But the edges cached the old one with a one-day TTL, so users keep seeing the old logo, some in London and some in Sydney, for hours. You could **purge** the edges (modern CDNs do it in seconds), but there is a better habit.
+
+Put a **fingerprint** of the file's contents in its name: `logo.3f9a.png`. A new logo gets a new name, so it can never be confused with the old one. Now files can be cached for a year with `Cache-Control: public, max-age=31536000, immutable`. The HTML, which is small and short-lived, is not cached (or cached for seconds) and simply points at the new names.
+
+::: {.callout-note}
+# Real example: a React build behind CloudFront and S3
+
+A React application built with Vite (or Create React App) produces exactly this layout. `npm run build` writes `index.html` and an `assets/` folder whose file names carry a content hash, such as `assets/index-3f9a1c2b.js`. Every new build changes the names of the files that changed.
+
+On AWS, the `dist` folder goes to an S3 bucket, and Amazon CloudFront serves it from its edges:
+
+- `assets/*` with `Cache-Control: public, max-age=31536000, immutable`: cached at every edge and in every browser for a year.
+- `index.html` with `Cache-Control: no-cache`: the browser checks it on every visit, so a new deploy is visible at once.
+- API calls (`/api/*`) are not cached and go through to the Spring Boot back end.
+
+The sister wiki's AWS diagram below already serves the HTML, CSS and JavaScript from S3; a CDN in front of that bucket is the next step.
+:::
+
+::: {.fig-on-white}
+![A web application on AWS: the browser loads HTML, CSS and JavaScript from Amazon S3, authenticates with Amazon Cognito, and sends API calls over HTTP to API Gateway, Lambda and DynamoDB.](../images/sysdesign/sister-aws-architecture.webp){fig-alt="A web application on AWS: the browser loads HTML, CSS and JavaScript from Amazon S3, authenticates with Amazon Cognito, and sends API calls over HTTP to API Gateway, Lambda and DynamoDB" .lightbox width="80%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}
+:::
+
+::: {.callout-note}
+# Real example: static resources from Spring Boot
+
+A Spring Boot application that serves its own CSS and JavaScript from `src/main/resources/static` can do the same fingerprinting without a build tool. Two properties:
+
+- `spring.web.resources.chain.strategy.content.enabled=true` with `spring.web.resources.chain.strategy.content.paths=/**`: Spring adds a content hash to the URLs it generates, such as `/css/main-e36d2e05.css` (Thymeleaf's `@{...}` links pick it up).
+- `spring.web.resources.cache.cachecontrol.max-age=365d`: the response tells browsers and CDNs to keep the file for a year.
+
+Put a CDN in front of the application and the static files come from the edge, while the dynamic pages still reach the controllers. The view layer is in [Spring Boot: View](https://albertprofe.dev/springboot/boot-concepts-view.html){.external target="_blank"} on the sister wiki.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cdn-private-light.webp){fig-alt="The Designed to Scale lesson CDN at step 8: a configuration change caches every page for five minutes, and the edge serves Bob's cart to Alice." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cdn-private-dark.webp){fig-alt="The Designed to Scale lesson CDN at step 8: a configuration change caches every page for five minutes, and the edge serves Bob's cart to Alice." .lightbox width="100%"}
+:::
+
+Never cache someone's cart. Open the case and see the edge serve Bob's cart to Alice. [Content Delivery, step 8.](https://designed-to-scale.vercel.app/#/cdn/8){.external target="_blank"}
+:::::
+
+# Never cache someone's cart
+
+The most dangerous CDN mistake is caching a personal page. A configuration change tells the CDN to cache every page for five minutes. Bob opens his cart; the edge stores it. Alice opens hers a second later, and the edge serves her Bob's cart. That is not a slow page, it is a privacy incident.
+
+Pages that depend on who is asking must say so: `Cache-Control: private` (only the browser may keep it) or `no-store` (nobody may). A useful rule from the Vidya article on CDNs: *same response for everyone, cache it; different per user or changes every second, never cache it.* Writes (POST, PUT, DELETE) are never cached.
+
+# Spikes hit the edge, not you
+
+A launch goes viral and traffic jumps twenty times. Almost all of it is static files answered by edges spread around the world; the origin barely notices. The same spread-out capacity helps absorb floods of malicious traffic (DDoS attacks), which is why CDNs often include a web application firewall and rate limiting at the edge, the subject of [Rate limiting](rate-limiting.qmd).
+
+# Content delivery for machine learning
+
+The edge is useful for model work too, as long as the content is the same for everybody.
+
+- **Model files and weights.** A model downloaded by many machines, a browser model for on-device inference, or the files a new GPU node pulls when it starts, can be served from a CDN or a regional cache instead of one bucket. The Hugging Face Hub, for example, serves model files through a CDN.
+- **Embeddings and indexes that change rarely.** A precomputed set of [embeddings](../generative/embeddings.qmd) or a small search index can be shipped to the edge and versioned by name, like the logo.
+- **Not the answers.** A model's answer to a user's prompt is personal; caching it belongs to the application, as in the semantic cache of [Caching](caching.qmd), not to a shared edge.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| CDN | Copies of static files near the users | Put images, scripts, styles and videos behind it |
+| Edge | A pull-through cache in a city | Expect the first request to miss |
+| Origin shield | A regional layer in front of the origin | Use it when many edges miss together |
+| Versioned names | `logo.3f9a.png` | Cache for a year, update instantly |
+| Personal pages | Different for each user | `Cache-Control: private` or `no-store` |
+| Spikes and attacks | The edge absorbs them | Add WAF and rate limiting at the edge |
+
+# Questions people ask
+
+**Is a CDN only for big companies?** No. Most hosting platforms put one in front of static sites by default, and a CDN for a small site costs little or nothing. This wiki itself is a static Quarto site served from GitHub Pages behind a CDN.
+
+**Can a CDN cache an API?** Some responses, yes: public data that is the same for everyone, with a short TTL, such as a product catalogue. Personal or fast-changing responses, no.
+
+**Purge or versioned names?** Versioned names for files you build (scripts, styles, images). Purges for the rare emergency, such as a file published by mistake.
+
+**Does a CDN replace a load balancer?** No. The CDN serves the static files from the edge; the dynamic requests still reach your origin, where a [load balancer](load-balancing.qmd) spreads them across servers.
 
 # See also
 
-- [Caching](caching.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Caching](caching.qmd), the same ideas inside the data centre.
+- [How a request travels](how-a-request-travels.qmd), DNS and distance.
+- [Load balancing](load-balancing.qmd), the next chapter.
+- [Files and media](files-and-media.qmd), object storage behind the CDN.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: S3 and a full web architecture.
+- [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"}: how a name becomes the address of a nearby server.
+- [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"} and [Network: Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}: the requests that a CDN shortens.
+- [Spring Boot: View](https://albertprofe.dev/springboot/boot-concepts-view.html){.external target="_blank"}: the static resources and templates of a Spring Boot site.
+- [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}: the React front end whose build goes to the edge.
+- [Lab: Spring Boot deploy on AWS](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Content Delivery](https://designed-to-scale.vercel.app/#/cdn/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design a Content Delivery Network](https://www.vidya-bodha.com/articles/design-a-content-delivery-network){.external target="_blank"}, GeoDNS, the origin shield and what never to cache.
+- [MDN: Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control){.external target="_blank"}.
+- [Amazon CloudFront Developer Guide](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html){.external target="_blank"}.
+- [Spring Boot: Static Content](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.static-content){.external target="_blank"}.
+- [Vite: Building for Production](https://vite.dev/guide/build){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

@@ -1,22 +1,301 @@
 ---
 title: "Stateless services"
 subtitle: "The next request must work on any server"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/stateless-hero-light.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 5: three servers behind a load balancer all read the user's session from one shared session store, often Redis, so any server can handle any request." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/stateless-hero-dark.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 5: three servers behind a load balancer all read the user's session from one shared session store, often Redis, so any server can handle any request." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why a server that remembers a user ties that user to one machine.
-- Where the state goes instead: a shared store, a cache, the client.
-- Why stateless services make load balancing and failover simple.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Stateless Services](https://designed-to-scale.vercel.app/#/stateless/5){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The waiter with a good memory
+
+In a small restaurant one waiter takes your order, remembers it, and brings the bill. It works because it is always the same waiter. On a busy night the restaurant hires five, and your dessert order goes to a waiter who has never seen you. Either every waiter must remember every table, or the order must be written down on a ticket that any waiter can read.
+
+A server that keeps something about you in its own memory between two requests is a **stateful** server. A server that keeps nothing, and finds what it needs in the request or in a shared place, is a **stateless** server. Scaling out, as we saw in [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd), only works with the second kind.
+
+::: {.callout-tip}
+# Everyday example
+
+The cloakroom ticket. The attendant does not remember your face; you carry a ticket, and any attendant can find your coat with it. The coats hang in one shared room, not in one attendant's pocket. A JWT is the ticket, and Redis is the shared room.
+:::
+
+This page follows one user, Alice, through the problem and three ways out of it.
+
+# Where the state hides
+
+**State** is anything a server remembers between requests. The usual suspects:
+
+- **The session**: who is logged in, the shopping cart, the step of a form. In Spring MVC it is the `HttpSession`; in Tomcat it lives in the memory of one JVM.
+- **Files**: an uploaded avatar saved to the server's own disk.
+- **Caches inside the process**: a map of recent results that only this instance has.
+- **Scheduled jobs and counters**: a job that must run once, or a rate-limit counter kept in memory.
+
+HTTP itself is stateless: each request stands alone, as the sister wiki's [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"} explains with the REST constraints. State creeps back in when the application keeps it for convenience.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/stateless-sticky-light.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 3, sticky sessions: the load balancer remembers that Alice started on server A and keeps sending her there with a cookie." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/stateless-sticky-dark.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 3, sticky sessions: the load balancer remembers that Alice started on server A and keeps sending her there with a cookie." .lightbox width="100%"}
+:::
+
+Sticky sessions keep Alice on her first server. Quick to switch on, with no code changes. Open the lesson and see what it costs at the next step. [Stateless Services, step 3.](https://designed-to-scale.vercel.app/#/stateless/3){.external target="_blank"}
+:::::
+
+# Fix 1: sticky sessions
+
+Alice logs in and her request lands on Server A, which keeps her session in memory. Her browser holds a cookie with the session id. The load balancer, doing its job, sends her next request to Server B, which has never heard of her: to Alice the application is broken, one page shows her cart and the next asks her to log in.
+
+The quickest fix is to tell the load balancer to remember where each user started, usually with a cookie, and keep sending them there. These are **sticky sessions**, or *session affinity*. No code changes, and Alice stays logged in.
+
+Sticky sessions hide the problem; they do not solve it.
+
+- **When Server A dies, every session on it dies too.** The balancer moves Alice to B, but her cart was in A's memory.
+- **The load gets uneven.** A few heavy users pinned to one server keep it busy while others are idle, and a new server only receives new users.
+- **Deploys get harder.** You cannot restart a server without logging out the people stuck to it.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/stateless-crash-light.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 4: server A crashes, the load balancer moves Alice to server B, but her session died with A's memory: signed out, cart empty." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/stateless-crash-dark.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 4: server A crashes, the load balancer moves Alice to server B, but her session died with A's memory: signed out, cart empty." .lightbox width="100%"}
+:::
+
+When the server dies, the sticky session dies with it. Press Next and watch Alice lose her cart. [Stateless Services, step 4.](https://designed-to-scale.vercel.app/#/stateless/4){.external target="_blank"}
+:::::
+
+# Fix 2: move the state out
+
+The real fix is to keep sessions in a **shared, fast store**, most often Redis. Every server reads Alice's session from it, so any server can handle any request. The servers are now stateless: they remember nothing between requests, and losing one is a non-event, because B and C read the same session from the store.
+
+This is what makes autoscaling possible: servers can be created and destroyed at any moment, and nobody is logged out. The price is one more network hop per request (a fraction of a millisecond inside a data centre) and one more component to run and to make redundant.
+
+```{mermaid}
+flowchart LR
+    U["Alice's browser<br/>cookie: SESSION=7f3a"] --> LB["Load balancer"]
+    LB --> A["Server A"]
+    LB --> B["Server B"]
+    LB --> C["Server C"]
+    A --> R[("Redis<br/>sessions")]
+    B --> R
+    C --> R
+    A --> S[("Object storage<br/>files")]
+    B --> S
+    C --> S
+```
+
+::: {.callout-note}
+# Real example: Spring Session with Redis in Spring Boot
+
+A Spring Boot application keeps the `HttpSession` in Tomcat's memory by default, which is exactly the stateful server of this page. **Spring Session** replaces it without changing your controllers:
+
+1. Add the dependencies `spring-boot-starter-data-redis` and `spring-session-data-redis`.
+2. Point the application at Redis: `spring.data.redis.host=redis` and `spring.data.redis.port=6379`.
+3. Keep using `HttpSession` (or `@SessionAttributes`) as before.
+
+Spring Boot sees Spring Session on the classpath and stores every session in Redis under a key such as `spring:session:sessions:<id>`. The browser still receives a cookie, now called `SESSION`, and any instance behind the load balancer can read it. Set an expiry with `server.servlet.session.timeout=30m`. The controllers of the sister wiki's [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"} page keep working unchanged.
+:::
+
+::: {.fig-on-white}
+![Three tiers: presentation (web server), application and database.](../images/sysdesign/sister-three-tier.webp){fig-alt="Three tiers: presentation (web server), application and database" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}
+:::
+
+In the three-tier picture, the rule is simple: **state belongs to the data tier**. The application tier can then grow and shrink freely.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/stateless-token-light.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 7: the request carries a signed token, such as a JWT, saying this is Alice, and any server verifies the signature without looking anything up." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/stateless-token-dark.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 7: the request carries a signed token, such as a JWT, saying this is Alice, and any server verifies the signature without looking anything up." .lightbox width="100%"}
+:::
+
+Or let the request carry the state, signed. No store and no lookup. Open the lesson and compare it with the shared store. [Stateless Services, step 7.](https://designed-to-scale.vercel.app/#/stateless/7){.external target="_blank"}
+:::::
+
+# Fix 3: let the request carry it
+
+Another option is to put the state in the request itself: a **signed token**, such as a JSON Web Token (JWT), that says "this is Alice, and she may read orders", with an expiry time. Any server can check the signature with a key and trust the content, without asking a store. No store, no lookup, nothing to keep in sync.
+
+Tokens have their own trade-off. A token that has been issued stays valid until it expires, so logging someone out or removing a permission at once needs a short expiry, a refresh token, or a small deny-list (which is state again). And a token grows with what you put in it, and travels with every request. Use it for *who you are*, not for *what is in your cart*.
+
+::: {.callout-note}
+# Real example: a React front end with a JWT and a stateless Spring Boot API
+
+A React app logs in once, receives a JWT from an identity provider (Keycloak, Amazon Cognito, Auth0 or your own login endpoint), and sends it on every call as `Authorization: Bearer <token>`, typically from the same `fetch` code you write in [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}.
+
+On the Spring Boot side, Spring Security's **resource server** support checks the token: add `spring-boot-starter-oauth2-resource-server`, set `spring.security.oauth2.resourceserver.jwt.issuer-uri` to the provider, and mark the API as stateless with `sessionCreationPolicy(SessionCreationPolicy.STATELESS)`. No `HttpSession` is ever created, so the instances behind the load balancer share nothing but the provider's public key. The sister wiki's book notes on [Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"} show the same pattern across several services, below.
+:::
+
+::: {.fig-on-white}
+![A bank application on a Kubernetes cluster: JSON Web Tokens retrieved from Keycloak and propagated between the transaction, account and overdraft services, with Kafka events, Prometheus metrics and Jaeger traces.](../images/sysdesign/sister-bank-app-k8s.webp){fig-alt="A bank application on a Kubernetes cluster: JSON Web Tokens retrieved from Keycloak and propagated between the transaction, account and overdraft services, with Kafka events, Prometheus metrics and Jaeger traces" .lightbox width="75%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Book: Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"}
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/stateless-object-storage-light.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 9: files are written to shared object storage such as Amazon S3, so every server can read the avatar that server A saved." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/stateless-object-storage-dark.webp){fig-alt="The Designed to Scale lesson Stateless Services at step 9: files are written to shared object storage such as Amazon S3, so every server can read the avatar that server A saved." .lightbox width="100%"}
+:::
+
+Files are state too: put them in object storage. Step through the avatar case to see why. [Stateless Services, step 9.](https://designed-to-scale.vercel.app/#/stateless/9){.external target="_blank"}
+:::::
+
+# Files are state too
+
+Alice uploads a new avatar. Server A saves `avatar.png` to its own disk and shows it: perfect. Her next page loads from Server B, which has no such file, and she sees a broken image.
+
+Files belong in **shared object storage**: Amazon S3, Google Cloud Storage, Azure Blob Storage, or MinIO on your own machines. Every server writes there and reads from there, and the files are durable even when every server is replaced. Large files are then often served directly to the browser from the storage or a [CDN](content-delivery.qmd), without passing through the application at all. The page [Files and media](files-and-media.qmd) goes deeper.
+
+# Try it: three ways to keep a session
+
+The cell follows 300 users across six requests each. Server A crashes after the third request. It compares sessions kept in each server's memory with no stickiness, sticky sessions, and sessions in a shared store.
+
+::: {.code-unit #ex-sd02-2 data-id="Ex#SD02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Where the session lives: in memory, sticky, or in Redis</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sessions</span> <span class="code-unit-tag">sticky</span> <span class="code-unit-tag">failover</span></div>
+</div>
+
+[Ex#SD02-2](#ex-sd02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Three servers behind a load balancer. Server A crashes halfway. Where does the session live?
+import random
+
+def run(mode, users=300, requests_per_user=6, crash_at=3, seed=1):
+    rnd = random.Random(seed)
+    servers = ["A", "B", "C"]
+    memory = {s: set() for s in servers}   # sessions kept in each server's memory
+    store = set()                          # shared session store (Redis)
+    alive = set(servers)
+    signed_out = set()                     # users who lost their session at least once
+    for step in range(requests_per_user):
+        if step == crash_at:               # server A crashes halfway
+            alive.discard("A"); memory["A"].clear()
+        pool = [s for s in servers if s in alive]
+        for u in range(users):
+            if mode == "sticky":           # the balancer remembers each user's server
+                home = servers[u % 3]
+                s = home if home in alive else pool[u % len(pool)]
+            else:                          # no stickiness: any server
+                s = rnd.choice(pool)
+            if step == 0:                  # first request: the user logs in
+                (store if mode == "shared" else memory[s]).add(u)
+                continue
+            known = u in store if mode == "shared" else u in memory[s]
+            if not known:
+                signed_out.add(u)          # "please log in": the cart is gone
+                if mode != "shared":
+                    memory[s].add(u)       # logs in again, on this server
+    return len(signed_out)
+
+for mode, label in (("local", "in memory"), ("sticky", "sticky"), ("shared", "in Redis")):
+    n = run(mode)
+    print(f"sessions {label:9s}: {n:3d} of 300 users were signed out at least once ({n / 300:.0%})")
+```
+:::
+
+**What to notice.** Without stickiness almost everybody meets a server that does not know them. Sticky sessions help until Server A dies; then the third of the users who were pinned to A lose their session. With a shared store nobody notices the crash. Change `crash_at` to `6` (no crash) and sticky sessions look perfect, which is exactly why they are tempting.
+
+# A checklist for a stateless service
+
+- Sessions live in a shared store (Redis) or in a signed token, never in the server's memory.
+- Uploaded files go to object storage, never to the local disk.
+- Caches inside the process are fine only if losing them costs speed, not correctness.
+- Scheduled jobs run once across the fleet: use a lock in the database or a scheduler outside the service.
+- Configuration comes from the environment, so every copy starts the same way, as in the [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} page of the sister wiki.
+- Any instance can be killed at any moment, and you have tried it.
+
+# Summary
+
+| Approach | Where the state is | Survives a server crash | Load stays even | Cost |
+|---|---|---|---|---|
+| In-memory session | One server's memory | No | No | Nothing, until you scale out |
+| Sticky sessions | One server's memory, pinned by cookie | No | Often not | A setting on the balancer |
+| Shared store | Redis or a database | Yes | Yes | One hop and one more component |
+| Signed token (JWT) | In the request | Yes | Yes | Harder to revoke, bigger requests |
+| Object storage | S3 and friends | Yes | Yes | The standard for files |
+
+# Questions people ask
+
+**Is a stateless service one with no database?** No. The *service* is stateless; the *system* is not. State is moved to a place built to keep it safely and share it: a database, Redis, object storage.
+
+**Are sticky sessions always wrong?** They are acceptable for a small application with a few servers, and useful for WebSockets, where a long connection naturally stays on one server. Just do not rely on them to keep data safe.
+
+**Redis is now a single point of failure, isn't it?** It is one more thing that must be redundant: a replica with automatic failover, or a managed service. See [Redundancy and failover](redundancy-and-failover.qmd) and [Replication](replication.qmd).
+
+**What does this mean for an LLM application?** A chat assistant is stateful from the user's point of view: it remembers the conversation. The model server should not hold it. Keep the conversation history in a store and send it with each request, which is also why long conversations cost more, as [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd) explains.
 
 # See also
 
-- [Health checks and failover](health-checks-and-failover.qmd)
-- [Caching](caching.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd), why stateless matters.
+- [Caching](caching.qmd), the next page.
+- [Health checks and failover](health-checks-and-failover.qmd), sticky sessions seen from the balancer.
+- [Authentication](authentication.qmd), more on sessions and tokens.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: statelessness as a REST constraint.
+- [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"} and [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: the controllers that should keep nothing between requests.
+- [Spring MVC](https://albertprofe.dev/spring/spring-mvc.html){.external target="_blank"} and [Spring Servlets](https://albertprofe.dev/spring/spring-servlets.html){.external target="_blank"}: where the `HttpSession` comes from.
+- [Spring Boot: Data](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: SQL and NoSQL, including key-value stores.
+- [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}: the front end that sends the token.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: S3 and Cognito in a real architecture.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} and book notes on [Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Stateless Services](https://designed-to-scale.vercel.app/#/stateless/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design a Load Balancer](https://www.vidya-bodha.com/articles/design-a-load-balancer){.external target="_blank"}, sticky sessions via Redis, and [Vidya: A Complete Guide to Redis](https://www.vidya-bodha.com/articles/a-complete-guide-to-redis){.external target="_blank"}.
+- [Spring Session reference](https://docs.spring.io/spring-session/reference/){.external target="_blank"}.
+- [Spring Security: OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html){.external target="_blank"}.
+- [The Twelve-Factor App: Processes](https://12factor.net/processes){.external target="_blank"}, "execute the app as one or more stateless processes".
+- [JWT introduction](https://jwt.io/introduction){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::
