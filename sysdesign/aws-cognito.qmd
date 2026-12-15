@@ -1,0 +1,345 @@
+---
+title: "AWS Cognito"
+subtitle: "Sign-in, tokens and AWS credentials, managed by AWS"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+---
+
+::: {.column-page-right}
+![](../images/sysdesign/aws-cognito-user-pool-flow.webp){fig-alt="Amazon Cognito user pool: a web or mobile app talks to the user pool through OIDC and the API; the user pool is linked to identity providers over OAuth, OIDC and SAML." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Diagram: [AWS, Common Amazon Cognito scenarios](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-scenarios.html){.external target="_blank"}
+:::
+
+# Login, again, for every app
+
+Every course project reaches the same week: users must sign up, confirm their email, log in, reset a forgotten password, and maybe "Sign in with Google". Then the API must know who is calling, and the React app must upload a file to S3 without holding AWS keys. Each of these is a solved problem, and each is easy to get wrong. Building them again for every app costs weeks and adds risk.
+
+**Amazon Cognito** is the managed answer on AWS. It keeps the user directory, runs sign-up and sign-in, federates with Google and company identity providers, issues signed tokens that your API can check, and can hand the app temporary AWS credentials. This page is the AWS form of [Authentication](authentication.qmd) and of the roles part of [Authorization](authorization.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A hotel reception. You show your ID once at check-in; that is the login. The receptionist gives you a key card that opens your room and the gym until checkout; that is the token. You do not show your ID at every door, and the doors do not call reception: they read the card. When you check out, the card stops working. If you want to pay with your company's account, the hotel checks with the company first; that is federation.
+:::
+
+# Two parts: user pools and identity pools
+
+Cognito has two main components, and the names are easy to mix up.
+
+- A **user pool** is a user directory. It provides sign-up and sign-in for web and mobile apps, directly or through a third-party identity provider, and after a successful sign-in returns **tokens** to the app.
+- An **identity pool** gives users **temporary AWS credentials**, so that the app can call AWS services such as S3 or DynamoDB directly. It accepts guest users and federation through identity providers, including a Cognito user pool.
+
+![](../images/sysdesign/aws-cognito-user-and-identity-pool.webp){fig-alt="A Cognito user pool and an identity pool together: the app authenticates with the user pool, which can use social sign-in, OIDC, SAML or custom providers, and gets tokens; the app exchanges the tokens with the identity pool for AWS credentials and uses them to access other AWS services such as S3, Lambda and DynamoDB." .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Diagram: [AWS, Common Amazon Cognito scenarios](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-scenarios.html){.external target="_blank"}
+:::
+
+Most applications that protect their own API need only a user pool. Add an identity pool when the browser or mobile app must reach AWS services itself, for example to upload straight to S3.
+
+# Managed login, the hosted UI and OAuth 2.0
+
+A user pool can host the login pages for you. After you configure a domain for the user pool, Cognito provides a hosted web UI for sign-up and sign-in. AWS now calls the newer version **managed login**; the older **classic hosted UI** is still available, and a user pool domain uses one or the other. The classic hosted UI is the one in the Lite feature plan.
+
+The app sends the user to that page, the user signs in there, and the browser comes back to the app with an **authorization code**. The app exchanges the code for tokens. This is the OAuth 2.0 **authorization code grant**, which AWS calls the most secure grant; for public clients such as single-page apps, AWS recommends it with **PKCE**. The **client credentials** grant is for machine-to-machine calls, where no user is involved.
+
+The sister wiki compares the two approaches in the IFCD0210 course: a ready-made login page hosted by AWS, or a custom login page built with Amplify or the SDKs.
+
+![](../images/sysdesign/sister-cognito-hostedui-customui.webp){fig-alt="A comparison table of Cognito Custom UI and Cognito Hosted UI: the custom UI is a login interface you build yourself with Amplify or SDKs, for full control over look and functionality; the hosted UI is a ready-made login page hosted by AWS, quick to set up and good for standard login with social logins or SSO." .lightbox width="85%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-25/ifcd0210-backlog-product-25.html){.external target="_blank"}
+:::
+
+The same course notes show the hosted UI URLs of a React app running on localhost: the login URL carries the client id, the redirect URI, `response_type=code` and a PKCE `code_challenge`; after login the app receives `?code=`, and logout goes through the Cognito `/logout` endpoint.
+
+![](../images/sysdesign/sister-cognito-hostedui-urls.webp){fig-alt="Hosted UI URLs of a React app on localhost: the home URL, the Cognito login URL with client_id, code_challenge, code_challenge_method S256, redirect_uri, response_type code, scope and state, the home URL after login with a code parameter, the Cognito logout URL with logout_uri, and the logout redirect." .lightbox width="75%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-25/ifcd0210-backlog-product-25.html){.external target="_blank"}
+:::
+
+# Three tokens: ID, access and refresh
+
+After sign-in the app holds three tokens:
+
+| Token | What it says | Used for | Lifetime |
+|---|---|---|---|
+| **ID token** | Who the user is: `sub`, email, name, `cognito:groups` | The app's own display of the user | 5 minutes to 1 day, per app client |
+| **Access token** | What the caller may do: `scope`, groups | Calling APIs, including Cognito's own user operations | 5 minutes to 1 day, per app client |
+| **Refresh token** | Nothing readable: a secret handle | Getting new ID and access tokens without signing in again | 30 days by default, 60 minutes to 10 years |
+
+ID and access tokens are **JWTs**: three base64url parts, header, payload and signature, signed by Cognito with RS256. Anyone can read the payload; only the signature proves it came from Cognito. A server checks the signature against the user pool's public keys, the issuer (`iss`), the expiry (`exp`) and `token_use`, so that an ID token is not accepted where an access token is expected. The refresh token is never sent to APIs.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    U["User in the browser"] -->|"sign in"| M["Managed login<br/>or custom UI"]
+    M --> UP["Cognito user pool"]
+    UP -->|"ID, access, refresh tokens"| A["React or mobile app"]
+    A -->|"access token"| API["API: checks the JWT"]
+    A -->|"refresh token"| UP
+    A -->|"tokens"| IP["Identity pool"]
+    IP -->|"temporary AWS credentials"| S3[("S3, DynamoDB")]
+```
+
+# Groups, roles and scopes
+
+A user pool can have **groups**, such as readers, contributors and editors. The groups a user belongs to appear in the `cognito:groups` claim of the ID and access tokens, so the API can decide from the token which role the user has. A group can also have an **IAM role**; when a user is in several groups, the group with the better (lower) **precedence** decides the role. For APIs, **scopes** on the access token, from resource servers you define, say what the caller may do, and API Gateway can check them with a JWT authorizer.
+
+Groups are a starting point for roles, not the whole of authorization. Whether a teacher may edit *this* grade is still checked against the data, as on [Authorization](authorization.qmd).
+
+# Federation: Google, Apple, SAML and OIDC
+
+Users can sign in directly, or through a third-party identity provider. Cognito user pools federate with social providers (Google, Facebook, Login with Amazon, Sign in with Apple) and with SAML and OIDC providers, such as a company's Microsoft Entra ID. Cognito handles the exchange with the provider and issues your app the same user pool tokens either way, so the backend checks one kind of token whatever the sign-in method.
+
+# Lambda triggers
+
+Cognito can call your own **Lambda function** at points in the user lifecycle. A few examples:
+
+| Trigger | What it can do |
+|---|---|
+| Pre sign-up | Accept or deny a sign-up; confirm users automatically |
+| Post confirmation | Welcome messages, logging |
+| Pre authentication | Checks before sign-in |
+| Post authentication | Log sign-ins for analytics |
+| Pre token generation | Add or remove claims in ID and access tokens |
+| Migrate user | Move users from an old directory at first sign-in |
+| Custom message | Customise or translate emails and SMS messages |
+| Custom authentication | Define, create and verify your own challenges |
+
+The function must answer within 5 seconds; AWS says this timeout cannot be changed.
+
+# Pricing and limits at a glance
+
+- User pools have three **feature plans**: **Lite** (basic sign-up and sign-in, classic hosted UI), **Essentials** (the default for new user pools, with managed login and passkeys) and **Plus** (adds threat protection such as adaptive authentication and compromised-credentials checks).
+- Lite and Essentials have a free tier of **10,000 monthly active users** per month; federated SAML and OIDC users have a free tier of 50. Plus has no free tier.
+- **Identity pools** are provided at no charge.
+- Default quotas include 1,000 user pools per Region, 1,000 app clients per user pool, 10,000 groups per user pool and 100 groups per user.
+
+Prices change; the [Cognito pricing page](https://aws.amazon.com/cognito/pricing/){.external target="_blank"} is the source of truth.
+
+# Real example: a Spring Boot resource server and a React sign-in
+
+A Spring Boot API that receives Cognito access tokens only needs the user pool as its issuer. Spring Security downloads the signing keys, and checks the signature, issuer and expiry on every request:
+
+~~~properties
+spring.security.oauth2.resourceserver.jwt.issuer-uri=https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_AbCdEfGhI
+~~~
+
+~~~java
+@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity
+class ApiSecurity {
+    @Bean
+    SecurityFilterChain api(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(a -> a
+                .requestMatchers("/api/public/**").permitAll()
+                .anyRequest().authenticated())
+            .oauth2ResourceServer(o -> o.jwt(jwt -> jwt.jwtAuthenticationConverter(cognitoGroups())));
+        return http.build();
+    }
+
+    // cognito:groups ["teachers"] becomes the authority ROLE_teachers
+    JwtAuthenticationConverter cognitoGroups() {
+        JwtGrantedAuthoritiesConverter groups = new JwtGrantedAuthoritiesConverter();
+        groups.setAuthoritiesClaimName("cognito:groups");
+        groups.setAuthorityPrefix("ROLE_");
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(groups);
+        return converter;
+    }
+}
+
+@RestController
+class GradesController {
+    @PreAuthorize("hasRole('teachers')")
+    @PutMapping("/api/grades/{id}")
+    void edit(@PathVariable Long id, @RequestBody GradeUpdate update) { /* ... */ }
+}
+~~~
+
+Spring Cloud AWS also has a Cognito integration that configures the token decoder and validators from `spring.cloud.aws.security.cognito.user-pool-id` and `app-client-id`.
+
+On the React side, the sister course built a custom UI with the AWS SDK and a hosted UI with an OIDC client. Amplify UI offers a ready-made `Authenticator` for the custom UI approach; the library keeps the tokens and refreshes them, and each call to the API sends the access token:
+
+~~~jsx
+import { Authenticator } from "@aws-amplify/ui-react";
+import { fetchAuthSession } from "aws-amplify/auth";
+import "@aws-amplify/ui-react/styles.css";
+
+async function loadGrades() {
+  const { tokens } = await fetchAuthSession();
+  const res = await fetch("/api/grades", {
+    headers: { Authorization: `Bearer ${tokens?.accessToken}` },
+  });
+  return res.json();
+}
+
+export default function App() {
+  return (
+    <Authenticator>
+      {({ signOut, user }) => (
+        <main>
+          <p>Signed in as {user?.signInDetails?.loginId}</p>
+          <button onClick={signOut}>Sign out</button>
+        </main>
+      )}
+    </Authenticator>
+  );
+}
+~~~
+
+The sister wiki's [IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-26/ifcd0210-backlog-product-26.html){.external target="_blank"} for 2026 has the "AWS Cognito Auth" sessions with the course repositories, and [IFCD0210 Sprint Backlog](https://albertprofe.dev/ifcd0210-25/ifcd0210-backlog-sprint-25.html){.external target="_blank"} covers the hosted UI and custom UI sprints.
+
+![](../images/sysdesign/sister-cognito-react-architecture.webp){fig-alt="A React frontend signs in with an AWS Cognito user pool and receives an access token and an ID token; it then calls an API through API Gateway WebSocket access with the Authorization header, the request is routed to the chat server, and the server validates the token with the Cognito user pool before serving results." .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-24/ifcd0210backlog-product-24.html){.external target="_blank"}
+:::
+
+# Try it: read what a Cognito token says
+
+The cell builds sample ID and access tokens shaped like Cognito's, decodes their payloads with base64 and json, and applies two checks a server makes before trusting the claims: `token_use` and `exp`. The signature is not checked here; a real server always checks it.
+
+::: {.code-unit #ex-sd08-4 data-id="Ex#SD08-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Decoding Cognito ID and access tokens</div>
+<div class="code-unit-tags"><span class="code-unit-tag">AWS Cognito</span> <span class="code-unit-tag">JWT</span> <span class="code-unit-tag">groups</span></div>
+</div>
+
+[Ex#SD08-4](#ex-sd08-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Decode the payload of three Amazon Cognito tokens. Decoding is not verifying.
+import base64, json
+
+def b64url(obj):
+    return base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=").decode()
+
+def make_token(header, payload):           # builds a sample token; Cognito signs it with RS256
+    return b64url(header) + "." + b64url(payload) + "." + "signature-not-checked-here"
+
+def decode_payload(token):
+    part = token.split(".")[1]
+    part += "=" * (-len(part) % 4)          # base64url padding is left out of JWTs
+    return json.loads(base64.urlsafe_b64decode(part))
+
+H = {"kid": "1234example=", "alg": "RS256"}
+iat = 1797000000
+id_token = make_token(H, {"sub": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cognito:groups": ["teachers"],
+    "email": "laia@example.com", "email_verified": True, "cognito:username": "laia",
+    "iss": "https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_example", "aud": "appclient1",
+    "token_use": "id", "auth_time": iat, "iat": iat, "exp": iat + 3600})
+access_token = make_token(H, {"sub": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cognito:groups": ["teachers"],
+    "client_id": "appclient1", "username": "laia", "scope": "openid email profile",
+    "iss": "https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_example",
+    "token_use": "access", "auth_time": iat, "iat": iat, "exp": iat + 3600})
+
+for name, tok in [("ID token", id_token), ("Access token", access_token)]:
+    p = decode_payload(tok)
+    print(f"{name}: {len(tok)} characters, three parts separated by dots")
+    print(json.dumps(p, indent=2))
+    print()
+
+def check(payload, now, expected_use):
+    if payload.get("token_use") != expected_use:
+        return f"rejected: token_use is {payload.get('token_use')}, expected {expected_use}"
+    if now >= payload["exp"]:
+        return "rejected: expired"
+    return "claims look right (signature still has to be checked)"
+
+now = iat + 600
+print("ID token used as an ID token:      ", check(decode_payload(id_token), now, "id"))
+print("Access token used as an ID token:  ", check(decode_payload(access_token), now, "id"))
+print("ID token two hours later:          ", check(decode_payload(id_token), iat + 7200, "id"))
+
+groups = decode_payload(access_token).get("cognito:groups", [])
+print("\nGroups in the access token:", groups, "-> may edit grades:", "teachers" in groups)
+```
+:::
+
+The payload is plain JSON in base64url: the email and groups are readable by anyone who holds the token, so a token must never carry a secret. The two tokens differ in purpose. The ID token describes the user (`email`, `aud`); the access token is for APIs (`scope`, `client_id`). Both carry `cognito:groups`, which is how a role reaches the API. The checks reject the access token when an ID token is expected, and reject a token after its expiry. Decoding alone proves nothing, because anyone can write these claims; the signature is what a server verifies. Try adding `"admins"` to the groups and running again.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| User pool | User directory, sign-in, tokens | Use it to protect your own API |
+| Identity pool | Temporary AWS credentials | Add it when the app calls AWS directly |
+| Managed login and hosted UI | Login pages hosted by Cognito | Start here; custom UI only if needed |
+| Authorization code with PKCE | The code is exchanged for tokens | The grant for web and mobile apps |
+| ID token | Who the user is | Show the user in the app |
+| Access token | Scopes and groups | Send it to APIs |
+| Refresh token | New tokens without signing in | Keep it safe; 30 days by default |
+| Groups | Roles in `cognito:groups` | Map them to authorities; check objects in data |
+| Federation | Google, Apple, SAML, OIDC | Same user pool tokens either way |
+| Lambda triggers | Your code in the user lifecycle | Customise sign-up, tokens, messages |
+| Pricing | Plans by monthly active users | Lite and Essentials free to 10,000 |
+
+# Questions people ask
+
+**User pool or identity pool?** User pool to sign users in and protect your API. Identity pool to give the app temporary AWS credentials. Many apps use only the first.
+
+**Should the API accept the ID token?** Send the access token to APIs; it carries scopes and is meant to authorize API operations. Check `token_use` either way.
+
+**Hosted UI or custom UI?** Managed login is quick, secure and maintained by AWS. A custom UI gives full control over design, at the cost of building and maintaining it.
+
+**Can I log a user out everywhere?** Revoke the refresh token. Access and ID tokens already issued stay valid until they expire, so keep them short.
+
+**Is Cognito the only choice?** No. Keycloak, Auth0 and others do the same job. On AWS, Cognito integrates with API Gateway, AppSync and IAM.
+
+# See also
+
+- [Authentication](authentication.qmd), passwords, sessions and tokens in general.
+- [Authorization](authorization.qmd), roles, scopes and checks on objects.
+- [Encryption and secrets](encryption-and-secrets.qmd), the signatures behind tokens.
+- [Service discovery and gateways](service-discovery-and-gateways.qmd#on-aws-amazon-api-gateway), API Gateway as a front door that checks tokens.
+- [Databases on AWS](databases-on-aws.qmd), the other AWS services an identity pool can open.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-26/ifcd0210-backlog-product-26.html){.external target="_blank"} (2026): the "AWS Cognito Auth" sessions, user pool setup and the course repositories.
+- [IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-25/ifcd0210-backlog-product-25.html){.external target="_blank"} (2025): user pools and identity pools, hosted UI and custom UI.
+- [IFCD0210 Sprint Backlog](https://albertprofe.dev/ifcd0210-25/ifcd0210-backlog-sprint-25.html){.external target="_blank"} (2025): the sprint "auth: Cognito React & Security Boot".
+- [IFCD0210 Product Backlog](https://albertprofe.dev/ifcd0210-24/ifcd0210backlog-product-24.html){.external target="_blank"} (2024): login with Cognito in React, and Amplify deployment.
+- [Lab#RE05-2: chat: backend](https://albertprofe.dev/reactjs/rjslab5-2.html){.external target="_blank"}: authentication for a chat backend with Cognito or IAM.
+- [Lab#RE06-1: healthyFood Restaurant](https://albertprofe.dev/reactjs/rjslab6-1.html){.external target="_blank"}: deploying a React app with AWS Amplify.
+- [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"}: JWT and role-based access with Spring Security.
+- [Lab#SB08-2: Vaadin](https://albertprofe.dev/springboot/sblab8-2.html){.external target="_blank"}: Spring Security in a Spring Boot application.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the AWS account where Cognito lives.
+
+**Elsewhere**
+
+- [AWS: Common Amazon Cognito scenarios](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-scenarios.html){.external target="_blank"}, the source of the diagrams.
+- [AWS: User pools](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools.html){.external target="_blank"} and [identity pools](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-identity.html){.external target="_blank"}.
+- [AWS: Managed login](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-managed-login.html){.external target="_blank"} and [OAuth 2.0 grants](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints-oauth-grants.html){.external target="_blank"}.
+- [AWS: User pool JSON web tokens](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-with-identity-providers.html){.external target="_blank"}.
+- [AWS: Groups](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-user-groups.html){.external target="_blank"} and [Lambda triggers](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-working-with-lambda-triggers.html){.external target="_blank"}.
+- [AWS: Feature plans](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-sign-in-feature-plans.html){.external target="_blank"}, [Cognito pricing](https://aws.amazon.com/cognito/pricing/){.external target="_blank"} and [quotas](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html){.external target="_blank"}.
+- [Spring Security: OAuth2 resource server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html){.external target="_blank"} and [Spring Cloud AWS: OAuth2 with Cognito](https://docs.awspring.io/spring-cloud-aws/docs/current/reference/html/index.html#oauth2-with-cognito){.external target="_blank"}.
+- [Amplify UI: Authenticator](https://ui.docs.amplify.aws/react/connected-components/authenticator){.external target="_blank"}.
+
+::: {.shot-credit}
+Diagrams: [Amazon Cognito documentation](https://docs.aws.amazon.com/cognito/latest/developerguide/){.external target="_blank"}, linked under each image.
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::
