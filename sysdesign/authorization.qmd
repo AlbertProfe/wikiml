@@ -1,20 +1,257 @@
 ---
 title: "Authorization"
 subtitle: "What someone may see or do"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/authz-hero-light.webp){fig-alt="The Designed to Scale lesson Authorization at step 2: check ownership on every request; the lookup for invoice 1043 is scoped to the caller's organisation, so Eve from another company gets 404 Not Found." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/authz-hero-dark.webp){fig-alt="The Designed to Scale lesson Authorization at step 2: one check in the frontend; the Delete button is hidden for students, but the API accepts DELETE from anyone who calls it directly." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Roles and scopes.
-- Per-tenant data, checked everywhere.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Authorization](https://designed-to-scale.vercel.app/#/authorization/2){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The hidden button
+
+A school platform hides the "Delete course" button from students. A curious student opens the browser's developer tools, copies the request a teacher would send, and runs it. The course is gone. Then the same student changes the number in `/api/grades/1042` to `1043` and reads a classmate's grades.
+
+Both bugs are **authorization** failures: [authentication](authentication.qmd) proved who the student is, and nobody checked what they were allowed to do. Broken access control is the first item of the OWASP Top 10, and it is almost always this simple: a check that is missing on the server.
+
+::: {.callout-tip}
+# Everyday example
+
+A school building. Every student card opens the main door; that is authentication. The staff room opens only for teachers, the server room only for the technician, and a teacher's key opens their own classrooms, not every classroom. The porter at each door checks the card *at that door*; a sign saying "staff only" is not a lock.
+:::
+
+# Check on the server, on every request
+
+Hiding a button is user interface, not security. Every request that changes or reveals something must be checked **on the server**, where the client cannot skip it. Two questions, every time:
+
+1. **May this kind of user do this kind of action?** May a student delete a course?
+2. **May this user do it to *this* object?** May Bob read invoice 1043, or only his own?
+
+The second question is the one that is forgotten. Guessing an id and getting someone else's data is called **IDOR** (insecure direct object reference). The cure is to load objects *through* the user's ownership, not by id alone: `findByIdAndOwnerId(id, user)` instead of `findById(id)`, and answer **404** when it does not belong to them, so the id's existence is not revealed either.
+
+# Roles, then policies
+
+The usual first model is **RBAC** (role-based access control): users get roles (student, teacher, admin) and roles get permissions (`course:delete`). It is simple to understand and to audit.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authz-roles-light.webp){fig-alt="The Designed to Scale lesson Authorization at step 5: role-based access control inside Acme; the roles viewer, accountant, approver and admin, where Alice the accountant can edit invoices but not approve them." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authz-roles-dark.webp){fig-alt="The Designed to Scale lesson Authorization at step 5: role-based access control; users get roles such as student, teacher and admin, and roles get permissions, which is easy to audit." .lightbox width="100%"}
+:::
+
+Roles: viewer, accountant, approver, admin. [Authorization, step 5.](https://designed-to-scale.vercel.app/#/authorization/5){.external target="_blank"}
+:::::
+
+Roles break when the rules depend on the data. "A teacher may edit grades, but only for their own groups, and only until the term closes" is not a role; it is a rule about attributes of the user, the object and the moment. That is **ABAC** (attribute-based access control), usually written as **policies** in one place: in code, or in a policy engine such as Open Policy Agent or AWS Cedar, so that the rules are tested and audited like the rest of the system. Google's Zanzibar paper describes a third family, **relationship-based** access (ReBAC), where permissions follow a graph: "can view if member of a group that owns the folder".
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authz-policy-light.webp){fig-alt="The Designed to Scale lesson Authorization at step 7: decide in one place; each service asks a policy service whether Alice may edit invoice 1042 and enforces the answer, with the rules tested like code and every decision logged." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authz-policy-dark.webp){fig-alt="The Designed to Scale lesson Authorization at step 7: policies; a rule such as teachers may edit grades only for their own groups and only until the term closes is written once as a policy and checked on every request." .lightbox width="100%"}
+:::
+
+Rules in one place, asked by every service. [Authorization, step 7.](https://designed-to-scale.vercel.app/#/authorization/7){.external target="_blank"}
+:::::
+
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    R["Request with token"] --> G["Gateway: authenticated?"]
+    G --> S["Service"]
+    S --> P{"Policy: may this user<br/>do this to this object?"}
+    P -->|"no, not theirs"| N["404 not found"]
+    P -->|"no, not allowed"| F["403 forbidden"]
+    P -->|"yes"| D[("Query filtered<br/>by owner or tenant")]
+```
+
+# Multi-tenant data
+
+A product that serves many schools or companies (tenants) has one rule above all: one tenant must never see another's data. Put the tenant id on every row and every query, take it from the authenticated token (never from a request parameter), and add a second wall in the database: PostgreSQL **row-level security** filters rows by the current tenant even when a query forgets the `WHERE`. Larger customers sometimes get their own schema or database, the same choice as in [Sharding](sharding.qmd).
+
+# Least privilege
+
+Every user, service and key gets only the permissions it needs, for the time it needs them. The reporting service has a read-only database user; a CI job can deploy one app, not delete the account; an admin action needs a second confirmation and leaves an audit log. Most breaches start with one stolen credential; least privilege decides how far it goes.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authz-least-privilege-light.webp){fig-alt="The Designed to Scale lesson Authorization at step 9: least privilege; the reports service gets a read-only account that sees only the invoices view, and each service has its own credentials." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authz-least-privilege-dark.webp){fig-alt="The Designed to Scale lesson Authorization at step 9: least privilege; the reporting service gets a read-only database user and each key only the permissions it needs, so one stolen credential reaches little." .lightbox width="100%"}
+:::
+
+How far does one stolen key reach? [Authorization, step 9.](https://designed-to-scale.vercel.app/#/authorization/9){.external target="_blank"}
+:::::
+
+Between services, the same rules apply: a service checks the caller's identity (tokens with scopes, or mutual TLS), not just "the request came from inside the network". The sister wiki's [Linux Lab#LI03-1: Manage users and groups](https://albertprofe.dev/linux/lilab03-1.html){.external target="_blank"} is least privilege on a single machine: users, groups and file permissions.
+
+# Machine learning: per-tenant retrieval and agent tools
+
+AI features add two new places to forget authorization. In [retrieval-augmented generation](../rag/rag-retrieval.qmd), the vector search must be filtered by the user's tenant and permissions *before* the documents reach the model; a model cannot be trusted to "not mention" a document it was given. And an agent that calls tools acts with the permissions you give it: give each tool the user's own rights, not an admin key, and require confirmation for actions that change things, as on [Guardrails and safety](../aidev/guardrails-and-safety.qmd).
+
+::: {.callout-note}
+# Real example: Spring Security method security
+
+Coarse rules go in the filter chain; rules about an object go on the method that loads it. With method security enabled, `@PreAuthorize` expressions run before the method:
+
+~~~java
+@Configuration
+@EnableMethodSecurity
+class AccessConfig {
+    @Bean
+    SecurityFilterChain web(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(a -> a
+                .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasRole("ADMIN")
+                .requestMatchers("/api/**").authenticated())
+            .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()));
+        return http.build();
+    }
+}
+
+@Service
+class GradeService {
+    private final GradeRepository grades;
+    GradeService(GradeRepository grades) { this.grades = grades; }
+
+    @PreAuthorize("hasRole('TEACHER') and @groups.teaches(authentication.name, #groupId)")
+    public void edit(Long groupId, Long gradeId, int mark) { /* ... */ }
+
+    public Grade mine(Long gradeId, Student me) {
+        return grades.findByIdAndStudentId(gradeId, me.getId())       // ownership in the query
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+}
+~~~
+
+The sister wiki's [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"} asks for role-based access with Spring Security; [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"} covers the derived queries such as `findByIdAndStudentId`.
+:::
+
+# Try it: a naive check and a policy
+
+The cell runs the same requests against two versions of an invoice API: a naive one that checks only the user's role, and one with a policy that checks the tenant of each invoice first and the role second.
+
+::: {.code-unit #ex-sd08-2 data-id="Ex#SD08-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A naive check and a policy, request by request</div>
+<div class="code-unit-tags"><span class="code-unit-tag">authorization</span> <span class="code-unit-tag">IDOR</span> <span class="code-unit-tag">multi-tenant</span></div>
+</div>
+
+[Ex#SD08-2](#ex-sd08-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Two tenants, three roles, one endpoint. Who may do what?
+INVOICES = {1042: {"org": "acme", "amount": 900}, 1043: {"org": "acme", "amount": 25_000},
+            2001: {"org": "globex", "amount": 400}}
+USERS = {"alice": {"org": "acme", "role": "accountant"}, "carol": {"org": "acme", "role": "approver"},
+         "dan": {"org": "acme", "role": "viewer"}, "eve": {"org": "globex", "role": "approver"}}
+ROLES = {"viewer": {"view"}, "accountant": {"view", "edit"}, "approver": {"view", "edit", "approve"}}
+
+def naive(user, action, invoice_id):            # checks the role, forgets the owner
+    return action in ROLES[USERS[user]["role"]]
+
+def policy(user, action, invoice_id):           # one place for every rule, deny by default
+    u, inv = USERS[user], INVOICES.get(invoice_id)
+    if inv is None or inv["org"] != u["org"]:
+        return "404"                            # not yours: do not even confirm it exists
+    if action not in ROLES[u["role"]]:
+        return "403"                            # yours, but not allowed for your role
+    return "200"
+
+print("user   action    invoice   naive    policy")
+for user, action, inv in [("alice", "edit", 1042), ("alice", "approve", 1042), ("dan", "edit", 1043),
+                          ("carol", "approve", 1043), ("eve", "view", 1042), ("eve", "approve", 1043),
+                          ("eve", "view", 2001)]:
+    print(f"{user:<6} {action:<9} {inv:>7}   {'allow' if naive(user, action, inv) else 'deny':<8} {policy(user, action, inv)}")
+
+leaks = sum(naive("eve", a, i) for i in (1042, 1043) for a in ("view", "edit", "approve"))
+print(f"\nWith role checks only, Eve from Globex can do {leaks} things to Acme invoices.")
+print("Scoping every lookup to the caller's organisation takes that to zero.")
+```
+:::
+
+The naive version gets the roles right and forgets the owner: Eve, an approver at another company, may view, edit and approve Acme's invoices just by trying ids, six actions she should never have. The policy answers 404 for other tenants' invoices, so she cannot even learn which ids exist; 403 for actions her role does not allow inside her own company; and 200 only when both checks pass. Every check is on the server, in one function that can be tested. Try making Eve a viewer, or adding a third company, and see which check stops each request.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Server-side checks | Hidden buttons are not security | Check every request on the server |
+| Object-level checks | May this user touch this object? | Query through ownership; 404 if not theirs |
+| RBAC | Users, roles, permissions | Start here |
+| ABAC and policies | Rules on data and context | One policy layer, tested |
+| ReBAC | Permissions follow relationships | For sharing and folders, Zanzibar-style |
+| Multi-tenant | Never across tenants | Tenant id from the token; row-level security |
+| Least privilege | Only what is needed | Read-only users, scoped keys, audit logs |
+| AI features | Filter before the model | Per-tenant retrieval; tools with user rights |
+
+# Questions people ask
+
+**404 or 403?** 403 when the user may know the object exists but cannot do this; 404 when they should not even learn it exists, as with another tenant's data.
+
+**Should authorization be in the gateway or the service?** Both, for different things. The gateway checks coarse rules (authenticated, scopes); only the service knows who owns the object.
+
+**Roles in the token, or looked up each time?** Roles in a short-lived token are fine. Object ownership must be checked against the data.
+
+**Is row-level security enough on its own?** It is a strong second wall. Keep the checks in the application too, so errors are clear and tested.
+
+**Can the LLM decide what a user may see?** No. Filter the data before the model sees it, and give its tools only the user's own rights.
 
 # See also
 
-- [Authentication](authentication.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Authentication](authentication.qmd), the previous page.
+- [Encryption and secrets](encryption-and-secrets.qmd), the next page.
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), where coarse checks run.
+- [RAG retrieval](../rag/rag-retrieval.qmd), filtering documents by permission.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"}: role-based access with Spring Security.
+- [Linux Lab#LI03-1: Manage users and groups](https://albertprofe.dev/linux/lilab03-1.html){.external target="_blank"}: least privilege on one machine.
+- [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: repository queries with ownership.
+
+**Elsewhere**
+
+- [Designed to Scale: Authorization](https://designed-to-scale.vercel.app/#/authorization/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [OWASP Top 10: Broken Access Control](https://owasp.org/Top10/A01_2021-Broken_Access_Control/){.external target="_blank"}.
+- [Spring Security: Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html){.external target="_blank"}.
+- [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html){.external target="_blank"}.
+- [Open Policy Agent](https://www.openpolicyagent.org/docs/latest/){.external target="_blank"} and [Cedar](https://www.cedarpolicy.com/){.external target="_blank"}.
+- Ruoming Pang et al., [Zanzibar: Google's Consistent, Global Authorization System](https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/){.external target="_blank"} (2019).
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

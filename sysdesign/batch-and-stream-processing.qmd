@@ -1,21 +1,299 @@
 ---
 title: "Batch and stream processing"
 subtitle: "Overnight in big batches, or as events arrive"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/batch-hero-light.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 13: batch and stream together; a stream gives fast approximate counts on a live dashboard while a nightly batch recomputes the exact numbers from the full event log in storage." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/batch-hero-dark.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 13: batch and stream together; a stream gives fast approximate counts on a live dashboard while a nightly batch recomputes the exact numbers from the full event log in storage." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Batch jobs and continuous streams.
-- ML link: offline and online feature computation.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Batch & Stream Processing](https://designed-to-scale.vercel.app/#/batch-stream/13){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Counting views without hurting the shop
+
+A video platform wants "views per video" for creators and a "trending now" list. The first version runs `SELECT video_id, count(*) ... GROUP BY video_id` on the production database every hour. The query reads billions of rows, the database slows down for everyone, and the numbers are an hour old anyway. Analytics does not belong on the database that serves users.
+
+There are two other ways to compute over large amounts of data. **Batch processing** collects the events and computes later, over all of them at once. **Stream processing** computes continuously, as each event arrives. Most real systems use both.
+
+::: {.callout-tip}
+# Everyday example
+
+A school's attendance. The secretary can collect every class register on Friday and count the week's absences in one go: exact, cheap, but a week late. Or each teacher can tick a live sheet as students arrive, so the head of studies sees this morning's absences now, with the odd late arrival fixed later. Friday's count is the batch; the live sheet is the stream.
+:::
+
+# Batch: collect now, compute later
+
+Every event (a view, a click, a purchase) is appended to a log and copied, in files, to cheap storage: object storage such as [S3](files-and-media.qmd), often as Parquet. Once a night, a **batch job** reads the whole day and computes the results: exact counts, reports, training datasets. Batch is simple to reason about, cheap, and easy to rerun: if the job had a bug, fix it and run it again over the same files.
+
+When the data no longer fits through one machine in time, the job is split. **Map**: each worker reads its own chunk of files and counts views per video. **Shuffle**: the counts for the same video are sent to the same worker. **Reduce**: that worker adds them up. Add workers, and the job finishes proportionally faster. That is MapReduce (Dean and Ghemawat, 2004); today Spark, BigQuery, Snowflake and DuckDB do the same behind a SQL interface. Its classic failure is the **hot key**: one viral video sends billions of counts to one reducer. The fixes are combining early (each mapper sums before sending) and splitting hot keys.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/batch-mapreduce-light.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 3: map, shuffle, reduce; each worker counts views in its own chunk of files, counts for the same video are shuffled to the same worker, and that worker adds them up." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/batch-mapreduce-dark.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 3: map, shuffle, reduce; each worker counts views in its own chunk of files, counts for the same video are shuffled to the same worker, and that worker adds them up." .lightbox width="100%"}
+:::
+
+Map, shuffle, reduce: the shape of every big batch job. [Batch & Stream Processing, step 3.](https://designed-to-scale.vercel.app/#/batch-stream/3){.external target="_blank"}
+:::::
+
+# Stream: compute as events arrive
+
+A day late is too late for "trending now", fraud detection or a live dashboard. A **stream processor** (Kafka Streams, Flink, Spark Structured Streaming) reads events from a log such as Kafka as they arrive and keeps running results in memory, saved regularly to **checkpoints** so that a crash does not lose them.
+
+A stream never ends, so "count views" needs a time frame, a **window**: tumbling windows cut time into fixed slices (views per minute), sliding windows overlap (views in the last ten minutes, updated every minute), session windows follow bursts of activity.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/batch-windows-light.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 8: counting in windows; one-minute tumbling windows per video, and a sudden jump between windows is what trending, or fraud, looks like." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/batch-windows-dark.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 8: counting in windows; one-minute tumbling windows per video, and a sudden jump between windows is what trending, or fraud, looks like." .lightbox width="100%"}
+:::
+
+A stream needs a window to count in. Watch the bars move. [Batch & Stream Processing, step 8.](https://designed-to-scale.vercel.app/#/batch-stream/8){.external target="_blank"}
+:::::
+
+The hard part is **time**. A phone in the underground uploads its views two hours late; a flaky network sends the same event twice. Should a late view count for 12:04, when it happened, or for now? Stream processors use **event time** (when it happened, not when it arrived), a **watermark** that decides when a window is complete enough to publish, a policy for stragglers that arrive after it, and an **event id** to drop duplicates. "Exactly once" in streaming means checkpoints plus idempotent writes, not magic.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/batch-late-events-light.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 9: late and duplicate events; views uploaded two hours late and events sent twice are handled with event time, a watermark, a policy for stragglers and an event id to drop duplicates." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/batch-late-events-dark.webp){fig-alt="The Designed to Scale lesson Batch & Stream Processing at step 9: late and duplicate events; views uploaded two hours late and events sent twice are handled with event time, a watermark, a policy for stragglers and an event id to drop duplicates." .lightbox width="100%"}
+:::
+
+Late and twice: the two facts of life of every stream. [Batch & Stream Processing, step 9.](https://designed-to-scale.vercel.app/#/batch-stream/9){.external target="_blank"}
+:::::
+
+When the processor falls behind, its **lag** (events waiting in the log) grows; the answer is to [partition](sharding.qmd) the topic by key and run one consumer per partition, as on [Message queues](message-queues.qmd).
+
+# Batch and stream, together
+
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    E["Events: views, clicks"] --> K["Event log, Kafka"]
+    K --> S["Stream processor"]
+    S --> L["Live counts, seconds old"]
+    K --> F[("Files in object storage")]
+    F --> B["Nightly batch job"]
+    B --> X["Exact counts, a day old"]
+```
+
+Many systems run both: a stream for fast, approximate answers and a nightly batch that recomputes the exact numbers from the full log. This is the **lambda architecture**. Others keep only the stream and, to fix a bug, *replay* the retained log through a new version of the processor: the **kappa architecture** (Jay Kreps, 2014).
+
+| | Batch | Stream |
+|---|---|---|
+| Freshness | Hours | Seconds |
+| Correctness | Exact, all data present | Approximate until late data settles |
+| Complexity | Low | Higher: state, windows, watermarks |
+| Rerun after a bug | Run the job again | Replay the log |
+| Typical tools | Spark, SQL warehouses, DuckDB, Spring Batch | Kafka Streams, Flink, Spark Streaming |
+
+Start with batch unless you clearly need seconds. Add a stream only for the numbers that must be fresh.
+
+# Machine learning: offline and online features
+
+ML systems have the same two clocks. **Offline features** (a user's purchases in the last 90 days, a course's average grade) are computed by batch jobs over the history, and are what the model is trained on. **Online features** (clicks in the last five minutes, the current basket) must be fresh at prediction time and are computed by a stream. A [feature store](../bigdata/feature-stores.qmd) keeps both, and the classic bug is **training-serving skew**: the batch and the stream compute "the same" feature in two codebases that slowly drift apart. Writing the logic once, or computing online features from the same event log that the batch replays, is the cure. The pipelines themselves are in [Data pipelines and quality](../bigdata/data-pipelines.qmd), [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd) and [PySpark and Dask](../bigdata/pyspark-and-dask.qmd); model inference has the same choice, batch scoring overnight or online per request, on [Training versus serving](../mlops/training-versus-serving.qmd).
+
+::: {.callout-note}
+# Real example: Spring Batch for the night, Kafka for now
+
+A nightly **Spring Batch** job reads the day's view events in chunks, counts them, and writes the totals. Each chunk is committed on its own, and a failed job restarts from the last committed chunk:
+
+~~~java
+@Configuration
+class NightlyCounts {
+    @Bean
+    Step countViews(JobRepository jobs, PlatformTransactionManager tx,
+                    ItemReader<ViewEvent> reader, ItemProcessor<ViewEvent, VideoCount> counter,
+                    ItemWriter<VideoCount> writer) {
+        return new StepBuilder("countViews", jobs)
+                .<ViewEvent, VideoCount>chunk(1_000, tx)
+                .reader(reader).processor(counter).writer(writer)
+                .build();
+    }
+
+    @Bean
+    Job nightly(JobRepository jobs, Step countViews) {
+        return new JobBuilder("nightlyViewCounts", jobs).start(countViews).build();
+    }
+}
+~~~
+
+The pieces fit together like this: a scheduler calls the `JobLauncher`, the job runs its steps, each step reads, processes and writes items, and the `JobRepository` records every job and step execution in a database, which is what makes a failed job restartable from where it stopped.
+
+![](../images/sysdesign/spring-batch-architecture.webp){fig-alt="Spring Batch architecture process flow: a job scheduler calls run() on the JobLauncher, which calls execute() on the Job inside a JobExecution; the job executes its Steps, each in a StepExecution with its own execution context, and each step calls read() on an ItemReader, process() on an ItemProcessor and write() on an ItemWriter; the JobLauncher, Job and Steps persist job information through the JobRepository to a database." .lightbox width="90%" fig-align="center"}
+
+::: {.shot-credit}
+Diagram: [TERASOLUNA Batch 5.x guideline](https://terasoluna-batch.github.io/guideline/5.0.0.RELEASE/en/Ch02_SpringBatchArchitecture.html){.external target="_blank"}, [original image](https://terasoluna-batch.github.io/guideline/5.0.0.RELEASE/en/images/ch02/SpringBatchArchitecture/Ch02_SpringBatchArchitecture_Architecture_ProcessFlow.png){.external target="_blank"}
+:::
+
+For the live side, **Spring for Apache Kafka** consumes the same events as they arrive; the event id makes duplicates harmless:
+
+~~~java
+@Component
+class LiveCounter {
+    private final ViewCountRepository counts;
+    LiveCounter(ViewCountRepository counts) { this.counts = counts; }
+
+    @KafkaListener(topics = "views", groupId = "live-counter")
+    void on(ViewEvent event) {
+        if (counts.markSeen(event.id())) {                     // false if this id was seen before
+            counts.increment(event.videoId(), event.minute());  // event time, not arrival time
+        }
+    }
+}
+~~~
+
+Windows, watermarks and state at scale are what Kafka Streams or Flink add on top. The sister wiki's [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} introduces Spring Batch among the tools for large data.
+:::
+
+# Try it: late views, a watermark and the nightly truth
+
+Twenty thousand views of one video over ten minutes. Most arrive within seconds, 2% arrive up to an hour late, and 1% are sent twice. The cell counts views per minute three ways: the nightly batch (all events, duplicates removed), and a stream that publishes each minute 5 seconds or 60 seconds after it ends.
+
+::: {.code-unit #ex-sd07-4 data-id="Ex#SD07-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Per-minute counts: a batch, and a stream with two watermarks</div>
+<div class="code-unit-tags"><span class="code-unit-tag">stream processing</span> <span class="code-unit-tag">windows</span> <span class="code-unit-tag">watermarks</span></div>
+</div>
+
+[Ex#SD07-4](#ex-sd07-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Views of one video arrive late and twice. Batch counts later; a stream counts now.
+import random
+random.seed(11)
+
+events = []                                   # (event id, event time in s, arrival time in s)
+for i in range(20_000):
+    t = random.uniform(0, 600)                # ten minutes of real views
+    delay = random.expovariate(1 / 2)         # most arrive within seconds
+    if random.random() < 0.02:
+        delay += random.uniform(60, 3600)     # a phone in the subway uploads much later
+    events.append((i, t, t + delay))
+    if random.random() < 0.01:
+        events.append((i, t, t + delay + 1))  # a flaky network sends it twice
+
+def per_minute(evts):
+    counts = [0] * 10
+    for _, t, _ in evts:
+        counts[int(t // 60)] += 1
+    return counts
+
+# Batch: next morning, every event has arrived; drop duplicates by id.
+unique = {e[0]: e for e in events}.values()
+batch = per_minute(unique)
+
+def stream(watermark_s):
+    """Publish each minute when arrival time passes the end of the window plus the watermark."""
+    seen, kept, late = set(), [], 0
+    for eid, t, arrived in sorted(events, key=lambda e: e[2]):
+        if eid in seen:
+            continue                          # duplicate, dropped by event id
+        seen.add(eid)
+        window_end = (int(t // 60) + 1) * 60
+        if arrived <= window_end + watermark_s:
+            kept.append((eid, t, arrived))
+        else:
+            late += 1                         # the window was already published
+    return per_minute(kept), late
+
+print("minute   batch (exact)   stream, 5 s wait   stream, 60 s wait")
+s5, late5 = stream(5)
+s60, late60 = stream(60)
+for m in range(10):
+    print(f"{m:>6} {batch[m]:>15,} {s5[m]:>18,} {s60[m]:>19,}")
+print(f"\nDuplicates sent: {len(events) - len(unique):,}, all dropped by id.")
+print(f"Late events left out: {late5:,} with a 5 s watermark, {late60:,} with 60 s.")
+print("The stream answers in seconds and is a little short; the nightly batch is exact.")
+```
+:::
+
+The batch is exact, and a day late. The stream publishes within seconds and is about 2% short in every minute: those are the views that arrived after the window was published. Waiting 60 seconds instead of 5 recovers only a few of them, because most late views are much later than a minute. That is the trade every stream makes between freshness and completeness, and it is why the nightly batch, or a correction of published windows when late data arrives, exists. Duplicates are a different problem with an easy fix: dropping repeated event ids removes all of them. Try a 3600-second watermark.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Analytics on production | Hurts users, still stale | Move it off the serving database |
+| Batch | Collect, then compute over all | The default: simple, exact, rerunnable |
+| MapReduce | Map, shuffle, reduce | Combine early; split hot keys |
+| Stream | Compute as events arrive | Only for numbers that must be fresh |
+| Windows | Tumbling, sliding, session | Count per window |
+| Event time and watermarks | When it happened, when to publish | Decide how long to wait |
+| Duplicates | The same event twice | Drop by event id |
+| Lambda and kappa | Both clocks, or replay the stream | Batch for truth, stream for now |
+| Offline and online features | Training and prediction clocks | One definition, two schedules |
+
+# Questions people ask
+
+**Do I need Kafka to do streaming?** For a real stream with many producers and consumers, a durable log such as Kafka (or a managed equivalent) is the usual base. For a small app, a queue and a consumer that updates counters is already stream processing.
+
+**Is a cron job batch processing?** Yes: a scheduled job over a set of data is a batch. Spring Batch adds chunks, restarts and bookkeeping.
+
+**How late is too late?** It is a business choice. Publish after a short watermark, and either accept the small error or correct the window when late events arrive.
+
+**Can I train a model on a stream?** Some models are updated online, but most are trained in batch on history and serve predictions in real time with fresh online features.
+
+**What is training-serving skew?** The model saw one definition of a feature during training and a slightly different one at prediction time. It is one of the most common silent bugs in ML systems.
 
 # See also
 
-- [Data pipelines](../bigdata/data-pipelines.qmd)
-- [PySpark and Dask](../bigdata/pyspark-and-dask.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), the previous page.
+- [Message queues](message-queues.qmd) and [Pub/Sub and events](pubsub-and-events.qmd), the logs a stream reads.
+- [Storage engines](storage-engines.qmd), row and column storage for analytics.
+- [Feature stores](../bigdata/feature-stores.qmd) and [Data pipelines and quality](../bigdata/data-pipelines.qmd).
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: Spring Batch and the tools for large data.
+- [Spring Boot: Data & DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: where the counts are written.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: S3 and the managed services around it.
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book notes behind this chapter.
+
+**Elsewhere**
+
+- [Designed to Scale: Batch & Stream Processing](https://designed-to-scale.vercel.app/#/batch-stream/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- Jeffrey Dean and Sanjay Ghemawat, [MapReduce: Simplified Data Processing on Large Clusters](https://research.google/pubs/mapreduce-simplified-data-processing-on-large-clusters/){.external target="_blank"} (2004).
+- Tyler Akidau et al., [The Dataflow Model](https://research.google/pubs/the-dataflow-model-a-practical-approach-to-balancing-correctness-latency-and-cost-in-massive-scale-unbounded-out-of-order-data-processing/){.external target="_blank"} (2015), event time, windows and watermarks.
+- Jay Kreps, [Questioning the Lambda Architecture](https://www.oreilly.com/radar/questioning-the-lambda-architecture/){.external target="_blank"} (2014).
+- [Spring Batch reference](https://docs.spring.io/spring-batch/reference/){.external target="_blank"} and [Spring for Apache Kafka reference](https://docs.spring.io/spring-kafka/reference/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Spring Batch diagram: TERASOLUNA Batch 5.x guideline, linked under the image.
+:::

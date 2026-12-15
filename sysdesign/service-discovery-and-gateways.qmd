@@ -1,22 +1,296 @@
 ---
 title: "Service discovery and gateways"
 subtitle: "Finding services when instances come and go"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/discovery-hero-light.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 3: a service registry; every Payments instance registers and sends heartbeats, and Orders asks the registry where payments is and caches the current list." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/discovery-hero-dark.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 3: a service registry; every Payments instance registers and sends heartbeats, and Orders asks the registry where payments is and caches the current list." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Registries and discovery.
-- One front door for everyone outside: the API gateway.
-- ML link: the model gateway.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Service Discovery](https://designed-to-scale.vercel.app/#/service-discovery/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Where is Payments right now?
+
+After the split into [microservices](monolith-versus-microservices.qmd), Orders needs to call Payments. The simplest way is to write the payment servers' addresses in Orders' configuration and spread calls across them. That works for exactly as long as the addresses do not change, and in the cloud they change all the time: the [autoscaler](vertical-versus-horizontal-scaling.qmd) adds and removes instances, every deploy replaces them, a crashed one is swapped out. Instance `10.0.3.7` was Payments five minutes ago; now it is gone, or it is something else.
+
+Two questions follow. Inside the system: how does one service find the *current, healthy* instances of another? At the edge: what single address do browsers and apps call, when the services behind it keep moving? The answers are **service discovery** and the **API gateway**.
+
+::: {.callout-tip}
+# Everyday example
+
+A hospital switchboard. You do not need to know which doctor is on duty tonight or which phone they carry; you call "cardiology" and the switchboard, which knows who signed in for the shift and who went home, puts you through. Doctors sign in when they arrive and sign out when they leave. The front desk at the entrance is the other half: one place where visitors are checked and sent to the right floor.
+:::
+
+# A service registry
+
+A **service registry** keeps the list. Every instance registers itself when it starts and keeps sending **heartbeats**; an instance that misses a few heartbeats is removed. Orders asks the registry "where is payments?" and gets the current list, which it caches for a few seconds so that the registry does not become a bottleneck. Consul, etcd, ZooKeeper and Eureka are registries, and so is Kubernetes, which does this for every service without you writing any code.
+
+Churn becomes harmless: a new instance registers and gets traffic within seconds; a hung one misses its heartbeats and drops out.
+
+**Client-side or server-side?** With client-side discovery, Orders gets the list and picks an instance itself (round robin, least loaded): no extra hop, but every client needs the logic. With server-side discovery, Orders calls one stable name, and a load balancer, or a Kubernetes Service, looks up the instances and forwards the call. Clients stay simple. A third, very common form is **DNS**: looking up `payments.internal` returns the healthy instances, and every language already speaks DNS (with the caveat that DNS answers are cached, sometimes for longer than you would like).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/discovery-client-server-light.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 5: client-side discovery, where Orders gets the list and picks an instance, versus server-side discovery, where Orders calls one stable name and a load balancer or Kubernetes Service forwards the call." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/discovery-client-server-dark.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 5: client-side discovery, where Orders gets the list and picks an instance, versus server-side discovery, where Orders calls one stable name and a load balancer or Kubernetes Service forwards the call." .lightbox width="100%"}
+:::
+
+Who picks the instance: the caller, or a balancer in between? Compare both. [Service Discovery, step 5.](https://designed-to-scale.vercel.app/#/service-discovery/5){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    I1["Payments 1"] -->|"register, heartbeat"| R["Registry"]
+    I2["Payments 2"] -->|"register, heartbeat"| R
+    O["Orders"] -->|"where is payments"| R
+    O -->|"call"| I2
+    C["Apps and browsers"] --> G["API gateway"]
+    G -->|"auth, limits, route"| O
+```
+
+# Ready, not just running
+
+A new instance registers the moment its process starts, often before it has opened its database connections or warmed its caches. The registry hands out its address, and the first requests fail or crawl. The fix is to separate two health checks, as in [Health checks and failover](health-checks-and-failover.qmd):
+
+- **Liveness**: the process is running. If not, restart it.
+- **Readiness**: it can serve requests now. Only then is it listed.
+
+Balancers then ramp a new instance's share up gradually (**slow start**). Shutdown is the mirror image: deregister first, let in-flight requests finish (**draining**), then stop. Kubernetes has all of this built in: readiness and liveness probes, and a grace period for draining.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/discovery-readiness-light.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 8: readiness, slow start and draining; an instance is listed only after its readiness check passes, its share ramps from 10% to 100% over a minute, and on shutdown it deregisters, drains, then stops." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/discovery-readiness-dark.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 8: readiness, slow start and draining; an instance is listed only after its readiness check passes, its share ramps from 10% to 100% over a minute, and on shutdown it deregisters, drains, then stops." .lightbox width="100%"}
+:::
+
+Listed when ready, ramped up slowly, drained before it stops. [Service Discovery, step 8.](https://designed-to-scale.vercel.app/#/service-discovery/8){.external target="_blank"}
+:::::
+
+**What if the registry goes down?** Callers keep using their last known list, so a short outage of the registry changes nothing for traffic. That is why registries are themselves replicated with a [consensus](consensus-and-leaders.qmd) protocol (etcd and Consul use Raft), and why clients cache.
+
+# A service mesh, briefly
+
+Every team ends up rebuilding the same plumbing in every service: discovery, retries, timeouts, mutual TLS, metrics. A **service mesh** (Istio, Linkerd) moves it out of the code into a small proxy, a *sidecar*, next to each instance. Services call `localhost`; the sidecar finds the target, encrypts the call and retries. It is powerful and it is one more system to run; most teams start without one.
+
+# At the edge: the API gateway
+
+Discovery handles calls *between* services. For clients outside, an **API gateway** is the single front door. It terminates TLS ([Encryption and secrets](encryption-and-secrets.qmd)), checks who the caller is ([Authentication](authentication.qmd)), applies [rate limits](rate-limiting.qmd), and routes each path to the right service. Clients never learn the internal layout, so services can be split, merged or moved freely. Different clients often get their own gateway, a **backend for frontend** (BFF), that shapes responses for the mobile app or the web.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/discovery-gateway-light.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 12: an API gateway at the edge authenticates requests, applies rate limits, terminates TLS and routes each path to the right service; clients only know the gateway." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/discovery-gateway-dark.webp){fig-alt="The Designed to Scale lesson Service Discovery at step 12: an API gateway at the edge authenticates requests, applies rate limits, terminates TLS and routes each path to the right service; clients only know the gateway." .lightbox width="100%"}
+:::
+
+One front door for everyone outside. See what it checks. [Service Discovery, step 12.](https://designed-to-scale.vercel.app/#/service-discovery/12){.external target="_blank"}
+:::::
+
+The gateway's jobs come in three layers: a core (authentication, access control, routing, protocol conversion, caching), management (traffic, policies, settings) and monitoring (logs and reports). Gateways grew from hardware load balancers through NGINX-based proxies to full API management products, cloud-based (Amazon API Gateway, Azure API Management), open source (Kong, Tyk, Traefik, NGINX), Kubernetes-focused (Ambassador) or full platforms (Apigee, MuleSoft, IBM API Connect):
+
+![](../images/sysdesign/bytebytego-api-gateway-101.webp){fig-alt="ByteByteGo chart API gateway 101. What an API gateway does: a core layer with request authentication, access authentication, routing, protocol conversion and data cache; a management layer with traffic management, basic settings, policy management and monitoring configuration; a monitoring layer with monitoring logs and reports. How gateways evolved: hardware load balancer, NGINX-based API gateway, full lifecycle API management. Popular products: Amazon API Gateway and Azure, cloud-based; Kong, Tyk and IBM API Connect, on-premises; Ambassador, microservice focused; NGINX, edge gateway; Traefik, developer friendly; Apigee and Tyk, hybrid; MuleSoft and IBM API Connect, API management platforms." .lightbox width="80%" fig-align="center"}
+
+::: {.shot-credit}
+Chart: [ByteByteGo, API Gateway 101](https://bytebytego.com/guides/api-gateway-101/){.external target="_blank"}
+:::
+
+# On AWS: Amazon API Gateway
+
+On AWS, our cloud, the managed front door is **Amazon API Gateway**. Clients reach it over the internet, often through CloudFront; it caches responses, sends metrics and logs to CloudWatch, and forwards each route to Lambda functions, to services on EC2, ECS or EKS, or to any public endpoint.
+
+![](../images/sysdesign/aws-api-gateway-microservices.webp){fig-alt="Amazon API Gateway in front of microservices: mobile clients, websites and partner services reach Amazon CloudFront over the internet; CloudFront forwards to Amazon API Gateway, which uses an API Gateway response cache and sends metrics to Amazon CloudWatch, and routes requests to AWS Lambda, Amazon EC2, Amazon ECS, Amazon EKS or any publicly accessible endpoint." .lightbox width="90%" fig-align="center"}
+
+::: {.shot-credit}
+Diagram: [AWS whitepaper: Implementing Microservices on AWS](https://docs.aws.amazon.com/whitepapers/latest/microservices-on-aws/microservices-on-aws.html){.external target="_blank"}
+:::
+
+| Option | What it is for | Linked page |
+|---|---|---|
+| [REST APIs and HTTP APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html){.external target="_blank"} | Request and response APIs. HTTP APIs are simpler and cheaper; REST APIs add API keys, usage plans, request validation and the response cache | [REST, RPC and GraphQL](rest-rpc-and-graphql.qmd) |
+| [WebSocket APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api.html){.external target="_blank"} | Long-lived two-way connections; API Gateway holds them and routes each message to a backend, which can push back to a connection | [Real-time updates](real-time-updates.qmd) |
+| [AWS AppSync](https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html){.external target="_blank"} | Managed GraphQL: resolvers over DynamoDB, Lambda or HTTP sources, with real-time subscriptions | [REST, RPC and GraphQL](rest-rpc-and-graphql.qmd) |
+
+# The model gateway
+
+AI products add one more gateway: the **model gateway** (or AI gateway). The application calls one internal endpoint; the gateway picks the provider and model, keeps the API keys, applies per-team token budgets, caches, retries on another provider when one is down, and logs cost and latency. It is an API gateway specialised for model calls, and the same discovery and readiness ideas apply to self-hosted model servers behind it. The details are in [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd) and [Load balancing for model serving](load-balancing-for-model-serving.qmd).
+
+::: {.callout-note}
+# Real example: Kubernetes names, Actuator probes and Spring Cloud Gateway
+
+On Kubernetes, discovery is a DNS name. A Service called `payments` is reachable from Orders at `http://payments:8080`, whatever pods are behind it:
+
+~~~java
+@Bean
+RestClient paymentsClient(RestClient.Builder builder) {
+    return builder.baseUrl("http://payments:8080").build();   // the Kubernetes Service name
+}
+~~~
+
+Spring Boot Actuator exposes the two health checks that Kubernetes probes call, and graceful shutdown gives draining:
+
+~~~properties
+management.endpoint.health.probes.enabled=true
+# -> /actuator/health/liveness and /actuator/health/readiness
+server.shutdown=graceful
+spring.lifecycle.timeout-per-shutdown-phase=20s
+~~~
+
+At the edge, **Spring Cloud Gateway** routes paths to services:
+
+~~~java
+@Bean
+RouteLocator routes(RouteLocatorBuilder builder) {
+    return builder.routes()
+            .route("orders",   r -> r.path("/orders/**").uri("http://orders:8080"))
+            .route("payments", r -> r.path("/payments/**").uri("http://payments:8080"))
+            .build();
+}
+~~~
+
+The Service itself is a few lines of YAML, as on the sister wiki's [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} page, and [Lab 5: k8s on Digital Ocean](https://albertprofe.dev/devops/devops-lab-k8sdigitalocean.html){.external target="_blank"} deploys a Spring Boot application behind one.
+:::
+
+![](../images/sysdesign/sister-k8s-service.webp){fig-alt="A Kubernetes Service manifest: kind Service named springdevops, type NodePort, selecting the pods with app springdevops and forwarding TCP port 8080, exposed on node port 30011." .lightbox width="35%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+The `selector` is the discovery: the Service sends traffic to whichever pods carry the label `app: springdevops` and pass their readiness probe, wherever they run.
+
+# Try it: a cached list and a dead instance
+
+Four Payments instances; one dies silently at second 60. The registry removes it after three missed heartbeats (15 seconds). Orders makes 50 calls a second and refreshes its cached list every *TTL* seconds. How many calls go to the dead instance?
+
+::: {.code-unit #ex-sd07-2 data-id="Ex#SD07-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A registry, heartbeats and a cached instance list</div>
+<div class="code-unit-tags"><span class="code-unit-tag">service discovery</span> <span class="code-unit-tag">heartbeats</span> <span class="code-unit-tag">caching</span></div>
+</div>
+
+[Ex#SD07-2](#ex-sd07-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Instances come and go; the caller keeps a cached copy of the registry list.
+import random
+random.seed(5)
+
+HEARTBEAT, MISSES = 5, 3          # heartbeat every 5 s; removed after 3 missed beats
+INSTANCES = ["10.0.3.7", "10.0.4.2", "10.0.5.21", "10.0.6.4"]
+CRASH_AT, DEAD = 60, "10.0.5.21"  # one instance dies silently at second 60
+CALLS_PER_SECOND, END = 50, 180
+
+def registry_view(t):
+    """The registry drops the dead instance after MISSES missed heartbeats."""
+    removed_at = CRASH_AT + HEARTBEAT * MISSES
+    return [i for i in INSTANCES if not (i == DEAD and t >= removed_at)]
+
+def failed_calls(cache_ttl):
+    cached, fetched_at, failures = [], -10**9, 0
+    for t in range(END):
+        if t - fetched_at >= cache_ttl:           # refresh the cached list
+            cached, fetched_at = registry_view(t), t
+        for _ in range(CALLS_PER_SECOND):
+            target = random.choice(cached)        # client-side discovery: pick one
+            if target == DEAD and t >= CRASH_AT:
+                failures += 1                     # it would need a retry on another instance
+    return failures
+
+print(f"One of {len(INSTANCES)} instances dies at t={CRASH_AT}s; the registry notices after {HEARTBEAT * MISSES}s.")
+print("\n cache TTL   failed calls   worst case window")
+for ttl in [1, 5, 15, 30, 60]:
+    print(f"{ttl:>9}s {failed_calls(ttl):>14,} {HEARTBEAT * MISSES + ttl:>16}s")
+print("\nA health check on the caller side, or a retry on another instance, hides most of these.")
+```
+:::
+
+The failed calls come from two delays added together: the time the registry needs to notice (three missed heartbeats) and the time the caller keeps its old list (the TTL). Short TTLs stop helping once the registry is the slower of the two, and long TTLs make the window much longer. In practice the caller also retries a failed call on another instance, with a [timeout](timeouts-and-retries.qmd), so users see few of these. Try `MISSES = 2`, or a shorter `HEARTBEAT`.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Service registry | The current list of healthy instances | Register on start, heartbeat, expire |
+| Client-side discovery | The caller picks an instance | Fewer hops, logic in every client |
+| Server-side discovery | A balancer or Kubernetes Service picks | Simple clients; the usual choice |
+| DNS discovery | A name returns healthy addresses | Mind the DNS cache |
+| Readiness and liveness | Running is not ready | Probe both; list only when ready |
+| Slow start and draining | Ramp up, drain before stopping | Graceful shutdown |
+| Service mesh | Sidecars do the plumbing | Only when many services need it |
+| API gateway | One front door: TLS, auth, limits, routes | Clients know only the gateway |
+| Model gateway | An API gateway for model calls | Keys, budgets, fallbacks, logs |
+
+# Questions people ask
+
+**Do I need a registry on Kubernetes?** No. Services and DNS are the registry, and readiness probes decide who is listed.
+
+**Is an API gateway the same as a load balancer?** It includes one, and adds routing by path, authentication, rate limits and response shaping. A load balancer alone only spreads traffic.
+
+**Should every service go through the gateway?** No: only calls from outside. Calls between services use discovery directly (or a mesh).
+
+**What is a backend for frontend?** A gateway for one kind of client, for example the mobile app, that combines and trims responses for it.
+
+**Where do model API keys live?** In the model gateway or a [secrets manager](encryption-and-secrets.qmd), never in each application.
 
 # See also
 
-- [Load balancing](load-balancing.qmd)
-- [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Monolith versus microservices](monolith-versus-microservices.qmd), the previous page, and [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), the next.
+- [Load balancing](load-balancing.qmd) and [Health checks and failover](health-checks-and-failover.qmd).
+- [Rate limiting](rate-limiting.qmd) and [Authentication](authentication.qmd), the gateway's jobs.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: pods, Services and Ingress.
+- [Lab 5: k8s on Digital Ocean](https://albertprofe.dev/devops/devops-lab-k8sdigitalocean.html){.external target="_blank"}: a Spring Boot application on Kubernetes.
+- [Network: DNS](https://albertprofe.dev/devops/devops-network-dns.html){.external target="_blank"}: how names become addresses.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: why there are services to find.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: the containers behind each instance.
+
+**Elsewhere**
+
+- [Designed to Scale: Service Discovery](https://designed-to-scale.vercel.app/#/service-discovery/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/){.external target="_blank"} and [Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/){.external target="_blank"}.
+- [Spring Boot: Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html){.external target="_blank"}, including the Kubernetes probes.
+- [Spring Cloud Gateway reference](https://docs.spring.io/spring-cloud-gateway/reference/){.external target="_blank"}.
+- [microservices.io: API gateway pattern](https://microservices.io/patterns/apigateway.html){.external target="_blank"}.
+- [AWS whitepaper: Implementing Microservices on AWS](https://docs.aws.amazon.com/whitepapers/latest/microservices-on-aws/microservices-on-aws.html){.external target="_blank"}, with [Amazon API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html){.external target="_blank"} and [AWS AppSync](https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html){.external target="_blank"} documentation.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+AWS diagram: AWS whitepaper, and gateway chart: ByteByteGo, linked under each image.
+:::

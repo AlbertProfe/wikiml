@@ -1,20 +1,325 @@
 ---
 title: "Monolith versus microservices"
 subtitle: "One codebase or many services?"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+![](../images/sysdesign/albert-mono-micro-hero.webp){fig-alt="Monolith vs Microservices illustration: on the left, a monolith as one block with UI, business logic and a data access layer over a single database, a single tightly coupled deployment unit; on the right, User, Order, Inventory, Payment and Notification services, each with its own database, talking through APIs as multiple independent, loosely coupled services." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.shot-credit}
+Image shared by Albert Profe
+:::
 
-- What each buys and what each costs.
-- How to move between them.
+# One app, fifty people
+
+A school platform starts as one Spring Boot application: students, courses, enrolments, payments and certificates, all in one codebase, one database, one deploy. Several copies run behind a [load balancer](load-balancing.qmd), and for years that is exactly right. One build, one thing to monitor, a join when you need data from two tables, a transaction when two things must change together.
+
+Then the team grows to fifty people in six teams. Every change goes into one weekly release; a bug in certificates holds back the new payment provider; a slow test suite blocks everyone. The code is fine. The **organisation** has outgrown a single deployable. That is the problem microservices solve, and the only one they solve well.
+
+::: {.callout-tip}
+# Everyday example
+
+A small restaurant has one kitchen where everyone cooks everything. It works, it is cheap and everyone helps everyone. A big hotel has separate kitchens for the restaurant, room service and banquets, each with its own team, stock and timetable. The hotel can change the banquet menu without stopping breakfast, but now the kitchens must order from each other, and a missing tray between them is a new kind of problem.
+:::
+
+# The monolith: simple until it is shared
+
+A **monolith** is one deployable unit with every feature inside. Calls between features are function calls: fast, reliable, and covered by the same transaction. It is the right start for almost every project, including most courses and most ML products: one Spring Boot service and one model service next to it go a very long way.
+
+Its limits are about people and change, not traffic. A monolith [scales horizontally](vertical-versus-horizontal-scaling.qmd) perfectly well if it is [stateless](stateless-services.qmd). What it does not do is let six teams ship independently.
+
+# Microservices: split by business capability
+
+**Microservices** split the application along business lines: Users, Catalog, Orders, Payments. Each is a separate program, owned by one team, deployed on its own schedule, and reached through its API. An [API gateway](service-discovery-and-gateways.qmd) gives clients one front door.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/micro-hero-light.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 3: the shop split along business lines into Users, Catalog, Orders and Payments services, each owned by one team and deployed on its own schedule, behind one API gateway." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/micro-hero-dark.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 3: the shop split along business lines into Users, Catalog, Orders and Payments services, each owned by one team and deployed on its own schedule, behind one API gateway." .lightbox width="100%"}
+:::
+
+One service per business capability, one gateway in front. [Monolith vs Microservices, step 3.](https://designed-to-scale.vercel.app/#/microservices/3){.external target="_blank"}
+:::::
+
+Split by **capability**, not by technical layer. A "database service" or a "UI service" only moves the coupling around: every feature still needs changes in all of them.
+
+The rule that makes the split real is **each service owns its data**. If services still share one database, a schema change by one team breaks three others, and independent deploys are a fiction. So each service has its own database, and nobody else reads its tables. Need payment data in Orders? Ask Payments through its API, or listen to its [events](pubsub-and-events.qmd).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/micro-own-data-light.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 4: each service owns its data; the shared database is replaced by a database per service, and Orders reaches Payments through its API." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/micro-own-data-dark.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 4: each service owns its data; the shared database is replaced by a database per service, and Orders reaches Payments through its API." .lightbox width="100%"}
+:::
+
+A database per service: no more joins or transactions across services. See the split. [Monolith vs Microservices, step 4.](https://designed-to-scale.vercel.app/#/microservices/4){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    C["Clients"] --> G["API gateway"]
+    G --> U["Users"]
+    G --> O["Orders"]
+    G --> P["Payments"]
+    U --> UD[("Users DB")]
+    O --> OD[("Orders DB")]
+    P --> PD[("Payments DB")]
+    O -->|"API call"| P
+    P -.->|"PaymentCompleted event"| O
+```
+
+# What the split costs
+
+The network is in the middle now. One order page needs the gateway, Orders, Payments, Users and Catalog: each hop adds latency and each can be slow or down. A [timeout and a retry policy](timeouts-and-retries.qmd) on every call stops being optional, and so do [observability](observability.qmd) and tracing across services.
+
+Data gets harder too. In the monolith, the order history page was one SQL join between orders and products. Now orders live in Orders and products in Catalog. Calling Catalog for every row is slow and fails when Catalog is down. The usual answer is a **local read copy**: Orders keeps the few catalog fields it displays (name and photo), and updates them from a `ProductUpdated` event. The copy is [eventually consistent](cap-and-consistency.qmd), which is fine for a history page.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/micro-read-copy-light.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 8: Orders keeps a local read copy of the product name and photo, updated from ProductUpdated events, so the order history page is one query again and works when Catalog is down." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/micro-read-copy-dark.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 8: Orders keeps a local read copy of the product name and photo, updated from ProductUpdated events, so the order history page is one query again and works when Catalog is down." .lightbox width="100%"}
+:::
+
+A copy of the few fields you show, kept fresh by events. Watch the events flow. [Monolith vs Microservices, step 8.](https://designed-to-scale.vercel.app/#/microservices/8){.external target="_blank"}
+:::::
+
+And a business action that touches several services, an order that reserves stock, charges a card and books a delivery, can no longer be one database transaction. That is the subject of [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd).
+
+Two failure stories are worth knowing by name:
+
+- **The distributed monolith.** A company splits its application into twelve services but they keep reading each other's tables, and every feature needs five services released together. They have all the costs of microservices and none of the benefits.
+- **The breaking API change.** The Payments team renames `amount` to `amount_cents`; their own tests pass, and every checkout in Orders fails. Independent deploys need **versioned, backward-compatible APIs** and contract tests ([REST, RPC and GraphQL](rest-rpc-and-graphql.qmd)).
+
+| | Monolith | Microservices |
+|---|---|---|
+| Teams | One to a few | Many, each owning services |
+| Deploys | Together | Independent |
+| Calls between parts | In-process, fast | Network, can fail |
+| Data | One database, joins, transactions | A database per service, events, sagas |
+| Operations | Simple | Needs good tooling: CI/CD, tracing, discovery |
+| Best when | Starting out; small or medium teams | Many teams need to ship independently |
+
+The same comparison as a common blog graphic, with the benefits and drawbacks of each side:
+
+![](../images/sysdesign/albert-mono-micro-table.webp){fig-alt="A table of benefits and drawbacks. Monolithic architecture: benefits are visible business flow, straightforward monitoring, code reuse and a simpler deployment pipeline; drawbacks are coupling and lack of boundaries, difficulty of new deployments, a single point of failure and a higher cost of scaling. Microservices architecture: benefits are continuous deployment, small and easily maintainable services, decentralised data ownership, independent scaling, better fault isolation and freedom to adopt new technologies; drawbacks are higher complexity, harder monitoring and debugging, limited code reuse and dependency on DevOps." .lightbox width="90%" fig-align="center"}
+
+::: {.shot-credit}
+Image shared by Albert Profe
+:::
+
+# The middle way: a modular monolith
+
+Most teams do best with a **modular monolith**: one deployable, but with strict internal boundaries. Each module (students, courses, payments) has its own package, exposes a small API to the others, and keeps its tables to itself. When a module clearly needs independence (a different release pace, a very different load, like a model inference service), it is split out, and because the boundary already exists, the split is small.
+
+# Moving between them: the strangler fig
+
+Never rewrite everything at once. Put the gateway in front of the monolith, build one new service, and route only its paths (`/payments/*`) to it; everything else still goes to the monolith. Move one capability at a time until the monolith is small enough to retire. Every step ships on its own and can be undone. The name comes from the strangler fig, which grows around a tree until it stands on its own.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/micro-strangler-light.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 11: the strangler fig migration; a gateway in front of the monolith routes only /payments/* to a new Payments service with its own database, everything else still goes to the monolith." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/micro-strangler-dark.webp){fig-alt="The Designed to Scale lesson Monolith vs Microservices at step 11: the strangler fig migration; a gateway in front of the monolith routes only /payments/* to a new Payments service with its own database, everything else still goes to the monolith." .lightbox width="100%"}
+:::
+
+One path at a time, each step reversible. Follow the routing. [Monolith vs Microservices, step 11.](https://designed-to-scale.vercel.app/#/microservices/11){.external target="_blank"}
+:::::
+
+# Machine learning services
+
+ML systems often end up with exactly one good reason to split: the **model**. Inference needs GPUs or lots of memory, scales differently from the web application and is released by a different team on a different cadence. So the common shape is a monolith (or a few services) for the product plus a separate model service behind its own endpoint, as in [Training versus serving](../mlops/training-versus-serving.qmd) and [Load balancing for model serving](load-balancing-for-model-serving.qmd). Splitting further is a decision about teams, not about models.
+
+::: {.callout-note}
+# Real example: a modular monolith with Spring Modulith
+
+**Spring Modulith** turns the packages of one Spring Boot application into checked modules. Each direct sub-package of the main package is a module; other modules may only use its public API:
+
+~~~text
+school/
+├── SchoolApplication.java
+├── enrolment/          // module: public API in this package
+│   ├── EnrolmentService.java
+│   └── internal/       // hidden from other modules
+├── payments/
+└── certificates/
+~~~
+
+A test fails the build when one module reaches into another's internals:
+
+~~~java
+class ModularityTests {
+    @Test
+    void modulesRespectTheirBoundaries() {
+        ApplicationModules.of(SchoolApplication.class).verify();
+    }
+}
+~~~
+
+Modules talk through events instead of calling each other, which is exactly how they would talk once split into services:
+
+~~~java
+@Service
+public class PaymentService {
+    private final ApplicationEventPublisher events;
+    public PaymentService(ApplicationEventPublisher events) { this.events = events; }
+
+    @Transactional
+    public void pay(Long enrolmentId) {
+        // ... charge and save the payment
+        events.publishEvent(new PaymentCompleted(enrolmentId));
+    }
+}
+
+@Service
+class CertificateListener {
+    @ApplicationModuleListener
+    void on(PaymentCompleted event) {
+        // issue the certificate, in its own transaction, after the payment commits
+    }
+}
+~~~
+
+When the payments module later becomes a service, the event goes to a [message broker](message-queues.qmd) instead, and the listener does not change much. The sister wiki's [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"} places microservices in the DevOps picture, and [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} cover how each service is packaged and run.
+
+When the services really are split, **JHipster** generates the whole Spring Boot microservices stack: a gateway as the front door, a service registry and central configuration, the services themselves, an authentication server and a console for the logs of every service. The diagram is an earlier version of that stack, built on Netflix OSS (a Zuul proxy with Ribbon in the gateway, the JHipster Registry with Eureka and Config Server, or Consul), a UAA server and an Elastic, Logstash and Kibana console; current JHipster uses Spring Cloud Gateway and Consul for the same roles. Each box is a topic of this chapter: [Service discovery and gateways](service-discovery-and-gateways.qmd), [Authentication](authentication.qmd) and [Observability](observability.qmd).
+
+![](../images/sysdesign/jhipster-microservices-stack.webp){fig-alt="The JHipster microservices stack, Netflix OSS plus Spring plus Docker: the browser calls the gateway on port 8080, which holds the AngularJS app, a Zuul proxy with Ribbon and access control backed by the JHipster UAA server with users and roles; the gateway routes to microservices 1 to n on ports 8081 and up; the services register with the JHipster Registry (Eureka Server and Config Server, backed by a Git repo) on port 8761, or with Consul; logs go to the JHipster Console, with Logstash, Elasticsearch and Kibana." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+Diagram: [JHipster, Spring Boot microservices architecture](https://www.jhipster.tech/microservices-architecture/){.external target="_blank"}
+:::
+:::
+
+![](../images/sysdesign/sister-microservices-scale.webp){fig-alt="A balance comparing microservices and monolithic architectures: microservices offer flexible extensions, fewer single points of failure and independent scaling; monoliths have rigid extensions, potential single points of failure and unified scaling." .lightbox width="50%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}
+:::
+
+The balance from the sister wiki is the trade in one picture. Independent scaling and fewer [single points of failure](redundancy-and-failover.qmd) are real, but only once you pay for the network, the data copies and the tooling.
+
+# Try it: what each hop costs
+
+A page view calls services one after another. Each service is up 99.9% of the time and one call in a hundred is slow. The cell shows how availability, latency and slow pages change with the number of services on the path.
+
+::: {.code-unit #ex-sd07-1 data-id="Ex#SD07-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Availability and latency through a chain of services</div>
+<div class="code-unit-tags"><span class="code-unit-tag">microservices</span> <span class="code-unit-tag">availability</span> <span class="code-unit-tag">latency</span></div>
+</div>
+
+[Ex#SD07-1](#ex-sd07-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One page view = one call per service, one after another. How do the numbers change?
+import random
+random.seed(7)
+
+AVAILABILITY = 0.999          # each service is up 99.9% of the time
+IN_PROCESS_MS = 0.05          # a function call inside the monolith
+NETWORK_HOP_MS = 2.0          # a call to another service, on a good day
+SLOW_SHARE = 0.01             # 1 call in 100 is slow (a GC pause, a cold cache)
+
+def page_latency(services):
+    total = 0.0
+    for _ in range(services):
+        total += NETWORK_HOP_MS if random.random() > SLOW_SHARE else NETWORK_HOP_MS * 50
+    return total
+
+print(" services   page available   median ms   pages with a slow call")
+for n in [1, 3, 6, 12]:
+    up = AVAILABILITY ** n
+    samples = sorted(page_latency(n) for _ in range(20_000))
+    median = samples[len(samples) // 2]
+    slow = sum(s >= NETWORK_HOP_MS * 50 for s in samples) / len(samples)
+    print(f"{n:>9} {up:>15.3%} {median:>11.1f} {slow:>24.1%}")
+
+print(f"\nThe monolith does the same work in-process: {12 * IN_PROCESS_MS:.1f} ms of calls, and one thing to keep up.")
+print(f"Downtime per month at {AVAILABILITY ** 12:.3%}: {(1 - AVAILABILITY ** 12) * 30 * 24 * 60:.0f} minutes,"
+      f" against {(1 - AVAILABILITY) * 30 * 24 * 60:.0f} for one service.")
+```
+:::
+
+With twelve services on the path, the page is up 98.8% of the time instead of 99.9%: about 516 minutes of failure a month instead of 43. And more than one page in ten hits at least one slow call. The monolith does the same twelve steps in well under a millisecond. Microservices are worth it when the organisation needs them, and then the design work is to keep the paths short: fewer synchronous hops, more events and local copies. Try `AVAILABILITY = 0.9999` and compare.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Monolith | One deployable, in-process calls, one database | Start here |
+| Microservices | Services per business capability, one team each | Split when teams block each other |
+| Database per service | Nobody reads another service's tables | APIs and events between services |
+| Network costs | Latency and failures on every hop | Timeouts, retries, tracing |
+| Local read copy | Keep the fields you show, updated by events | Accept eventual consistency |
+| Distributed monolith | Split code, shared data | Avoid: it costs twice |
+| Modular monolith | One deployable, strict modules | The usual best middle way |
+| Strangler fig | Migrate one path at a time | Gateway in front, move capabilities one by one |
+
+# Questions people ask
+
+**Should a new project start with microservices?** Almost never. Start with a well-structured monolith, keep the modules clean, and split when a team clearly needs independence.
+
+**How big should a microservice be?** Big enough to own a business capability and its data, small enough for one team. Size in lines of code is the wrong measure.
+
+**Is a model service a microservice?** Usually yes, and often the first one: it has different hardware, scaling and release needs from the rest of the product.
+
+**Do microservices make the system faster?** No. They add network hops. They make the *organisation* faster, when it is large enough to need it.
+
+**What breaks first after a split?** Data that used to be one join, and APIs that change without notice. Plan local copies, events and API versioning before the split.
 
 # See also
 
-- [Service discovery and gateways](service-discovery-and-gateways.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), the next page.
+- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), when one action spans services.
+- [Pub/Sub and events](pubsub-and-events.qmd) and [Message queues](message-queues.qmd), how services talk without waiting.
+- [The evolution of web and system architecture](evolution-of-system-architecture.qmd).
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: microservices in the DevOps picture.
+- [Microservices Patterns](https://albertprofe.dev/books/MicroservicesPatterns.html){.external target="_blank"} and [Microservices for Java Developers](https://albertprofe.dev/books/microservices-for-java-developers.html){.external target="_blank"}: book notes.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: packaging and running services.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: scaling a Spring Boot application.
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book notes behind this chapter.
+
+**Elsewhere**
+
+- [Designed to Scale: Monolith vs Microservices](https://designed-to-scale.vercel.app/#/microservices/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- Martin Fowler and James Lewis, [Microservices](https://martinfowler.com/articles/microservices.html){.external target="_blank"}, and Martin Fowler, [Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html){.external target="_blank"}.
+- [Spring Modulith reference](https://docs.spring.io/spring-modulith/reference/){.external target="_blank"}.
+- Sam Newman, [Building Microservices](https://samnewman.io/books/building_microservices_2nd_edition/){.external target="_blank"} (2nd edition, 2021).
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+Other images: from [JHipster](https://www.jhipster.tech/){.external target="_blank"} or shared by Albert Profe, credited under each image.
+:::

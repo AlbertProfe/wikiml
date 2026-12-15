@@ -1,20 +1,274 @@
 ---
 title: "Sagas and distributed transactions"
 subtitle: "One action, several services, several databases"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/sagas-hero-light.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 4: a saga books the flight, then the hotel, then the car, each a local transaction that commits immediately; when the car fails, the compensating actions cancel the hotel and then the flight in reverse order." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/sagas-hero-dark.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 4: a saga books the flight, then the hotel, then the car, each a local transaction that commits immediately; when the car fails, the compensating actions cancel the hotel and then the flight in reverse order." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why one big transaction across services is hard.
-- Sagas, compensating actions and idempotency.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Sagas & Distributed Tx](https://designed-to-scale.vercel.app/#/sagas/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One trip, three databases
+
+A travel app books a trip: a flight, a hotel and a rental car. In a single database that is one [transaction](transactions-and-isolation.qmd): all three rows commit together, or none does. After the split into [microservices](monolith-versus-microservices.qmd), Flights, Hotels and Cars each own their database. There is no transaction that spans all three. If the car fails after the flight and the hotel are booked, the customer has a flight and a room and no car, and nothing will undo them on its own.
+
+This page is about the two ways out: **two-phase commit**, which tries to keep "all or nothing" across databases, and **sagas**, which give it up and undo instead.
+
+::: {.callout-tip}
+# Everyday example
+
+Organising a school trip. You book the bus, then the youth hostel, then the museum visit, each with a different company and each confirmed on the spot. If the museum is full, you do not "roll back" the bus: you phone the bus company and cancel, then the hostel. Each cancellation is a new action, sometimes with a fee. That is a saga.
+:::
+
+# Two-phase commit and its weak spot
+
+The classic answer is **two-phase commit** (2PC). In phase one, a coordinator asks every participant to *prepare*: do the work, lock the rows and promise it can commit. In phase two, if all said yes, it tells everyone to commit; if anyone said no, everyone rolls back. All or nothing.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sagas-2pc-light.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 2: two-phase commit; a coordinator asks Flights, Hotels and Cars to prepare, the car service votes no, and everyone rolls back so nothing is booked anywhere." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sagas-2pc-dark.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 2: two-phase commit; a coordinator asks Flights, Hotels and Cars to prepare, the car service votes no, and everyone rolls back so nothing is booked anywhere." .lightbox width="100%"}
+:::
+
+Prepare, then commit or roll back everywhere. Watch the votes. [Sagas & Distributed Tx, step 2.](https://designed-to-scale.vercel.app/#/sagas/2){.external target="_blank"}
+:::::
+
+The weak spot is the coordinator. If it crashes between the two phases, the participants have voted yes and hold their locks, and they cannot decide alone: committing might be wrong, rolling back might be wrong. They wait, with rows locked, until the coordinator comes back. 2PC also needs every participant to support it. It is used inside some databases and with XA transactions in one data centre, but almost never across web APIs, payment providers or NoSQL stores. Between services, the usual answer is a saga.
+
+# A saga: commit step by step, undo on failure
+
+A **saga** (Garcia-Molina and Salem, 1987) splits the action into local transactions that each commit immediately: book the flight, then the hotel, then the car. Nothing is held open. Every step has a **compensating action** that undoes it in business terms: cancel the flight, cancel the hotel. When a step fails, the saga runs the compensations of the completed steps in reverse order.
+
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    F["Book flight"] --> H["Book hotel"]
+    H --> C["Rent car"]
+    C -->|"ok"| D["Trip confirmed"]
+    C -->|"fails"| UH["Cancel hotel"]
+    UH --> UF["Cancel flight"]
+    UF --> X["Trip cancelled"]
+```
+
+A saga trades isolation for availability: no locks across services, but for a while the system is *between* states.
+
+# Orchestration or choreography
+
+There are two ways to run the steps.
+
+- **Orchestration**: one component, the orchestrator, is a small state machine. It tells each service what to do next, waits for the answer, and decides whether to continue or compensate. It saves every state change in its own database, so after a crash it resumes exactly where it stopped. Workflow engines such as Temporal, AWS Step Functions and Camunda are built for this.
+- **Choreography**: there is no conductor. Flights publishes `FlightBooked`; Hotels reacts, books a room and publishes `HotelBooked`; Cars reacts and rents a car, or publishes `CarFailed`, which Hotels and Flights react to by cancelling. Nothing central to build, but the flow is spread across every service and is harder to follow and to change.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sagas-orchestration-light.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 5: orchestration; a saga orchestrator tells each service what to do next, waits for each answer and saves every state change so it can resume after a crash." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sagas-orchestration-dark.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 5: orchestration; a saga orchestrator tells each service what to do next, waits for each answer and saves every state change so it can resume after a crash." .lightbox width="100%"}
+:::
+
+One state machine runs the saga and remembers where it is. [Sagas & Distributed Tx, step 5.](https://designed-to-scale.vercel.app/#/sagas/5){.external target="_blank"}
+:::::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sagas-choreography-light.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 6: choreography; Flights publishes FlightBooked, Hotels reacts and publishes HotelBooked, Cars reacts or publishes CarFailed, and the others cancel in response." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sagas-choreography-dark.webp){fig-alt="The Designed to Scale lesson Sagas & Distributed Tx at step 6: choreography; Flights publishes FlightBooked, Hotels reacts and publishes HotelBooked, Cars reacts or publishes CarFailed, and the others cancel in response." .lightbox width="100%"}
+:::
+
+No conductor: each service reacts to events. Compare with step 5. [Sagas & Distributed Tx, step 6.](https://designed-to-scale.vercel.app/#/sagas/6){.external target="_blank"}
+:::::
+
+Choreography suits short sagas with two or three steps. As sagas grow, an orchestrator is usually easier to understand, test and monitor. Either way, the events travel through a [message queue or a topic](pubsub-and-events.qmd), and a service that updates its database *and* publishes an event needs the **transactional outbox**, so that one never happens without the other.
+
+# Designing for the in-between
+
+While a saga runs, other people can see its half-done state: the seat is taken, the hotel is not booked yet. And some steps cannot really be undone: the email "your flight is confirmed" has already gone out. A compensation is a new action, not a rollback; a refund is not the same as never having charged. So:
+
+- Use **pending states**: "reserved", not "confirmed", until the saga ends.
+- Put the step **most likely to fail first**, and the ones **hardest to undo** (charging the card, sending emails) last.
+- Make every step and every compensation **idempotent**, with an idempotency key, because both will be retried ([Timeouts and retries](timeouts-and-retries.qmd)).
+- Treat a **timeout as "unknown"**, not as "failed": the car may have been rented after all. Ask the service, or retry with the same idempotency key, before compensating.
+- Expect a compensation to fail too: retry it, and when retries run out, raise an alert for a person.
+
+# Agents are sagas too
+
+An AI agent that acts in the world (books a meeting, creates a ticket, sends an email, charges a card) runs a multi-step action across services it does not own, which is a saga without the name. The same rules apply: record each step, make the tools idempotent, keep a compensating action for each step that changes something, do the irreversible ones last and behind a confirmation. See [The agentic loop](../aidev/agentic-loop.qmd) and [Guardrails and safety](../aidev/guardrails-and-safety.qmd).
+
+::: {.callout-note}
+# Real example: a small orchestrator in Spring Boot
+
+The orchestrator's state is an entity, saved after every step, so a restart can resume:
+
+~~~java
+@Entity
+public class TripSaga {
+    @Id private UUID id;                       // also the idempotency key sent to every service
+    @Enumerated(EnumType.STRING)
+    private Step step = Step.STARTED;          // STARTED, FLIGHT_BOOKED, HOTEL_BOOKED, DONE, COMPENSATING, CANCELLED
+    // getters and setters
+}
+~~~
+
+~~~java
+@Service
+public class TripOrchestrator {
+    private final TripSagaRepository sagas;
+    private final FlightsClient flights;
+    private final HotelsClient hotels;
+    private final CarsClient cars;
+    // constructor
+
+    public void run(TripSaga saga) {
+        try {
+            if (saga.getStep() == Step.STARTED) {
+                flights.book(saga.getId());            // idempotent: same id, same booking
+                saga.setStep(Step.FLIGHT_BOOKED); sagas.save(saga);
+            }
+            if (saga.getStep() == Step.FLIGHT_BOOKED) {
+                hotels.book(saga.getId());
+                saga.setStep(Step.HOTEL_BOOKED); sagas.save(saga);
+            }
+            if (saga.getStep() == Step.HOTEL_BOOKED) {
+                cars.rent(saga.getId());
+                saga.setStep(Step.DONE); sagas.save(saga);
+            }
+        } catch (BookingRejected e) {
+            compensate(saga);                          // cancel hotel, then flight, in reverse
+        }
+    }
+}
+~~~
+
+A scheduled job picks up sagas that are not `DONE` or `CANCELLED` after a crash and calls `run` again; because each step checks the saved state and the calls are idempotent, running it twice is safe. For long or complex sagas, a workflow engine does this bookkeeping for you. The entity and repository are plain Spring Data JPA, as in [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"} on the sister wiki.
+:::
+
+# Try it: the order of the steps
+
+Ten thousand trips. The flight fails 1% of the time, the hotel 3% and the car 8%; a compensation fails (and is retried) 5% of the time. The cell runs the saga with two orders of steps.
+
+::: {.code-unit #ex-sd07-3 data-id="Ex#SD07-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">An orchestrated saga: completions, compensations and the order of steps</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sagas</span> <span class="code-unit-tag">compensation</span> <span class="code-unit-tag">idempotency</span></div>
+</div>
+
+[Ex#SD07-3](#ex-sd07-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# An orchestrated saga: book flight, hotel and car; undo in reverse if a step fails.
+import random
+
+def run_sagas(steps, n=10_000, compensation_fails=0.05, seed=3):
+    rng = random.Random(seed)
+    done = compensated = retried = undo_calls = 0
+    for _ in range(n):
+        booked = []
+        for name, p_fail in steps:
+            if rng.random() < p_fail:
+                for prev in reversed(booked):           # compensate, newest first
+                    undo_calls += 1
+                    while rng.random() < compensation_fails:
+                        retried += 1                    # the undo failed: retry it; it must be idempotent
+                break
+            booked.append(name)
+        else:
+            done += 1
+            continue
+        compensated += 1
+    return done, compensated, undo_calls, retried
+
+trip = [("flight", 0.01), ("hotel", 0.03), ("car", 0.08)]
+for label, order in [("flight, hotel, car", trip), ("car first", [trip[2], trip[0], trip[1]])]:
+    done, comp, undos, retried = run_sagas(order)
+    print(f"{label:<20} completed {done:>6,}  compensated {comp:>5,}  undo calls {undos:>5,}  undo retries {retried}")
+
+print("\nSame trips, same failure rates. Putting the step most likely to fail first")
+print("means fewer bookings to undo, so fewer compensations that can themselves fail.")
+```
+:::
+
+The same share of trips fails in both orders, about 12%. But with the car first, a failure finds nothing to undo most of the time: about 650 compensating calls instead of about 1,900, and three times fewer retries of failed compensations. Every compensation is a chance for something else to go wrong, so the cheapest compensation is the one you never need. Try `compensation_fails=0.2`.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Distributed transaction | One action, several databases | Avoid it if you can: keep it in one service |
+| Two-phase commit | Prepare, then commit everywhere | Only inside one system that supports it |
+| Saga | Local commits plus compensations | The default between services |
+| Orchestration | One state machine runs the steps | For longer sagas; persist the state |
+| Choreography | Services react to events | For short sagas |
+| No isolation | Others see the in-between state | Pending states, order the steps |
+| Idempotency | Retries must not double-book | An idempotency key per saga |
+| Timeout | Means unknown, not failed | Check or retry before compensating |
+
+# Questions people ask
+
+**Can I avoid sagas?** Often, yes: if the data that must change together lives in one service, use a normal transaction there. Draw service boundaries so that most business actions stay inside one.
+
+**Is a saga eventually consistent?** Yes. At the end it is either fully done or fully compensated, but while it runs, the services disagree.
+
+**Orchestration or choreography?** Orchestration for anything with more than two or three steps, or when you need to see where each saga is. Choreography for small, stable flows.
+
+**What is the transactional outbox?** Writing the event into an outbox table in the same local transaction as the change, and publishing it afterwards, so a crash cannot lose the event or send it for a change that never committed. It is on [Pub/Sub and events](pubsub-and-events.qmd).
+
+**Why not use 2PC between microservices?** It blocks when the coordinator fails, needs every participant to support it, and couples their availability. Sagas keep each service independent.
 
 # See also
 
-- [Transactions and isolation](transactions-and-isolation.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), the previous page, and [Batch and stream processing](batch-and-stream-processing.qmd), the next.
+- [Transactions and isolation](transactions-and-isolation.qmd), the single-database case.
+- [Pub/Sub and events](pubsub-and-events.qmd) and [Timeouts and retries](timeouts-and-retries.qmd).
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Microservices Patterns](https://albertprofe.dev/books/MicroservicesPatterns.html){.external target="_blank"}: book notes; the book has the saga chapters.
+- [Spring Boot: JPA & DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: entities and repositories for the saga state.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: the services the saga crosses.
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book notes behind this chapter.
+
+**Elsewhere**
+
+- [Designed to Scale: Sagas & Distributed Tx](https://designed-to-scale.vercel.app/#/sagas/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- Hector Garcia-Molina and Kenneth Salem, [Sagas](https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf){.external target="_blank"} (1987).
+- [microservices.io: Saga pattern](https://microservices.io/patterns/data/saga.html){.external target="_blank"} and [Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html){.external target="_blank"}.
+- [Temporal documentation](https://docs.temporal.io/){.external target="_blank"} and [AWS Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html){.external target="_blank"}, durable workflow engines.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

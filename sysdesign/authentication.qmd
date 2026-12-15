@@ -1,20 +1,280 @@
 ---
 title: "Authentication"
 subtitle: "Proving who someone is"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/authn-hero-light.webp){fig-alt="The Designed to Scale lesson Authentication at step 3: after a successful login the service creates a session and gives the browser a random session id in an HttpOnly, Secure, SameSite cookie that later requests present." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/authn-hero-dark.webp){fig-alt="The Designed to Scale lesson Authentication at step 3: after a successful login the service creates a session and gives the browser a random session id in an HttpOnly, Secure, SameSite cookie that later requests present." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Passwords, sessions and tokens.
-- API keys for programs.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Authentication](https://designed-to-scale.vercel.app/#/authentication/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# A table full of passwords
+
+The first version of every login is the same: a `users` table with a `password` column, and a query that compares what the user typed with what is stored. It works until the day the database is copied, by a bad backup, a SQL injection or an insider, and every password is in someone else's hands. Most people reuse passwords, so the leak opens their mail and their bank too.
+
+**Authentication** is proving who someone is. It is different from [authorization](authorization.qmd), deciding what they may do, and this page is only about the first: storing passwords, sessions and tokens, guessing attacks, second factors, passkeys, identity providers, and API keys for programs.
+
+::: {.callout-tip}
+# Everyday example
+
+A school's front gate. On the first day, the secretary checks your ID card against the enrolment list; that is the login. Then you get a student card, and the porter only checks the card each morning, not your ID; that is the session. If you lose the card, the school cancels it and prints a new one; nobody re-checks your whole identity, and nobody else can use the old card.
+:::
+
+# Store a slow, salted hash
+
+Never store the password. Store a **hash**: a one-way fingerprint. At login, hash what the user typed and compare the fingerprints. Two details make the difference:
+
+- A random **salt** per user, stored next to the hash, so that two users with the same password have different hashes and precomputed tables are useless.
+- A **deliberately slow** hash built for passwords: argon2id, bcrypt or scrypt, tuned to take around 100 ms on your server. One login barely notices; an attacker trying billions of guesses from a stolen table needs years instead of hours.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authn-hash-light.webp){fig-alt="The Designed to Scale lesson Authentication at step 2: store a slow, salted hash; passwords become argon2id hashes with a random salt per user, so identical passwords look different and each guess takes about 100 ms." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authn-hash-dark.webp){fig-alt="The Designed to Scale lesson Authentication at step 2: store a slow, salted hash; passwords become argon2id hashes with a random salt per user, so identical passwords look different and each guess takes about 100 ms." .lightbox width="100%"}
+:::
+
+Fast hashes like MD5 or SHA-256 are the wrong tool. See why. [Authentication, step 2.](https://designed-to-scale.vercel.app/#/authentication/2){.external target="_blank"}
+:::::
+
+Fast general-purpose hashes (MD5, SHA-1, SHA-256) are the wrong tool: a graphics card computes billions of them per second.
+
+# After login: a session or a token
+
+Nobody types a password on every click. After a successful login the service creates a **session**: it stores "session `a8f3…` is Alice" and gives the browser that random **session id** in a cookie. Later requests present the cookie. Mark it `HttpOnly` (scripts cannot read it), `Secure` (HTTPS only) and `SameSite` (not sent from other sites). Treat session ids like passwords: long, random, never in URLs or logs, and invalidated at logout.
+
+The alternative is a **signed token** such as a JWT: the server signs "this is Alice, until 10:15" and the client sends it on every request; any service with the key can check it without asking a session store. That is what makes tokens popular with [stateless services](stateless-services.qmd) and microservices. The cost is revocation: a signed token is valid until it expires, whatever happens.
+
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    U["User"] -->|"password"| L["Login: check slow hash"]
+    L -->|"ok"| T["Short access token<br/>plus refresh token"]
+    T --> A["Calls to the API"]
+    A -->|"token expired"| R["Refresh: new access token"]
+    R --> A
+    X["Logout or theft"] -->|"revoke refresh token"| R
+```
+
+**Short-lived access tokens** (minutes) plus a **refresh token** that is stored carefully and can be revoked combine both: a leaked access token is useless soon, and logging out, or "log out everywhere", revokes the refresh token at once.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authn-stolen-token-light.webp){fig-alt="The Designed to Scale lesson Authentication at step 11: a stolen token; a bug logs request headers and an attacker finds a token, so access tokens expire after minutes and a revocable refresh token limits the damage." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authn-stolen-token-dark.webp){fig-alt="The Designed to Scale lesson Authentication at step 11: a stolen token; a bug logs request headers and an attacker finds a token, so access tokens expire after minutes and a revocable refresh token limits the damage." .lightbox width="100%"}
+:::
+
+A token is as good as a password while it is valid. Keep it short. [Authentication, step 11.](https://designed-to-scale.vercel.app/#/authentication/11){.external target="_blank"}
+:::::
+
+# Guessing attacks
+
+**Credential stuffing** is the attack you will see first: lists of email and password pairs from other sites' leaks, tried automatically against your login form. Defend the form itself: [rate-limit](rate-limiting.qmd) attempts per account and per IP address, add a challenge when traffic looks automated, reject passwords that appear in known breach lists at signup (Have I Been Pwned offers this without sending the password), and flag risky logins (a new device, a new country) for extra proof.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/authn-guessing-light.webp){fig-alt="The Designed to Scale lesson Authentication at step 6: make guessing expensive; rate limits per account and per IP address, breached passwords rejected at signup, and risky logins asked for extra proof." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/authn-guessing-dark.webp){fig-alt="The Designed to Scale lesson Authentication at step 6: make guessing expensive; rate limits per account and per IP address, breached passwords rejected at signup, and risky logins asked for extra proof." .lightbox width="100%"}
+:::
+
+Make every guess cost something. [Authentication, step 6.](https://designed-to-scale.vercel.app/#/authentication/6){.external target="_blank"}
+:::::
+
+A **second factor** (a code from an app, a hardware key) stops most of these, because a password alone is no longer enough. Codes sent by SMS are better than nothing and the weakest option.
+
+The `forgot password` flow is a login too: send a single-use, short-lived link, store only its hash, and do not reveal whether the email exists.
+
+# Passkeys and identity providers
+
+A **perfect fake login page** defeats passwords and most codes: the user types both into the attacker's copy. **Passkeys** (WebAuthn) fix this by design. The device holds a private key per site and signs a challenge; the browser only does it for the real domain, and the server stores only a public key, so there is nothing to phish and nothing worth stealing in the database.
+
+Often the best login code is the one you do not write. An **identity provider** (Keycloak, Auth0, Okta, Cognito, "Sign in with Google") runs login, second factors, passkeys and recovery, and your application receives a signed token through **OpenID Connect**. Your service only checks the token.
+
+# API keys for programs
+
+Programs do not log in with passwords. A client calling your API, or your backend calling a model provider, uses an **API key**: a long random secret, sent in a header. Treat API keys like passwords: store only a hash on the server, show the full key once at creation, give each client its own key so it can be revoked alone, attach scopes and [rate limits](rate-limiting.qmd) to it, and rotate it. The keys *you* hold for model providers belong in a secrets manager, not in code: see [Encryption and secrets](encryption-and-secrets.qmd) and [Calling a model from code](../aidev/calling-a-model-from-code.qmd).
+
+::: {.callout-note}
+# Real example: Spring Security, form login and a resource server
+
+**Spring Security** does the hashing, the session and the checks. A delegating password encoder stores hashes with an id of the algorithm (bcrypt by default), so the algorithm can be upgraded later:
+
+~~~java
+@Configuration
+@EnableWebSecurity
+class SecurityConfig {
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return PasswordEncoderFactories.createDelegatingPasswordEncoder();   // {bcrypt}$2a$10$...
+    }
+
+    @Bean
+    SecurityFilterChain web(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(a -> a
+                .requestMatchers("/login", "/css/**").permitAll()
+                .anyRequest().authenticated())
+            .formLogin(Customizer.withDefaults())          // session cookie after login
+            .logout(Customizer.withDefaults());            // invalidates the session
+        return http.build();
+    }
+}
+~~~
+
+An API that receives tokens from an identity provider only needs to know who issued them; Spring checks the signature, the issuer and the expiry on every request:
+
+~~~properties
+spring.security.oauth2.resourceserver.jwt.issuer-uri=https://auth.example.com/realms/school
+~~~
+
+~~~java
+@Bean
+SecurityFilterChain api(HttpSecurity http) throws Exception {
+    http.securityMatcher("/api/**")
+        .authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+    return http.build();
+}
+~~~
+
+The sister wiki's [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"} proposes JWT-based authentication with Spring Security as its security extension, and [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} covers the API it protects.
+:::
+
+# Try it: how slow is slow enough?
+
+The cell hashes the same password for two users with different salts, times a password hash at 1, 1,000 and 20,000 iterations (PBKDF2, written out with the standard library's hmac), checks two logins in constant time, and creates a session id.
+
+::: {.code-unit #ex-sd08-1 data-id="Ex#SD08-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Salted hashes, slow hashing and a session id</div>
+<div class="code-unit-tags"><span class="code-unit-tag">authentication</span> <span class="code-unit-tag">password hashing</span> <span class="code-unit-tag">sessions</span></div>
+</div>
+
+[Ex#SD08-1](#ex-sd08-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Store a slow, salted hash; never the password. How slow is slow enough?
+import hashlib, hmac, os, secrets, time
+
+def hash_password(password, salt, iterations):   # PBKDF2-HMAC-SHA256, written out with hmac
+    key = hmac.new(password.encode(), digestmod=hashlib.sha256)
+    u = key.copy(); u.update(salt + b"\x00\x00\x00\x01"); u = u.digest()
+    out = int.from_bytes(u, "big")
+    for _ in range(iterations - 1):                  # each round feeds the last result back in
+        h = key.copy(); h.update(u); u = h.digest()
+        out ^= int.from_bytes(u, "big")
+    return out.to_bytes(32, "big")
+
+salt_alice, salt_bob = os.urandom(16), os.urandom(16)
+same = "summer2026"
+print("Same password, different salts give different hashes:")
+print("  alice:", hash_password(same, salt_alice, 1_000).hex()[:32], "...")
+print("  bob:  ", hash_password(same, salt_bob, 1_000).hex()[:32], "...")
+
+print("\n iterations   ms per guess   guesses per second, one core")
+for iterations in [1, 1_000, 20_000]:
+    start = time.perf_counter()
+    for _ in range(5):
+        hash_password("guess", salt_alice, iterations)
+    ms = (time.perf_counter() - start) / 5 * 1000
+    print(f"{iterations:>11,} {ms:>14.3f} {1000 / max(ms, 1e-6):>22,.0f}")
+print("(This runs in your browser; a server and an attacker's GPUs are much faster.")
+print(" The ratio is what matters: each extra iteration multiplies the attacker's cost.)")
+
+# Checking a login: recompute and compare in constant time.
+stored = hash_password(same, salt_alice, 20_000)
+for attempt in ["summer2025", "summer2026"]:
+    ok = hmac.compare_digest(stored, hash_password(attempt, salt_alice, 20_000))
+    print(f"\nlogin with {attempt!r}: {'accepted' if ok else 'rejected'}", end="")
+session_id = secrets.token_urlsafe(32)
+print(f"\n\nA session id is just a long random value: {session_id[:20]}... ({len(session_id)} characters)")
+```
+:::
+
+Each extra iteration multiplies the attacker's cost by the same amount as the server's: going from 1 to 20,000 iterations makes every guess thousands of times more expensive, while one login still takes only a fraction of a second. Real systems use argon2id or bcrypt, tuned to about 100 ms on the server, which is the same idea with defences against graphics cards built in. The salts make the two users' hashes different even with the same password, and `hmac.compare_digest` compares in constant time so that timing reveals nothing. Try 100,000 iterations and watch the time.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Password storage | Never the password itself | Slow, salted hash: argon2id or bcrypt |
+| Session | A random id in a cookie | HttpOnly, Secure, SameSite; invalidate at logout |
+| Signed token | Self-contained, checked anywhere | Short-lived, plus a revocable refresh token |
+| Credential stuffing | Leaked pairs tried in bulk | Rate limits, breach checks, risk signals |
+| Second factor | Something you have, too | App codes or hardware keys |
+| Passkeys | Nothing to type, nothing to phish | Offer them where you can |
+| Identity provider | Someone else runs login | OpenID Connect; check the token |
+| API keys | Passwords for programs | Hash, scope, limit, rotate |
+
+# Questions people ask
+
+**Sessions or JWTs?** For a web application with one backend, sessions are simpler and easy to revoke. Tokens suit APIs and many services; keep them short-lived.
+
+**Is SHA-256 with a salt good enough for passwords?** No. It is far too fast. Use argon2id, bcrypt or scrypt.
+
+**Where should a browser keep a token?** In an `HttpOnly` cookie when possible, where scripts cannot read it. Tokens in `localStorage` are exposed to any script injected into the page.
+
+**Should I build login myself?** For learning, yes. For a product, an identity provider usually does it better and keeps up with passkeys and second factors.
+
+**How do I log someone out everywhere?** Revoke their refresh tokens and sessions on the server. Short access tokens then die on their own within minutes.
 
 # See also
 
-- [Authorization](authorization.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Authorization](authorization.qmd), the next page: what an authenticated user may do.
+- [Encryption and secrets](encryption-and-secrets.qmd), for TLS and the keys behind tokens.
+- [Stateless services](stateless-services.qmd), sessions versus tokens for scaling.
+- [Rate limiting](rate-limiting.qmd) and [Service discovery and gateways](service-discovery-and-gateways.qmd), where login is enforced at the edge.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"}: JWT and Spring Security as an extension.
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: the API being protected.
+- [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"}: the annotations used in the configuration.
+- [Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}: HTTP and HTTPS underneath.
+
+**Elsewhere**
+
+- [Designed to Scale: Authentication](https://designed-to-scale.vercel.app/#/authentication/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html){.external target="_blank"} and [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html){.external target="_blank"}.
+- [Spring Security reference](https://docs.spring.io/spring-security/reference/){.external target="_blank"}.
+- [passkeys.dev](https://passkeys.dev/){.external target="_blank"}, passkeys for developers.
+- [Have I Been Pwned](https://haveibeenpwned.com/){.external target="_blank"}, breached passwords.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::
