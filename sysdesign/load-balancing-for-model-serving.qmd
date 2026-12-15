@@ -56,7 +56,21 @@ The page [LLM inference](../generative/llm-inference.qmd) explains the mechanics
 ::: {.callout-note}
 # Real example: a Spring Boot application calling a model server
 
-A Spring Boot back end that adds AI features usually calls a model server over HTTP: a hosted API, or your own **vLLM** or **Ollama** servers that speak the OpenAI-compatible API. With **Spring AI**, a `ChatClient` is configured with `spring.ai.openai.base-url` pointing at the balancer in front of those servers, and `chatClient.prompt(question).stream().content()` returns a `Flux<String>` that a controller can relay to a React front end as server-sent events.
+A Spring Boot back end that adds AI features usually calls a model server over HTTP: a hosted API, or your own **vLLM** or **Ollama** servers that speak the OpenAI-compatible API. With **Spring AI**, the `ChatClient` is configured with the address of the balancer in front of those servers:
+
+~~~properties
+spring.ai.openai.base-url=http://model-lb.internal:8000
+spring.ai.openai.chat.options.model=my-model
+~~~
+
+A controller can then stream the answer to a React front end as server-sent events:
+
+~~~java
+@GetMapping(value = "/api/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public Flux<String> ask(@RequestParam String question) {
+    return chatClient.prompt(question).stream().content();   // tokens as they arrive
+}
+~~~
 
 Three settings follow from this page: a read timeout long enough for a full generation (minutes, not the usual seconds), a balancer idle timeout that does not cut long streams (an AWS ALB closes idle connections after 60 seconds by default), and a limit on concurrent calls per instance so that one Spring Boot pod cannot flood the GPUs. The same controller patterns are in [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} on the sister wiki.
 :::
@@ -140,15 +154,14 @@ The second idea is newer. Many requests share a beginning: the same long system 
 That is the hash-based routing of [Load balancing algorithms](load-balancing-algorithms.qmd), with a new key: hash the conversation id or the prefix, and use [consistent hashing](consistent-hashing.qmd) so that adding a replica does not scatter every conversation. Pure affinity, though, brings back the problem of sticky sessions: a popular prefix can overload one replica. Production routers combine the two signals, cache locality *and* queue length, and break affinity when a replica is too busy.
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     U["Clients"] --> GW["AI gateway<br/>keys, limits, budgets"]
-    GW --> R{"Inference router"}
+    GW --> R["Inference router"]
+    M["Metrics from every replica:<br/>running, waiting, KV-cache use"] -.-> R
     R -- "same prefix, queue short" --> G1["Replica 1<br/>KV cache warm"]
     R -- "shortest queue" --> G2["Replica 2"]
     R -- "shortest queue" --> G3["Replica 3"]
-    G1 -. "metrics: running, waiting,<br/>KV cache use" .-> R
-    G2 -.-> R
-    G3 -.-> R
 ```
 
 ::: {.callout-note}
@@ -156,7 +169,26 @@ flowchart LR
 
 On Kubernetes, an ordinary Service spreads connections at random, which is the worst case for model servers. The **Gateway API Inference Extension** adds an *endpoint picker* to a gateway (such as Envoy Gateway or the GKE gateway) that reads each model server's metrics (queue length, KV-cache use, loaded adapters) and sends each request to the best replica.
 
-Autoscaling also changes signal. CPU says little about a GPU server; **queue depth** says a lot. A Horizontal Pod Autoscaler on a custom metric, or **KEDA** reading `vllm:num_requests_waiting` from Prometheus, adds replicas when requests start to wait. Because a new replica needs minutes to load the model, keep a minimum warm, scale on a schedule for known peaks, and make the readiness probe pass only once the weights are in GPU memory, as in [Health checks and failover](health-checks-and-failover.qmd).
+Autoscaling also changes signal. CPU says little about a GPU server; **queue depth** says a lot. A Horizontal Pod Autoscaler on a custom metric, or **KEDA** reading the `vllm:num_requests_waiting` metric from Prometheus, adds replicas when requests start to wait:
+
+~~~yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vllm
+spec:
+  scaleTargetRef: {name: vllm}
+  minReplicaCount: 2            # keep a warm minimum
+  maxReplicaCount: 8
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus:9090
+        query: sum(vllm:num_requests_waiting)
+        threshold: "4"
+~~~
+
+Because a new replica needs minutes to load the model, keep a minimum warm, scale on a schedule for known peaks, and make the readiness probe pass only once the weights are in GPU memory, as in [Health checks and failover](health-checks-and-failover.qmd).
 :::
 
 ::::: {.column-margin}

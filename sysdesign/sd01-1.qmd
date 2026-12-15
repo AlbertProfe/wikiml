@@ -1,27 +1,282 @@
 ---
 title: "Lab#SD01-1: Latency percentiles and a queue"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD01-1: Latency percentiles and a queue**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A dashboard says "average 125 ms" and a user says "it took two seconds". Both are telling the truth. We first think about what an average and a percentile say, then measure a service three ways in the browser: one sample of requests, one server with a queue, and one page that makes many requests.
+
+The articles that go with this lab are [Latency and throughput](latency-and-throughput.qmd) and [How a request travels](how-a-request-travels.qmd). The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-See why the p99 grows before a server is full.
+## What does "how long does it take?" mean?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+For one request, the answer is a number. For a service, it is a *list* of numbers, one per request, and a list needs a summary. The average is the most familiar summary, and it has a weakness: a few very slow requests move it only a little, because there are many fast ones to dilute them.
 
-# Steps
+A **percentile** answers a different question: *how long did the slowest 1% take at least?* The **p50** (the median) is the typical request; the **p95** and **p99** describe the tail, the requests that are slower than 95% or 99% of all the others. It is the tail that users remember.
 
-1. Simulate requests arriving at one server.
-2. Measure average, p50, p95 and p99 latency as the load rises.
-3. Plot or print how the tail grows.
+::: {.callout-tip}
+# Everyday example
+
+A train line that says "average delay: 2 minutes". Most mornings the train is on time, and once a month it is forty minutes late. The average is fine; the person who missed an exam that morning does not care about the average.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/latency-percentiles-light.webp){fig-alt="The Designed to Scale lesson Latency and Throughput at step 4: the same service shown with its average, p50, p95 and p99 latency; the tail is far above the average." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/latency-percentiles-dark.webp){fig-alt="The Designed to Scale lesson Latency and Throughput at step 4: the same service shown with its average, p50, p95 and p99 latency; the tail is far above the average." .lightbox width="100%"}
+:::
+
+The average and the tail tell different stories. Open the lesson and compare them. [Latency & Throughput, step 4.](https://designed-to-scale.vercel.app/#/latency-throughput/4){.external target="_blank"}
+:::::
+
+## Where does the tail come from?
+
+Two places, and the lab visits both.
+
+1. **Queues.** A request that arrives when the server is busy waits, and waiting is latency. The busier the server, the more often that happens, and the longer the waits (the hockey stick of [Latency and throughput](latency-and-throughput.qmd)).
+2. **Fan-out.** A page is many requests. If each has a small chance of being slow, the page, which waits for the slowest, has a much larger one.
+
+Before you run anything, predict:
+
+1. If one request in fifty is slow, can the p99 of the requests be fine while the average looks fine too?
+2. At what busy level will the p99 of one server first pass 300 ms: 50%, 70% or 90%?
+3. If 1 request in 100 is slow, what share of pages with 40 requests will meet one?
+
+# Step 1: one sample, many summaries
+
+A thousand requests: most take about 100 ms, and one in fifty hits something slow (a lock, a cold cache, a garbage collection). We print the average and the percentiles.
+
+::: {.code-unit #ex-sd01-4 data-id="Ex#SD01-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The average against the percentiles</div>
+<div class="code-unit-tags"><span class="code-unit-tag">percentiles</span> <span class="code-unit-tag">average</span> <span class="code-unit-tag">tail</span></div>
+</div>
+
+[Ex#SD01-4](#ex-sd01-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: the average hides the slow ones.
+# 1,000 requests: most take about 100 ms, but 1 in 50 hits something slow (a lock, a cold cache).
+import random
+
+rnd = random.Random(11)
+latency = []
+for _ in range(1000):
+    ms = rnd.lognormvariate(4.6, 0.25)          # a normal request: around 100 ms
+    if rnd.random() < 0.02:
+        ms += rnd.uniform(800, 1500)             # the slow one
+    latency.append(ms)
+latency.sort()
+
+def percentile(p):
+    return latency[int(p / 100 * (len(latency) - 1))]
+
+print(f"average : {sum(latency) / len(latency):6.0f} ms")
+for p in (50, 90, 95, 99, 99.9):
+    print(f"p{p:<5}  : {percentile(p):6.0f} ms")
+print(f"slowest : {latency[-1]:6.0f} ms")
+print()
+slow = sum(1 for x in latency if x > 500)
+print(f"{slow} requests of {len(latency)} took more than 500 ms, "
+      f"and the average is still {sum(latency) / len(latency):.0f} ms")
+```
+:::
+
+The average is **125 ms**, a number nobody would worry about. The p50 is under 100 ms. The **p99 is over a second**. Only the percentile beyond the share of slow requests reveals them: with 2% slow requests the p99 sees them and the p95 does not. Change `0.02` to `0.005` and see which percentile now shows them. This is the reason to report p95 and p99, and sometimes p99.9, instead of the average.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/latency-hockey-stick-light.webp){fig-alt="The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/latency-hockey-stick-dark.webp){fig-alt="The Designed to Scale lesson Latency and Throughput at 96 percent utilization: an app server with a crowd of 9,600 users, a curve of latency against utilization shooting up at the right, and p99 latency of 4.2 seconds." .lightbox width="100%"}
+:::
+
+The server is 96% busy and the queue explodes. Open the lesson, press Replay and watch the line grow. [Latency & Throughput, step 3.](https://designed-to-scale.vercel.app/#/latency-throughput/3){.external target="_blank"}
+:::::
+
+# Step 2: how busy can a server be?
+
+One server, random arrivals, each request needing about 10 ms of work. Latency is waiting plus working. The cell raises the load from 30% to 95% busy and prints the median and the p99, and marks the loads where the p99 stays under a 300 ms target (an **SLO**, a service level objective).
+
+::: {.code-unit #ex-sd01-5 data-id="Ex#SD01-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One server, one queue: where the p99 breaks its target</div>
+<div class="code-unit-tags"><span class="code-unit-tag">queue</span> <span class="code-unit-tag">SLO</span> <span class="code-unit-tag">utilisation</span></div>
+</div>
+
+[Ex#SD01-5](#ex-sd01-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: one server, one queue. How busy can we let it be and still keep p99 under 300 ms?
+import random
+
+def run(utilisation, service_ms=10, n=40000, seed=7):
+    rnd = random.Random(seed)
+    arrival_rate = utilisation / service_ms        # requests per ms
+    waiting, latency = 0.0, []
+    for _ in range(n):
+        service = rnd.expovariate(1 / service_ms)  # time to do the work
+        latency.append(waiting + service)          # latency = waiting + working
+        gap = rnd.expovariate(arrival_rate)        # time until the next request
+        waiting = max(0.0, waiting + service - gap)
+    latency.sort()
+    pick = lambda p: latency[int(p / 100 * (len(latency) - 1))]
+    return pick(50), pick(99)
+
+SLO_MS = 300
+print(f"{'busy':>5s} {'p50':>8s} {'p99':>8s}   p99 under {SLO_MS} ms?")
+best = None
+for pct in range(30, 100, 5):
+    p50, p99 = run(pct / 100)
+    ok = p99 <= SLO_MS
+    if ok:
+        best = pct
+    print(f"{pct:4d}% {p50:6.0f}ms {p99:6.0f}ms   {'yes' if ok else 'NO'}")
+print()
+print(f"keep this server below about {best}% busy at the peak.")
+print("The p50 was still fine long before the p99 was not.")
+```
+:::
+
+Look at the two columns. The median moves from 10 ms to 44 ms by the time the server is 85% busy: hardly noticeable. The p99 has gone from 65 ms to 242 ms. Past 90% busy it passes the target and keeps growing. The p50 would have told us nothing was wrong.
+
+Two cautions. First, this is **one** server and a very simple queue; real servers handle many requests at once and real traffic is burstier. Second, the busy level that just passes the target is not a level to plan for: a burst, a deploy or a dead server pushes the load past it. Set `SLO_MS` to `150` and see how far the safe level falls, then leave headroom, as the article suggests: about 60–70% at the peak.
+
+# Step 3: a page is the slowest of its requests
+
+A page makes many requests: the HTML, the scripts, the API calls. It is shown when the last one arrives. The cell builds pages from 1, 5, 20, 40 and 100 requests, where each request is slow one time in a hundred.
+
+::: {.code-unit #ex-sd01-6 data-id="Ex#SD01-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Fan-out: the page waits for the slowest request</div>
+<div class="code-unit-tags"><span class="code-unit-tag">fan-out</span> <span class="code-unit-tag">tail at scale</span> <span class="code-unit-tag">percentiles</span></div>
+</div>
+
+[Ex#SD01-6](#ex-sd01-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: a page makes many requests. The page is as slow as its slowest one.
+import random
+
+rnd = random.Random(5)
+
+def one_request():
+    ms = rnd.lognormvariate(4.6, 0.25)          # about 100 ms
+    if rnd.random() < 0.01:                      # 1 request in 100 is slow
+        ms += rnd.uniform(800, 1500)
+    return ms
+
+def page(requests_per_page):
+    return max(one_request() for _ in range(requests_per_page))   # waits for the slowest
+
+print(f"{'requests per page':>18s} {'page p50':>9s} {'page p99':>9s} {'pages with a slow request':>27s}")
+for n in (1, 5, 20, 40, 100):
+    pages = sorted(page(n) for _ in range(4000))
+    p50, p99 = pages[len(pages) // 2], pages[int(0.99 * (len(pages) - 1))]
+    slow = sum(1 for x in pages if x > 500) / len(pages)
+    theory = 1 - 0.99 ** n
+    print(f"{n:18d} {p50:7.0f}ms {p99:7.0f}ms {slow:12.0%} (theory {theory:.0%})")
+```
+:::
+
+With one request per page, 1% of the pages are slow: the tail is rare. With 40 requests per page, **a third of the pages** meet a slow request, and with 100, almost two thirds. The theory column is `1 − 0.99ⁿ`, and the simulation agrees. The p99 of the page is nearly the slow time for any page of 5 or more requests: the median page is fine and the tail has become the norm. This is *the tail at scale*: the more parts a request is made of, the more the p99 of the parts matters, which is why large services fight for the p99 and for **fewer requests per page**.
+
+# What this toy leaves out
+
+- **One queue, one server.** Real systems have many servers and many queues in a row (load balancer, application, database), and each adds its own tail.
+- **Coordinated omission.** A load generator that waits for each answer before sending the next request hides the queue it creates, and makes the p99 look better than it is. Use tools that send at a fixed rate.
+- **Averaging percentiles.** The p99 of two servers is not the average of their p99s. Merge the raw measurements or the histograms, not the percentiles.
+- **Slow for a reason.** Our slow requests are random. A real tail has causes (a slow query, a retry, a cold start), and finding them is [observability](observability.qmd).
+
+::: {.callout-note}
+# Real example: percentiles of a Spring Boot service
+
+Spring Boot with **Actuator** and **Micrometer** measures every HTTP request in the metric `http.server.requests`. By default you get a count, a total time and a maximum; to get percentiles you ask for them:
+
+~~~properties
+management.endpoints.web.exposure.include=health,metrics,prometheus
+management.metrics.distribution.percentiles-histogram.http.server.requests=true
+management.metrics.distribution.slo.http.server.requests=100ms,300ms,1s
+~~~
+
+The first line of the metrics group publishes **histogram buckets**: Prometheus can merge them across instances and compute a true p99 for the whole service, which is not possible with percentiles computed inside each instance. The `slo` line adds buckets at your target values, so "the share of requests under 300 ms" is exact. Open `/actuator/metrics/http.server.requests` while you call an endpoint a few times, and compare the `MAX` and the mean with what you now know about the tail.
+:::
+
+::: {.fig-on-white}
+![Network ping: the round-trip time of a request to a remote server, with the minimum, average and maximum times.](../images/sysdesign/sister-ping.webp){fig-alt="Network ping: the round-trip time of a request to a remote server, with the minimum, average and maximum times" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}
+:::
+
+Even `ping` prints minimum, average and maximum. The next time you run it, look at the distance between the three.
+
+# FAQ
+
+**Which percentile should I report?** Report p50 and p95 or p99 together. The p50 says what is typical, the p99 says what the unlucky users get. For services that fan out to many parts, look at p99.9 too.
+
+**Why not the maximum?** Because one freak request (a network blip, a test run) decides it. A percentile is stable; the maximum is an anecdote.
+
+**What is a good SLO?** One that follows from what the user needs: for example "99% of requests under 300 ms over 28 days". Then it can be measured, and it tells you when to add capacity.
+
+**What will make the p99 better?** Remove the causes (slow queries, retries, cold starts), add headroom so queues stay short, reduce the number of requests per page, and send a second request to another server when the first is slow (hedging).
 
 # See also
 
-- [Latency and throughput](latency-and-throughput.qmd)
-- [System Design: Labs](labs.qmd)
+- [Latency and throughput](latency-and-throughput.qmd), the article behind this lab.
+- [How a request travels](how-a-request-travels.qmd), where the time goes.
+- [Napkin math](napkin-math.qmd) and [Lab#SD01-2: Napkin math for a model service](sd01-2.qmd), the next lab.
+- [Observability](observability.qmd), measuring and finding the tail.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}: the simplest latency measurement.
+- [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}: where the round trips are.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: what to do when the numbers say one instance is not enough.
+- [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: monitoring a service from outside.
+- [Web Vocabulary](https://albertprofe.dev/learning/learning-vocab-web.html){.external target="_blank"} and [DevOps Vocabulary](https://albertprofe.dev/learning/learning-vocab-devops.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Latency & Throughput](https://designed-to-scale.vercel.app/#/latency-throughput/1){.external target="_blank"}, the interactive lesson behind the crops.
+- Dean and Barroso, [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/){.external target="_blank"} (Google, 2013).
+- [Google SRE Book: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/){.external target="_blank"}, the four golden signals.
+- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html){.external target="_blank"}.
+- [Percentile on Wikipedia](https://en.wikipedia.org/wiki/Percentile){.external target="_blank"} and [Little's law](https://en.wikipedia.org/wiki/Little%27s_law){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

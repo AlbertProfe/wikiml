@@ -79,6 +79,7 @@ First requests are misses. Watch the Sydney edge fill up while London is already
 :::::
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     U1["User in London"] --> E1["Edge London"]
     U2["User in Sydney"] --> E2["Edge Sydney"]
@@ -150,13 +151,23 @@ Put a **fingerprint** of the file's contents in its name: `logo.3f9a.png`. A new
 ::: {.callout-note}
 # Real example: a React build behind CloudFront and S3
 
-A React application built with Vite (or Create React App) produces exactly this layout. `npm run build` writes `index.html` and an `assets/` folder whose file names carry a content hash, such as `assets/index-3f9a1c2b.js`. Every new build changes the names of the files that changed.
+A React application built with Vite (or Create React App) produces exactly this layout. `npm run build` writes `index.html` and an `assets/` folder whose file names carry a content hash. Every new build changes the names of the files that changed.
 
-On AWS, the `dist` folder goes to an S3 bucket, and Amazon CloudFront serves it from its edges:
+~~~text
+dist/
+  index.html
+  assets/
+    index-3f9a1c2b.js
+    index-8d41e0a7.css
+~~~
 
-- `assets/*` with `Cache-Control: public, max-age=31536000, immutable`: cached at every edge and in every browser for a year.
-- `index.html` with `Cache-Control: no-cache`: the browser checks it on every visit, so a new deploy is visible at once.
-- API calls (`/api/*`) are not cached and go through to the Spring Boot back end.
+On AWS, the `dist` folder goes to an S3 bucket, and Amazon CloudFront serves it from its edges, with a different rule for each kind of file:
+
+| Path | Cache-Control | Why |
+|---|---|---|
+| `assets/*` | `public, max-age=31536000, immutable` | Cached at every edge and in every browser for a year. |
+| `index.html` | `no-cache` | The browser checks it on every visit, so a new deploy is visible at once. |
+| `/api/*` | not cached | Goes through to the Spring Boot back end. |
 
 The sister wiki's AWS diagram below already serves the HTML, CSS and JavaScript from S3; a CDN in front of that bucket is the next step.
 :::
@@ -172,12 +183,18 @@ Image: [albertprofe.dev, Amazon Web Services AWS](https://albertprofe.dev/devops
 ::: {.callout-note}
 # Real example: static resources from Spring Boot
 
-A Spring Boot application that serves its own CSS and JavaScript from `src/main/resources/static` can do the same fingerprinting without a build tool. Two properties:
+A Spring Boot application that serves its own CSS and JavaScript from `src/main/resources/static` can do the same fingerprinting without a build tool. Two groups of properties:
 
-- `spring.web.resources.chain.strategy.content.enabled=true` with `spring.web.resources.chain.strategy.content.paths=/**`: Spring adds a content hash to the URLs it generates, such as `/css/main-e36d2e05.css` (Thymeleaf's `@{...}` links pick it up).
-- `spring.web.resources.cache.cachecontrol.max-age=365d`: the response tells browsers and CDNs to keep the file for a year.
+~~~properties
+# add a content hash to the URLs Spring generates: /css/main-e36d2e05.css
+spring.web.resources.chain.strategy.content.enabled=true
+spring.web.resources.chain.strategy.content.paths=/**
 
-Put a CDN in front of the application and the static files come from the edge, while the dynamic pages still reach the controllers. The view layer is in [Spring Boot: View](https://albertprofe.dev/springboot/boot-concepts-view.html){.external target="_blank"} on the sister wiki.
+# tell browsers and CDNs to keep the file for a year
+spring.web.resources.cache.cachecontrol.max-age=365d
+~~~
+
+Thymeleaf's `@{...}` links pick up the hashed names. Put a CDN in front of the application and the static files come from the edge, while the dynamic pages still reach the controllers. The view layer is in [Spring Boot: View](https://albertprofe.dev/springboot/boot-concepts-view.html){.external target="_blank"} on the sister wiki.
 :::
 
 ::::: {.column-margin}

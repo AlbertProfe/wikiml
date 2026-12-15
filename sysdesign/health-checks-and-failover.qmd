@@ -78,11 +78,29 @@ The usual answer is to split it, as Kubernetes does: a **liveness** check (is th
 ::: {.callout-note}
 # Real example: Spring Boot Actuator health, liveness and readiness
 
-Spring Boot gives you all of this with **Actuator**, which the sister wiki mentions in [Spring Boot: basics](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}. Add `spring-boot-starter-actuator`, and:
+Spring Boot gives you all of this with **Actuator**, which the sister wiki mentions in [Spring Boot: basics](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}. Add `spring-boot-starter-actuator` and `GET /actuator/health` returns `{"status":"UP"}`, including the database, Redis and disk space when those starters are present. Switch on the probe groups:
 
-- `GET /actuator/health` returns `{"status":"UP"}`, and includes the database, Redis and disk space when those starters are present.
-- With `management.endpoint.health.probes.enabled=true` (on by default inside Kubernetes) you also get `/actuator/health/liveness` and `/actuator/health/readiness`.
-- Point the load balancer at it: the AWS ALB target group health check path `/actuator/health`, or in Kubernetes a `livenessProbe` on `/actuator/health/liveness` and a `readinessProbe` on `/actuator/health/readiness` in the Deployment.
+~~~properties
+management.endpoint.health.probes.enabled=true     # on by default inside Kubernetes
+management.endpoint.health.show-details=never
+~~~
+
+Now you also get `/actuator/health/liveness` and `/actuator/health/readiness`. Point the load balancer at them. On AWS, the target group health check path is `/actuator/health`. In Kubernetes, the Deployment says it in two probes:
+
+~~~yaml
+containers:
+  - name: springdevops
+    image: images/springdevops
+    ports:
+      - containerPort: 8080
+    livenessProbe:
+      httpGet: {path: /actuator/health/liveness, port: 8080}
+      periodSeconds: 10
+    readinessProbe:
+      httpGet: {path: /actuator/health/readiness, port: 8080}
+      periodSeconds: 5
+      failureThreshold: 3
+~~~
 
 Keep the liveness group small, so that a slow database restarts nothing, and let readiness say whether this instance should receive traffic.
 :::
@@ -110,17 +128,18 @@ Health checks protect the servers; the balancer needs protection too. The common
 The general idea, *no single failure takes you down*, is the subject of [Redundancy and failover](redundancy-and-failover.qmd).
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 stateDiagram-v2
     [*] --> Healthy
-    Healthy --> Suspect: a check fails
-    Suspect --> Healthy: a check passes
-    Suspect --> Ejected: fall = 3 failures
-    Ejected --> Recovering: a check passes
-    Recovering --> Ejected: a check fails
-    Recovering --> Healthy: rise = 2 passes
-    Healthy --> Draining: deploy starts
-    Draining --> [*]: in-flight requests done
+    Healthy --> Suspect: check fails
+    Suspect --> Healthy: check passes
+    Suspect --> Ejected: 3 fails in a row
+    Ejected --> Recovering: check passes
+    Recovering --> Ejected: check fails
+    Recovering --> Healthy: 2 passes in a row
 ```
+
+A planned deploy takes a healthy server out in a calmer way: it *drains* first, as described below.
 
 # Try it: eject and readmit
 
@@ -201,9 +220,25 @@ Health checks also make deploys calm. A **rolling deploy** updates one server at
 ::: {.callout-note}
 # Real example: graceful shutdown in Spring Boot behind a load balancer
 
-For draining to work, the application must stop politely. In Spring Boot, `server.shutdown=graceful` makes Tomcat stop accepting new requests and wait for the active ones, up to `spring.lifecycle.timeout-per-shutdown-phase=30s`. During shutdown Actuator's readiness goes to *refusing traffic*, so Kubernetes or the balancer stops routing to the pod.
+For draining to work, the application must stop politely. In Spring Boot, graceful shutdown makes Tomcat stop accepting new requests and wait for the active ones:
 
-On AWS, the target group's **deregistration delay** (300 seconds by default, often lowered to 30 for quick APIs) is the drain window, and **slow start** can ramp a new target for up to 15 minutes. In Kubernetes, a short `preStop` sleep gives the Service time to remove the pod before the shutdown begins. Together: no failed requests during a deploy.
+~~~properties
+server.shutdown=graceful
+spring.lifecycle.timeout-per-shutdown-phase=30s
+~~~
+
+During shutdown Actuator's readiness goes to *refusing traffic*, so Kubernetes or the balancer stops routing to the pod.
+
+On AWS, the target group's **deregistration delay** (300 seconds by default, often lowered to 30 for quick APIs) is the drain window, and **slow start** can ramp a new target for up to 15 minutes. In Kubernetes, a short `preStop` sleep gives the Service time to remove the pod before the shutdown begins:
+
+~~~yaml
+lifecycle:
+  preStop:
+    exec:
+      command: ["sleep", "5"]
+~~~
+
+Together: no failed requests during a deploy.
 :::
 
 ::: {.fig-on-white}

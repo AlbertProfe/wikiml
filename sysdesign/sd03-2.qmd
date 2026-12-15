@@ -1,27 +1,345 @@
 ---
 title: "Lab#SD03-2: Cache hit rate and LRU eviction"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD03-2: Cache hit rate and LRU eviction**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A cache is small and the data is big. So what do we keep, what do we throw out, and how much does it matter? We first think it through, then build traffic, caches and a crawler in the browser and watch the hit rate.
+
+The article that goes with this lab is [Caching](caching.qmd). The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-See how cache size and eviction change the hit rate.
+## Why does a small cache help at all?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+If every item were asked for equally often, a cache holding 10% of the items would answer 10% of the requests, and it would hardly be worth the trouble. A cache works because real traffic is **not** equal. A few items are very popular and a long tail is rare: the products on the home page, the profile of a famous user, the exam date everybody asks for. A cache that holds the popular ones answers most of the reads.
 
-# Steps
+::: {.callout-tip}
+# Everyday example
 
-1. Build a small LRU cache.
-2. Replay a stream of requests with repeated keys.
-3. Compare hit rates for different cache sizes.
+The fridge. You do not keep the supermarket at home, only what you use every day. Milk and eggs are in the fridge because you open them daily, and the jar of something you bought for one recipe is at the back. A small fridge is enough because your meals repeat.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-same-few-light.webp){fig-alt="The Designed to Scale lesson Caching at step 2: the top 1 percent of products get 60 percent of the reads and the top 10 percent get 90 percent; the database is 92 percent busy answering the same rows again and again." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-same-few-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 2: the top 1 percent of products get 60 percent of the reads and the top 10 percent get 90 percent; the database is 92 percent busy answering the same rows again and again." .lightbox width="100%"}
+:::
+
+The same few things, read over and over. Open the lesson and see who reads what. [Caching, step 2.](https://designed-to-scale.vercel.app/#/caching/2){.external target="_blank"}
+:::::
+
+## Hit rate, and why every point counts
+
+The **hit rate** is the share of reads that the cache answers. A hit costs about a millisecond; a miss goes to the database and costs, say, forty. The average read is a weighted mix, so going from 80% to 95% hits does not improve things by 15%: it divides the database load by four. That is why we measure it, and why the next question matters: *when the cache is full, which item do we throw out?*
+
+## Which item goes?
+
+- **FIFO**: the oldest one that came in. Simple, and blind to use.
+- **Random**: any one. Cheap and surprisingly not bad.
+- **LRU** (least recently used): the one that nobody has asked for the longest. It assumes that what was used recently will be used again.
+- **LFU** (least frequently used): the one asked for least often. It keeps the long-term favourites.
+
+Before you run anything, predict:
+
+1. What share of the requests do the 10 most popular items get, out of 10,000?
+2. For a cache of 1,000 items, how much better is LRU than FIFO or random: a lot, or a few points?
+3. What would a crawler that reads three thousand pages, once each, do to an LRU cache?
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-hit-rate-light.webp){fig-alt="The Designed to Scale lesson Caching at step 4: the hit rate, the share of reads answered by the cache; going from 80 to 95 percent hits more than halves the average read time." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-hit-rate-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 4: the hit rate, the share of reads answered by the cache; going from 80 to 95 percent hits more than halves the average read time." .lightbox width="100%"}
+:::
+
+Hit rate is everything. Open the lesson and move from 80% to 95% hits. [Caching, step 4.](https://designed-to-scale.vercel.app/#/caching/4){.external target="_blank"}
+:::::
+
+# Step 1: look at who asks for what
+
+The cell builds fifty thousand requests over ten thousand items, with a few items much more popular than the rest (a Zipf shape, the usual one for real traffic), and counts.
+
+::: {.code-unit #ex-sd03-5 data-id="Ex#SD03-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Skewed traffic: a few items get most of the requests</div>
+<div class="code-unit-tags"><span class="code-unit-tag">traffic</span> <span class="code-unit-tag">Zipf</span> <span class="code-unit-tag">popularity</span></div>
+</div>
+
+[Ex#SD03-5](#ex-sd03-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: is real traffic spread evenly? Count who asks for what.
+import random
+
+def zipf_requests(n_items=10_000, n_requests=50_000, s=1.1, seed=3):
+    rnd = random.Random(seed)
+    weights = [1 / (rank ** s) for rank in range(1, n_items + 1)]
+    return rnd.choices(range(n_items), weights=weights, k=n_requests)
+
+reqs = zipf_requests()
+counts = {}
+for k in reqs:
+    counts[k] = counts.get(k, 0) + 1
+ranked = sorted(counts.values(), reverse=True)
+
+print(f"requests {len(reqs):,}, different items asked for: {len(counts):,} of 10,000")
+for top in (10, 100, 1000):
+    share = sum(ranked[:top]) / len(reqs)
+    print(f"the {top:>5,} most popular items ({top / 100:.1f}% of the catalogue) get {share:5.1%} of the requests")
+once = sum(1 for c in counts.values() if c == 1)
+print(f"{once:,} items were asked for exactly once")
+```
+:::
+
+Ten items, 0.1% of the catalogue, get about 40% of the requests. A thousand items, a tenth of the catalogue, get 85%. And at the same time, about 2,600 items are asked for exactly once: caching them is wasted memory. That one-off tail is the enemy of the next steps.
+
+Change `s=1.1` to `0.7` and ask again: when popularity is flatter, a small cache is worth less. Real traffic changes from product to product, so measure yours.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-lru-light.webp){fig-alt="The Designed to Scale lesson Caching at step 7: the cache is full, and the least recently used entry is evicted to make room; hot items stay and the long tail cycles through." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-lru-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 7: the cache is full, and the least recently used entry is evicted to make room; hot items stay and the long tail cycles through." .lightbox width="100%"}
+:::
+
+When memory runs out, LRU evicts the least recently used. Open the lesson and watch the tail cycle through. [Caching, step 7.](https://designed-to-scale.vercel.app/#/caching/7){.external target="_blank"}
+:::::
+
+# Step 2: three ways to evict
+
+The cell implements one cache with three eviction rules, cache-aside as in the article: look in the cache, and on a miss read the database and fill the cache. It measures the hit rate for four sizes.
+
+::: {.code-unit #ex-sd03-6 data-id="Ex#SD03-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">FIFO, random and LRU: hit rate against cache size</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LRU</span> <span class="code-unit-tag">eviction</span> <span class="code-unit-tag">hit rate</span></div>
+</div>
+
+[Ex#SD03-6](#ex-sd03-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: a cache with a fixed size. Which item do we throw out when it is full?
+import random
+from collections import OrderedDict
+
+def zipf_requests(n_items=10_000, n_requests=50_000, s=1.1, seed=3):
+    rnd = random.Random(seed)
+    weights = [1 / (rank ** s) for rank in range(1, n_items + 1)]
+    return rnd.choices(range(n_items), weights=weights, k=n_requests)
+
+class Cache:
+    def __init__(self, capacity, policy):
+        self.capacity, self.policy = capacity, policy
+        self.data, self.rnd = OrderedDict(), random.Random(1)
+    def get(self, key):
+        if key in self.data:
+            if self.policy == "LRU":
+                self.data.move_to_end(key)      # a hit makes it "recently used"
+            return True
+        return False
+    def put(self, key):
+        self.data[key] = True
+        if len(self.data) > self.capacity:
+            if self.policy == "random":
+                del self.data[self.rnd.choice(list(self.data))]
+            else:                               # LRU and FIFO both drop the oldest in the order
+                self.data.popitem(last=False)
+
+def hit_rate(policy, size, reqs):
+    cache, hits = Cache(size, policy), 0
+    for key in reqs:
+        if cache.get(key):
+            hits += 1
+        else:
+            cache.put(key)                      # cache-aside: read the database, then fill
+    return hits / len(reqs)
+
+reqs = zipf_requests()
+CACHE_MS, DB_MS = 1, 40
+print(f"{'size':>6s} {'FIFO':>7s} {'random':>7s} {'LRU':>7s} {'avg read with LRU':>19s}")
+for size in (50, 200, 1000, 3000):
+    fifo, rnd_, lru = (hit_rate(p, size, reqs) for p in ("FIFO", "random", "LRU"))
+    avg = lru * CACHE_MS + (1 - lru) * (CACHE_MS + DB_MS)
+    print(f"{size:6d} {fifo:7.1%} {rnd_:7.1%} {lru:7.1%} {avg:17.1f}ms")
+```
+:::
+
+Two surprises, one on each axis.
+
+- **Size matters far more than the rule.** A cache of 1,000 items answers about 75% of the reads whatever we throw out; one of 50 items answers about 40%. The jump from 1,000 to 3,000 adds less than 10 points: past the popular set, each extra item earns little.
+- **LRU is only a few points ahead of FIFO and random.** In this traffic every request is drawn independently, so *recency* tells us little beyond popularity. Real traffic has more structure (a product that is in the news now, a conversation in progress), where LRU gains more. So the rule is a tuning, not a miracle: choose the size first.
+
+Try it: add the line `print(hit_rate("LRU", 500, reqs))` and find the smallest size that reaches an 80% hit rate. Use the average read time to decide whether the memory is worth it.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-stampede-case-light.webp){fig-alt="The Designed to Scale lesson Caching at step 8: the home page is the hottest key; its TTL expires and thousands of requests miss at once and all go to the database." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-stampede-case-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 8: the home page is the hottest key; its TTL expires and thousands of requests miss at once and all go to the database." .lightbox width="100%"}
+:::
+
+Not every accident is about size. Open the stampede case and watch a hot key expire. [Caching, step 8.](https://designed-to-scale.vercel.app/#/caching/8){.external target="_blank"}
+:::::
+
+# Step 3: the crawler
+
+LRU assumes that whatever was used recently will be used again. A crawler breaks that: it reads thousands of pages **once each**. Every one of them becomes "most recently used", and pushes out a popular item that will be needed in a second. The cell adds a crawler in the middle of a calm run: one extra request in every three, each for a page nobody else asks for.
+
+::: {.code-unit #ex-sd03-7 data-id="Ex#SD03-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A crawler passes through: the hit rate dips</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scan</span> <span class="code-unit-tag">LRU weakness</span> <span class="code-unit-tag">hit rate</span></div>
+</div>
+
+[Ex#SD03-7](#ex-sd03-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: one crawler reads 3,000 different pages once each. What does it do to an LRU cache?
+import random
+from collections import OrderedDict
+
+def zipf_requests(n_items, n_requests, s=1.1, seed=3):
+    rnd = random.Random(seed)
+    weights = [1 / (rank ** s) for rank in range(1, n_items + 1)]
+    return rnd.choices(range(n_items), weights=weights, k=n_requests)
+
+def run(with_scan, size=1000, window=2000):
+    cache = OrderedDict()
+    normal = zipf_requests(10_000, 20_000)
+    scan = iter(range(100_000, 103_000))                 # pages nobody else asks for
+    results, hits, seen = [], 0, 0
+    for i, key in enumerate(normal):
+        stream = [key]
+        if with_scan and 8_000 <= i < 14_000 and i % 2 == 0:
+            stream.append(next(scan))                    # the crawler adds 1 request in 3
+        for k in stream:
+            seen += 1
+            if k in cache:
+                cache.move_to_end(k); hits += 1
+            else:
+                cache[k] = True
+                if len(cache) > size:
+                    cache.popitem(last=False)
+            if seen == window:
+                results.append(hits / window); hits, seen = 0, 0
+    return results
+
+calm, crawl = run(False), run(True)
+print("hit rate per window of 2,000 requests (the crawler runs in windows 5 to 8)")
+for i, (a, b) in enumerate(zip(calm, crawl), start=1):
+    bar = "#" * int(b * 40)
+    print(f"window {i:2d}: calm {a:5.1%}   with crawler {b:5.1%}  {bar}")
+```
+:::
+
+The calm run stays at about 77%. With the crawler, the hit rate falls to about 46% for as long as it runs, and recovers only slowly afterwards, because the cache must learn the popular items again. Nobody asked for those pages twice; the damage is done by entries that are never read again.
+
+What can we do? Cache entries only on the second request for them, use a frequency filter that does not admit one-off items (this is the idea behind the *TinyLFU* policy used by the Caffeine library), give the crawler its own pool, or rate-limit it, see [Rate limiting](rate-limiting.qmd). Redis lets you choose the policy: `allkeys-lru` or `allkeys-lfu`.
+
+# What this toy leaves out
+
+- **Staleness.** Our items never change. A real cache needs invalidation on write and a TTL, as in [Caching](caching.qmd).
+- **The stampede.** When a hot key expires, thousands of requests miss together. The cache needs request coalescing, and the TTLs some jitter.
+- **Entry sizes.** We counted entries; a real cache counts bytes, and one large item can push out a hundred small ones.
+- **Many nodes.** A distributed cache spreads the keys with [consistent hashing](consistent-hashing.qmd) and each node evicts on its own.
+
+::: {.callout-note}
+# Real example: a bounded cache for a Spring Boot service
+
+In Spring Boot, `@Cacheable` needs a cache that has a size limit and an expiry; without them it is a memory leak with good intentions. **Caffeine** is the usual in-process choice:
+
+~~~properties
+spring.cache.type=caffeine
+spring.cache.caffeine.spec=maximumSize=1000,expireAfterWrite=10m,recordStats
+~~~
+
+~~~java
+@Cacheable("products")
+public Product findById(Long id) {
+    return repository.findById(id).orElseThrow();
+}
+~~~
+
+`maximumSize=1000` is the cache size of this lab, and `recordStats` lets Actuator publish hit and miss counters (the metric `cache.gets` with the tags `result=hit` and `result=miss`). Watch the hit rate there, as we did here, before and after changing the size. Caffeine does not use plain LRU: it uses a policy built on TinyLFU, to resist the crawler of step 3. To share the cache across instances, use Redis, as in [Caching](caching.qmd).
+:::
+
+::: {.fig-on-white}
+![How to improve API performance: pagination, async logging, caching, payload compression and connection pool.](../images/sysdesign/sister-api-performance.webp){fig-alt="How to improve API performance: pagination, async logging, caching, payload compression and connection pool" .lightbox width="70%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}
+:::
+
+Caching is one of five habits for a faster API in the sister wiki's picture. Which of the other four would have helped the crawler case?
+
+# FAQ
+
+**What size should my cache have?** Big enough to hold the popular set, and no bigger. Measure the hit rate at two or three sizes, as in step 2, and stop when the curve flattens. Then check that the memory is worth the database load it saves.
+
+**Why is random eviction so close to LRU here?** Because in this traffic popular items are asked for so often that they come back before random eviction happens to drop them. Random is also cheap: it needs no bookkeeping.
+
+**Should the cache admit everything it reads?** Not necessarily. Admission policies that refuse one-off items protect the cache from scans. That is why modern caches pair eviction with admission.
+
+**And for LLM applications?** The same arithmetic applies: a prompt or a prefix that repeats can be cached, and a hit saves seconds and cents instead of milliseconds. See [Caching](caching.qmd) for exact, semantic and prompt caching.
 
 # See also
 
-- [Caching](caching.qmd)
-- [System Design: Labs](labs.qmd)
+- [Caching](caching.qmd), the article behind this lab.
+- [Content delivery](content-delivery.qmd), caching at the edge.
+- [Consistent hashing](consistent-hashing.qmd), spreading keys across many cache servers.
+- [Lab#SD02-2: Health checks](sd02-2.qmd) and [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd).
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: caching with Spring Boot's annotations.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: caching among the ways to improve an API.
+- [Spring Boot: Data](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} and [Spring Boot: JPA](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: the database behind the cache.
+- [Data Base vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Caching](https://designed-to-scale.vercel.app/#/caching/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [Vidya: Design A Distributed Cache](https://www.vidya-bodha.com/articles/design-a-distributed-cache){.external target="_blank"}, write strategies and eviction policies.
+- [Redis: Key eviction](https://redis.io/docs/latest/develop/reference/eviction/){.external target="_blank"}.
+- [Caffeine: Efficiency](https://github.com/ben-manes/caffeine/wiki/Efficiency){.external target="_blank"}, TinyLFU and scan resistance.
+- [Spring Framework: Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

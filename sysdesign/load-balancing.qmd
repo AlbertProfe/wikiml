@@ -84,6 +84,7 @@ There is rarely only one. A typical web system has several layers of them:
 - **In DNS**: a name that answers with several addresses, or with the address of the nearest region. Simple and global, but slow to react, because clients and resolvers cache the answer.
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     U["Users"] --> DNS["DNS<br/>one name"]
     DNS --> EDGE["Edge load balancer<br/>TLS, firewall"]
@@ -100,12 +101,34 @@ flowchart LR
 ::: {.callout-note}
 # Real example: Spring Boot behind NGINX
 
-The classic setup on one or a few machines: several copies of a Spring Boot application (for example containers on ports 8081, 8082 and 8083, as in the sister wiki's [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} page) and NGINX in front on port 80 or 443. In the NGINX configuration, an `upstream springboot` block lists the three servers, and a `location /` block sends requests there with `proxy_pass http://springboot;`. NGINX uses round robin by default.
+The classic setup on one or a few machines: several copies of a Spring Boot application (for example containers on ports 8081, 8082 and 8083, as in the sister wiki's [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} page) and NGINX in front on port 80 or 443. An `upstream` block lists the three servers, and a `location /` block sends requests there. NGINX uses round robin by default.
 
-Two details make the application behave well behind a proxy:
+~~~nginx
+upstream springboot {
+    server 127.0.0.1:8081;
+    server 127.0.0.1:8082;
+    server 127.0.0.1:8083;
+}
 
-- NGINX should pass the original client address and scheme with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
-- Spring Boot should trust them: `server.forward-headers-strategy=native` (or `framework`). Then redirects, generated links and logs show the real client and `https`, not the proxy.
+server {
+    listen 80;
+
+    location / {
+        proxy_pass http://springboot;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+~~~
+
+Two details make the application behave well behind a proxy. NGINX passes the original client address and scheme in the `X-Forwarded-*` headers, and Spring Boot must trust them:
+
+~~~properties
+server.forward-headers-strategy=native
+~~~
+
+(or `framework`). Then redirects, generated links and logs show the real client and `https`, not the proxy.
 :::
 
 ::: {.fig-on-white}

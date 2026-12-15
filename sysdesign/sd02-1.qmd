@@ -1,27 +1,332 @@
 ---
 title: "Lab#SD02-1: Round robin versus least connections"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD02-1: Round robin versus least connections**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A load balancer has to choose a server for every request, and it has to choose before it knows how long the request will take. Is taking turns good enough? We first think it through, then run the same twenty thousand requests through two rules in the browser and compare.
+
+The articles that go with this lab are [Load balancing](load-balancing.qmd) and [Load balancing algorithms](load-balancing-algorithms.qmd). The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Compare two ways of spreading uneven requests.
+## What does the balancer know?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+When a request arrives, the balancer knows very little: who sent it, what it asks for, and how busy each server looks *right now*. It does not know how long the work will take. A page of text is quick; a report over a year of data is not, and both arrive as one request.
 
-# Steps
+So there are two honest ways to choose.
 
-1. Give requests different durations.
-2. Send them round robin and count the queue at each server.
-3. Send them to the server with least connections and compare.
+- **Count the requests we sent.** A, then B, then C, then A again. This is **round robin**. It is fair in *requests*.
+- **Look at what each server is still busy with.** Send the next one to the server with the fewest requests in flight. This is **least connections**. It is fair in *work still to do*, as far as we can see it.
+
+::: {.callout-tip}
+# Everyday example
+
+Three assistants correct exercises. The teacher hands them out in turn: one, two, three, one, two, three. Fair, until one student hands in forty pages and the assistant who got it is buried while the others are free. A teacher who first looks at the three piles hands the next exercise to the smallest pile.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-algorithms-hero-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 3, round robin: the load balancer sends requests to servers A, B and C in turn." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-algorithms-hero-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 3, round robin: the load balancer sends requests to servers A, B and C in turn." .lightbox width="100%"}
+:::
+
+Round robin takes turns. Open the lesson and watch the requests go out in order. [Load Balancing, step 3.](https://designed-to-scale.vercel.app/#/load-balancing/3){.external target="_blank"}
+:::::
+
+## Why would fair in requests not be fair?
+
+Imagine that nine requests in ten take 10 ms and one in ten takes 200 ms. Round robin gives every server the same *number* of requests, so over a long time every server gets the same amount of work too. The trouble is in the short run: by bad luck two heavy requests land on the same server one after the other, and the quick requests behind them wait. Waiting is part of latency, as we saw in [Latency and throughput](latency-and-throughput.qmd), and the busier the servers are, the worse the waiting gets.
+
+Before you run anything, predict:
+
+1. What share of the *work* do the heavy requests carry, if they are one in ten?
+2. With round robin, will the four servers end the day with very different amounts of work?
+3. If they do not, will round robin still hurt? Where?
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-uneven-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: with round robin, heavy requests pile onto server B, which is 97 percent busy with 23 requests queued while A and C sit at about a quarter." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-uneven-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 4: with round robin, heavy requests pile onto server B, which is 97 percent busy with 23 requests queued while A and C sit at about a quarter." .lightbox width="100%"}
+:::
+
+Round robin counts requests, not work. Open step 4 and watch server B drown in heavy requests. [Load Balancing, step 4.](https://designed-to-scale.vercel.app/#/load-balancing/4){.external target="_blank"}
+:::::
+
+# Step 1: look at the workload
+
+First we build the requests and look at them, before any balancer touches them.
+
+::: {.code-unit #ex-sd02-5 data-id="Ex#SD02-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The workload: many small requests, a few heavy ones</div>
+<div class="code-unit-tags"><span class="code-unit-tag">workload</span> <span class="code-unit-tag">uneven requests</span></div>
+</div>
+
+[Ex#SD02-5](#ex-sd02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: look at the workload before balancing it.
+# Nine requests in ten are quick (10 ms); one in ten is heavy (200 ms).
+import random
+
+def make_requests(n=20000, heavy_share=0.10, quick_ms=10, heavy_ms=200, seed=5):
+    rnd = random.Random(seed)
+    return [heavy_ms if rnd.random() < heavy_share else quick_ms for _ in range(n)]
+
+work = make_requests()
+total = sum(work)
+heavy = [w for w in work if w > 10]
+
+print(f"requests            : {len(work):,}")
+print(f"average work        : {total / len(work):.1f} ms per request")
+print(f"heavy requests      : {len(heavy) / len(work):.0%} of the requests")
+print(f"                      {sum(heavy) / total:.0%} of all the work")
+
+# Four servers, and the average gap between arrivals that keeps them 85% busy.
+servers, busy = 4, 0.85
+gap = (total / len(work)) / (servers * busy)
+print(f"one request arrives every {gap:.1f} ms on average, for {servers} servers at {busy:.0%} busy")
+```
+:::
+
+You should see that the heavy requests are **10% of the requests but about 69% of the work**. That is the whole difficulty in one number: a few requests decide how busy a server is. Change `heavy_share` to `0.02` and see how much of the work two requests in a hundred carry.
+
+# Step 2: the same requests, two rules
+
+Now the real experiment. Each server handles one request at a time, in order; a request that arrives while the server is busy waits. The cell sends the same twenty thousand requests with each rule and prints, for every server, how many requests and how much work it received, and then the latency the clients felt.
+
+::: {.code-unit #ex-sd02-6 data-id="Ex#SD02-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Round robin against least connections</div>
+<div class="code-unit-tags"><span class="code-unit-tag">round robin</span> <span class="code-unit-tag">least connections</span> <span class="code-unit-tag">p99</span></div>
+</div>
+
+[Ex#SD02-6](#ex-sd02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: round robin against least connections on the same requests.
+import random
+
+def simulate(policy, n=20000, servers=4, busy=0.85, heavy_share=0.10, seed=5):
+    rnd = random.Random(seed)
+    mean = (1 - heavy_share) * 10 + heavy_share * 200
+    gap = mean / (servers * busy)                    # ms between arrivals
+    queue = [[] for _ in range(servers)]             # finish times of requests at each server
+    sent = [0] * servers                             # requests sent to each server
+    work_done = [0] * servers                        # milliseconds of work sent to each server
+    t, rr, latency = 0.0, 0, []
+    for _ in range(n):
+        t += rnd.expovariate(1 / gap)
+        for q in queue:                              # forget the requests already finished
+            while q and q[0] <= t:
+                q.pop(0)
+        if policy == "round robin":
+            s = rr % servers; rr += 1
+        else:                                        # least connections: fewest requests in flight
+            s = min(range(servers), key=lambda i: len(queue[i]))
+        work = 200 if rnd.random() < heavy_share else 10
+        start = queue[s][-1] if queue[s] else t      # one request at a time, in order
+        queue[s].append(max(start, t) + work)
+        latency.append(queue[s][-1] - t)
+        sent[s] += 1; work_done[s] += work
+    latency.sort()
+    pct = lambda p: latency[int(p / 100 * (len(latency) - 1))]
+    return sent, work_done, pct(50), pct(95), pct(99)
+
+for policy in ("round robin", "least connections"):
+    sent, work_done, p50, p95, p99 = simulate(policy)
+    print(policy)
+    for i in range(4):
+        print(f"  server {i + 1}: {sent[i]:5d} requests, {work_done[i] / 1000:6.1f} s of work")
+    print(f"  latency p50 {p50:5.0f} ms   p95 {p95:5.0f} ms   p99 {p99:5.0f} ms")
+```
+:::
+
+Read the two blocks.
+
+- **Round robin gives every server exactly 5,000 requests**, and almost the same work too (between 139 and 147 seconds). Over the long run it is perfectly fair. And yet the median request waits about 200 ms, twenty times its own 10 ms, and the p99 is over a second and a half.
+- **Least connections gives the servers different numbers of requests**, from 4,250 to 5,563. It is *unfair in requests on purpose*: the server that is stuck on heavy work receives fewer new ones. The median drops to about 26 ms and the p99 to about 660 ms.
+
+The lesson: the average load can be perfectly balanced while the clients still wait, because waiting is decided in the short run, by *who is in front of whom*.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-least-conn-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer tracks how many requests each server is busy with and sends the next one to the least busy." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-least-conn-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 5, least connections: the load balancer tracks how many requests each server is busy with and sends the next one to the least busy." .lightbox width="100%"}
+:::
+
+Least connections looks at what each server is busy with. Open step 5 and compare it with step 4. [Load Balancing, step 5.](https://designed-to-scale.vercel.app/#/load-balancing/5){.external target="_blank"}
+:::::
+
+# Step 3: when does the choice matter?
+
+Is least connections always better? Two things should decide it: how busy the servers are, and how uneven the requests are. The cell sweeps both.
+
+::: {.code-unit #ex-sd02-7 data-id="Ex#SD02-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">When the rule matters: busy level and share of heavy requests</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sweep</span> <span class="code-unit-tag">utilisation</span> <span class="code-unit-tag">hockey stick</span></div>
+</div>
+
+[Ex#SD02-7](#ex-sd02-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: when does the choice matter? Sweep how busy the servers are.
+import random
+
+def p99(policy, busy, heavy_share=0.10, n=15000, servers=4, seed=5):
+    rnd = random.Random(seed)
+    mean = (1 - heavy_share) * 10 + heavy_share * 200
+    gap = mean / (servers * busy)
+    queue = [[] for _ in range(servers)]
+    t, rr, latency = 0.0, 0, []
+    for _ in range(n):
+        t += rnd.expovariate(1 / gap)
+        for q in queue:
+            while q and q[0] <= t:
+                q.pop(0)
+        if policy == "round robin":
+            s = rr % servers; rr += 1
+        else:
+            s = min(range(servers), key=lambda i: len(queue[i]))
+        work = 200 if rnd.random() < heavy_share else 10
+        start = queue[s][-1] if queue[s] else t
+        queue[s].append(max(start, t) + work)
+        latency.append(queue[s][-1] - t)
+    latency.sort()
+    return latency[int(0.99 * (len(latency) - 1))]
+
+print("p99 latency in ms, heavy share 10%")
+print(f"{'busy':>5s} {'round robin':>12s} {'least conn':>11s} {'ratio':>6s}")
+for busy in (0.3, 0.5, 0.7, 0.85, 0.95):
+    rr, lc = p99("round robin", busy), p99("least connections", busy)
+    print(f"{busy:5.0%} {rr:12.0f} {lc:11.0f} {rr / lc:6.1f}x")
+
+print()
+print("p99 latency in ms, servers 85% busy, different shares of heavy requests")
+for share in (0.0, 0.02, 0.10, 0.25):
+    rr, lc = p99("round robin", 0.85, share), p99("least connections", 0.85, share)
+    print(f"heavy {share:4.0%}: round robin {rr:6.0f}   least connections {lc:6.0f}")
+```
+:::
+
+Look for three things.
+
+- With lightly loaded servers (30% busy) the gap is small, about 1.5 times, because a heavy request seldom finds anyone waiting behind it. At 95% busy it is almost threefold.
+- With **no heavy requests at all**, the two rules give the same p99: when every request costs the same, taking turns *is* the best rule, and it is cheaper, because the balancer needs no counters.
+- A small share of heavy requests (2%) already costs round robin about twice the p99 of least connections.
+
+Try it: set the servers to 5 or 8 (change `servers` in the function) and see what happens when the pool gets larger.
+
+# What this toy leaves out
+
+- **The balancer's view is late.** A real balancer counts the connections it has opened, not the work happening inside the server, and it learns about a finished request a little after the server does.
+- **Many balancers.** If ten balancers all send to "the least busy server" at the same moment, they bury it together. This herd effect is why *power of two choices* exists, in [Load balancing algorithms](load-balancing-algorithms.qmd). Change the cell to pick two random servers and compare.
+- **Keep-alive and HTTP/2.** One connection can carry thousands of requests, so a balancer that counts *connections* sees a very uneven picture. Layer 7 balancers count requests.
+- **Real servers handle many requests at once** (threads, a batch), not one at a time.
+
+::: {.callout-note}
+# Real example: least connections for a Spring Boot pool
+
+A Spring Boot API often has endpoints with very different costs. Think of a quick list and a slow export in the same controller:
+
+~~~java
+@GetMapping("/api/products")          // about 5 ms
+public List<Product> products() { return service.findAll(); }
+
+@PostMapping("/api/reports")          // about 5 s: builds a year of data
+public Report report(@RequestBody ReportRequest request) { return service.build(request); }
+~~~
+
+Behind NGINX, one directive moves the pool from round robin to least connections:
+
+~~~nginx
+upstream springboot {
+    least_conn;
+    server 127.0.0.1:8081;
+    server 127.0.0.1:8082;
+    server 127.0.0.1:8083;
+}
+~~~
+
+On an AWS Application Load Balancer the same switch is the target group's routing algorithm: *least outstanding requests* instead of the default round robin. Measure it the way this lab does: same traffic, two rules, and compare the p99, not the average.
+:::
+
+::: {.fig-on-white}
+![A Kubernetes Service of type NodePort for the springdevops application: it selects the pods labelled app springdevops and exposes port 8080 over TCP on node port 30011.](../images/sysdesign/sister-k8s-service.webp){fig-alt="A Kubernetes Service of type NodePort for the springdevops application: it selects the pods labelled app springdevops and exposes port 8080 over TCP on node port 30011" .lightbox width="45%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+On Kubernetes, a Service like this one balances connections across the pods that match its selector, and it does not look at their load. For uneven requests you add a layer 7 proxy or a mesh in front, which can.
+
+# FAQ
+
+**Is least connections always better than round robin?** No. When requests cost about the same, they are equal and round robin is simpler and cheaper. Least connections pays off when the cost varies, or when connections last long (WebSockets, streams, generations from a language model).
+
+**Why does the median suffer, not only the tail?** Because most requests are quick and cheap, and they are the ones that get stuck behind a heavy one. A single heavy request ahead of ten quick ones delays all ten.
+
+**Could we avoid the problem by making the servers faster?** Faster servers shorten the service time, but the *shape* stays: the ratio between waiting and working depends on how busy the servers are, not on how fast they are. This is the point of [Latency and throughput](latency-and-throughput.qmd).
+
+**What would a smarter rule know?** The cost of the request before running it. Some systems estimate it from the endpoint, the size of the payload, or, for language models, the number of tokens asked for. See [Load balancing for model serving](load-balancing-for-model-serving.qmd).
 
 # See also
 
-- [Load balancing algorithms](load-balancing-algorithms.qmd)
-- [System Design: Labs](labs.qmd)
+- [Load balancing](load-balancing.qmd) and [Load balancing algorithms](load-balancing-algorithms.qmd), the articles behind this lab.
+- [Latency and throughput](latency-and-throughput.qmd), why waiting grows near full load.
+- [Lab#SD02-2: Health checks](sd02-2.qmd), the next lab.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Services and replicas.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Lab: Spring Boot and Docker](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: several containers of one application.
+- [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: controllers whose endpoints cost different amounts.
+- [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}: the simplest latency measurement.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [NGINX: HTTP upstream module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html){.external target="_blank"}.
+- [AWS: Target group routing algorithms](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html#modify-routing-algorithm){.external target="_blank"}.
+- [Vidya: Design a Load Balancer](https://www.vidya-bodha.com/articles/design-a-load-balancer){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

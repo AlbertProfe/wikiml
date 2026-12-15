@@ -98,8 +98,9 @@ The real fix is to keep sessions in a **shared, fast store**, most often Redis. 
 This is what makes autoscaling possible: servers can be created and destroyed at any moment, and nobody is logged out. The price is one more network hop per request (a fraction of a millisecond inside a data centre) and one more component to run and to make redundant.
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart LR
-    U["Alice's browser<br/>cookie: SESSION=7f3a"] --> LB["Load balancer"]
+    U["Browser of Alice<br/>cookie: SESSION=7f3a"] --> LB["Load balancer"]
     LB --> A["Server A"]
     LB --> B["Server B"]
     LB --> C["Server C"]
@@ -114,13 +115,28 @@ flowchart LR
 ::: {.callout-note}
 # Real example: Spring Session with Redis in Spring Boot
 
-A Spring Boot application keeps the `HttpSession` in Tomcat's memory by default, which is exactly the stateful server of this page. **Spring Session** replaces it without changing your controllers:
+A Spring Boot application keeps the `HttpSession` in Tomcat's memory by default, which is exactly the stateful server of this page. **Spring Session** replaces it without changing your controllers. First add the dependencies:
 
-1. Add the dependencies `spring-boot-starter-data-redis` and `spring-session-data-redis`.
-2. Point the application at Redis: `spring.data.redis.host=redis` and `spring.data.redis.port=6379`.
-3. Keep using `HttpSession` (or `@SessionAttributes`) as before.
+~~~xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-redis</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.session</groupId>
+    <artifactId>spring-session-data-redis</artifactId>
+</dependency>
+~~~
 
-Spring Boot sees Spring Session on the classpath and stores every session in Redis under a key such as `spring:session:sessions:<id>`. The browser still receives a cookie, now called `SESSION`, and any instance behind the load balancer can read it. Set an expiry with `server.servlet.session.timeout=30m`. The controllers of the sister wiki's [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"} page keep working unchanged.
+Then point the application at Redis, and set the session expiry:
+
+~~~properties
+spring.data.redis.host=redis
+spring.data.redis.port=6379
+server.servlet.session.timeout=30m
+~~~
+
+Keep using `HttpSession` (or `@SessionAttributes`) as before. Spring Boot sees Spring Session on the classpath and stores every session in Redis under a key such as `spring:session:sessions:<id>`. The browser still receives a cookie, now called `SESSION`, and any instance behind the load balancer can read it. The controllers of the sister wiki's [Spring Boot: Controller](https://albertprofe.dev/springboot/boot-concepts-controller.html){.external target="_blank"} page keep working unchanged.
 :::
 
 ::: {.fig-on-white}
@@ -156,7 +172,26 @@ Tokens have their own trade-off. A token that has been issued stays valid until 
 
 A React app logs in once, receives a JWT from an identity provider (Keycloak, Amazon Cognito, Auth0 or your own login endpoint), and sends it on every call as `Authorization: Bearer <token>`, typically from the same `fetch` code you write in [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}.
 
-On the Spring Boot side, Spring Security's **resource server** support checks the token: add `spring-boot-starter-oauth2-resource-server`, set `spring.security.oauth2.resourceserver.jwt.issuer-uri` to the provider, and mark the API as stateless with `sessionCreationPolicy(SessionCreationPolicy.STATELESS)`. No `HttpSession` is ever created, so the instances behind the load balancer share nothing but the provider's public key. The sister wiki's book notes on [Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"} show the same pattern across several services, below.
+On the Spring Boot side, Spring Security's **resource server** support checks the token. Add `spring-boot-starter-oauth2-resource-server`, and tell it who issues the tokens:
+
+~~~properties
+spring.security.oauth2.resourceserver.jwt.issuer-uri=https://auth.example.com/realms/shop
+~~~
+
+Then mark the API as stateless:
+
+~~~java
+@Bean
+SecurityFilterChain api(HttpSecurity http) throws Exception {
+    return http
+        .authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .build();
+}
+~~~
+
+No `HttpSession` is ever created, so the instances behind the load balancer share nothing but the provider's public key. The sister wiki's book notes on [Kubernetes Native Microservices](https://albertprofe.dev/books/Kubernetes_Native_Microservices.html){.external target="_blank"} show the same pattern across several services, below.
 :::
 
 ::: {.fig-on-white}

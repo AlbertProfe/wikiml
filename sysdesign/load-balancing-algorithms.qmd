@@ -116,6 +116,7 @@ Adding a server moves one arc, not every key. Open the ring and add server E you
 :::::
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     Q{"Are requests about<br/>the same cost?"} -- "yes, servers equal" --> RR["Round robin"]
     Q -- "yes, servers differ" --> WRR["Weighted round robin"]
@@ -195,9 +196,22 @@ print(f"4 -> 5 servers: hash % N moves {moved_mod:.0%} of keys, the ring moves {
 
 In front of a Spring Boot pool, the algorithm is usually one line.
 
-- **NGINX.** Round robin by default. Add `least_conn;` inside the `upstream` block for least connections, `ip_hash;` for client affinity, `hash $request_uri consistent;` for consistent hashing on the URL, and `random two least_conn;` for power of two choices. A `weight=3` on a server line gives it three turns.
-- **AWS Application Load Balancer.** Round robin by default; switch the target group to *least outstanding requests* when the Spring Boot endpoints have very different costs, such as a quick `GET /products` and a slow `POST /reports`.
-- **Kubernetes.** A plain Service spreads connections across pods more or less at random (kube-proxy). Long-lived HTTP/2 or gRPC connections then stick to one pod, which is why meshes such as Istio or Linkerd balance per request instead.
+**NGINX.** Round robin is the default. Add one directive inside the `upstream` block to change it:
+
+~~~nginx
+upstream springboot {
+    least_conn;                        # or: ip_hash;  hash $request_uri consistent;  random two least_conn;
+    server 127.0.0.1:8081 weight=3;    # three turns for the bigger machine
+    server 127.0.0.1:8082;
+    server 127.0.0.1:8083;
+}
+~~~
+
+`least_conn` is least connections, `ip_hash` is client affinity, `hash $request_uri consistent` is consistent hashing on the URL, and `random two least_conn` is power of two choices. A `weight=3` gives a server three turns.
+
+**AWS Application Load Balancer.** Round robin by default; switch the target group to *least outstanding requests* when the Spring Boot endpoints have very different costs, such as a quick `GET /products` and a slow `POST /reports`.
+
+**Kubernetes.** A plain Service spreads connections across pods more or less at random (kube-proxy). Long-lived HTTP/2 or gRPC connections then stick to one pod, which is why meshes such as Istio or Linkerd balance per request instead.
 :::
 
 ::: {.fig-on-white}

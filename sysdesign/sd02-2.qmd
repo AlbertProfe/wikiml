@@ -1,27 +1,358 @@
 ---
 title: "Lab#SD02-2: Health checks"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD02-2: Health checks**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A server dies at three in the morning. How long do clients get errors, and what decides it? And what about a server that is not dead, only sick? We think it through first, then simulate a dead replica, a limping replica and the tuning of the checks in the browser.
+
+The article that goes with this lab is [Health checks and failover](health-checks-and-failover.qmd). The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Remove a slow or dead replica and bring it back.
+## How does the balancer find out?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A balancer cannot see inside a server. It can only do two things: **ask** and **watch**.
 
-# Steps
+- **Ask (active check).** Every few seconds it sends a small request, `GET /health`, and expects `200 OK` quickly.
+- **Watch (passive check).** It looks at the real requests it already forwards: too many errors or timeouts from one server, and that server is out for a while.
 
-1. Add health checks to a small balancer.
-2. Make one server slow or dead and watch it leave the rotation.
-3. Recover the server and watch it return.
+Asking is simple and works when nobody is using the service. Watching is quick and sees what the probe does not. Most real balancers do both.
+
+::: {.callout-tip}
+# Everyday example
+
+A teacher calls the roll every morning (the active check) and also notices that one student has not handed in anything all week (the passive check). The roll is quick and cheap; noticing the pattern catches the student who answers "present" but is not really there.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/health-hero-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 6: the load balancer probes each server with GET /health every few seconds; server C has crashed, misses its checks and is pulled out of the pool." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/health-hero-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 6: the load balancer probes each server with GET /health every few seconds; server C has crashed, misses its checks and is pulled out of the pool." .lightbox width="100%"}
+:::
+
+The balancer probes every server and pulls out the one that misses its checks. Open the lesson and watch server C go. [Load Balancing, step 6.](https://designed-to-scale.vercel.app/#/load-balancing/6){.external target="_blank"}
+:::::
+
+## Three numbers, one trade-off
+
+An active check has three settings.
+
+- **Interval**: how often to ask.
+- **Fall**: how many failed probes in a row before the server is ejected.
+- **Rise**: how many good probes in a row before it is readmitted.
+
+A server that dies is noticed after about *interval × fall* seconds, and until then a share of the requests goes to it and fails. So we want a short interval and a small fall. But a probe can fail for a harmless reason: a lost packet, a garbage collection pause. If one failed probe ejects a healthy server, the pool shrinks for no reason, and the remaining servers take more load, which makes *their* probes slower. So we also want a large fall. The tuning is a balance between **detecting fast** and **not panicking**.
+
+Before you run anything, predict:
+
+1. With a 5-second interval and fall 3, how many seconds of errors will a dead server cause?
+2. A server is alive and its `/health` answers `200`, but 40% of real requests time out. Will active checks eject it?
+3. If 5% of the probes of a healthy server get lost, how often will fall = 1 eject it by mistake in a day? And fall = 3?
+
+# Step 1: a dead replica
+
+Three servers behind round robin, 30 requests a second for 90 seconds. Server B is dead from second 20 to second 60. First without health checks, then with.
+
+::: {.code-unit #ex-sd02-8 data-id="Ex#SD02-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A dead replica: eject and readmit</div>
+<div class="code-unit-tags"><span class="code-unit-tag">health check</span> <span class="code-unit-tag">failover</span> <span class="code-unit-tag">fall and rise</span></div>
+</div>
+
+[Ex#SD02-8](#ex-sd02-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: one dead replica, no health checks, then with checks.
+# Server B is down from second 20 to second 60. The balancer sends 30 requests a second.
+def run(interval=5, fall=3, rise=2, checks=True, rps=30, seconds=90):
+    servers = ["A", "B", "C"]
+    in_pool = set(servers)
+    bad_probes = {s: 0 for s in servers}
+    good_probes = {s: 0 for s in servers}
+    errors, rr, events = 0, 0, []
+    for t in range(seconds):
+        up = {"A": True, "B": not (20 <= t < 60), "C": True}
+        if checks and t % interval == 0:                      # probe every server
+            for s in servers:
+                if up[s]:
+                    bad_probes[s] = 0; good_probes[s] += 1
+                    if s not in in_pool and good_probes[s] >= rise:
+                        in_pool.add(s); events.append(f"t={t:2d}s  {s} is back in the pool")
+                else:
+                    good_probes[s] = 0; bad_probes[s] += 1
+                    if s in in_pool and bad_probes[s] >= fall:
+                        in_pool.discard(s); events.append(f"t={t:2d}s  {s} ejected after {fall} failed probes")
+        pool = sorted(in_pool)
+        for _ in range(rps):                                   # round robin over the pool
+            s = pool[rr % len(pool)]; rr += 1
+            if not up[s]:
+                errors += 1
+    return errors, events
+
+total = 30 * 90
+errors, _ = run(checks=False)
+print(f"no health checks      : {errors:4d} failed requests of {total} ({errors / total:.1%})")
+errors, events = run()
+print(f"probe every 5 s, fall 3: {errors:4d} failed requests of {total} ({errors / total:.1%})")
+for e in events:
+    print("   ", e)
+print()
+print("The worst case before ejection is about interval x fall =", 5 * 3, "seconds.")
+```
+:::
+
+Without checks, a third of the requests fail for the whole 40 seconds that B is down: 400 errors. With checks, B is ejected at second 30, after three failed probes, and the failures stop at 100. Those 100 errors are the price of *interval × fall*. When B returns at second 60, it is readmitted only at second 65, after two good probes: *rise* protects the pool from a server that flaps.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/lb-who-balances-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 7: the one load balancer dies and every request fails even though servers A, B and C are healthy." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/lb-who-balances-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 7: the one load balancer dies and every request fails even though servers A, B and C are healthy." .lightbox width="100%"}
+:::
+
+The checks protect the servers. Who protects the balancer? Open step 7 and see the answer in step 8. [Load Balancing, step 7.](https://designed-to-scale.vercel.app/#/load-balancing/7){.external target="_blank"}
+:::::
+
+# Step 2: a replica that is sick, not dead
+
+Now B does not die. It limps: its `/health` keeps answering `200 OK` (it is a tiny endpoint, and it does not touch the overloaded database), but 40% of real requests time out. This happens in real systems: a full connection pool, a slow disk, a noisy neighbour. The cell compares active checks only, passive checks only (five failures in a row eject the server for fifteen seconds), and both.
+
+::: {.code-unit #ex-sd02-9 data-id="Ex#SD02-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A limping replica: asking is not enough</div>
+<div class="code-unit-tags"><span class="code-unit-tag">passive check</span> <span class="code-unit-tag">outlier detection</span> <span class="code-unit-tag">limping</span></div>
+</div>
+
+[Ex#SD02-9](#ex-sd02-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: a replica that is slow, not dead. /health still answers.
+# Server B is "limping" from second 20 to 60: its /health says OK, but 40% of real requests time out.
+import random
+
+def run(mode, seconds=90, rps=30, seed=2):
+    rnd = random.Random(seed)
+    servers = ["A", "B", "C"]
+    pool = set(servers)
+    ejected_until = {}
+    streak = 0                                    # failures in a row seen on B (passive check)
+    errors, rr = 0, 0
+    first_eject = None
+    for t in range(seconds):
+        limping = 20 <= t < 60
+        for s, until in list(ejected_until.items()):
+            if t >= until:                        # passive: put it back for a trial after 15 s
+                pool.add(s); del ejected_until[s]; streak = 0
+        for _ in range(rps):
+            cand = sorted(pool)
+            s = cand[rr % len(cand)]; rr += 1
+            failed = s == "B" and limping and rnd.random() < 0.40
+            if failed:
+                errors += 1
+                if mode in ("passive", "both"):
+                    streak += 1
+                    if streak >= 5 and "B" in pool:        # 5 failures in a row: eject for 15 s
+                        pool.discard("B"); ejected_until["B"] = t + 15
+                        first_eject = first_eject if first_eject is not None else t
+            elif s == "B":
+                streak = 0
+    return errors, first_eject
+
+total = 30 * 90
+for mode in ("active only", "passive", "both"):
+    errors, first = run(mode)
+    note = f"first ejected at t={first}s" if first is not None else "never ejected"
+    print(f"{mode:12s}: {errors:4d} failed requests of {total} ({errors / total:.1%}), {note}")
+print()
+print("Active probes see a healthy /health. Only the real traffic shows the limp.")
+```
+:::
+
+The active check **never ejects B**, because every probe is answered. The passive check notices at second 35, fifteen seconds after the limp began, because it reads the real traffic, and it halves the errors (74 instead of 149). It still lets some errors through (the five in a row that it needs, and the trial requests after each fifteen-second ejection), which is why a good setup also has **retries** on another server, see [Timeouts and retries](timeouts-and-retries.qmd).
+
+The lesson is about the health endpoint itself. A `/health` that only says "the process is alive" is too shallow. One that checks the database, the cache and three other services is too deep: when the shared database has a bad minute, *every* server fails at once and the balancer ejects them all. The usual answer is a *readiness* check about what this instance needs, kept small.
+
+# Step 3: tuning the checks
+
+How short can the interval be? How low can fall go? The cell prints the detection time and the worst-case errors for a dead server, and then counts how often a perfectly healthy server gets ejected by mistake when 5% of its probes are lost.
+
+::: {.code-unit #ex-sd02-10 data-id="Ex#SD02-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Interval and fall: speed against false alarms</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tuning</span> <span class="code-unit-tag">false positives</span> <span class="code-unit-tag">flapping</span></div>
+</div>
+
+[Ex#SD02-10](#ex-sd02-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: tuning. Fast checks detect sooner, but a flaky probe can eject a healthy server.
+import random
+
+def false_ejections(fall, loss=0.05, interval=5, hours=24, seed=4):
+    """A perfectly healthy server whose probes are lost 5% of the time."""
+    rnd = random.Random(seed)
+    probes = int(hours * 3600 / interval)
+    bad_in_a_row, ejections = 0, 0
+    for _ in range(probes):
+        if rnd.random() < loss:
+            bad_in_a_row += 1
+            if bad_in_a_row == fall:
+                ejections += 1
+        else:
+            bad_in_a_row = 0
+    return ejections
+
+print(f"{'interval':>8s} {'fall':>4s} {'detect within':>14s} {'worst-case errors*':>20s}")
+for interval in (1, 2, 5, 10, 30):
+    for fall in (1, 3):
+        detect = interval * fall
+        errors = detect * 30 // 3        # a third of 30 requests per second hit the dead server
+        print(f"{interval:7d}s {fall:4d} {detect:12d} s {errors:20d}")
+print("* about: 30 requests per second, 3 servers, round robin, a third of them hit the dead one")
+
+print()
+print("Healthy server, 5% of probes lost, probe every 5 s, over 24 hours:")
+for fall in (1, 2, 3, 4):
+    print(f"  fall = {fall}: ejected by mistake {false_ejections(fall):4d} times")
+```
+:::
+
+Read the two tables together.
+
+- A 30-second interval with fall 3 means a dead server keeps receiving a third of the traffic for up to 90 seconds: hundreds of errors. A 1-second interval almost removes them.
+- But fall 1 with a lossy probe ejected a healthy server **823 times in a day**. Fall 2 gives 31, fall 3 gives 1. Each ejection removes capacity and, with the rise delay, keeps it away for a while.
+- A good compromise for a normal service: an interval of a few seconds, fall 3, rise 2, plus passive checks and retries. A cheaper probe lets you probe more often.
+
+Try it: set `loss` to `0.20` (a really bad network) and see how many mistakes fall 3 makes. What does it tell you about the *network* between the balancer and the servers?
+
+# What this toy leaves out
+
+- **Fail open.** If every server fails its check, many balancers send traffic to all of them anyway, because a partial service beats none. Know what yours does.
+- **Draining and slow start.** Removing a healthy server for a deploy needs a calm exit and a gradual return, see [Health checks and failover](health-checks-and-failover.qmd).
+- **Thundering herd on readmission.** A server just readmitted may be handed its full share at once, with a cold cache. Slow start spreads that out.
+- **The balancer itself.** Checks protect the servers; the balancer must be a pair or a managed service, as in [Redundancy and failover](redundancy-and-failover.qmd).
+
+::: {.callout-note}
+# Real example: health in a Spring Boot service
+
+Spring Boot's **Actuator** gives you the endpoint, and a custom indicator lets *your* service say when it should not receive traffic. This one reports DOWN when the queue of pending jobs is too long:
+
+~~~java
+@Component
+public class QueueHealthIndicator implements HealthIndicator {
+    private final JobQueue queue;
+
+    public QueueHealthIndicator(JobQueue queue) { this.queue = queue; }
+
+    @Override
+    public Health health() {
+        int waiting = queue.size();
+        return waiting < 1000
+            ? Health.up().withDetail("waiting", waiting).build()
+            : Health.down().withDetail("waiting", waiting).build();
+    }
+}
+~~~
+
+The Actuator settings and the Kubernetes probes that read it are in [Health checks and failover](health-checks-and-failover.qmd). For the passive side, NGINX open source takes a server out after repeated failures in real traffic:
+
+~~~nginx
+upstream springboot {
+    server 127.0.0.1:8081 max_fails=3 fail_timeout=30s;
+    server 127.0.0.1:8082 max_fails=3 fail_timeout=30s;
+    server 127.0.0.1:8083 max_fails=3 fail_timeout=30s;
+}
+~~~
+
+Three failures within the window and the server is out for thirty seconds: the *fall* and the ejection time of the lab, as two settings.
+:::
+
+::: {.fig-on-white}
+![A Kubernetes Deployment for the springdevops application: one replica of the container image images/springdevops listening on port 8080.](../images/sysdesign/sister-k8s-deployment.webp){fig-alt="A Kubernetes Deployment for the springdevops application: one replica of the container image images/springdevops listening on port 8080" .lightbox width="45%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+The Deployment is where the probes live in Kubernetes: the same container section gets a `livenessProbe` and a `readinessProbe`.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/health-failover-light.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 9: the active load balancer dies, the standby notices the missing heartbeats, claims the virtual IP and starts forwarding traffic." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/health-failover-dark.webp){fig-alt="The Designed to Scale lesson Load Balancing at step 9: the active load balancer dies, the standby notices the missing heartbeats, claims the virtual IP and starts forwarding traffic." .lightbox width="100%"}
+:::
+
+The balancer is a pair too. Open step 9 and watch the standby claim the address. [Load Balancing, step 9.](https://designed-to-scale.vercel.app/#/load-balancing/9){.external target="_blank"}
+:::::
+
+# FAQ
+
+**What should /health return while the application is starting?** Not ready. A JVM that has started its port but is still loading caches or a model should fail readiness until it can serve, so that the balancer does not send traffic early.
+
+**Is a ping enough?** A TCP connect or a ping says the machine is up, not that the application works. It is the cheapest check and the weakest. An HTTP check on a real endpoint says more; a check that runs a tiny real query says most, and costs the most.
+
+**Why does readmitting need more than one good probe?** Because a server that flaps (up, down, up, down) is worse than one that is down. Rise makes it prove it is stable.
+
+**What does this have to do with deploys?** A rolling deploy is a planned failure: drain one server, update it, wait for its checks to pass, and move to the next. See [Load Balancing, step 11](https://designed-to-scale.vercel.app/#/load-balancing/11){.external target="_blank"} of the lesson.
 
 # See also
 
-- [Health checks and failover](health-checks-and-failover.qmd)
-- [System Design: Labs](labs.qmd)
+- [Health checks and failover](health-checks-and-failover.qmd), the article behind this lab.
+- [Redundancy and failover](redundancy-and-failover.qmd) and [Timeouts and retries](timeouts-and-retries.qmd).
+- [Observability](observability.qmd), where unhealthy hosts and 5xx rates are watched.
+- [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd), the previous lab.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: basics](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}: Actuator, health checks and metrics.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: Deployments, replicas and probes.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: containers that come and go, and monitoring from outside.
+- [Network: Ping](https://albertprofe.dev/devops/devops-network-ping.html){.external target="_blank"}: the simplest "are you there?".
+- [DevOps: Lifecycle](https://albertprofe.dev/devops/devops-what-lifecycle.html){.external target="_blank"}: operating a service.
+
+**Elsewhere**
+
+- [Designed to Scale: Load Balancing](https://designed-to-scale.vercel.app/#/load-balancing/6){.external target="_blank"}, the interactive lesson behind the crops.
+- [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes){.external target="_blank"}.
+- [Kubernetes: Liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/){.external target="_blank"}.
+- [AWS: Health checks for Application Load Balancer target groups](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html){.external target="_blank"}.
+- [Envoy: Outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

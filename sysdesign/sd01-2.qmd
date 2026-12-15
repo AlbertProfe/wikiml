@@ -1,27 +1,277 @@
 ---
 title: "Lab#SD01-2: Napkin math for a model service"
 subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD01-2: Napkin math for a model service**
 
-This page is a placeholder: the planned outline, not the lab yet.
+"Will this model fit on one GPU? How many users can it serve? How many GPUs do we need for 50,000 people a day?" Nobody can answer without a calculator, and nobody needs more than a calculator. We think about which numbers decide the answer, then compute them step by step in the browser.
+
+The articles that go with this lab are [Napkin math](napkin-math.qmd) and [LLM inference](../generative/llm-inference.qmd). The cells are plain Python and arithmetic: results repeat, and nothing to install. The numbers for GPUs are round on purpose and must be replaced by measurements before you buy anything.
 :::
 
-# Goal
+# The thinking first
 
-Turn users and requests into memory, throughput and servers.
+## What do we need to know?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+The method of [Napkin math](napkin-math.qmd) is a chain: users, requests per second, peak, servers, and then storage and bandwidth. For a service that runs a language model the chain gets two new links.
 
-# Steps
+1. **Memory.** The model must sit in the GPU's memory, and so must the working notes of every conversation in progress. If it does not fit, nothing else matters.
+2. **Tokens.** A request is not one unit of work. A reply is generated one token at a time, so the work is counted in **tokens per second**, not requests per second.
 
-1. Estimate requests per second from users.
-2. Estimate memory for a model and its inputs.
-3. Estimate how many servers are needed.
+::: {.callout-tip}
+# Everyday example
+
+A removal van. First the question is whether the furniture fits inside at all (memory). Only then does it matter how many trips per day the van can make (throughput). A van that is too small is not a slow van, it is a useless one.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/napkin-peak-light.webp){fig-alt="The Designed to Scale lesson Napkin Math at step 3: from daily users to requests per second and the peak, which is two to three times the average." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/napkin-peak-dark.webp){fig-alt="The Designed to Scale lesson Napkin Math at step 3: from daily users to requests per second and the peak, which is two to three times the average." .lightbox width="100%"}
+:::
+
+Plan for the peak, not the average. Open the lesson and follow the numbers from users to requests. [Napkin Math, step 3.](https://designed-to-scale.vercel.app/#/napkin-math/3){.external target="_blank"}
+:::::
+
+## Three questions, in order
+
+1. **Does the model fit?** Weights = parameters × bytes per parameter. Fewer bytes (8-bit or 4-bit numbers, *quantization*) mean a smaller model, at some cost in quality.
+2. **How many conversations fit next to it?** Each conversation keeps a **KV cache**: the keys and values of every token so far, for every layer. It grows with the length of the conversation, and it is usually what limits the number of users per GPU.
+3. **How many GPUs for the peak?** Tokens a day, to tokens per second, to the peak, divided by what one GPU does when it is not too busy, plus one for a failure.
+
+Before you run anything, predict:
+
+1. How much memory do the weights of a 7-billion-parameter model need in 16-bit numbers? And in 4-bit?
+2. Will a 70-billion-parameter model fit on one 80 GB card? In which precision?
+3. If the context of a conversation grows from 4,000 tokens to 64,000, by how much does the number of conversations on one GPU fall?
+
+# Step 1: does the model fit?
+
+Weights = parameters × bytes. A billion parameters at one byte is one gigabyte, which makes the arithmetic easy. The cell tries three sizes and three precisions on two cards, keeping 10% of the memory free.
+
+::: {.code-unit #ex-sd01-7 data-id="Ex#SD01-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Memory for the weights: sizes, precisions and cards</div>
+<div class="code-unit-tags"><span class="code-unit-tag">memory</span> <span class="code-unit-tag">weights</span> <span class="code-unit-tag">quantization</span></div>
+</div>
+
+[Ex#SD01-7](#ex-sd01-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: memory for the weights = parameters x bytes per parameter.
+GPUS = {"24 GB card": 24, "80 GB card": 80}
+MODELS = {"7B": 7, "13B": 13, "70B": 70}               # billions of parameters
+BYTES = {"16-bit": 2, "8-bit": 1, "4-bit": 0.5}
+
+print(f"{'model':>5s} {'precision':>9s} {'weights':>8s}   fits on")
+for name, billions in MODELS.items():
+    for prec, b in BYTES.items():
+        gb = billions * b                               # 1e9 params x bytes = GB
+        fits = [g for g, mem in GPUS.items() if gb <= mem * 0.9]   # keep 10% free
+        print(f"{name:>5s} {prec:>9s} {gb:6.1f} GB   {', '.join(fits) if fits else 'needs several cards'}")
+```
+:::
+
+A 7B model in 16-bit needs **14 GB** and fits on the smaller card with room to spare. A 13B model in 16-bit (26 GB) no longer fits on the 24 GB card, but in 8-bit it does. A 70B model needs 140 GB in 16-bit: several cards. In 4-bit it needs 35 GB and fits on one 80 GB card, with less room for conversations than the table suggests, because the weights are not the only thing in memory. Which brings us to the second step.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/napkin-bandwidth-light.webp){fig-alt="The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/napkin-bandwidth-dark.webp){fig-alt="The Designed to Scale lesson Napkin Math at step 6: a CDN between 10 million daily users and the web servers, with a panel of bytes per second showing about 16 gigabits per second to serve from a CDN." .lightbox width="100%"}
+:::
+
+Different numbers decide different parts of the design. Open the lesson and see what bandwidth asks for. [Napkin Math, step 6.](https://designed-to-scale.vercel.app/#/napkin-math/6){.external target="_blank"}
+:::::
+
+# Step 2: how many conversations fit?
+
+For every token of every conversation, the model keeps a key and a value in every layer: `2 × layers × kv_heads × head_size × bytes`. For a 7B-class model that is 128 KiB per token. The cell computes it, subtracts the weights from the card, and divides what is left by the size of one conversation at different context lengths.
+
+::: {.code-unit #ex-sd01-8 data-id="Ex#SD01-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The KV cache: conversations per GPU against context length</div>
+<div class="code-unit-tags"><span class="code-unit-tag">KV cache</span> <span class="code-unit-tag">context</span> <span class="code-unit-tag">memory</span></div>
+</div>
+
+[Ex#SD01-8](#ex-sd01-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: every conversation keeps a KV cache. How many fit next to the weights?
+# A 7B-class model: 32 layers, 8 key/value heads, head size 128, 16-bit numbers.
+layers, kv_heads, head_dim, bytes_each = 32, 8, 128, 2
+
+per_token = 2 * layers * kv_heads * head_dim * bytes_each     # 2 = keys and values
+print(f"KV cache per token: {per_token / 1024:.0f} KiB")
+
+gpu_gb, weights_gb, headroom = 80, 14, 0.10
+free_gb = gpu_gb * (1 - headroom) - weights_gb
+print(f"free for caches on an {gpu_gb} GB card: {free_gb:.0f} GB")
+print()
+print(f"{'context':>8s} {'one conversation':>17s} {'conversations at once':>22s}")
+for tokens in (1_000, 4_000, 16_000, 64_000, 128_000):
+    gb = tokens * per_token / 1e9
+    print(f"{tokens:8,d} {gb:14.2f} GB {int(free_gb // gb):22,d}")
+```
+:::
+
+At a context of 1,000 tokens one card holds about 440 conversations. At 4,000, about 110. At 64,000, **six**. The number of users per GPU falls in proportion to the length of the conversations: 16 times longer, 16 times fewer. This is why long contexts are expensive, and why the techniques that shrink the cache (fewer key/value heads, quantized caches, paged memory) matter so much for serving, see [LLM inference](../generative/llm-inference.qmd).
+
+# Step 3: from users to GPUs
+
+The chain of [Napkin math](napkin-math.qmd), in tokens. 50,000 users a day, six conversations each, four replies per conversation, 300 tokens per reply. The speed of one GPU with batching is an assumption (2,500 tokens per second in total), and in a real plan it comes from a load test.
+
+::: {.code-unit #ex-sd01-9 data-id="Ex#SD01-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Users to tokens to GPUs, and Little's law</div>
+<div class="code-unit-tags"><span class="code-unit-tag">capacity</span> <span class="code-unit-tag">tokens per second</span> <span class="code-unit-tag">Little's law</span></div>
+</div>
+
+[Ex#SD01-9](#ex-sd01-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: from users to GPUs. Count tokens, not requests.
+import math
+
+users_per_day   = 50_000
+chats_per_user  = 6            # conversations a day
+replies_per_chat = 4           # model replies in each
+output_tokens   = 300          # tokens in one reply
+DAY             = 100_000      # seconds in a day, rounded on purpose
+peak_factor     = 3
+
+tokens_per_day  = users_per_day * chats_per_user * replies_per_chat * output_tokens
+avg_tps         = tokens_per_day / DAY
+peak_tps        = avg_tps * peak_factor
+
+# From a load test of ONE replica on one 80 GB card, with batching (assumed here):
+replica_tps     = 2_500        # generated tokens per second, all conversations together
+target_busy     = 0.65
+
+replicas = math.ceil(peak_tps / (replica_tps * target_busy)) + 1     # +1 for a failure
+print(f"tokens a day      : {tokens_per_day / 1e6:,.0f} million")
+print(f"average / peak    : {avg_tps:,.0f} / {peak_tps:,.0f} tokens per second")
+print(f"replicas (one GPU each): {replicas}")
+
+# The speed one user sees: decoding reads all the weights for every token.
+bandwidth_gb_s, weights_gb = 2_000, 14
+print(f"one conversation, at best: {bandwidth_gb_s / weights_gb:.0f} tokens per second")
+
+# Little's law: how many conversations are in flight at the peak?
+reply_seconds = output_tokens / 40                  # one reply at about 40 tokens per second
+reply_rps = users_per_day * chats_per_user * replies_per_chat / DAY * peak_factor
+print(f"replies per second at the peak: {reply_rps:,.1f}, each takes {reply_seconds:.1f} s")
+print(f"in flight at the peak: about {reply_rps * reply_seconds:,.0f} replies at once")
+```
+:::
+
+Read the five lines.
+
+- **360 million tokens a day** is 3,600 per second on average and 10,800 at the peak.
+- With each GPU used up to 65% of its tested speed, the peak needs **8 replicas** including one spare. Change `users_per_day` to `500_000` and the plan becomes dozens of GPUs, a different kind of project.
+- **One conversation** cannot go faster than the memory bandwidth allows: decoding reads all the weights for every token, so a 14 GB model on a 2,000 GB/s card gives at most about 140 tokens per second. That is the speed one user sees; the 2,500 above is the total over many users.
+- **Little's law** (in flight = throughput × time) says that 36 replies a second, each lasting 7.5 seconds, are about **270 replies in flight** at the peak. That number sizes connection pools and queues in the services around the model.
+
+# What this toy leaves out
+
+- **Real speeds.** The 2,500 tokens per second and the 2,000 GB/s are round numbers. Hardware, model, batch size and the length of prompts change them by a factor of two or more. Load-test before you plan.
+- **Prompt processing.** We counted generated tokens; the *prompt* has its own cost (prefill), often large with long contexts or retrieved documents.
+- **Other memory.** Activations, the runtime and fragmentation take their part, which is why we kept 10% free; some servers keep more.
+- **Money.** A GPU costs dollars per hour. Multiply replicas by hours by price, and compare with the price of a hosted API: see [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd).
+
+::: {.callout-note}
+# Real example: limiting calls from a Spring Boot service to the model
+
+The back end of an AI feature is often Spring Boot, calling the model servers over HTTP. The number from Little's law, replies in flight, tells you how to bound it. Suppose three instances share those 270 conversations: about 90 each, and a margin makes 120. With **Resilience4j**, a *bulkhead* refuses calls beyond that limit, instead of letting a flood reach the GPUs:
+
+~~~properties
+resilience4j.bulkhead.instances.model.max-concurrent-calls=120
+resilience4j.bulkhead.instances.model.max-wait-duration=0
+~~~
+
+~~~java
+@Bulkhead(name = "model")
+public String ask(String question) {
+    return modelClient.complete(question);   // a call that can last many seconds
+}
+~~~
+
+The same arithmetic sizes the rest: the read timeout must cover a full reply (about 7.5 seconds here, so ten or more), and `server.tomcat.threads.max` must leave room for the replies in flight, as in [Latency and throughput](latency-and-throughput.qmd). The controller patterns are in [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} on the sister wiki.
+:::
+
+::: {.fig-on-white}
+![Docker: a Dockerfile is built into an image, the image is pushed to a registry and pulled, and an image runs as a container.](../images/sysdesign/sister-docker-image-container.webp){fig-alt="Docker: a Dockerfile is built into an image, the image is pushed to a registry and pulled, and an image runs as a container" .lightbox width="75%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
+:::
+
+Every replica in the plan is a container made from one image like this, started on a machine with a GPU. The number of replicas is the number the napkin gave us.
+
+# FAQ
+
+**Why count tokens and not requests?** Because requests differ by a factor of a hundred in work: a reply of ten tokens and a reply of two thousand are one request each. Tokens are the unit of work; requests per second are only how they arrive.
+
+**Does quantization hurt quality?** A little, and often less than expected for 8-bit; 4-bit saves the most memory and costs a bit more. Test on your own task. It is a way to fit a model, not a free lunch.
+
+**Is a bigger GPU always the answer?** More memory holds a bigger model or more conversations. More bandwidth makes each token faster. Which one you need depends on which of the two steps was the bottleneck: the lab shows how to find out.
+
+**What changes with a hosted API?** You do not run the GPUs, so steps 1 and 2 are the provider's. Steps 3 and the Little's law count are still yours: they size your own service and your rate limits.
 
 # See also
 
-- [Napkin math](napkin-math.qmd)
-- [System Design: Labs](labs.qmd)
+- [Napkin math](napkin-math.qmd), the article behind this lab.
+- [LLM inference](../generative/llm-inference.qmd), the KV cache, prefill and decode.
+- [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd), what a task costs.
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd), how requests reach the replicas.
+- [Lab#SD01-1: Latency percentiles and a queue](sd01-1.qmd), the previous lab.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Lab: Spring Boot and Docker](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: the container each replica runs in.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: running the replicas.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: where the machines and their bills come from.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} and [Spring Boot: REST](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}.
+- [Linux: virtual machines](https://albertprofe.dev/linux/linux-what-vm.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Napkin Math](https://designed-to-scale.vercel.app/#/napkin-math/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [Latency Numbers Every Programmer Should Know](https://colin-scott.github.io/personal_website/research/interactive_latency.html){.external target="_blank"}.
+- Kwon et al., [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180){.external target="_blank"} (2023), on the KV cache.
+- [Resilience4j: Bulkhead](https://resilience4j.readme.io/docs/bulkhead){.external target="_blank"}.
+- [The System Design Primer](https://github.com/donnemartin/system-design-primer){.external target="_blank"}, the back-of-the-envelope section.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

@@ -82,6 +82,7 @@ Only what is actually read gets cached, and if the cache goes down the applicati
 Two other patterns appear in the literature. **Write-through** writes to the cache and the database together, so the cache is never stale, at the price of slower writes. **Write-behind** writes to the cache and saves to the database later: very fast, and dangerous if the cache dies before it saves. For read-heavy web applications, cache-aside is the default.
 
 ```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     A["Request"] --> B{"In the cache?"}
     B -- "hit, ~1 ms" --> R["Response"]
@@ -95,9 +96,28 @@ flowchart LR
 
 Spring Boot gives you cache-aside with annotations. Add `spring-boot-starter-cache` (and `spring-boot-starter-data-redis` to share the cache across instances), put `@EnableCaching` on a configuration class, and mark the service methods:
 
-- `@Cacheable("products")` on `findById(id)`: the first call reads the database, the next ones come from the cache.
-- `@CacheEvict(value = "products", key = "#product.id")` on `update(product)`: the write deletes the cached copy, so the next read fetches the new price.
-- `spring.cache.redis.time-to-live=10m`: every entry expires after ten minutes, as a safety net.
+~~~java
+@Service
+public class ProductService {
+
+    @Cacheable("products")                       // miss: read the database, then cache
+    public Product findById(Long id) {
+        return repository.findById(id).orElseThrow();
+    }
+
+    @CacheEvict(value = "products", key = "#product.id")   // write: drop the cached copy
+    public Product update(Product product) {
+        return repository.save(product);
+    }
+}
+~~~
+
+~~~properties
+spring.cache.type=redis
+spring.cache.redis.time-to-live=10m
+~~~
+
+The first call to `findById` reads the database and the next ones come from the cache. The write deletes the cached copy, so the next read fetches the new price, and every entry expires after ten minutes as a safety net.
 
 Without Redis, Spring uses an in-memory map inside each instance, which is fast but different on every server: fine for data that is the same everywhere and changes rarely, wrong for anything that must be consistent. The sister wiki introduces caching among the strategies of [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}.
 :::
