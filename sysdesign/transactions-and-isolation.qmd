@@ -1,20 +1,323 @@
 ---
 title: "Transactions and isolation"
 subtitle: "Two people, one seat, the same millisecond"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - sqlite3
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/tx-hero-light.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 2: both of them get it; Ana and Ben each read one seat left at the same moment, each books it, and seat 7 is sold twice." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/tx-hero-dark.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 2: both of them get it; Ana and Ben each read one seat left at the same moment, each books it, and seat 7 is sold twice." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Atomicity, and all-or-nothing changes.
-- Isolation levels and the anomalies each one allows.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Transactions & Isolation](https://designed-to-scale.vercel.app/#/transactions/2){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One seat left
+
+A concert has one seat left, seat 7. Ana and Ben press "Buy" in the same millisecond. Each request reads the seat: one left. Each decides "available", writes the booking and sets the count to zero. Both get a confirmation email. One seat, two tickets, and a very awkward evening at the door.
+
+Nothing crashed and no code was wrong line by line: two correct pieces of code ran **at the same time** on the same data. Databases give us tools for exactly this, and they are what this page is about: transactions, locks, atomic statements, version numbers, isolation levels and constraints, and when to use which.
+
+::: {.callout-tip}
+# Everyday example
+
+Two people reaching for the last loaf of bread on a shelf. If one of them puts a hand on it first, the other waits and sees the shelf is empty: that is a lock. If both just say "I'll take the last loaf" to two different shop assistants, the shop has sold one loaf twice: that is a race.
+:::
+
+# A transaction alone does not stop it
+
+A **transaction** groups changes so that they happen all together or not at all (the A of ACID, see [SQL versus NoSQL](sql-versus-nosql.qmd)). Wrapping the booking in `BEGIN … COMMIT` makes it all-or-nothing, but the seat can still be sold twice. Under the default isolation level of most databases, **read committed**, each read simply sees the latest committed value, and both transactions read "1" before either commits.
+
+**Isolation** is the part of a transaction that says what it may see of other transactions running at the same time. The default is a compromise: fast, and it leaves this race open.
+
+# Four ways to sell the seat once
+
+**1. Lock the row while you decide.** Read with `SELECT … FOR UPDATE`. Ana's transaction locks the row; when Ben's tries to read it, the database makes him wait until Ana commits. Then Ben reads the new value, 0, and gets a polite "sold out". This is **pessimistic** concurrency: assume a conflict, make others wait.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/tx-lock-light.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 4: SELECT FOR UPDATE; Ana's transaction locks the row and Ben's request waits at the database until Ana commits, then reads zero and is told sold out." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/tx-lock-dark.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 4: SELECT FOR UPDATE; Ana's transaction locks the row and Ben's request waits at the database until Ana commits, then reads zero and is told sold out." .lightbox width="100%"}
+:::
+
+Lock the row while you decide. Watch Ben's request wait. [Transactions & Isolation, step 4.](https://designed-to-scale.vercel.app/#/transactions/4){.external target="_blank"}
+:::::
+
+**2. Do it in one statement.** Often you do not need to read first at all. Let the database check and change in one atomic step, and look at how many rows changed:
+
+~~~sql
+UPDATE seats SET seats_left = seats_left - 1
+WHERE  id = 7 AND seats_left > 0;
+-- 1 row changed: you got the seat. 0 rows: it was gone.
+~~~
+
+Counters, stock levels and balances are usually best handled this way: short, no lock held while the application thinks.
+
+**3. Check a version number.** **Optimistic** concurrency assumes conflicts are rare: read the row with its version, then write `… WHERE id = 7 AND version = 8`, bumping it to 9. If someone got there first, the version no longer matches, zero rows change, and the application reads again and retries (or tells the user). Nobody waits; the loser does a little extra work.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/tx-optimistic-light.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 6: optimistic concurrency; read the row with its version, write only where the version still matches, and retry if someone got there first." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/tx-optimistic-dark.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 6: optimistic concurrency; read the row with its version, write only where the version still matches, and retry if someone got there first." .lightbox width="100%"}
+:::
+
+Write only if the version still matches. See the second write fail. [Transactions & Isolation, step 6.](https://designed-to-scale.vercel.app/#/transactions/6){.external target="_blank"}
+:::::
+
+**4. Let a constraint say no.** Code changes, and someday someone writes a booking path that forgets the lock. So let the database enforce the rule itself: a **unique constraint** on `(concert_id, seat)` in the bookings table. A second booking for seat 7 is rejected with a duplicate-key error, whatever the code did. Constraints are the last line of defence, and they also cover the case of *a row that does not exist yet*: if the booking flow checks "is there a booking for seat 7? No, insert one", there is no row to lock, both transactions see nothing, both insert. Only a constraint (or a stronger isolation level) stops that.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+    Q["Two requests want the same data"] --> A{"Can the check and the change<br/>be one statement?"}
+    A -- "yes" --> U["Atomic UPDATE ... WHERE<br/>check rows changed"]
+    A -- "no" --> B{"Are conflicts frequent?"}
+    B -- "yes" --> L["Pessimistic: SELECT ... FOR UPDATE"]
+    B -- "no" --> V["Optimistic: version column,<br/>retry on conflict"]
+    U --> C["Plus a unique constraint<br/>as the last line of defence"]
+    L --> C
+    V --> C
+```
+
+# Isolation levels
+
+Databases offer several isolation levels. Stronger ones prevent more anomalies, but make transactions wait or abort more often.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/tx-isolation-light.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 7, isolation levels: Ana and Ben booking seat 7 through two servers against one database." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/tx-isolation-dark.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 7, isolation levels: Ana and Ben booking seat 7 through two servers against one database." .lightbox width="100%"}
+:::
+
+Stronger levels prevent more, and cost more. Open the lesson for its comparison of the levels. [Transactions & Isolation, step 7.](https://designed-to-scale.vercel.app/#/transactions/7){.external target="_blank"}
+:::::
+
+| Level | Prevents | Still allows | Cost |
+|---|---|---|---|
+| Read committed | Dirty reads (seeing uncommitted data) | Values changing between two reads; lost updates | Lowest; the usual default |
+| Repeatable read / snapshot | Values changing between reads (the transaction sees one snapshot) | Write skew (two transactions each check, then both write) | Some aborts |
+| Serializable | Everything: the result is as if transactions ran one at a time | Nothing | More aborts, retries needed |
+
+The anomalies have names worth knowing. A **lost update**: two transactions read, change and write the same value, and one change disappears. **Write skew**: two doctors on call each check "is someone else on call?", both see yes, both go home. The seat story with a bookings table is write skew too. Serializable prevents all of them, and the application must be ready to **retry** transactions that the database aborts.
+
+# Two traps with locks
+
+**The deadlock.** Ana transfers money from account A to B: she locks A, then asks for B. At the same instant Ben transfers from B to A: he locks B, then asks for A. Each waits for the other, for ever. The database detects the cycle and aborts one of them. The fix is to always lock in the same order (for example, by account id), and to retry the aborted transaction.
+
+**A lock held during a payment.** To be safe, someone moves the card payment inside the booking transaction: lock seat 7, call the payment provider, then commit. The provider takes three seconds. For those three seconds the seat stays locked, and every other buyer waits, each holding a database connection. On a busy evening the connection pool runs dry and the whole site stops.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/tx-reserve-light.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 12: reserve, pay, then confirm; a short transaction holds the seat until 12:10, the payment happens outside any transaction, and a second transaction marks the seat sold." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/tx-reserve-dark.webp){fig-alt="The Designed to Scale lesson Transactions and Isolation at step 12: reserve, pay, then confirm; a short transaction holds the seat until 12:10, the payment happens outside any transaction, and a second transaction marks the seat sold." .lightbox width="100%"}
+:::
+
+Hold, pay outside, then confirm. Step through the three short steps. [Transactions & Isolation, step 12.](https://designed-to-scale.vercel.app/#/transactions/12){.external target="_blank"}
+:::::
+
+The fix is to split the work into short steps. Transaction 1 marks the seat as **held** for Ana until 12:10 and commits at once. She pays, outside any transaction. Transaction 2 marks the seat **sold**. If she never pays, a cleanup job releases holds that have expired. Ben is told immediately that the seat is held. The same pattern across several services is a [saga](sagas-and-distributed-transactions.qmd).
+
+::: {.callout-note}
+# Real example: the four tools in Spring Data JPA
+
+Spring's `@Transactional` opens and commits the transaction; JPA gives the rest.
+
+~~~java
+@Entity
+public class Seat {
+    @Id private Long id;
+    private int seatsLeft;
+    @Version private long version;            // optimistic: checked on every update
+}
+
+public interface SeatRepository extends JpaRepository<Seat, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)     // SELECT ... FOR UPDATE
+    @Query("select s from Seat s where s.id = :id")
+    Optional<Seat> findForUpdate(@Param("id") Long id);
+
+    @Modifying                                // one atomic statement
+    @Query("update Seat s set s.seatsLeft = s.seatsLeft - 1 where s.id = :id and s.seatsLeft > 0")
+    int takeOne(@Param("id") Long id);
+}
+
+@Service
+public class BookingService {
+    @Transactional
+    public boolean book(Long seatId, String passenger) {
+        if (seats.takeOne(seatId) == 0) return false;      // sold out
+        bookings.save(new Booking(seatId, passenger));
+        return true;
+    }
+}
+~~~
+
+~~~sql
+-- the last line of defence, in a Flyway migration
+ALTER TABLE bookings ADD CONSTRAINT uq_booking_seat UNIQUE (concert_id, seat);
+~~~
+
+With `@Version`, Hibernate adds `AND version = ?` to each update and throws `ObjectOptimisticLockingFailureException` when it changes nothing; catch it and retry, or answer "someone changed this, reload". A stronger level is one attribute: `@Transactional(isolation = Isolation.SERIALIZABLE)`, again with a retry. The sister wiki covers `@Transactional` in [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"} and builds an ordering application in [Lab#SB08-4: JPA](https://albertprofe.dev/springboot/sblab8-4.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-restaurant-uml.webp){fig-alt="The RestaurantManager UML from the sister wiki: customers, orders, tables, menus and bookings, with one-to-many and many-to-many relationships" .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Lab#SB08-4: JPA](https://albertprofe.dev/springboot/sblab8-4.html){.external target="_blank"}
+:::
+
+Bookings and orders, as in this model, are where concurrent writes meet: two customers, one table, the same evening.
+
+# Try it: one seat, three ways
+
+The cell books the last seat for Ana and Ben in SQLite, with the two requests interleaved the dangerous way: both read before either writes. It tries the naive read-then-write, the atomic `UPDATE … WHERE` and the version check.
+
+::: {.code-unit #ex-sd04-10 data-id="Ex#SD04-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One seat, two buyers: read-then-write, atomic update and version check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">transactions</span> <span class="code-unit-tag">locking</span> <span class="code-unit-tag">optimistic</span></div>
+</div>
+
+[Ex#SD04-10](#ex-sd04-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One seat left, two people, the same millisecond. Three ways to book it.
+import sqlite3
+
+def fresh():
+    db = sqlite3.connect(":memory:", isolation_level=None)
+    db.executescript("""
+    CREATE TABLE flights (id INTEGER PRIMARY KEY, seats_left INTEGER, version INTEGER);
+    CREATE TABLE bookings (flight_id INTEGER, passenger TEXT);
+    INSERT INTO flights VALUES (1, 1, 0);""")
+    return db
+
+def result(db, title):
+    left = db.execute("SELECT seats_left FROM flights").fetchone()[0]
+    who = [r[0] for r in db.execute("SELECT passenger FROM bookings")]
+    print(f"{title:<36} seats_left = {left:>2}   booked: {who}")
+
+# 1. Read, decide in the app, write. Ana and Ben both read before either writes.
+db = fresh()
+ana = db.execute("SELECT seats_left FROM flights WHERE id = 1").fetchone()[0]
+ben = db.execute("SELECT seats_left FROM flights WHERE id = 1").fetchone()[0]
+for name, seen in [("Ana", ana), ("Ben", ben)]:
+    if seen > 0:
+        db.execute("UPDATE flights SET seats_left = ? WHERE id = 1", (seen - 1,))
+        db.execute("INSERT INTO bookings VALUES (1, ?)", (name,))
+result(db, "1. read, then write:")
+
+# 2. One atomic statement: the check and the change happen together.
+db = fresh()
+for name in ["Ana", "Ben"]:
+    cur = db.execute("UPDATE flights SET seats_left = seats_left - 1 WHERE id = 1 AND seats_left > 0")
+    if cur.rowcount == 1:
+        db.execute("INSERT INTO bookings VALUES (1, ?)", (name,))
+    else:
+        print(f"   {name}: sorry, sold out")
+result(db, "2. UPDATE ... WHERE seats_left > 0:")
+
+# 3. Optimistic: both read version 0; only the first write with version 0 wins.
+db = fresh()
+reads = {n: db.execute("SELECT seats_left, version FROM flights").fetchone() for n in ["Ana", "Ben"]}
+for name, (seats, version) in reads.items():
+    cur = db.execute("UPDATE flights SET seats_left = ?, version = version + 1 "
+                     "WHERE id = 1 AND version = ?", (seats - 1, version))
+    if cur.rowcount == 1:
+        db.execute("INSERT INTO bookings VALUES (1, ?)", (name,))
+    else:
+        print(f"   {name}: version changed, read again and retry")
+result(db, "3. version check (optimistic):")
+```
+:::
+
+The naive version sells the seat twice and still shows zero seats left, which is why the bug is hard to see in the data. The atomic statement and the version check both sell it once: Ben is told "sold out" or "retry", and a retry would see zero seats. Add a `UNIQUE` constraint to `bookings` and the naive version fails loudly instead of silently.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Transaction | All or nothing | Group changes that belong together |
+| Isolation | What a transaction sees of others | Know your default (usually read committed) |
+| Race | Two correct requests, one wrong result | Never read, decide in code, then write blindly |
+| Atomic statement | Check and change in one UPDATE | The first choice for counters and stock |
+| Pessimistic lock | SELECT … FOR UPDATE | When conflicts are frequent; keep it short |
+| Optimistic lock | Version column, retry on conflict | When conflicts are rare |
+| Constraint | The database refuses bad data | Always, as the last line of defence |
+| Short transactions | Never call slow services inside one | Reserve, pay, confirm |
+
+# Questions people ask
+
+**Why not use serializable everywhere?** It is the safest level, and many applications could. The costs are more aborted transactions under contention, which the code must retry, and lower throughput on hot rows.
+
+**Optimistic or pessimistic?** Optimistic when conflicts are rare and retrying is cheap (editing a profile, a product description). Pessimistic, or an atomic statement, when many users fight over the same rows (the last seats, a popular product's stock).
+
+**Does `@Transactional` make my method safe from races?** No. It makes it all-or-nothing. Safety from races comes from what happens inside: atomic updates, locks, versions and constraints.
+
+**What about a transaction across two databases or two services?** That is a distributed transaction, and it is usually replaced by a [saga](sagas-and-distributed-transactions.qmd): a sequence of local transactions with compensating steps.
 
 # See also
 
-- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Consensus and leaders](consensus-and-leaders.qmd), the previous page.
+- [Files and media](files-and-media.qmd), the next page.
+- [SQL versus NoSQL](sql-versus-nosql.qmd), ACID and where it lives.
+- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), the same ideas across services.
+- [Timeouts and retries](timeouts-and-retries.qmd), retrying aborted work safely.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"}: `@Transactional`.
+- [Lab#SB08-4: JPA](https://albertprofe.dev/springboot/sblab8-4.html){.external target="_blank"}: the RestaurantManager model above, with orders and bookings.
+- [Spring Boot: JPA Relationships](https://albertprofe.dev/springboot/boot-concepts-jpa-3.html){.external target="_blank"} and [Spring Boot: JPA Queries](https://albertprofe.dev/springboot/boot-concepts-jpa-4.html){.external target="_blank"}.
+- [Spring Boot Vocabulary](https://albertprofe.dev/learning/learning-vocab-spring-boot.html){.external target="_blank"} and [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Transactions & Isolation](https://designed-to-scale.vercel.app/#/transactions/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Databases in Depth, Part 2](https://www.vidya-bodha.com/articles/databases-in-depth-part-2){.external target="_blank"} (transaction processing and recovery) and [Vidya: Distributed Systems, Part 8: Distributed Transactions Revisited](https://www.vidya-bodha.com/articles/distributed-systems-part-8-distributed-transactions-revisited){.external target="_blank"}.
+- [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html){.external target="_blank"} and [Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html){.external target="_blank"}.
+- [Spring Framework: Declarative transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html){.external target="_blank"}.
+- [Jakarta Persistence 3.1 specification, locking and concurrency](https://jakarta.ee/specifications/persistence/3.1/){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 7.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

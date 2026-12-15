@@ -1,22 +1,274 @@
 ---
 title: "Consistent hashing"
 subtitle: "Add or remove servers and move only a sliver of the data"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/chash-hero-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 4: server E joins the ring between C and B and takes over only the keys in the arc just counter-clockwise of it; every other key stays where it was." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/chash-hero-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 4: server E joins the ring between C and B and takes over only the keys in the arc just counter-clockwise of it; every other key stays where it was." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why plain modulo hashing moves almost every key when the number of servers changes.
-- The hash ring and virtual nodes.
-- A small runnable comparison of keys moved with modulo and with a ring.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Consistent Hashing](https://designed-to-scale.vercel.app/#/consistent-hashing/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# hash % N breaks when N changes
+
+[Sharding](sharding.qmd) ended with a problem. With four cache servers, a client picks the server for a key with `hash(key) % 4`. It is simple, fast and even. Then traffic grows and a fifth server is added: `hash(key) % 5`. For about **80% of keys** the remainder changes, so 80% of keys are now looked for on the wrong server. For a cache, that means 80% misses at the same moment and a database flattened by the stampede. For a database, terabytes on the move.
+
+**Consistent hashing** is a different way to map keys to servers, designed so that when a server joins or leaves, only the keys that *must* move do move: about 1/N of them.
+
+::: {.callout-tip}
+# Everyday example
+
+A round table with name cards. Each guest sits at a place on the circle, and each dish brought to the table is placed at a random spot and belongs to the first guest clockwise from it. When a new guest sits down between Ana and Ben, she takes only the dishes that would have gone to Ben from the bit of table just before her. Nobody else at the table loses or gains anything.
+:::
+
+# Bend the hash space into a ring
+
+Take the whole range of a hash function, for example the numbers from 0 to 2³² − 1, and join the ends into a **ring**. Hash each server's name to a position on the ring. Then hash each key onto the ring too: **a key belongs to the first server clockwise from it**.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-clockwise-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 3: each key is hashed onto the ring and belongs to the first server clockwise from it; the coloured arcs show which server owns which stretch." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-clockwise-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 3: each key is hashed onto the ring and belongs to the first server clockwise from it; the coloured arcs show which server owns which stretch." .lightbox width="100%"}
+:::
+
+Hash the key, walk clockwise, stop at the first server. Watch a lookup travel. [Consistent Hashing, step 3.](https://designed-to-scale.vercel.app/#/consistent-hashing/3){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    K["key user:42"] --> H["hash to a point<br/>on the ring"]
+    H --> W["walk clockwise"]
+    W --> S["first server found<br/>owns the key"]
+```
+
+To find a key's server, a client keeps the sorted list of server positions and does a binary search: the first position greater than the key's hash, wrapping around at the end. No central table of keys is needed; every client computes the same answer.
+
+# Adding or removing a server moves one arc
+
+Server E joins at its position between C and B. It takes over only the keys in the arc just counter-clockwise of it, the ones that used to walk past that point on their way to B. Every other key stays exactly where it was. Removing a server is the mirror image: its keys move to the next server clockwise, and nobody else is touched.
+
+With N servers, adding one moves about **1/(N+1) of the keys**, which is the minimum: the new server has to get its share from somewhere.
+
+# Random positions, uneven arcs
+
+There is a catch. Servers land wherever their hash puts them, so the arcs are uneven: with few servers, luck alone can give one server an arc twice the size of another's, and twice the keys and traffic. When a server leaves, its whole arc falls on **one** neighbour, which may now be overloaded.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-uneven-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 6: random positions give uneven arcs; with C gone, D owns a huge stretch of the ring and gets far more keys than A or B." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-uneven-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 6: random positions give uneven arcs; with C gone, D owns a huge stretch of the ring and gets far more keys than A or B." .lightbox width="100%"}
+:::
+
+Random positions give uneven arcs. See D take C's whole stretch. [Consistent Hashing, step 6.](https://designed-to-scale.vercel.app/#/consistent-hashing/6){.external target="_blank"}
+:::::
+
+# Virtual nodes even it out
+
+The fix is to give each server **many positions** on the ring, by hashing `A#1`, `A#2`, … `A#100`. These are **virtual nodes**. Each server now owns many small arcs scattered round the ring instead of one big one. The shares even out, and when a server leaves, its small arcs fall on many different neighbours, so the load spreads across the whole cluster instead of dumping on one.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-vnodes-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 7: virtual nodes; each server gets several positions on the ring, owns many small arcs, and its keys spread across all the others when it leaves." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-vnodes-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 7: virtual nodes; each server gets several positions on the ring, owns many small arcs, and its keys spread across all the others when it leaves." .lightbox width="100%"}
+:::
+
+Many small arcs instead of one big one. Watch the shares even out. [Consistent Hashing, step 7.](https://designed-to-scale.vercel.app/#/consistent-hashing/7){.external target="_blank"}
+:::::
+
+Virtual nodes also give a simple way to handle machines of different sizes: a server with twice the memory gets twice the virtual nodes. Real systems use from tens to a few hundred per server.
+
+# Copies on the next servers clockwise
+
+One copy per key is not enough for a database: a dead server would lose its data. So each key is stored on the **first few distinct servers clockwise**: its owner and the next two, for three copies. If the owner dies, the next server already holds the key and simply becomes its owner. This is how Dynamo-style databases (Cassandra, ScyllaDB, Riak) place [replicas](replication.qmd).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-copies-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 8: copies on the next servers clockwise; each key is stored on the first three distinct servers clockwise, so if its owner dies the next one already has it." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-copies-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 8: copies on the next servers clockwise; each key is stored on the first three distinct servers clockwise, so if its owner dies the next one already has it." .lightbox width="100%"}
+:::
+
+Three copies, on the next three servers. Follow the key at 160 degrees. [Consistent Hashing, step 8.](https://designed-to-scale.vercel.app/#/consistent-hashing/8){.external target="_blank"}
+:::::
+
+# Where you meet it
+
+| System | How it places keys |
+|---|---|
+| Memcached clients (Ketama) | A ring with virtual nodes, computed in every client |
+| Cassandra, ScyllaDB | A token ring with virtual nodes; copies on the next nodes |
+| Amazon DynamoDB | Consistent hashing over partitions, managed for you |
+| NGINX, HAProxy, Envoy | `hash ... consistent` to keep a user or URL on the same backend |
+| Load balancers for model serving | Route a conversation to the replica that holds its KV cache |
+| Redis Cluster | Not a ring: 16,384 fixed **hash slots**, moved between nodes |
+
+The last row is the other answer to the same problem: split the key space into many fixed slots once, and move whole slots when nodes are added. Both keep the number of keys that move small.
+
+::: {.callout-note}
+# Real example: consistent hashing from Spring Boot and in front of it
+
+A **Memcached** cluster used from Spring Boot gets consistent hashing from its client. With spymemcached, the Ketama locator places the servers on a ring with virtual nodes:
+
+~~~java
+@Bean
+public MemcachedClient memcached() throws IOException {
+    var factory = new ConnectionFactoryBuilder()
+            .setLocatorType(ConnectionFactoryBuilder.Locator.CONSISTENT)
+            .setHashAlg(DefaultHashAlgorithm.KETAMA_HASH)
+            .build();
+    return new MemcachedClient(factory,
+            AddrUtil.getAddresses("cache-1:11211 cache-2:11211 cache-3:11211"));
+}
+~~~
+
+With **Redis Cluster**, the client computes the slot of each key and talks to the node that owns it; Spring Boot only needs the node list:
+
+~~~properties
+spring.data.redis.cluster.nodes=redis-1:6379,redis-2:6379,redis-3:6379
+spring.data.redis.cluster.max-redirects=3
+~~~
+
+And in front of the application, **NGINX** can keep each user on the same Spring Boot instance, for example to reuse a local cache, without reshuffling everyone when an instance is added:
+
+~~~nginx
+upstream api {
+    hash $cookie_user_id consistent;
+    server app-1:8080;
+    server app-2:8080;
+    server app-3:8080;
+}
+~~~
+
+The `consistent` keyword switches NGINX from `hash % N` to a ring (Ketama). The load balancing algorithms it replaces are on [Load balancing algorithms](load-balancing-algorithms.qmd), and the sister wiki deploys Spring Boot replicas behind a Kubernetes Service in [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}.
+:::
+
+# Try it: keys moved, modulo against a ring
+
+Twenty thousand keys on four servers, then a fifth server joins. The cell counts the keys that move with `hash % N` and with a ring of 100 virtual nodes per server, and then removes a server instead.
+
+::: {.code-unit #ex-sd04-6 data-id="Ex#SD04-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Keys moved when a server joins: hash % N against a ring</div>
+<div class="code-unit-tags"><span class="code-unit-tag">consistent hashing</span> <span class="code-unit-tag">virtual nodes</span> <span class="code-unit-tag">resharding</span></div>
+</div>
+
+[Ex#SD04-6](#ex-sd04-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Keys moved when a fifth server joins: hash % N against a hash ring.
+import hashlib, bisect
+
+def h(s):
+    return int(hashlib.md5(s.encode()).hexdigest(), 16) % 2**32
+
+keys = [f"user:{i}" for i in range(20_000)]
+
+def modulo(n):
+    return {k: h(k) % n for k in keys}
+
+def ring(servers, vnodes=100):
+    points = sorted((h(f"{s}#{v}"), s) for s in servers for v in range(vnodes))
+    hashes = [p for p, _ in points]
+    def owner(k):
+        i = bisect.bisect(hashes, h(k)) % len(points)    # first point clockwise
+        return points[i][1]
+    return {k: owner(k) for k in keys}
+
+def moved(a, b):
+    return sum(a[k] != b[k] for k in keys) / len(keys)
+
+four, five = ["A", "B", "C", "D"], ["A", "B", "C", "D", "E"]
+print("4 servers -> 5 servers, 20,000 keys")
+print(f"  hash % N:         {moved(modulo(4), modulo(5)):.0%} of keys move")
+print(f"  hash ring:        {moved(ring(four), ring(five)):.0%} of keys move (ideal: 1/5 = 20%)")
+print(f"  ring, D removed:  {moved(ring(four), ring(four[:3])):.0%} of keys move (only those D owned)")
+```
+:::
+
+With `hash % N`, four keys out of five move: almost everything. With the ring, about one in five or six moves, close to the ideal of 1/5, and they all move to the new server. Removing D moves only the keys D owned, about a quarter. The hands-on version, with virtual nodes, replicas and a cache cluster, is [Lab#SD03-1: Consistent hashing](sd03-1.qmd).
+
+# Summary
+
+| Idea | In one line | Why it matters |
+|---|---|---|
+| hash % N | Simple, even, and fragile | Changing N moves almost every key |
+| Hash ring | Servers and keys on one circle | A key goes to the first server clockwise |
+| Join or leave | Only one arc moves | About 1/N of the keys move |
+| Uneven arcs | Random positions, uneven shares | One server can get twice the load |
+| Virtual nodes | Many positions per server | Even shares, spread-out failover |
+| Copies clockwise | Next N distinct servers hold copies | Replication with no extra table |
+| Hash slots | Many fixed partitions, moved whole | The other way to the same goal |
+
+# Questions people ask
+
+**Does consistent hashing balance the load?** It balances **keys**, and virtual nodes make that balance good. It does not balance **traffic**: one hot key is still one hot key on one server, as in the [celebrity problem](sharding.qmd).
+
+**How many virtual nodes?** Enough to make shares even for the number of servers you have: with a handful of servers, a hundred or more each. More virtual nodes means a bigger ring to search, which is still tiny.
+
+**Is the ring stored somewhere?** Every client computes it from the list of servers. What must be shared is that list, which is usually kept by a configuration service or a cluster membership protocol.
+
+**Why not just a lookup table of key to server?** For millions of keys the table itself becomes a big, shared, changing piece of data. The ring needs only the list of servers.
 
 # See also
 
-- [Sharding](sharding.qmd)
-- [Lab#SD03-1: Consistent hashing](sd03-1.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Sharding](sharding.qmd), the previous page: the problem this page solves.
+- [Unique IDs at scale](unique-ids-at-scale.qmd), the next page.
+- [Lab#SD03-1: Consistent hashing](sd03-1.qmd), the hands-on version.
+- [Caching](caching.qmd), a cache cluster that grows without a stampede.
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd), routing by KV-cache locality.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: caching and distributed data among the scaling strategies.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: replicas behind a Service.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: Redis and the NoSQL stores that use these ideas.
+- [Lab#SE02-2: Movie/Review, CRUD Operations](https://albertprofe.dev/javase/selab2-2.html){.external target="_blank"}: maps and keys in plain Java.
+
+**Elsewhere**
+
+- [Designed to Scale: Consistent Hashing](https://designed-to-scale.vercel.app/#/consistent-hashing/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design Consistent Hashing](https://www.vidya-bodha.com/articles/design-consistent-hashing){.external target="_blank"}.
+- Karger et al., [Consistent Hashing and Random Trees](https://dl.acm.org/doi/10.1145/258533.258660){.external target="_blank"} (1997), the original paper.
+- DeCandia et al., [Dynamo: Amazon's Highly Available Key-value Store](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf){.external target="_blank"} (2007).
+- [NGINX: the hash directive](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#hash){.external target="_blank"} and [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

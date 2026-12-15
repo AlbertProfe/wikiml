@@ -1,22 +1,304 @@
 ---
 title: "Replication"
 subtitle: "Copies of the database on several machines"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/replication-hero-light.webp){fig-alt="The Designed to Scale lesson Replication at step 2: a leader takes every write and streams each change to two followers through a replication log; each follower replays the changes." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/replication-hero-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 2: a leader takes every write and streams each change to two followers through a replication log; each follower replays the changes." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Leader and followers; more reads and survival.
-- Replica lag, and what a reader may see.
-- Failover when the leader is lost.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Replication](https://designed-to-scale.vercel.app/#/replication/2){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One database, doing everything
+
+The shop grows. The application servers are [stateless](stateless-services.qmd) and there are now ten of them behind a [load balancer](load-balancing.qmd), and all ten talk to one database. That database serves every product page, every search and every checkout. It sits at 90% CPU in the evening, and if its machine dies, the whole shop stops.
+
+Both problems have the same first answer: keep **copies** of the database on several machines. That is **replication**. More copies can serve more reads, and a copy can take over when the original dies. The rest of the page is about the price: copies that are a little behind, and the moment of choosing a new leader.
+
+::: {.callout-tip}
+# Everyday example
+
+The class register. The teacher writes in the official register (the leader), and at the end of each day the secretary copies the changes into the copy kept at the office (a follower). Anyone can read the office copy without disturbing the class, but on Monday morning it may not yet have Friday afternoon. And if the official register is lost, the office copy becomes the register.
+:::
+
+# Leader and followers
+
+The most common arrangement is **single-leader** replication, also called primary and replica. One machine, the **leader**, takes every write. Each change it makes is also written to a **replication log** (in PostgreSQL, the same [write-ahead log](storage-engines.qmd) that protects it from crashes), and the **followers** stream that log and replay it, in the same order, until they hold the same data.
+
+It is built into PostgreSQL, MySQL, MongoDB and most databases, and offered as a checkbox by cloud services ("read replicas").
+
+# Send reads to the followers
+
+Most applications read far more than they write: ten product views for each order. So the application sends **writes to the leader and reads to the followers**. Two followers double the read capacity, and the leader is left with the writes. Need more reads? Add another follower.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/replication-reads-light.webp){fig-alt="The Designed to Scale lesson Replication at step 3: the application sends reads to the followers and only writes to the leader; read capacity doubles and the leader cools down to 30 percent." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/replication-reads-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 3: the application sends reads to the followers and only writes to the leader; read capacity doubles and the leader cools down to 30 percent." .lightbox width="100%"}
+:::
+
+Reads to the followers, writes to the leader. Watch the leader cool down. [Replication, step 3.](https://designed-to-scale.vercel.app/#/replication/3){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    APP["Application"] -- "writes" --> L[("Leader")]
+    L -- "replication log" --> F1[("Follower 1")]
+    L -- "replication log" --> F2[("Follower 2")]
+    APP -- "reads" --> F1
+    APP -- "reads" --> F2
+```
+
+It works very well for read-heavy applications. It does not help a write-heavy one: every write still goes to the one leader, and to every follower after it. When writes outgrow one machine, the next step is [sharding](sharding.qmd).
+
+# Copies lag behind
+
+Replication is usually **asynchronous**: the leader confirms the write at once and ships it to the followers a moment later. That moment is the **replica lag**. It is normally a few milliseconds; under heavy load or after a big batch job it can be seconds or minutes.
+
+Alice changes her name and the page reloads. The read lands on a follower that has not caught up, she sees her old name, and she thinks the save failed. Nothing is broken: she has read a copy from the past.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/replication-lag-light.webp){fig-alt="The Designed to Scale lesson Replication at step 4: replication is asynchronous; Alice renames herself, reloads her profile from a follower that has not caught up and sees her old name." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/replication-lag-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 4: replication is asynchronous; Alice renames herself, reloads her profile from a follower that has not caught up and sees her old name." .lightbox width="100%"}
+:::
+
+Alice renames herself and sees the old name. Step through the lag. [Replication, step 4.](https://designed-to-scale.vercel.app/#/replication/4){.external target="_blank"}
+:::::
+
+Three common answers:
+
+- **Read your own writes.** For a few seconds after someone writes, send *their* reads to the leader. Everyone else keeps using followers; it does not matter that they see the new name a few milliseconds later.
+- **Synchronous replication.** The leader waits for a follower to confirm before saying "saved". No lag on that follower, slower writes, and writes stall if that follower is down. Many setups make **one** follower synchronous and the rest asynchronous.
+- **Monotonic reads.** Send each user to the same follower, so that they never see time go backwards by switching from a fresher copy to a staler one.
+
+# The leader dies
+
+With one leader, the leader is a single point of failure for writes. **Failover** promotes a follower: the most up-to-date one becomes the new leader, the application points its writes there, the other followers replicate from it, and a fresh follower is added to restore the spare.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/replication-failover-light.webp){fig-alt="The Designed to Scale lesson Replication at step 7: failover; the most up-to-date follower is promoted to leader and the application points its writes there; writes resume within seconds to a minute." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/replication-failover-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 7: failover; the most up-to-date follower is promoted to leader and the application points its writes there; writes resume within seconds to a minute." .lightbox width="100%"}
+:::
+
+Promote a follower. See which writes can be lost. [Replication, step 7.](https://designed-to-scale.vercel.app/#/replication/7){.external target="_blank"}
+:::::
+
+Writes resume within seconds to a minute. Any writes the old leader had confirmed but not yet shipped may be **lost**, another reason to keep one follower synchronous. And the dangerous case is an old leader that was only slow, not dead, and comes back still believing it is the leader: two leaders accepting writes, a **split brain**. Deciding safely who leads needs a majority vote, the subject of [consensus and leaders](consensus-and-leaders.qmd).
+
+# Two cases from real life
+
+**The 20-minute report.** Finance runs a monthly report that scans years of orders, and they point it at a follower. That follower also serves the application's reads; it grinds to a halt and falls minutes behind. The fix is a dedicated **analytics replica** that the application never reads from.
+
+**The migration with no WHERE.** A deploy runs `UPDATE users SET email = NULL` without its `WHERE`. The leader obeys, and replication copies the mistake to every follower within a second. Replicas protect you from a machine failing, not from a bad write. For that you need **backups**: a nightly snapshot plus the archived log, which lets you restore to the second before the mistake (*point-in-time recovery*).
+
+# Three ways to replicate
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/replication-three-ways-light.webp){fig-alt="The Designed to Scale lesson Replication at step 10: three ways to replicate, single-leader, multi-leader with a leader in each region, and leaderless Dynamo-style systems that write to several copies." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/replication-three-ways-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 10: three ways to replicate, single-leader, multi-leader with a leader in each region, and leaderless Dynamo-style systems that write to several copies." .lightbox width="100%"}
+:::
+
+Single-leader, multi-leader, leaderless. Compare the three. [Replication, step 10.](https://designed-to-scale.vercel.app/#/replication/10){.external target="_blank"}
+:::::
+
+| Style | Who accepts writes | Good at | The catch | Examples |
+|---|---|---|---|---|
+| Single-leader | One leader | Simple, no write conflicts | Writes limited to one machine; failover | PostgreSQL, MySQL, MongoDB |
+| Multi-leader | A leader in each region | Local writes in every region | Conflicts when two regions edit the same row | Multi-region MySQL, CouchDB |
+| Leaderless | Any of several replicas | No failover, survives node loss | Quorums and repair; see [CAP](cap-and-consistency.qmd) | Cassandra, ScyllaDB, Riak |
+
+::: {.callout-note}
+# Real example: read replicas from Spring Boot
+
+Spring can route each transaction to the leader or to a replica with a small `AbstractRoutingDataSource`. Methods marked `@Transactional(readOnly = true)` go to the replica; everything else goes to the leader.
+
+~~~java
+public class ReadWriteRoutingDataSource extends AbstractRoutingDataSource {
+    @Override
+    protected Object determineCurrentLookupKey() {
+        return TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                ? "replica" : "primary";
+    }
+}
+
+@Configuration
+public class DataSourceConfig {
+    @Bean
+    @ConfigurationProperties("app.datasource.primary")
+    DataSource primaryDataSource() { return DataSourceBuilder.create().build(); }
+
+    @Bean
+    @ConfigurationProperties("app.datasource.replica")
+    DataSource replicaDataSource() { return DataSourceBuilder.create().build(); }
+
+    @Bean
+    @Primary
+    DataSource dataSource(@Qualifier("primaryDataSource") DataSource primary,
+                          @Qualifier("replicaDataSource") DataSource replica) {
+        var routing = new ReadWriteRoutingDataSource();
+        routing.setTargetDataSources(Map.of("primary", primary, "replica", replica));
+        routing.setDefaultTargetDataSource(primary);
+        routing.afterPropertiesSet();
+        // take the connection only when the first query runs, after the read-only flag is set
+        return new LazyConnectionDataSourceProxy(routing);
+    }
+}
+~~~
+
+~~~properties
+app.datasource.primary.jdbc-url=jdbc:postgresql://db-primary:5432/shop
+app.datasource.replica.jdbc-url=jdbc:postgresql://db-replica:5432/shop
+~~~
+
+~~~java
+@Transactional(readOnly = true)
+public List<Product> catalogue() { return products.findAll(); }      // replica
+
+@Transactional
+public Order checkout(Cart cart) { return orders.save(Order.from(cart)); }  // leader
+~~~
+
+Read-your-own-writes is a policy on top: after `checkout`, read that user's orders with a normal (read-write) transaction for a few seconds. On AWS the replicas themselves are a few clicks in RDS, as in the sister wiki's [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-aws-services.webp){fig-alt="Amazon Web Services main services: EC2, RDS, Direct Connect, EBS, S3, Elastic Load Balancing, Route 53, VPC and Elastic IP" .lightbox width="60%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}
+:::
+
+Amazon RDS, in the middle of the top row, is where a managed PostgreSQL or MySQL gets its read replicas and its automatic failover.
+
+# Try it: how stale is a follower?
+
+A user saves their profile and the page reloads from a follower after a short delay. Each change reaches the follower after a random lag. The cell counts how often the reload shows the old value, for different lags and reload times, and then with read-your-own-writes.
+
+::: {.code-unit #ex-sd04-4 data-id="Ex#SD04-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Replica lag: how often a reload shows the old value</div>
+<div class="code-unit-tags"><span class="code-unit-tag">replication</span> <span class="code-unit-tag">lag</span> <span class="code-unit-tag">read your writes</span></div>
+</div>
+
+[Ex#SD04-4](#ex-sd04-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A leader and two followers that apply changes a little late.
+import random
+random.seed(11)
+
+def simulate(lag_ms, read_after_ms, read_your_writes=False, trials=10_000):
+    stale = 0
+    for _ in range(trials):
+        lag = random.expovariate(1 / lag_ms)          # each change arrives late
+        if read_your_writes:
+            stale += 0                                # the user's reads go to the leader
+        elif read_after_ms < lag:                     # follower has not seen it yet
+            stale += 1
+    return stale / trials
+
+print("A user saves their profile, then the page reloads from a follower.")
+print(f"{'average lag':>12} {'reload after':>13} {'stale reads':>12}")
+for lag in [5, 50, 500]:
+    for after in [20, 200]:
+        print(f"{lag:>9} ms {after:>10} ms {simulate(lag, after):>11.0%}")
+
+print("\nRead your own writes (reads by the writer go to the leader for a few seconds):")
+print(f"  stale reads for that user: {simulate(500, 20, read_your_writes=True):.0%}")
+print("  everyone else still reads from followers, and still sees the old value for a moment.")
+```
+:::
+
+With a lag of 5 ms almost nobody notices. With 50 ms, two thirds of fast reloads show the old value, and with 500 ms, under load, even a reload after 200 ms is stale two times out of three. Read-your-own-writes removes the problem for the person who wrote, which is usually the only person who would notice. Change the lags to match a database under a nightly batch job and see what the morning users get.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Replication | Copies of the database on several machines | More reads, and survival |
+| Leader and followers | One writer, many readers, a log in between | The default setup |
+| Read replicas | Reads to followers, writes to the leader | For read-heavy applications |
+| Replica lag | Followers are a little behind | Read your own writes; one synchronous follower |
+| Failover | Promote a follower when the leader dies | Automate it; beware split brain |
+| Backups | Replicas copy mistakes too | Snapshots plus the archived log |
+| Three styles | Single, multi-leader, leaderless | Single-leader unless you need more |
+
+# Questions people ask
+
+**Is a replica a backup?** No. A replica copies every change, including the bad ones, within a second. A backup lets you go back in time.
+
+**How many followers do I need?** For survival, one is the minimum and two is comfortable: one can fail or be rebuilt while the other keeps the spare. For reads, as many as the read load needs.
+
+**Can followers be in another region?** Yes, and it is common: a follower near users in another continent serves their reads quickly and is ready for a disaster in the main region. The lag grows with the distance.
+
+**Should every read go to a follower?** No. Reads that must be fresh (the balance before a payment, the stock at checkout) go to the leader. Catalogue pages, search and reports go to followers.
 
 # See also
 
-- [CAP and consistency](cap-and-consistency.qmd)
-- [Consensus and leaders](consensus-and-leaders.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Storage engines](storage-engines.qmd), the previous page: the log that replication ships.
+- [Sharding](sharding.qmd), the next page: when writes outgrow one leader.
+- [CAP and consistency](cap-and-consistency.qmd), what a reader may see when copies disagree.
+- [Consensus and leaders](consensus-and-leaders.qmd), choosing a leader safely.
+- [Health checks and failover](health-checks-and-failover.qmd), failover for application servers.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: RDS and the AWS services around it.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} and [Spring Boot: JPA and DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: data sources and repositories.
+- [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"}: `@Transactional` and friends.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: database scaling among the strategies.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Replication](https://designed-to-scale.vercel.app/#/replication/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems, Part 3: Replication Strategies](https://www.vidya-bodha.com/articles/distributed-systems-part-3-replication-strategies){.external target="_blank"}.
+- [PostgreSQL: High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html){.external target="_blank"}.
+- [Spring Framework: AbstractRoutingDataSource](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/lookup/AbstractRoutingDataSource.html){.external target="_blank"}.
+- [Amazon RDS read replicas](https://aws.amazon.com/rds/features/read-replicas/){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 5.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

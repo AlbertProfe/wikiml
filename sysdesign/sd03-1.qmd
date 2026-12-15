@@ -1,27 +1,310 @@
 ---
 title: "Lab#SD03-1: Consistent hashing"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD03-1: Consistent hashing**
 
-This page is a placeholder: the planned outline, not the lab yet.
+Four cache servers become five, and suddenly the database is on fire. We first think about why `hash % N` moves almost every key and what a ring changes, then measure it in the browser: keys moved when servers join and leave, how even the load is with and without virtual nodes, and what a cache cluster feels when it grows.
+
+The article that goes with this lab is [Consistent hashing](consistent-hashing.qmd), with [Sharding](sharding.qmd) and [Caching](caching.qmd) around it. The cells are plain Python with MD5 as the hash: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Count the keys moved when nodes join or leave.
+## What does "where does this key live?" need?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+Many servers share one job: cache servers share the keys, database shards share the rows, model replicas share the conversations. Every client must answer the same question the same way, *which server holds this key?*, without asking a central table every time. So the answer is computed from the key itself, with a hash.
 
-# Steps
+The obvious formula is `hash(key) % N`: even, fast, and stateless. Its weakness is hidden in the `N`. The remainder of a number divided by 4 and divided by 5 are unrelated, so when N changes, almost every key gets a new answer.
 
-1. Place keys with plain modulo hashing.
-2. Place keys on a hash ring.
-3. Add and remove a node and compare the keys moved.
+::: {.callout-tip}
+# Everyday example
+
+A cloakroom with numbered hooks where the attendant hangs each coat on hook "ticket number modulo the number of hooks". One evening a fifth row of hooks is added, and the attendant, following the rule, has to move nearly every coat in the room. A sensible attendant would just give the new row the coats near it.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-modulo-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 1: hash modulo N breaks when N changes; going from four to five servers changes the remainder for about 80 percent of the keys." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-modulo-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 1: hash modulo N breaks when N changes; going from four to five servers changes the remainder for about 80 percent of the keys." .lightbox width="100%"}
+:::
+
+Four servers become five and most keys change server. Open the lesson and count. [Consistent Hashing, step 1.](https://designed-to-scale.vercel.app/#/consistent-hashing/1){.external target="_blank"}
+:::::
+
+## What should "good" look like?
+
+Three properties we want, and will measure:
+
+1. **Minimal movement.** When a server joins or leaves, only about 1/N of the keys should move, the ones that must.
+2. **Even load.** Each server should hold about the same share of keys.
+3. **Graceful failure.** When a server dies, its keys should spread over the others, and if there are copies, the next owner should already have them.
+
+Before you run anything, predict:
+
+1. Going from 10 servers to 11 with `hash % N`, what share of keys moves: about 9%, 50% or 90%?
+2. On a ring with **one** position per server and five servers, will the busiest server have about 20% of the keys, or could it have 30%?
+3. If a cache cluster of 10 servers grows to 11, what share of reads miss right afterwards, with `% N` and with a ring?
+
+# Step 1: keys moved, modulo against a ring
+
+Twenty thousand session keys. The cell assigns them with `hash % N` and with a ring of 100 virtual nodes per server, and counts the keys that change server when servers are added or removed. "Ideal" is the share that must move: the new server's share, or the removed server's.
+
+::: {.code-unit #ex-sd03-8 data-id="Ex#SD03-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Keys moved when servers join or leave: modulo against a ring</div>
+<div class="code-unit-tags"><span class="code-unit-tag">consistent hashing</span> <span class="code-unit-tag">resharding</span></div>
+</div>
+
+[Ex#SD03-8](#ex-sd03-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# How many keys move when servers join or leave? Modulo against a ring.
+import hashlib, bisect
+
+def h(s):
+    return int(hashlib.md5(s.encode()).hexdigest(), 16) % 2**32
+
+KEYS = [f"session:{i}" for i in range(20_000)]
+
+def modulo(servers):
+    return {k: servers[h(k) % len(servers)] for k in KEYS}
+
+def ring(servers, vnodes=100):
+    points = sorted((h(f"{s}#{v}"), s) for s in servers for v in range(vnodes))
+    hashes = [p for p, _ in points]
+    return {k: points[bisect.bisect(hashes, h(k)) % len(points)][1] for k in KEYS}
+
+def moved(a, b):
+    return sum(a[k] != b[k] for k in KEYS) / len(KEYS)
+
+names = [f"S{i}" for i in range(12)]
+print(f"{'change':<16} {'ideal':>6} {'hash % N':>9} {'ring':>6}")
+for before, after, label in [(4, 5, "4 -> 5 (add)"), (5, 4, "5 -> 4 (remove)"),
+                             (10, 11, "10 -> 11 (add)"), (11, 10, "11 -> 10 (remove)")]:
+    a, b = names[:before], names[:after]
+    ideal = 1 / max(before, after)
+    print(f"{label:<16} {ideal:>6.0%} {moved(modulo(a), modulo(b)):>9.0%} {moved(ring(a), ring(b)):>6.0%}")
+```
+:::
+
+With `hash % N`, 80% of keys move from 4 to 5 servers and 91% from 10 to 11: the bigger the cluster, the worse it gets, because almost no remainder survives a change of N. The ring moves about the ideal share every time: 1/5, then 1/11. Removing a server is symmetrical. That is the whole promise of consistent hashing, and it holds whatever the number of servers.
+
+# Step 2: uneven arcs and virtual nodes
+
+The ring has a weakness: servers land wherever their hash puts them, so arcs are uneven. The cell places five servers on the ring with 1, 10, 100 and 500 positions each, and measures the share of 50,000 keys that each one gets.
+
+::: {.code-unit #ex-sd03-9 data-id="Ex#SD03-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Uneven arcs and virtual nodes</div>
+<div class="code-unit-tags"><span class="code-unit-tag">virtual nodes</span> <span class="code-unit-tag">load balance</span></div>
+</div>
+
+[Ex#SD03-9](#ex-sd03-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Random positions on the ring give uneven arcs. Virtual nodes even them out.
+import hashlib, bisect, statistics
+from collections import Counter
+
+def h(s):
+    return int(hashlib.md5(s.encode()).hexdigest(), 16) % 2**32
+
+KEYS = [f"session:{i}" for i in range(50_000)]
+SERVERS = ["A", "B", "C", "D", "E"]
+
+def load(vnodes):
+    points = sorted((h(f"{s}#{v}"), s) for s in SERVERS for v in range(vnodes))
+    hashes = [p for p, _ in points]
+    owners = Counter(points[bisect.bisect(hashes, h(k)) % len(points)][1] for k in KEYS)
+    return [owners[s] / len(KEYS) for s in SERVERS]
+
+print(f"{'vnodes':>6}  {'share of keys per server (ideal 20%)':<44} {'busiest':>8}")
+for v in [1, 10, 100, 500]:
+    shares = load(v)
+    cells = " ".join(f"{s}:{x:4.0%}" for s, x in zip(SERVERS, shares))
+    print(f"{v:>6}  {cells:<44} {max(shares) / 0.2:>7.1f}x")
+print("\n'busiest' = load of the busiest server compared with a perfect split.")
+```
+:::
+
+With one position each, one server gets 31% of the keys and another 11%: the busiest works 1.6 times as hard as a fair share, just by luck. Ten positions are not yet enough. With 100 the shares are within a few points of 20%, and with 500 they are nearly perfect. That is why real systems give each server a hundred or more virtual nodes, and why a bigger machine simply gets more of them.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-vnodes-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 7: virtual nodes; each server gets several positions on the ring and owns many small arcs, so the shares even out." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-vnodes-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 7: virtual nodes; each server gets several positions on the ring and owns many small arcs, so the shares even out." .lightbox width="100%"}
+:::
+
+Many small arcs instead of one big one. Watch the shares even out. [Consistent Hashing, step 7.](https://designed-to-scale.vercel.app/#/consistent-hashing/7){.external target="_blank"}
+:::::
+
+# Step 3: a cache cluster grows
+
+The case from the lesson: ten Memcached servers in front of a database, every key warm in the cache. An eleventh server is added. Every key that changes server is a **miss**: the new server does not have it, and the read goes to the database. Then we keep two copies of each key on the next servers clockwise, kill one server, and check whether its keys' new owner already has them.
+
+::: {.code-unit #ex-sd03-10 data-id="Ex#SD03-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A cache cluster grows, and a server dies with two copies</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cache</span> <span class="code-unit-tag">replicas</span> <span class="code-unit-tag">misses</span></div>
+</div>
+
+[Ex#SD03-10](#ex-sd03-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A cluster of 10 cache servers in front of a database. One more server joins.
+import hashlib, bisect, random
+random.seed(31)
+
+def h(s):
+    return int(hashlib.md5(s.encode()).hexdigest(), 16) % 2**32
+
+KEYS = [f"product:{i}" for i in range(20_000)]
+
+def modulo(servers):
+    return lambda k: servers[h(k) % len(servers)]
+
+def ring(servers, vnodes=100, copies=1):
+    points = sorted((h(f"{s}#{v}"), s) for s in servers for v in range(vnodes))
+    hashes = [p for p, _ in points]
+    def owners(k):
+        i, out = bisect.bisect(hashes, h(k)), []
+        while len(out) < copies:                     # walk clockwise to distinct servers
+            s = points[i % len(points)][1]
+            if s not in out:
+                out.append(s)
+            i += 1
+        return out
+    return owners
+
+ten = [f"C{i}" for i in range(10)]
+eleven = ten + ["C10"]
+
+r10, r11 = ring(ten), ring(eleven)
+for name, before, after in [("hash % N", modulo(ten), modulo(eleven)),
+                            ("hash ring", lambda k: r10(k)[0], lambda k: r11(k)[0])]:
+    cached = {k: before(k) for k in KEYS}          # every key is warm on its old server
+    misses = sum(after(k) != cached[k] for k in KEYS)
+    print(f"{name:<10} after adding C10: {misses / len(KEYS):5.0%} of reads miss and go to the database")
+
+# Two copies: each key also lives on the next distinct server clockwise.
+two = ring(ten, copies=2)
+without_c3 = ring([s for s in ten if s != "C3"])
+primary_c3 = [k for k in KEYS if two(k)[0] == "C3"]
+ready = sum(without_c3(k)[0] == two(k)[1] for k in primary_c3)
+print(f"\nWith 2 copies, C3 is first owner of {len(primary_c3):,} keys. C3 dies:")
+print(f"  the new owner already holds the copy for {ready:,} of them ({ready / len(primary_c3):.0%})")
+```
+:::
+
+With `hash % N`, 91% of reads miss at the same moment: a cold cache, a stampede, and a database that was sized for 10% of the traffic suddenly getting nearly all of it. With the ring, 9% miss, the new server's share, which the database can absorb while the new server warms up. And with two copies placed clockwise, every key of the dead server is already on its new owner: no data lost, no misses, no table of "who has a copy" to keep.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/chash-cache-light.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 9: growing a cache cluster; with hash modulo N adding a fifth Memcached server remaps about 80 percent of keys and flattens the database, with consistent hashing only about 20 percent move." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/chash-cache-dark.webp){fig-alt="The Designed to Scale lesson Consistent Hashing at step 9: growing a cache cluster; with hash modulo N adding a fifth Memcached server remaps about 80 percent of keys and flattens the database, with consistent hashing only about 20 percent move." .lightbox width="100%"}
+:::
+
+80% of keys missing at once, or 20%. Compare the two cache clusters. [Consistent Hashing, step 9.](https://designed-to-scale.vercel.app/#/consistent-hashing/9){.external target="_blank"}
+:::::
+
+# What this toy leaves out
+
+- **Traffic is not keys.** We measured the share of keys. One hot key is still one hot key on one server; see the celebrity problem in [Sharding](sharding.qmd).
+- **Moving data takes time.** A real database moving 9% of its rows streams them in the background while it serves traffic; for a cache, the misses are the move.
+- **Membership.** Every client must agree on the list of servers. Real systems keep it in a configuration service, a gossip protocol or a [consensus](consensus-and-leaders.qmd) store; a client with an old list sends keys to the wrong place.
+- **Weights.** We gave every server the same number of virtual nodes. A server with twice the memory should get twice as many.
+- **The other answer.** Redis Cluster and Kafka do not use a ring: they split the key space into many fixed slots or partitions and move whole slots. Same goal, different tool.
+
+::: {.callout-note}
+# Real example: a Memcached cluster used by Spring Boot
+
+A Spring Boot service caching product pages in three Memcached servers. With the default locator, the client uses `hash % N`; switching to Ketama gives the ring of this lab:
+
+~~~java
+@Bean
+public MemcachedClient memcached() throws IOException {
+    var factory = new ConnectionFactoryBuilder()
+            .setLocatorType(ConnectionFactoryBuilder.Locator.CONSISTENT)   // the ring
+            .setHashAlg(DefaultHashAlgorithm.KETAMA_HASH)                  // virtual nodes
+            .setFailureMode(FailureMode.Redistribute)                      // skip a dead node
+            .build();
+    return new MemcachedClient(factory,
+            AddrUtil.getAddresses("cache-1:11211 cache-2:11211 cache-3:11211"));
+}
+~~~
+
+~~~properties
+# add cache-4 here, redeploy, and about a quarter of the keys move, not three quarters
+app.memcached.servers=cache-1:11211 cache-2:11211 cache-3:11211
+~~~
+
+Try it with the numbers of Step 3: change the server list, measure the cache hit rate in the minutes after the deploy, and compare with the default locator. Spring Boot's caching annotations, which sit on top of a client like this, are introduced in [Caching](caching.qmd) and in [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} on the sister wiki.
+:::
+
+# FAQ
+
+**Why MD5? Is it not broken?** It is broken for security, and fine for spreading keys evenly, which is all we need here. Real systems use fast non-cryptographic hashes such as MurmurHash or xxHash.
+
+**How many virtual nodes should I use?** Run Step 2 with your number of servers. A hundred or more per server is typical; more makes the ring bigger to search, which is still tiny.
+
+**Does consistent hashing replace replication?** No. It decides where copies go; [replication](replication.qmd) is still how they are kept in sync.
+
+**Where else is this used?** Dynamo-style databases (Cassandra, ScyllaDB, Riak), CDNs choosing a cache server for a URL, load balancers keeping a user on one backend (`hash ... consistent` in NGINX), and routers for [model serving](load-balancing-for-model-serving.qmd) that send a conversation to the replica holding its KV cache.
 
 # See also
 
-- [Consistent hashing](consistent-hashing.qmd)
-- [System Design: Labs](labs.qmd)
+- [Consistent hashing](consistent-hashing.qmd), the article behind this lab.
+- [Sharding](sharding.qmd), where `hash % N` first appears.
+- [Caching](caching.qmd) and [Lab#SD03-2: Cache hit rate and LRU eviction](sd03-2.qmd), the cache this lab grows.
+- [Load balancing algorithms](load-balancing-algorithms.qmd), hashing by key at the balancer.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: caching and scaling out.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: replicas behind a Service.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: Redis and other distributed stores.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running a few Memcached or Redis containers to try the real thing.
+
+**Elsewhere**
+
+- [Designed to Scale: Consistent Hashing](https://designed-to-scale.vercel.app/#/consistent-hashing/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [Vidya: Design Consistent Hashing](https://www.vidya-bodha.com/articles/design-consistent-hashing){.external target="_blank"}.
+- Karger et al., [Consistent Hashing and Random Trees](https://dl.acm.org/doi/10.1145/258533.258660){.external target="_blank"} (1997).
+- DeCandia et al., [Dynamo: Amazon's Highly Available Key-value Store](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf){.external target="_blank"} (2007).
+- [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/){.external target="_blank"}, the hash-slot alternative.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

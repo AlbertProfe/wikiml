@@ -1,23 +1,280 @@
 ---
 title: "Vector databases at scale"
 subtitle: "Storing and scaling a vector index"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-specialised-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 9: more specialised stores, each much better than a general database at one access pattern and worse at everything else." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-specialised-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 9: more specialised stores, each much better than a general database at one access pattern and worse at everything else." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Replicas and sharding of a vector index.
-- Index rebuilds and freshness.
-- Where a vector store sits in a retrieval pipeline.
+::: {.shot-credit}
+Diagram: [Designed to Scale, SQL vs NoSQL](https://designed-to-scale.vercel.app/#/sql-nosql/9){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# A library sorted by meaning
+
+A [RAG](../rag/why-rag.qmd) assistant answers questions about the school's documents. Every paragraph of every document has been turned into an [embedding](../generative/embeddings.qmd): a list of, say, 768 numbers that places the paragraph in a space where similar meanings sit close together. A question becomes an embedding too, and answering starts with "find the five paragraphs closest to this point".
+
+With ten thousand paragraphs, a loop over all of them is fine. With a hundred million, each of 768 numbers, it is not: the raw vectors alone are 300 GB, and comparing a question with every one of them takes seconds. A **vector database** is a store built for this one access pattern: find the nearest neighbours of a vector, fast, among very many. This page is about what happens when it grows: memory, replicas, shards, rebuilds and freshness. The ideas are the ones of the previous pages, applied to a new kind of index.
+
+::: {.callout-tip}
+# Everyday example
+
+A music app's "songs like this one". Nobody compares your song with all 100 million songs in the catalogue, one by one. The app keeps a map where similar songs are already neighbours, jumps to the right region and looks around. The map is the vector index; keeping it up to date as songs are added every day is the hard part.
+:::
+
+# Exact search does not scale, so the index guesses well
+
+Finding the exact nearest neighbours means comparing the query with every vector: fine for thousands, slow for millions. Vector databases use **approximate nearest neighbour** (ANN) indexes, which look at a small part of the data and return *almost* the exact answer, typically 95% to 99% of the true top results (the **recall**), in milliseconds.
+
+| Index | How it works | Strengths | Costs |
+|---|---|---|---|
+| Flat (exact) | Compare with every vector | Perfect recall, no build | Slow beyond a few million |
+| HNSW | A layered graph of neighbours; walk towards the query | Fast, high recall, inserts are easy | Memory hungry; deletes leave holes |
+| IVF | Cluster the vectors; search only the nearest clusters | Smaller, fast to build | Recall depends on clusters probed |
+| Product quantization (PQ) | Compress each vector to a few bytes | 10–50x less memory | Lower recall; often paired with re-ranking |
+
+HNSW is the default in most systems (pgvector, Elasticsearch, Qdrant, Weaviate, Milvus); IVF with PQ is common when memory is the limit.
+
+# Memory decides the shape
+
+The first number to compute is memory, because ANN indexes want to live in RAM. A vector of 768 dimensions in 32-bit floats is 3 KB; a hundred million of them are about 300 GB, and an HNSW graph adds its links on top. That will not fit on one machine at a sensible price, which leads to the two tools of this section: [sharding](sharding.qmd) to split the vectors, [replication](replication.qmd) to serve more queries. Compression (float16, int8, PQ) and smaller embeddings shrink the problem first, and are usually worth it.
+
+# Replicas for queries, shards for size
+
+**Replicas** hold the same index and share the queries: three replicas, three times the queries per second, and one can fail. Exactly as with read replicas of a database, a new vector reaches the replicas a little later.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/replication-reads-light.webp){fig-alt="The Designed to Scale lesson Replication at step 3: the application sends reads to the followers and only writes to the leader; read capacity doubles." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/replication-reads-dark.webp){fig-alt="The Designed to Scale lesson Replication at step 3: the application sends reads to the followers and only writes to the leader; read capacity doubles." .lightbox width="100%"}
+:::
+
+Replicas share the reads. The same idea serves vector queries. [Replication, step 3.](https://designed-to-scale.vercel.app/#/replication/3){.external target="_blank"}
+:::::
+
+**Shards** split the vectors when they do not fit on one machine. Unlike a lookup by user id, a similarity query has no shard key: the nearest neighbours could be anywhere. So the router asks **every shard** for its own top k and merges the answers, a **scatter-gather** query. The merged answer is exactly what one big index would return (for exact search; for ANN, close to it), and the query is as slow as the slowest shard.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-scatter-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; the application asks every shard and merges the answers, as slow as the slowest shard." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-scatter-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; the application asks every shard and merges the answers, as slow as the slowest shard." .lightbox width="100%"}
+:::
+
+A similarity query asks every shard. See the scatter and the gather. [Sharding, step 7.](https://designed-to-scale.vercel.app/#/sharding/7){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    Q["Question embedding"] --> R["Router"]
+    R --> S1[("Shard 1<br/>top 5")]
+    R --> S2[("Shard 2<br/>top 5")]
+    R --> S3[("Shard 3<br/>top 5")]
+    S1 --> M["Merge: best 5 of 15"]
+    S2 --> M
+    S3 --> M
+    M --> LLM["Prompt for the model"]
+```
+
+When the data has a natural partition, use it: one collection or shard per **tenant** (per school, per customer) makes each search smaller, keeps tenants' data apart and turns scatter-gather into a single-shard query. **Metadata filters** ("only documents from this course, newer than September") are the other everyday need; filtering *inside* the ANN search is much better than filtering the top 5 afterwards and finding that none survive.
+
+# Freshness and rebuilds
+
+Documents change every day, and the index must follow.
+
+- **Inserts** are easy in HNSW: a new vector is linked into the graph and is searchable within seconds. Many systems buffer new vectors in a small segment and merge segments in the background, the same pattern as an [LSM-tree](storage-engines.qmd) and its compaction.
+- **Deletes and updates** usually mark a vector as deleted (a tombstone) and clean up later; until then the index carries dead weight and recall can drift. Periodic rebuilds or compaction fix it.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-compaction-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 10: compaction; a background process merges sorted files and keeps only the newest value of each key." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-compaction-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 10: compaction; a background process merges sorted files and keeps only the newest value of each key." .lightbox width="100%"}
+:::
+
+Segments merged in the background, as in an LSM-tree. Watch compaction run. [Storage Engines, step 10.](https://designed-to-scale.vercel.app/#/storage-engines/10){.external target="_blank"}
+:::::
+
+- **A new embedding model** changes every vector: vectors from two models cannot be compared. The whole collection must be re-embedded and the index rebuilt. Do it **blue-green**: build the new index next to the old one, switch the router when it is ready and checked, keep the old one for a quick rollback.
+
+The pipeline that feeds the index, chunking, embedding and upserting, is [RAG indexing](../rag/rag-indexing.qmd); the query side, with hybrid search and re-ranking, is [RAG retrieval](../rag/rag-retrieval.qmd).
+
+# A vector database, or a vector index in your database?
+
+Since 2023 most general databases have added vector search: PostgreSQL with **pgvector**, Elasticsearch and OpenSearch, MongoDB Atlas, Redis. Dedicated vector databases (Qdrant, Weaviate, Milvus, Pinecone) add sharding, replication, quantization and filtering tuned for vectors.
+
+The advice of [SQL versus NoSQL](sql-versus-nosql.qmd) applies: start with the database you already run. Up to a few million vectors, pgvector next to the rows they describe keeps one system, one backup and transactions between a document and its vectors. Move to a dedicated store when the size, the query rate or the filtering clearly outgrow it.
+
+::: {.callout-note}
+# Real example: Spring AI with pgvector
+
+**Spring AI** gives Spring Boot a `VectorStore` abstraction; with the pgvector starter, the vectors live in a PostgreSQL table with an HNSW index:
+
+~~~properties
+spring.datasource.url=jdbc:postgresql://localhost:5432/school
+spring.ai.vectorstore.pgvector.index-type=HNSW
+spring.ai.vectorstore.pgvector.distance-type=COSINE_DISTANCE
+spring.ai.vectorstore.pgvector.dimensions=768
+spring.ai.vectorstore.pgvector.initialize-schema=true
+~~~
+
+~~~java
+@Service
+public class CourseSearch {
+    private final VectorStore store;
+
+    public void index(List<Document> chunks) {
+        store.add(chunks);                 // embeds each chunk and inserts it
+    }
+
+    public List<Document> search(String question, String course) {
+        return store.similaritySearch(SearchRequest.builder()
+                .query(question)
+                .topK(5)
+                .filterExpression("course == '" + course + "'")
+                .build());
+    }
+}
+~~~
+
+Underneath it is ordinary SQL, which can be tuned like any other index:
+
+~~~sql
+CREATE INDEX ON vector_store USING hnsw (embedding vector_cosine_ops)
+  WITH (m = 16, ef_construction = 64);
+SET hnsw.ef_search = 100;   -- higher recall, slower queries
+~~~
+
+The application side of Spring AI is on [Spring AI](../aidev/spring-ai.qmd) in this wiki, and the sister wiki's [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} covers the PostgreSQL data source it uses.
+:::
+
+# Try it: one index or four shards
+
+The cell builds 10,000 random unit vectors, finds the 5 nearest to a query on one machine, then splits them into 4 shards, takes the top 5 of each and merges. Then it does the napkin math for real sizes.
+
+::: {.code-unit #ex-sd04-12 data-id="Ex#SD04-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Scatter-gather over shards, and the memory of real vector sets</div>
+<div class="code-unit-tags"><span class="code-unit-tag">vector search</span> <span class="code-unit-tag">sharding</span> <span class="code-unit-tag">scatter-gather</span></div>
+</div>
+
+[Ex#SD04-12](#ex-sd04-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Search 10,000 vectors on one machine, then split them over 4 shards.
+import random, math, heapq
+random.seed(12)
+
+DIM, N, K, SHARDS = 32, 10_000, 5, 4
+def unit(v):
+    n = math.sqrt(sum(x * x for x in v))
+    return [x / n for x in v]
+vectors = [unit([random.gauss(0, 1) for _ in range(DIM)]) for _ in range(N)]
+query = unit([random.gauss(0, 1) for _ in range(DIM)])
+
+def top_k(ids):
+    return heapq.nlargest(K, ((sum(a * b for a, b in zip(vectors[i], query)), i) for i in ids))
+
+one_machine = top_k(range(N))
+
+# Scatter-gather: each shard returns its own top 5, the router merges them.
+shards = [range(s, N, SHARDS) for s in range(SHARDS)]
+partials = [top_k(ids) for ids in shards]
+merged = heapq.nlargest(K, (hit for part in partials for hit in part))
+
+print("Top 5 on one machine:   ", [i for _, i in one_machine])
+print("Top 5 merged from shards:", [i for _, i in merged])
+print("Same answer:", one_machine == merged, "- the router asks every shard and keeps the best", K)
+
+# Napkin math for real sizes: float32 vectors, no compression.
+print("\nMemory for the raw vectors (float32):")
+for n, dim in [(1_000_000, 768), (100_000_000, 768), (100_000_000, 1536)]:
+    gb = n * dim * 4 / 1e9
+    print(f"  {n:>11,} x {dim:>4} dims = {gb:>6,.0f} GB -> at 64 GB per shard: {math.ceil(gb / 64):>3} shard(s)")
+```
+:::
+
+The merged answer from four shards is identical to the answer from one machine: scatter-gather loses nothing, because the true top 5 must be in the top 5 of whichever shard holds each of them. The napkin math shows why shards are needed: 100 million vectors of 768 dimensions are about 300 GB before any index links. Change `SHARDS` to `10` and the answer stays the same; only the work per shard shrinks.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Vector search | Nearest neighbours of an embedding | The first step of RAG retrieval |
+| ANN index | Almost exact, in milliseconds | HNSW by default; measure recall |
+| Memory | Vectors want RAM | Compute it first; compress if needed |
+| Replicas | Same index, more queries | For query rate and survival |
+| Shards | Split vectors, scatter-gather | For size; as slow as the slowest shard |
+| Tenants and filters | Search a smaller space | Partition by tenant; filter inside the search |
+| Freshness | Inserts, tombstones, compaction | Rebuild periodically |
+| New embedding model | Every vector changes | Re-embed and switch blue-green |
+
+# Questions people ask
+
+**Do I need a vector database for RAG?** Not to start. pgvector, or the vector search of a database you already run, is enough for most course-sized and company-sized document sets.
+
+**What is a good recall?** It depends on the task, but measure it: compare the ANN results with an exact search on a sample of queries. Parameters such as `ef_search` trade recall for speed.
+
+**Can I mix keyword and vector search?** Yes, and it usually helps: *hybrid search* combines a keyword score with a vector score. It is part of [RAG retrieval](../rag/rag-retrieval.qmd).
+
+**How often should I rebuild the index?** When deletes and updates pile up (recall drifts), and always when the embedding model changes. Many systems compact continuously in the background.
 
 # See also
 
-- [RAG indexing](../rag/rag-indexing.qmd)
-- [RAG retrieval](../rag/rag-retrieval.qmd)
-- [Embeddings](../generative/embeddings.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Files and media](files-and-media.qmd), the previous page.
+- [Embeddings](../generative/embeddings.qmd), what the vectors are.
+- [RAG indexing](../rag/rag-indexing.qmd) and [RAG retrieval](../rag/rag-retrieval.qmd), the pipelines on both sides of the index.
+- [Sharding](sharding.qmd) and [Replication](replication.qmd), the tools of this page.
+- [LLM and RAG serving](../rag/llm-and-rag-serving.qmd), the rest of the serving stack.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: data sources, PostgreSQL among them.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: replicas and scaling out.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running PostgreSQL with pgvector locally.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: managed databases and search services.
+
+**Elsewhere**
+
+- [Designed to Scale: SQL vs NoSQL](https://designed-to-scale.vercel.app/#/sql-nosql/9){.external target="_blank"}, the lesson on specialised stores.
+- [pgvector](https://github.com/pgvector/pgvector){.external target="_blank"} and [Spring AI: Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html){.external target="_blank"}.
+- Malkov and Yashunin, [Efficient and robust approximate nearest neighbor search using HNSW graphs](https://arxiv.org/abs/1603.09320){.external target="_blank"} (2016).
+- [Qdrant: Distributed deployment](https://qdrant.tech/documentation/guides/distributed_deployment/){.external target="_blank"}, shards and replicas in a vector database.
+- [Faiss wiki](https://github.com/facebookresearch/faiss/wiki){.external target="_blank"}, IVF and product quantization.
+- [Vidya: Everything about Machine Learning](https://www.vidya-bodha.com/articles/everything-about-machine-learning){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

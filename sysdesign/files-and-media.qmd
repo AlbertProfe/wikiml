@@ -1,20 +1,296 @@
 ---
 title: "Files and media"
 subtitle: "Where large files go instead of the database"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/files-hero-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 3: bytes in object storage, facts in the database; photos are stored in object storage under a key and the database row keeps the key, owner and status." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/files-hero-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 3: bytes in object storage, facts in the database; photos are stored in object storage under a key and the database row keeps the key, owner and status." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Object storage, and how files get there and back.
-- ML link: datasets, model weights and checkpoints in object storage.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Files & Media](https://designed-to-scale.vercel.app/#/files/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Photos in the database
+
+A photo-sharing app starts simply: a `photos` table with a `BLOB` column, and every upload goes through a Spring Boot endpoint into the database. It works for the first thousand users.
+
+Then a million photos a day arrive at 2 MB each: **2 TB a day, 730 TB in a year**. The database, its [replicas](replication.qmd) and its backups all grow by that much. A restore takes days, and every new replica has to copy everything. Every photo view travels through the application servers and the database, which are busy moving megabytes instead of answering queries. Files are a different kind of data, and they need a different kind of store.
+
+::: {.callout-tip}
+# Everyday example
+
+A library. The catalogue (the database) holds a small card for each book: title, author, shelf. The books themselves are on the shelves (object storage). Nobody photocopies whole books into the catalogue drawers, and readers walk to the shelf themselves instead of asking the librarian to fetch every page.
+:::
+
+# Bytes in object storage, facts in the database
+
+Move the bytes to **object storage**: Amazon S3, Google Cloud Storage, Azure Blob Storage, or MinIO on your own servers. It is a huge key-to-file store: `PUT` a file under a key such as `photos/9f2c.jpg`, `GET` it back. No queries, no joins, no practical size limit, and it copies every object across several data centres, so it is far more durable than one disk.
+
+The database keeps only the **facts**: who owns the photo, its key in the bucket, its size, its status, when it was taken. The key joins the two stores.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    APP["Spring Boot app"] -- "row: owner, key, status" --> DB[("Database")]
+    PHONE["Phone"] -- "may I upload?" --> APP
+    APP -- "presigned URL" --> PHONE
+    PHONE -- "PUT the bytes" --> S3[("Object storage")]
+    S3 -- "upload complete event" --> Q["Queue and workers<br/>thumbnails, scan"]
+    S3 --> CDN["CDN"] --> VIEW["Viewers"]
+```
+
+# Upload straight to storage
+
+A 2 GB video from a phone should not pass through the application servers at all: it would hold a connection and a thread for minutes. Instead, the app hands out **permission** and gets out of the way. The phone asks "may I upload a 2 GB video?"; the app checks the user, writes a *pending* row, and replies with a **presigned URL**: a link signed with the app's key that allows one upload, to one key, for the next 15 minutes. The phone sends the bytes straight to object storage.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/files-presigned-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 5: upload straight to storage; the app checks the user, writes a pending row and replies with a presigned URL that allows one upload to one key for 15 minutes." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/files-presigned-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 5: upload straight to storage; the app checks the user, writes a pending row and replies with a presigned URL that allows one upload to one key for 15 minutes." .lightbox width="100%"}
+:::
+
+The app signs a permission, the phone sends the bytes. Follow the upload. [Files & Media, step 5.](https://designed-to-scale.vercel.app/#/files/5){.external target="_blank"}
+:::::
+
+**Big files go in parts.** One 2 GB request over a phone network rarely makes it in one piece. A **multipart upload** splits the file into parts, say 10 MB each, sent in parallel, each with its own presigned URL. A part that fails is simply sent again, and a dropped connection resumes from the last part that arrived.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/files-multipart-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 6: multipart upload; a 2 GB file is split into 10 MB parts sent in parallel, and a part that fails is sent again." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/files-multipart-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 6: multipart upload; a 2 GB file is split into 10 MB parts sent in parallel, and a part that fails is sent again." .lightbox width="100%"}
+:::
+
+Split, send in parallel, resend only what failed. Watch the parts. [Files & Media, step 6.](https://designed-to-scale.vercel.app/#/files/6){.external target="_blank"}
+:::::
+
+# Make the versions people download
+
+An original is rarely what you show. Each "upload complete" event goes onto a queue (see [message queues](message-queues.qmd)), and workers make what the app needs: thumbnails and two or three sizes of each photo, a scan for malware, and, before anything is shared, removal of the GPS location hidden in the photo's metadata. Videos are cut into segments of a few seconds and encoded at several qualities, so that the player can switch quality as the connection changes (adaptive streaming).
+
+# Serve them from the edge
+
+Downloads far outnumber uploads, so they must not come through the app either. Photos are served by a [CDN](content-delivery.qmd) with object storage as its origin: the first viewer in a city pulls a copy to the nearest edge, and everyone after gets it from there. Give each version a key that never changes (a new edit gets a new key) and it can be cached for a year.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/files-cdn-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 8: serve them from the edge; a CDN with object storage as its origin, where the first viewer in a city pulls a copy to the nearest edge." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/files-cdn-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 8: serve them from the edge; a CDN with object storage as its origin, where the first viewer in a city pulls a copy to the nearest edge." .lightbox width="100%"}
+:::
+
+Downloads come from the edge, not the app. See the first viewer pull a copy. [Files & Media, step 8.](https://designed-to-scale.vercel.app/#/files/8){.external target="_blank"}
+:::::
+
+# Three cases from real life
+
+**Rows without files, files without rows.** Two stores can disagree. A phone gets its presigned URL and loses signal: the row says *pending* for ever. A user deletes a photo: the row goes, the files stay, still costing money and still reachable by anyone who kept the link. Treat it like any two-system change: the row has a status, the storage event moves it to *ready*, and a cleanup job removes stale pending rows and orphan files.
+
+**Old files can live somewhere cheaper.** Most photos are looked at in their first weeks and hardly ever again. Object stores sell **storage classes**: standard for hot data, "infrequent access" for less, and archive tiers that cost a fraction as much but charge more, or take minutes to hours, to read. A **lifecycle rule** moves objects down the tiers by age, automatically.
+
+**The bucket anyone can list.** A developer makes the bucket public "to get images showing". Months later someone discovers they can list it and download every photo ever uploaded, including private ones and the originals with their location. Keep buckets **private**, serve public versions through the CDN, and give private ones out with short-lived presigned download URLs.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/files-public-bucket-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 12: the bucket anyone can list; a public bucket lets anyone list and download every photo ever uploaded, including private ones and originals with location data." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/files-public-bucket-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 12: the bucket anyone can list; a public bucket lets anyone list and download every photo ever uploaded, including private ones and originals with location data." .lightbox width="100%"}
+:::
+
+One public bucket, every photo exposed. See how the leak happens. [Files & Media, step 12.](https://designed-to-scale.vercel.app/#/files/12){.external target="_blank"}
+:::::
+
+# The same pattern for machine learning
+
+Machine learning lives on object storage. **Datasets** are folders of Parquet files or images in a bucket; **model weights** and **checkpoints** are large files saved every few hundred training steps; experiment trackers and model registries store their artefacts there and keep the facts (metrics, versions, who trained what) in a database. The rules of this page apply unchanged: bytes in the bucket, facts in the database, upload in parts (a checkpoint of a 7B model is about 14 GB), keys that never change (one key per version), and private buckets. A model server loading weights at start-up is a big `GET`, which is why serving replicas cache weights on local disk.
+
+::: {.callout-note}
+# Real example: presigned uploads from Spring Boot to S3
+
+With the AWS SDK for Java v2, a Spring Boot endpoint creates the pending row and returns a presigned `PUT` URL; the bytes never touch the application:
+
+~~~java
+@RestController
+public class UploadController {
+    private final S3Presigner presigner;
+    private final PhotoRepository photos;
+
+    @PostMapping("/photos/uploads")
+    public UploadTicket start(@AuthenticationPrincipal User user, @RequestBody UploadRequest req) {
+        String key = "photos/" + user.getId() + "/" + UUID.randomUUID() + ".jpg";
+        photos.save(Photo.pending(user.getId(), key, req.size()));
+
+        var put = PutObjectRequest.builder()
+                .bucket("shop-photos").key(key).contentType("image/jpeg").build();
+        var presigned = presigner.presignPutObject(b -> b
+                .signatureDuration(Duration.ofMinutes(15))
+                .putObjectRequest(put));
+
+        return new UploadTicket(key, presigned.url().toString());
+    }
+}
+~~~
+
+~~~json
+{
+  "Rules": [{
+    "ID": "old-originals-to-archive",
+    "Filter": { "Prefix": "photos/" },
+    "Status": "Enabled",
+    "Transitions": [
+      { "Days": 30,  "StorageClass": "STANDARD_IA" },
+      { "Days": 365, "StorageClass": "GLACIER" }
+    ]
+  }]
+}
+~~~
+
+~~~properties
+spring.servlet.multipart.max-file-size=10MB
+app.s3.bucket=shop-photos
+app.s3.region=eu-west-1
+~~~
+
+The `max-file-size` limit keeps big uploads off the application on purpose. An S3 event (or a queue) tells a worker when the upload is complete, and the worker marks the row *ready*. The sister wiki builds a Spring Boot application that publishes to S3 in [Lab 3: Spring Boot and AWS S3 publisher](https://albertprofe.dev/devops/devops-lab-springbookss3.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-springboot-s3.webp){fig-alt="Deploying a Spring Boot application: from the developer and GitHub through a build to AWS, with Amazon S3 among the services used" .lightbox width="75%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Lab 3: Spring Boot and AWS S3 publisher](https://albertprofe.dev/devops/devops-lab-springbookss3.html){.external target="_blank"}
+:::
+
+The lab's application runs on AWS next to the bucket it writes to, the same arrangement as the photo app on this page.
+
+# Try it: a 2 GB upload over a phone connection
+
+A 2 GB video at 2.5 MB/s, over a connection that drops with a 10% chance every minute. The cell uploads it 200 times in one request, in 100 MB parts and in 8 MB parts, resending whatever was cut off, and compares the data sent, the time and the number of requests.
+
+::: {.code-unit #ex-sd04-11 data-id="Ex#SD04-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A 2 GB upload: one request or parts</div>
+<div class="code-unit-tags"><span class="code-unit-tag">object storage</span> <span class="code-unit-tag">multipart</span> <span class="code-unit-tag">uploads</span></div>
+</div>
+
+[Ex#SD04-11](#ex-sd04-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Uploading a 2 GB video over a phone connection: one request, or parts.
+import random
+random.seed(4)
+
+SIZE_MB, SPEED_MB_S = 2_000, 2.5           # a 2 GB file at 20 Mbit/s
+DROP_PER_MIN = 0.10                        # 10% chance per minute that the connection drops
+
+def upload(part_mb, max_tries=20):
+    sent_total, tries, done = 0.0, 0, 0.0
+    while done < SIZE_MB:
+        part = min(part_mb, SIZE_MB - done)
+        minutes = part / SPEED_MB_S / 60
+        tries += 1
+        if tries > 10_000:
+            return None, None
+        if random.random() < 1 - (1 - DROP_PER_MIN) ** minutes:   # dropped during this part
+            sent_total += part * random.random()                  # lost, send the part again
+            continue
+        sent_total += part
+        done += part
+    return sent_total, tries
+
+print(f"2 GB at {SPEED_MB_S} MB/s, {DROP_PER_MIN:.0%} chance per minute of a drop")
+print(f"{'part size':>10} {'data sent':>10} {'time':>8} {'requests':>9}")
+for part in [2_000, 100, 8]:
+    runs = [upload(part) for _ in range(200)]
+    sent = sum(r[0] for r in runs) / len(runs)
+    reqs = sum(r[1] for r in runs) / len(runs)
+    print(f"{part:>7} MB {sent / 1000:>8.1f} GB {sent / SPEED_MB_S / 60:>6.0f} min {reqs:>9.0f}")
+```
+:::
+
+In one request, the upload takes 13 minutes if nothing goes wrong, and something usually does: on average it restarts several times, sends more than twice the file and takes over half an hour. In parts, a drop costs only the part in flight, so the data sent stays close to 2 GB and the time close to the ideal 13 minutes. Smaller parts waste less on each drop and need more requests; S3 accepts parts from 5 MB to 5 GB and up to 10,000 of them. Set `DROP_PER_MIN` to `0.3` and see the one-request upload fall apart.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Object storage | A huge, durable key-to-file store | Bytes go here, not in the database |
+| Facts in the database | Owner, key, size, status | The key joins the two stores |
+| Presigned URL | A signed, short-lived permission | Clients upload and download directly |
+| Multipart upload | Parts sent in parallel, resent on failure | For anything big or on mobile |
+| Workers | Thumbnails, sizes, scans, transcodes | Triggered by an upload event |
+| CDN | Downloads from the edge | Immutable keys, long cache times |
+| Lifecycle rules | Old objects move to cheaper tiers | Set them on day one |
+| Private buckets | Nobody lists your bucket | Public versions through the CDN only |
+
+# Questions people ask
+
+**Is it ever fine to keep files in the database?** Small files, few of them, that must change in the same transaction as their row: a signature image, a small attachment. For photos, videos, datasets and model weights, no.
+
+**S3 or a shared disk (NFS)?** A shared disk is one machine's limit and one machine's failure. Object storage scales without limit, is replicated for you, and is reachable from any server and any client with the right signature.
+
+**How do I keep downloads private?** Keep the bucket private and give each authorised user a presigned download URL valid for a few minutes, or serve through a CDN that checks signed cookies or tokens.
+
+**Can I run object storage myself?** Yes: MinIO and Ceph speak the S3 protocol, so the same Spring Boot code works against them. It is common in labs and on-premises.
 
 # See also
 
-- [Content delivery](content-delivery.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Transactions and isolation](transactions-and-isolation.qmd), the previous page.
+- [Vector databases at scale](vector-databases-at-scale.qmd), the next page.
+- [Content delivery](content-delivery.qmd), serving files from the edge.
+- [Message queues](message-queues.qmd), the workers that process uploads.
+- [Formats: Apache Arrow and Parquet](../bigdata/formats-arrow-parquet.qmd), how datasets are stored in buckets.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Lab 3: Spring Boot and AWS S3 publisher](https://albertprofe.dev/devops/devops-lab-springbookss3.html){.external target="_blank"}: Spring Boot writing to S3.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: S3 among the AWS services.
+- [Lab 6: Spring Boot AWS codecommit](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}: deploying the application next to its bucket.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running MinIO locally for labs.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: the upload endpoint.
+
+**Elsewhere**
+
+- [Designed to Scale: Files & Media](https://designed-to-scale.vercel.app/#/files/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design Google Drive](https://www.vidya-bodha.com/articles/design-google-drive){.external target="_blank"} and [Vidya: Design YouTube](https://www.vidya-bodha.com/articles/design-youtube){.external target="_blank"}.
+- [Amazon S3: Uploading objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html){.external target="_blank"} and [Multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html){.external target="_blank"}.
+- [Amazon S3: Blocking public access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html){.external target="_blank"}.
+- [Spring Cloud AWS: S3](https://docs.awspring.io/spring-cloud-aws/docs/3.2.0/reference/html/index.html#spring-cloud-aws-s3){.external target="_blank"}.
+- [MinIO documentation](https://min.io/docs/minio/linux/index.html){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

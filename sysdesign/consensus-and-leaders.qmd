@@ -1,20 +1,294 @@
 ---
 title: "Consensus and leaders"
 subtitle: "Agreeing on one leader and one history"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/consensus-hero-light.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 5: a write is committed by a majority; leader B appends seat 7 to Ben to its log, sends it to the followers, and answers saved once B and C have stored it." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/consensus-hero-dark.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 5: a write is committed by a majority; leader B appends seat 7 to Ben to its log, sends it to the followers, and answers saved once B and C have stored it." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why a group of servers needs a leader.
-- How a majority decides, even when some servers cannot be reached.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Consensus & Leaders](https://designed-to-scale.vercel.app/#/consensus/5){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Two leaders at once
+
+[Replication](replication.qmd) ended with a warning. A leader A and two followers, B and C. A network fault cuts A off from B and C. A is alive and still serving some application servers, but B hears nothing, assumes the leader is dead and promotes itself. Now **two leaders** accept writes: through A, seat 7 is sold to Ana; through B, the same seat is sold to Ben. Two histories that can never be merged. This is a **split brain**.
+
+The machines were not broken; they simply could not tell "the leader is dead" from "I cannot hear the leader". No timeout can tell those apart. What is needed is a rule that makes it **impossible** for two leaders to act at once, whatever the network does. That rule, and the algorithms built on it, are **consensus**.
+
+::: {.callout-tip}
+# Everyday example
+
+A class of 25 choosing a delegate. If half the class is on a trip and holds its own vote, the school could end up with two delegates. So the rule says: a delegate needs at least 13 votes, more than half of the whole class. Two groups can never both have 13, so there can never be two delegates, even if the groups cannot talk to each other.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/consensus-two-leaders-light.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 2: two leaders at once; A is cut off from B and C, B promotes itself, and seat 7 is sold to Ana through A and to Ben through B." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/consensus-two-leaders-dark.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 2: two leaders at once; A is cut off from B and C, B promotes itself, and seat 7 is sold to Ana through A and to Ben through B." .lightbox width="100%"}
+:::
+
+A cannot be heard, B promotes itself, and seat 7 is sold twice. See the split brain. [Consensus & Leaders, step 2.](https://designed-to-scale.vercel.app/#/consensus/2){.external target="_blank"}
+:::::
+
+# The rule: nothing counts without a majority
+
+A leader is only **elected**, and a write is only **confirmed**, when more than half of all nodes agree. With three nodes, that is two.
+
+Cut off, A can reach only itself: one of three. It cannot confirm anything, so its clients' writes wait and time out. B and C together are two of three: they can elect a leader and confirm writes. Any two majorities of the same cluster always share at least one node, and that shared node is what keeps a single history.
+
+# How a leader gets elected
+
+This is the **Raft** algorithm, designed to be understandable; **Paxos** is its older, harder cousin, and both rest on the majority rule.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/consensus-election-light.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 4: a leader is elected with Raft; each follower runs a random timer, the first to fire becomes a candidate for a new term and asks the others for their votes." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/consensus-election-dark.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 4: a leader is elected with Raft; each follower runs a random timer, the first to fire becomes a candidate for a new term and asks the others for their votes." .lightbox width="100%"}
+:::
+
+Random timers, a new term, one vote per node per term. Watch B get elected. [Consensus & Leaders, step 4.](https://designed-to-scale.vercel.app/#/consensus/4){.external target="_blank"}
+:::::
+
+1. The leader sends regular **heartbeats**.
+2. Every follower runs a timer of **random** length. If it runs out with no heartbeat, the follower becomes a **candidate**: it starts a new **term** (term 2), votes for itself and asks the others.
+3. Each node gives **one vote per term**, to the first candidate that asks, if that candidate's log is at least as up to date as its own.
+4. A candidate with a majority of votes becomes the leader for that term and starts sending heartbeats.
+
+The timers are random so that, most of the time, one follower wakes up first and wins before anybody else becomes a candidate. If two wake together, the vote splits, nobody gets a majority, and a new round starts with new random timers.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+stateDiagram-v2
+    [*] --> Follower
+    Follower --> Candidate: timer runs out
+    Candidate --> Leader: majority of votes
+    Candidate --> Follower: another leader found
+    Candidate --> Candidate: split vote, new term
+    Leader --> Follower: higher term seen
+```
+
+# A write is committed by a majority
+
+Writes follow the same rule. A client sends "seat 7 to Ben" to the leader B. B appends it to its log and sends it to the followers. As soon as a **majority** has stored the entry (B and C), it is **committed**: only then does B apply it and answer "saved". A committed entry survives the loss of any minority of nodes, because every future majority includes a node that has it, and Raft only elects leaders whose log has every committed entry.
+
+When the network heals, A, still believing it leads term 1, receives a heartbeat stamped term 2. **A higher term always wins**: A becomes a follower at once. Its log holds one entry that never reached a majority, Ana's booking, which its client was never told had succeeded. A discards it and copies the leader's log.
+
+# How many nodes?
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/consensus-how-many-light.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 7: how many nodes; a cluster of N nodes needs a majority, so three nodes survive one failure and five survive two, and a fourth node is a trap." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/consensus-how-many-dark.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 7: how many nodes; a cluster of N nodes needs a majority, so three nodes survive one failure and five survive two, and a fourth node is a trap." .lightbox width="100%"}
+:::
+
+Three survive one failure, five survive two, four is a trap. Count the votes. [Consensus & Leaders, step 7.](https://designed-to-scale.vercel.app/#/consensus/7){.external target="_blank"}
+:::::
+
+| Nodes | Majority | Can lose | Note |
+|---|---|---|---|
+| 1 | 1 | 0 | No fault tolerance |
+| 2 | 2 | 0 | Worse than one: two machines that can fail |
+| 3 | 2 | 1 | The usual minimum |
+| 4 | 3 | 1 | A trap: no better than three |
+| 5 | 3 | 2 | The usual choice for important clusters |
+| 7 | 4 | 3 | Rare; every write waits for four |
+
+Use **odd** sizes, and put the nodes in different failure zones (racks, data centres, availability zones), so that one incident cannot take a majority.
+
+# Case: the leader that paused
+
+Leader B freezes for twenty seconds: a long garbage-collection pause, or its virtual machine being moved. A and C hear no heartbeats, elect C for term 3, and move on. Then B wakes up. As far as it can tell no time has passed, and it is still the leader. Before the next heartbeat tells it otherwise, it sends one more write to the storage.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/consensus-fencing-light.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 9: fencing tokens; every request carries the leader's term, the storage remembers the highest token it has seen and refuses B's write with token 2 after C wrote with token 3." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/consensus-fencing-dark.webp){fig-alt="The Designed to Scale lesson Consensus and Leaders at step 9: fencing tokens; every request carries the leader's term, the storage remembers the highest token it has seen and refuses B's write with token 2 after C wrote with token 3." .lightbox width="100%"}
+:::
+
+The storage remembers the highest token. Watch it refuse the stale leader. [Consensus & Leaders, step 9.](https://designed-to-scale.vercel.app/#/consensus/9){.external target="_blank"}
+:::::
+
+The fix does not depend on B noticing anything. Every request a leader sends carries its term number as a **fencing token**, and the storage remembers the highest token it has seen. C has already written with token 3; when B's write arrives with token 2, the storage refuses it. The stale leader is harmless even before it knows it is stale.
+
+# What consensus costs, and where you use it
+
+Every write waits for a round trip to a majority: a millisecond or two inside one data centre, 50 to 150 ms with nodes in different regions. All writes pass through one leader, so throughput is capped by one machine. And when no majority can be reached, the cluster stops accepting writes: it chooses [consistency over availability](cap-and-consistency.qmd).
+
+So almost nobody implements Raft or Paxos themselves, and nobody puts all their data in a consensus cluster. You run a small one, **etcd**, **ZooKeeper** or **Consul**, and keep only the critical facts in it: who the leader is, what the configuration says, who holds which lock. Everything else leans on it:
+
+- **Kubernetes** keeps all cluster state in etcd.
+- **Kafka** elects partition leaders with its own Raft (KRaft).
+- **Databases** such as CockroachDB, TiDB and MongoDB use Raft-like protocols for their replica sets, and PostgreSQL failover tools such as Patroni use etcd to decide which node is the leader.
+
+![](../images/sysdesign/sister-k8s-cluster.webp){fig-alt="A Kubernetes cluster: the control plane with the API server, scheduler, controller manager and etcd, and three nodes each running a kubelet and a kube-proxy" .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+The box marked etcd in the control plane is a Raft cluster: every Deployment, Service and replica count of the cluster is a committed entry in its log.
+
+::: {.callout-note}
+# Real example: one leader among Spring Boot instances
+
+Three instances of a Spring Boot service, and a nightly job that must run on exactly one of them. **Spring Integration** can hold a leadership election through ZooKeeper (or etcd, or a database lock) and tell the application when it wins or loses:
+
+~~~java
+@Bean
+public LeaderInitiatorFactoryBean leaderInitiator(CuratorFramework client) {
+    return new LeaderInitiatorFactoryBean()
+            .setClient(client)
+            .setPath("/shop/leaders")
+            .setRole("nightly-invoices");
+}
+
+@EventListener
+public void onGranted(OnGrantedEvent event) { invoices.startNightlyRun(); }
+
+@EventListener
+public void onRevoked(OnRevokedEvent event) { invoices.stop(); }
+~~~
+
+~~~properties
+app.zookeeper.connect=zk-1:2181,zk-2:2181,zk-3:2181
+~~~
+
+Three ZooKeeper nodes survive one failure. The job should still use a fencing token where it writes, for the paused-leader case:
+
+~~~sql
+-- the storage refuses writes from an older leader
+UPDATE invoice_runs
+SET    status = 'DONE', fencing_token = :token
+WHERE  run_date = :today AND fencing_token < :token;
+~~~
+
+In Kubernetes, the same election can use a `Lease` object, stored in etcd, through Spring Cloud Kubernetes. The sister wiki's [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} shows the cluster that holds it.
+:::
+
+# Try it: random timers and majorities
+
+The cell runs 10,000 elections among five nodes, first with timers that are almost equal (150 to 155 ms) and then with the wide range Raft recommends (150 to 300 ms). Then it computes, for clusters of different sizes, the majority, the failures tolerated and how often the cluster is up when each node is up 99% of the time.
+
+::: {.code-unit #ex-sd04-9 data-id="Ex#SD04-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Elections with random timers, and how many nodes a cluster needs</div>
+<div class="code-unit-tags"><span class="code-unit-tag">Raft</span> <span class="code-unit-tag">majority</span> <span class="code-unit-tag">leader election</span></div>
+</div>
+
+[Ex#SD04-9](#ex-sd04-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Leader elections with random timeouts, and how many nodes a cluster needs.
+import random
+from math import comb
+random.seed(9)
+
+def election(n, low, high, travel=5):
+    """Each follower waits a random timeout; the first to wake asks for votes.
+    If a second node wakes before the first one's request arrives, the vote splits."""
+    timeouts = sorted(random.uniform(low, high) for _ in range(n))
+    return "split vote" if timeouts[1] - timeouts[0] < travel else "leader"
+
+for low, high in [(150, 155), (150, 300)]:
+    res = [election(5, low, high) for _ in range(10_000)]
+    split = res.count("split vote") / len(res)
+    print(f"timeouts {low}-{high} ms: split votes in {split:.0%} of elections, then a new round")
+
+print("\nMajority (quorum) and failures tolerated:")
+print(f"{'nodes':>5} {'majority':>9} {'can lose':>9} {'cluster up when each node is up 99%':>38}")
+for n in [1, 2, 3, 4, 5, 7]:
+    q = n // 2 + 1
+    p_up = sum(comb(n, k) * 0.99**k * 0.01**(n - k) for k in range(q, n + 1))
+    print(f"{n:>5} {q:>9} {n - q:>9} {p_up:>37.6%}")
+```
+:::
+
+With nearly equal timers, two nodes almost always wake within the 5 ms it takes a vote request to travel: every election splits and must be repeated. With a wide random range, about one election in seven splits, and the next round usually succeeds. The second table shows the majority rule in numbers: two nodes are *less* available than one, four are no better than three, and five nodes are up 99.999% of the time even though each node is only up 99%.
+
+# Summary
+
+| Idea | In one line | Why it matters |
+|---|---|---|
+| Split brain | Two leaders accepting writes | Two histories that cannot be merged |
+| Majority rule | Nothing counts without more than half | Two majorities always overlap |
+| Raft election | Random timers, terms, one vote per term | One leader per term |
+| Commit | Stored by a majority, then applied | Survives any minority failing |
+| Terms | A higher term always wins | Old leaders step down |
+| Fencing token | Storage refuses older terms | Stale leaders become harmless |
+| Cluster size | Odd: 3 or 5 | 4 is no better than 3 |
+| etcd, ZooKeeper | Small consensus clusters | Keep only critical facts there |
+
+# Questions people ask
+
+**Why not just use a timeout to decide the leader is dead?** Because a slow leader and a dead leader look the same from outside. A timeout can *start* an election; only a majority can *finish* one.
+
+**Is Raft the same as Paxos?** They solve the same problem with the same majority rule. Raft was designed to be easier to understand and implement, and most new systems use it.
+
+**Does consensus make my whole database consistent?** It makes the replicas of one log agree. Transactions across rows, isolation and what clients see are built on top, see [transactions and isolation](transactions-and-isolation.qmd).
+
+**Can I run consensus across three regions?** Yes, and it survives the loss of a whole region, at the cost of a cross-region round trip on every write.
 
 # See also
 
-- [CAP and consistency](cap-and-consistency.qmd)
-- [System Design](sysdesign-index.qmd)
+- [CAP and consistency](cap-and-consistency.qmd), the previous page.
+- [Transactions and isolation](transactions-and-isolation.qmd), the next page.
+- [Replication](replication.qmd), failover and split brain.
+- [Health checks and failover](health-checks-and-failover.qmd), failover for application servers.
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), which often rely on a consensus store.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: the cluster, its control plane and etcd.
+- [Lab: Kubernetes on DigitalOcean](https://albertprofe.dev/devops/devops-lab-k8sdigitalocean.html){.external target="_blank"}: a managed cluster where etcd runs for you.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: many services, and the coordination they need.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: several instances of one service.
+
+**Elsewhere**
+
+- [Designed to Scale: Consensus & Leaders](https://designed-to-scale.vercel.app/#/consensus/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems, Part 5: Consensus Algorithms](https://www.vidya-bodha.com/articles/distributed-systems-part-5-consensus-algorithms){.external target="_blank"} and [Vidya: Part 7: Failure Detection and Fault Tolerance](https://www.vidya-bodha.com/articles/distributed-systems-part-7-failure-detection-and-fault-tolerance){.external target="_blank"}.
+- [The Raft Consensus Algorithm](https://raft.github.io/){.external target="_blank"}, with the paper and an interactive visualisation.
+- Martin Kleppmann, [How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html){.external target="_blank"} (2016), fencing tokens.
+- [etcd documentation](https://etcd.io/docs/){.external target="_blank"} and [Spring Integration: Leadership Event Handling](https://docs.spring.io/spring-integration/reference/leadership-event-handling.html){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

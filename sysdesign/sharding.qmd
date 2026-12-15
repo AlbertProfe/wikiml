@@ -1,22 +1,273 @@
 ---
 title: "Sharding"
 subtitle: "Split data across many machines"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/sharding-hero-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 4: hash the key; each user id is hashed and the remainder of hash modulo 4 picks one of four shards, spreading users evenly." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/sharding-hero-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 4: hash the key; each user id is hashed and the remainder of hash modulo 4 picks one of four shards, spreading users evenly." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- When data or writes outgrow one machine.
-- Sharding by range or by hash.
-- Hot shards, and queries that must touch every shard.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Sharding](https://designed-to-scale.vercel.app/#/sharding/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Too big for one machine
+
+[Replication](replication.qmd) gave the shop more machines for reads, but every write still goes to one leader, and every copy holds all the data. One day both limits are reached: the table is 8 TB and still growing, and the leader cannot take more writes per second, whatever the size of the machine.
+
+The answer is to **split** the data. Each machine holds only part of the rows, users A to F on one, G to M on the next, and so on, and takes only the writes for its part. Each part is a **shard** (also called a *partition*), and the column that decides where a row lives is the **shard key**. Four shards, four times the storage and four times the write capacity. The rest of the page is about the hard parts: choosing the key, hot spots, queries that need every shard, and adding a shard later.
+
+::: {.callout-tip}
+# Everyday example
+
+The queues at an exam hall: "surnames A to F, door 1; G to M, door 2; N to Z, door 3". Each door checks a third of the students, and everyone knows which door is theirs from their surname. But if a whole family of Garcías turns up, door 2 has a long queue while door 3 is empty.
+:::
+
+# How to split: ranges or hashes
+
+There are two common ways to map a key to a shard.
+
+**By range.** Shard A holds user ids 0 to 25 million, shard B the next 25 million, and so on. Range queries are easy ("users created this week" lives on one or two shards). But data that arrives in order piles onto one shard: user ids grow over time, so every new sign-up lands in the last range, and new users are also the most active. Dates and alphabetical names do the same.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-ranges-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 3: ranges create hot spots; new user ids land in the last range, so shard D gets most of the writes while shard A is nearly idle." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-ranges-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 3: ranges create hot spots; new user ids land in the last range, so shard D gets most of the writes while shard A is nearly idle." .lightbox width="100%"}
+:::
+
+New ids pile onto the last range. Watch shard D heat up. [Sharding, step 3.](https://designed-to-scale.vercel.app/#/sharding/3){.external target="_blank"}
+:::::
+
+**By hash.** Hash the key and take the remainder: `shard = hash(user_id) % 4`. A good hash scatters neighbouring ids across all shards, so the load spreads evenly. The price is that ranges are lost: "users created this week" is now on every shard.
+
+Range-partitioned databases (Bigtable, HBase, CockroachDB) split hot ranges automatically; hash-partitioned ones (Cassandra, DynamoDB, MongoDB with a hashed key) spread evenly from the start.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    APP["Application"] --> R["Router<br/>shard = hash of user_id mod 4"]
+    R --> A[("Shard A")]
+    R --> B[("Shard B")]
+    R --> C[("Shard C")]
+    R --> D[("Shard D")]
+```
+
+# Case: the celebrity
+
+Hashing spreads **keys** evenly, not **traffic**. A singer with 50 million followers lives on shard C like anyone else, and every view of her profile and every like on her posts lands there too. Shard C melts while A, B and D are fine. This is a **hot key**, also called the *celebrity problem*, and no choice of shard key fixes a single key that is hot.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-celebrity-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 5: the celebrity problem; one user with 50 million followers lives on shard C and every view and like lands there, while the other shards are fine." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-celebrity-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 5: the celebrity problem; one user with 50 million followers lives on shard C and every view and like lands there, while the other shards are fine." .lightbox width="100%"}
+:::
+
+Hashing spreads keys, not traffic. See shard C melt. [Sharding, step 5.](https://designed-to-scale.vercel.app/#/sharding/5){.external target="_blank"}
+:::::
+
+Two fixes, depending on the kind of heat:
+
+- **Read-hot:** put the key in a [cache](caching.qmd), or in many cache replicas, in front of the shard. Most profile views never reach it.
+- **Write-hot:** split the key. Write the like counter as `likes:42#0` to `likes:42#7` at random, spread across shards, and add the eight parts when reading.
+
+# Queries that span every shard
+
+Looking up one user is fast: hash the id, ask one shard. "The ten users with the most followers" is not keyed by user, so the application must ask **every** shard and merge the answers: a **scatter-gather** query. It is as slow as the slowest shard (the [tail latency](latency-and-throughput.qmd) problem again), and joins across shards are hard.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-scatter-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; top 10 users by followers is not keyed by user, so the application asks every shard and merges the answers." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-scatter-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; top 10 users by followers is not keyed by user, so the application asks every shard and merges the answers." .lightbox width="100%"}
+:::
+
+One shard for a lookup, all of them for a ranking. Compare the two. [Sharding, step 7.](https://designed-to-scale.vercel.app/#/sharding/7){.external target="_blank"}
+:::::
+
+So the shard key should match the most important query. An order system sharded by `customer_id` keeps each customer's orders together, which suits "my orders" and makes "all orders today" a scatter-gather. Sharded by `order_date`, it is the opposite. Data that is always read together should share a shard key.
+
+# Adding a shard moves almost everything
+
+Shards fill up, so a fifth one is added. But `hash % 4` becomes `hash % 5`, and for about 80% of users the remainder changes: terabytes must move between machines while the system keeps serving traffic.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-move-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 8: adding a fifth shard changes hash mod 4 into hash mod 5, and about 80 percent of users move to another shard." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-move-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 8: adding a fifth shard changes hash mod 4 into hash mod 5, and about 80 percent of users move to another shard." .lightbox width="100%"}
+:::
+
+From four shards to five, and 80% of the keys move. See the reshuffle. [Sharding, step 8.](https://designed-to-scale.vercel.app/#/sharding/8){.external target="_blank"}
+:::::
+
+There are two standard ways out. **Consistent hashing** places shards on a ring so that a new shard takes only its share of keys; it has its own page, [consistent hashing](consistent-hashing.qmd). And **many small partitions**: split the data into, say, 1,024 fixed partitions from day one, assign several to each machine, and move whole partitions when machines are added. Kafka, Elasticsearch, Cassandra and DynamoDB all use a version of one or the other.
+
+::: {.callout-note}
+# Real example: a sharded collection behind Spring Data MongoDB
+
+MongoDB shards a collection by a key you choose, and a router (`mongos`) sends each query to the right shard. From Spring Boot the application talks to the router as if it were one database:
+
+~~~javascript
+// mongosh, once, on the cluster
+sh.enableSharding("shop")
+sh.shardCollection("shop.orders", { customerId: "hashed" })
+~~~
+
+~~~java
+@Document("orders")
+@Sharded(shardKey = { "customerId" })
+public class Order {
+    @Id
+    private String id;
+    private String customerId;      // the shard key: all orders of a customer together
+    private Instant createdAt;
+    private List<OrderLine> lines;
+}
+
+public interface OrderRepository extends MongoRepository<Order, String> {
+    List<Order> findByCustomerId(String customerId);        // one shard
+    List<Order> findByCreatedAtAfter(Instant since);         // every shard
+}
+~~~
+
+~~~properties
+spring.data.mongodb.uri=mongodb://mongos-1:27017,mongos-2:27017/shop
+~~~
+
+`@Sharded` tells Spring Data to include the shard key in updates, so that each save goes to one shard. The first query names the shard key and reaches one shard; the second does not, and is a scatter-gather. The sister wiki starts the MongoDB application in [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-db-document.webp){fig-alt="A document model: an order document with the customer, the order lines and the payment details embedded, and the same data spread over tables" .lightbox width="50%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}
+:::
+
+An order kept as one document, as on the left, lives entirely on one shard. Spread over four tables, as on the right, it would need a shard key shared by all four.
+
+# Try it: ranges, hashes and a celebrity
+
+One million users on four shards. Today's writes come mostly from new users, who have the highest ids. The cell shards them by range and by hash, and then adds a celebrity who gets a third of all reads.
+
+::: {.code-unit #ex-sd04-5 data-id="Ex#SD04-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Range against hash sharding, and one hot key</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sharding</span> <span class="code-unit-tag">hot key</span> <span class="code-unit-tag">hash</span></div>
+</div>
+
+[Ex#SD04-5](#ex-sd04-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Four shards, one million users: by range or by hash, and a celebrity.
+import hashlib, random
+from collections import Counter
+random.seed(5)
+
+SHARDS = 4
+def by_range(uid):            # 0-249,999 -> shard 0, and so on
+    return min(uid // 250_000, SHARDS - 1)
+def by_hash(uid):
+    return int(hashlib.md5(str(uid).encode()).hexdigest(), 16) % SHARDS
+
+def show(title, counter, total):
+    print(title)
+    for s in range(SHARDS):
+        share = counter[s] / total
+        print(f"  shard {s}: {'#' * round(share * 40):<40} {share:5.1%}")
+
+# Today's writes come mostly from new users, who have the highest ids.
+writes = [random.randint(900_000, 999_999) if random.random() < 0.8
+          else random.randint(0, 999_999) for _ in range(40_000)]
+show("Writes, sharded by id range:", Counter(by_range(u) for u in writes), len(writes))
+show("Writes, sharded by hash of id:", Counter(by_hash(u) for u in writes), len(writes))
+
+# A celebrity: one key that gets a third of all reads. Hashing cannot split one key.
+reads = [42 if random.random() < 0.33 else random.randint(0, 999_999) for _ in range(40_000)]
+show("Reads with one celebrity (user 42), hash sharding:", Counter(by_hash(u) for u in reads), len(reads))
+```
+:::
+
+By range, shard 3 takes 85% of the writes while the others idle: four machines doing the work of one. By hash, each shard takes a quarter. And with a celebrity, hashing still sends a third of all reads to whichever shard holds user 42, half the load of the cluster on one machine. Change the celebrity's share to `0.05` and see how small a hot key has to be before it stops mattering.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Shard | One part of the data on one machine | When data or writes outgrow one leader |
+| Shard key | The column that decides where a row lives | Match the most important query |
+| Range sharding | Contiguous key ranges | Easy ranges; watch ordered keys |
+| Hash sharding | hash of key modulo N | Even spread; ranges are lost |
+| Hot key | One key with too much traffic | Cache it, or split it |
+| Scatter-gather | Ask every shard and merge | Keep it off the hot path |
+| Resharding | hash % N moves almost everything | Consistent hashing, many small partitions |
+
+# Questions people ask
+
+**When should I shard?** As late as possible. Sharding adds complexity to every query, every migration and every backup. A bigger machine, [indexes](indexes.qmd), [read replicas](replication.qmd), [caching](caching.qmd) and archiving old data come first.
+
+**Sharding or partitioning?** Often used for the same idea. In PostgreSQL, *partitioning* usually means splitting a table into parts inside one server (by month, for example), which helps maintenance and queries but not the limits of one machine. Sharding puts the parts on different machines.
+
+**Does each shard need replicas?** Yes. Each shard is a small database with its own leader and followers. Sharding gives capacity; replication gives survival.
+
+**What about unique ids?** A counter per shard produces the same id on every shard. That is the subject of [unique IDs at scale](unique-ids-at-scale.qmd).
 
 # See also
 
-- [Consistent hashing](consistent-hashing.qmd)
-- [Replication](replication.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Replication](replication.qmd), the previous page.
+- [Consistent hashing](consistent-hashing.qmd), the next page: adding a shard without moving everything.
+- [Unique IDs at scale](unique-ids-at-scale.qmd), ids that do not collide across shards.
+- [Caching](caching.qmd), the first fix for a read-hot key.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: documents and tables, with the image above.
+- [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}: a Spring Boot application on MongoDB.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: scaling strategies, database included.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: where many sharded databases run today.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Sharding](https://designed-to-scale.vercel.app/#/sharding/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems, Part 6: Partitioning and Sharding](https://www.vidya-bodha.com/articles/distributed-systems-part-6-partitioning-and-sharding){.external target="_blank"}.
+- [MongoDB: Sharding](https://www.mongodb.com/docs/manual/sharding/){.external target="_blank"} and [Spring Data MongoDB: Sharding](https://docs.spring.io/spring-data/mongodb/reference/mongodb/sharding.html){.external target="_blank"}.
+- [Amazon DynamoDB: partitions and data distribution](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.Partitions.html){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 6.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

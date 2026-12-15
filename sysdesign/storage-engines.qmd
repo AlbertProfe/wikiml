@@ -1,21 +1,327 @@
 ---
 title: "Storage engines"
 subtitle: "What a database does with your write"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/storage-hero-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 8: the LSM-tree; a write goes to the log and to a sorted memtable in memory, which is flushed to disk as an immutable sorted file, an SSTable." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/storage-hero-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 8: the LSM-tree; a write goes to the log and to a sorted memtable in memory, which is flushed to disk as an immutable sorted file, an SSTable." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Log-structured and page-based storage.
-- Why some engines are built for reads and others for writes.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Storage Engines](https://designed-to-scale.vercel.app/#/storage-engines/8){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Saved, but where?
+
+The application calls `save()`, the database answers "OK", and the user sees a green tick. A second later the server loses power. Is the order still there when it comes back?
+
+It depends on what the database did between receiving the write and answering. The part of a database that decides this, how data is laid out on disk, how a write becomes durable and how a read finds it again, is the **storage engine**. You rarely choose it directly, but it explains why some databases are built for reads and others for a firehose of writes, and why "saved" can mean slightly different things.
+
+::: {.callout-tip}
+# Everyday example
+
+A waiter in a busy restaurant. Rewriting the neat table plan for every order would be far too slow, so the waiter scribbles each order on the notepad, in the order it arrives, and tidies the plan later when it is quiet. If the waiter faints, the notepad still tells the kitchen what was ordered. The notepad is the log; the tidy plan is the data files.
+:::
+
+# Memory is fast, disk survives
+
+Memory is about a thousand times faster than disk, and it forgets everything when the power goes. Disk survives, and it is slow, especially at small writes in random places. A database wants the speed of the first and the safety of the second.
+
+Writing every changed 8 KB page to its place on disk before answering is safe but painfully slow: a whole page rewritten at a random position to save one row of 100 bytes. Keeping changes in memory and writing them "later" is fast and loses data in a crash.
+
+# Write it down first: the write-ahead log
+
+The way out, used by almost every database, is the **write-ahead log** (WAL). Describe the change in a few bytes and **append** it to the end of one log file, force that to disk, and only then answer "OK". The changed pages stay in memory and reach their places on disk later, in the background. After a crash, the database replays the log and nothing acknowledged is lost.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-wal-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 3: the write-ahead log; the change is described in a few bytes and appended to a log file, forced to disk before replying, while the pages are updated in memory." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-wal-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 3: the write-ahead log; the change is described in a few bytes and appended to a log file, forced to disk before replying, while the pages are updated in memory." .lightbox width="100%"}
+:::
+
+Append to the log, then answer. Watch the write reach the disk first. [Storage Engines, step 3.](https://designed-to-scale.vercel.app/#/storage-engines/3){.external target="_blank"}
+:::::
+
+Appending to the end of one file is the fastest thing a disk does. The expensive step is the **fsync**, the call that forces the log onto the disk, and at thousands of commits a second it becomes the limit. Two dials help:
+
+- **Group commit.** Transactions that arrive in the same instant share one fsync. Free, and on by default in most databases.
+- **Sync on a timer.** Some databases can fsync every 100 ms instead of every commit. Much faster, and a crash may lose the last fraction of a second of "saved" writes. Fine for metrics, not for payments.
+
+The log cannot grow for ever: from time to time the database writes all changed pages to their places (a **checkpoint**) and recycles the old part of the log.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    W["INSERT or UPDATE"] --> LOG["Append to the log<br/>fsync"]
+    LOG --> OK["Answer OK"]
+    W --> MEM["Change the page<br/>in memory"]
+    MEM -. "later, checkpoint" .-> DISK[("Data files<br/>on disk")]
+    LOG -. "after a crash, replay" .-> DISK
+```
+
+# The classic engine: pages and B-trees
+
+What we have just described is the engine inside PostgreSQL, MySQL (InnoDB), SQL Server and Oracle. Data lives in fixed-size **pages**, found through [B-trees](indexes.qmd). To change a row, the engine finds its page and modifies it **in place**, with the log for safety.
+
+It is excellent at reads: any row is three or four page reads away, and the time is predictable. Its weak point is a firehose of small writes to random places, each one touching a different page.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-btree-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 6: the classic engine in PostgreSQL and MySQL; data lives in fixed-size pages found through B-trees and each change modifies its page in place, with the log for safety." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-btree-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 6: the classic engine in PostgreSQL and MySQL; data lives in fixed-size pages found through B-trees and each change modifies its page in place, with the log for safety." .lightbox width="100%"}
+:::
+
+Pages and B-trees, updated in place. Step through one change. [Storage Engines, step 6.](https://designed-to-scale.vercel.app/#/storage-engines/6){.external target="_blank"}
+:::::
+
+# Never update in place: the LSM-tree
+
+A different design gives up the idea that each row has one home. A write goes to the log and into a sorted structure in memory, the **memtable**. That is all. When the memtable fills up, it is written to disk in one go as an immutable sorted file, an **SSTable**, and a fresh memtable starts. Every disk write is sequential. This is the **log-structured merge tree** (LSM-tree), the engine of Cassandra, ScyllaDB, RocksDB, LevelDB and HBase.
+
+Reading becomes the hard part. The newest value of a key may be in the memtable or in any SSTable, so the engine checks them from newest to oldest. Two tricks keep reads fast: each SSTable carries a **Bloom filter** that answers "definitely not in this file" without touching the disk, and a small index of where its keys start.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-compaction-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 10: compaction; a background process merges sorted files into one, keeping only the newest value of each key and deleting the inputs." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-compaction-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 10: compaction; a background process merges sorted files into one, keeping only the newest value of each key and deleting the inputs." .lightbox width="100%"}
+:::
+
+Merge sorted files and keep only the newest value. Watch compaction run. [Storage Engines, step 10.](https://designed-to-scale.vercel.app/#/storage-engines/10){.external target="_blank"}
+:::::
+
+And files pile up, full of values that have since been overwritten or deleted (a delete is written as a marker, a *tombstone*). A background process, **compaction**, keeps merging SSTables into fewer, cleaner files. It limits how many files a read must consider and gives the space back, at the cost of writing the same data again, several times over its life.
+
+# B-tree or LSM?
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-btree-or-lsm-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 11, B-tree or LSM: the LSM side, with the memtable, the log and the immutable sorted files on disk." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-btree-or-lsm-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 11, B-tree or LSM: the LSM side, with the memtable, the log and the immutable sorted files on disk." .lightbox width="100%"}
+:::
+
+The lesson puts the two engines side by side. Open it for its comparison. [Storage Engines, step 11.](https://designed-to-scale.vercel.app/#/storage-engines/11){.external target="_blank"}
+:::::
+
+| | B-tree (in place) | LSM-tree (append and merge) |
+|---|---|---|
+| Writes | Scattered page updates | Sequential appends, very fast |
+| Reads | A few pages, predictable | Several files; filters help |
+| Space | Pages left partly empty | Compact, compresses well |
+| Background work | Checkpoints, vacuum | Compaction, which competes with traffic |
+| Typical databases | PostgreSQL, MySQL, Oracle | Cassandra, RocksDB, ScyllaDB, HBase |
+| Good at | Mixed reads and writes, transactions | Write-heavy streams: events, metrics, logs |
+
+# Rows or columns?
+
+One more axis. Both engines above keep each **row** together, which is ideal when you fetch or change whole records: "show order 1001". An analyst asks instead for `SELECT sum(price) FROM orders` over two billion rows, and a row store has to read all 40 columns of every row to add up one of them.
+
+A **column store** keeps each column in its own file. The query reads only `price`, a fortieth of the data, and because a column holds similar values it compresses very well. That is how analytics databases (ClickHouse, BigQuery, Snowflake, DuckDB) and file formats such as [Parquet](../bigdata/formats-arrow-parquet.qmd) work. The price is the opposite query: writing or reading one whole record touches every column file.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/storage-rows-columns-light.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 12: rows or columns; a row store reads all 40 columns to sum one, a column store keeps each column in its own file and reads only price." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/storage-rows-columns-dark.webp){fig-alt="The Designed to Scale lesson Storage Engines at step 12: rows or columns; a row store reads all 40 columns to sum one, a column store keeps each column in its own file and reads only price." .lightbox width="100%"}
+:::
+
+Sum one column of two billion rows. See what a column store skips. [Storage Engines, step 12.](https://designed-to-scale.vercel.app/#/storage-engines/12){.external target="_blank"}
+:::::
+
+![](../images/sysdesign/sister-db-table.webp){fig-alt="A relational table: a primary key column, attributes as columns and each customer as a row" .lightbox width="45%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}
+:::
+
+A row store keeps each line of this table together; a column store keeps each column together.
+
+::: {.callout-note}
+# Real example: the engine behind your Spring Boot repository
+
+A Spring Data repository looks the same whatever engine is underneath; the engine decides how it behaves under load. On **PostgreSQL** (pages, B-trees and a WAL) the durability dial is one setting, which can even be changed per transaction for data that may be lost:
+
+~~~sql
+-- postgresql.conf: the safe default, fsync the WAL on every commit
+synchronous_commit = on
+
+-- for one transaction of low-value data, answer before the fsync
+SET LOCAL synchronous_commit = off;
+~~~
+
+For a write-heavy stream, such as click events or sensor readings, an LSM store such as **Cassandra** fits better, and Spring Data has a module for it:
+
+~~~java
+@Table("clicks")
+public class Click {
+    @PrimaryKeyColumn(name = "user_id", type = PrimaryKeyType.PARTITIONED)
+    private UUID userId;
+    @PrimaryKeyColumn(name = "at", type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
+    private Instant at;
+    private String page;
+}
+
+public interface ClickRepository extends CassandraRepository<Click, UUID> { }
+~~~
+
+~~~properties
+spring.cassandra.contact-points=localhost:9042
+spring.cassandra.keyspace-name=analytics
+spring.cassandra.local-datacenter=datacenter1
+~~~
+
+Every `save()` is an append to the memtable and the commit log; the clicks of one user stay sorted by time inside their partition. The sister wiki lists Cassandra among the NoSQL options in [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}.
+:::
+
+# Try it: a tiny LSM store
+
+The cell builds a toy LSM-tree: writes go to a memtable, which is flushed to sorted "files" every 1,000 keys. It counts how many files a read must check, compacts them into one, and counts again.
+
+::: {.code-unit #ex-sd04-3 data-id="Ex#SD04-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A toy LSM store: flushes, reads and compaction</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LSM-tree</span> <span class="code-unit-tag">compaction</span> <span class="code-unit-tag">memtable</span></div>
+</div>
+
+[Ex#SD04-3](#ex-sd04-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A toy log-structured (LSM) store: writes go to memory, then to sorted files.
+import random
+random.seed(3)
+
+MEMTABLE_LIMIT = 1_000      # keys held in memory before a flush
+memtable, runs = {}, []     # runs: sorted files on "disk", newest last
+written_to_disk = 0
+
+def put(key, value):
+    global written_to_disk
+    memtable[key] = value
+    if len(memtable) >= MEMTABLE_LIMIT:          # flush: one sequential write
+        runs.append(dict(sorted(memtable.items())))
+        written_to_disk += len(memtable)
+        memtable.clear()
+
+def get(key):
+    if key in memtable:
+        return memtable[key], 0
+    for probes, run in enumerate(reversed(runs), start=1):   # newest file first
+        if key in run:
+            return run[key], probes
+    return None, len(runs)
+
+def compact():
+    global runs, written_to_disk
+    merged = {}
+    for run in runs:                 # older first, newer values overwrite
+        merged.update(run)
+    written_to_disk += len(merged)
+    runs = [dict(sorted(merged.items()))]
+
+keys = [f"user:{random.randint(1, 5_000)}" for _ in range(20_000)]
+for i, k in enumerate(keys):
+    put(k, i)
+
+sample = random.sample(keys, 2_000)
+probes = [get(k)[1] for k in sample]
+print(f"20,000 writes (5,000 different keys) -> {len(runs)} sorted files on disk")
+print(f"  average files checked per read:  {sum(probes) / len(probes):.1f}")
+print(f"  reads of a missing key check:    {get('user:999999')[1]} files (a Bloom filter skips most)")
+before = sum(len(r) for r in runs)
+compact()
+probes = [get(k)[1] for k in sample]
+print(f"\nAfter compaction -> {len(runs)} file, {before:,} entries became {len(runs[0]):,}")
+print(f"  average files checked per read:  {sum(probes) / len(probes):.1f}")
+print(f"  entries written to disk in total: {written_to_disk:,} for 20,000 puts "
+      f"(write amplification {written_to_disk / 20_000:.1f}x)")
+```
+:::
+
+Twenty thousand writes became 17 files, and an average read checks about three of them; a key that does not exist checks all 17, which is exactly what the Bloom filter is for. After compaction there is one file, reads check at most one, and 17,000 stored entries shrink to about 4,900 because old values are dropped. The price is the extra writing. In a real engine, compaction runs again and again as data ages, and each value is rewritten several times. Change `MEMTABLE_LIMIT` to `250` and watch the files multiply.
+
+# Summary
+
+| Idea | In one line | Why it matters |
+|---|---|---|
+| Storage engine | How a database stores, saves and finds data | Explains read and write speed |
+| Write-ahead log | Append the change, fsync, then answer | "Saved" survives a crash |
+| fsync | Forcing data onto the disk | The real cost of a commit |
+| B-tree engine | Pages updated in place | Fast, predictable reads |
+| LSM-tree | Memtable, sorted files, compaction | Very fast writes |
+| Bloom filter | "Definitely not in this file" | Saves reads in LSM engines |
+| Column store | Each column in its own file | Analytics over billions of rows |
+
+# Questions people ask
+
+**Do I choose the storage engine?** Usually you choose a database, and the engine comes with it. MySQL lets you choose per table (InnoDB is the default you want), and some databases offer both kinds. The point is to know which one you have, so that its behaviour is not a surprise.
+
+**Is `synchronous_commit = off` dangerous?** It cannot corrupt the database. It can lose the last few hundred milliseconds of commits that were already reported as saved. Decide per kind of data.
+
+**Why do LSM databases need tuning?** Because compaction is background work that competes with traffic for disk and CPU. A badly tuned compaction either leaves too many files (slow reads) or rewrites too much (slow writes).
+
+**Where does an SSD change the picture?** Random reads become cheap, which helps B-trees. Writes still wear the drive, and sequential writes are still kinder, which keeps LSM-trees attractive for write-heavy work.
 
 # See also
 
-- [Indexes](indexes.qmd)
-- [Formats: Apache Arrow and Parquet](../bigdata/formats-arrow-parquet.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Indexes](indexes.qmd), the previous page: the B-tree as an index.
+- [Replication](replication.qmd), the next page: the log, shipped to other machines.
+- [Transactions and isolation](transactions-and-isolation.qmd), what happens when two writes meet.
+- [Formats: Apache Arrow and Parquet](../bigdata/formats-arrow-parquet.qmd), column formats for data.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: relational and NoSQL databases, Cassandra among them.
+- [Spring Boot: H2 DB and Thymeleaf](https://albertprofe.dev/springboot/boot-what-create-th-h2.html){.external target="_blank"}: creating and connecting to an H2 database.
+- [Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"}: how entities become tables and rows.
+- [Linux: Virtual Machines](https://albertprofe.dev/linux/linux-what-vm.html){.external target="_blank"}: the disks your database actually writes to.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Storage Engines](https://designed-to-scale.vercel.app/#/storage-engines/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Databases in Depth, Part 2](https://www.vidya-bodha.com/articles/databases-in-depth-part-2){.external target="_blank"} (file formats, transaction processing and recovery) and [Vidya: Databases in Depth, Part 3](https://www.vidya-bodha.com/articles/databases-in-depth-part-3){.external target="_blank"} (B-tree variants and log-structured storage).
+- [PostgreSQL: Write-Ahead Logging](https://www.postgresql.org/docs/current/wal-intro.html){.external target="_blank"}.
+- [RocksDB wiki: Leveled compaction](https://github.com/facebook/rocksdb/wiki/Leveled-Compaction){.external target="_blank"}.
+- [Spring Data for Apache Cassandra](https://docs.spring.io/spring-data/cassandra/reference/){.external target="_blank"}.
+- Alex Petrov, *Database Internals*, and Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 3.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

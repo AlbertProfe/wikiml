@@ -1,21 +1,275 @@
 ---
 title: "CAP and consistency"
 subtitle: "Right, or reachable, when the network splits"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/cap-hero-light.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 2: the network splits; both regions are healthy and reachable by their users but cannot talk to each other, and a US user wants the last seat." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/cap-hero-dark.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 2: the network splits; both regions are healthy and reachable by their users but cannot talk to each other, and a US user wants the last seat." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Strong and eventual consistency.
-- What the CAP trade-off says, and what it does not say.
+::: {.shot-credit}
+Diagram: [Designed to Scale, CAP & Consistency](https://designed-to-scale.vercel.app/#/cap/2){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The cable is cut
+
+A booking site keeps a copy of its data in Europe and another in the United States, so that users on both sides get fast answers and the site survives the loss of a region. The two copies talk to each other all the time.
+
+Then an undersea cable is cut. Both regions are healthy and their users can still reach them, but the regions **cannot reach each other**. This is a **network partition**. A user in Boston wants the last seat on a flight. The US copy cannot check with Europe. What should it do?
+
+It has two honest options: refuse, because it cannot be sure (stay **consistent**), or sell, and sort it out later (stay **available**). There is no third option that is both, and that is the whole of the CAP theorem. The rest of this page is about choosing well, per piece of data, and about the useful promises between "always right" and "eventually right".
+
+::: {.callout-tip}
+# Everyday example
+
+Two shop assistants sharing one shelf of a limited edition, one at each door, who usually shout across the shop to check. A fire door closes between them. Each can tell their customer "I cannot confirm, come back later" or sell the copy they think is still there. If both sell, there are two receipts for one book, and somebody has to make a phone call tomorrow.
+:::
+
+# Option 1: stay consistent
+
+Refuse what cannot be confirmed. Europe holds the primary copy, so it keeps serving; the US side rejects writes, and reads that might be stale, until the link is back. Nobody ever sees wrong data, and US users get errors for as long as the partition lasts.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cap-consistent-light.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 3: option 1, stay consistent; Europe holds the primary copy and keeps serving while the US side rejects writes until the link is back." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cap-consistent-dark.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 3: option 1, stay consistent; Europe holds the primary copy and keeps serving while the US side rejects writes until the link is back." .lightbox width="100%"}
+:::
+
+Refuse what cannot be confirmed. See the US side return errors. [CAP & Consistency, step 3.](https://designed-to-scale.vercel.app/#/cap/3){.external target="_blank"}
+:::::
+
+This is the right choice for seats, stock, balances and anything where two answers would be worse than no answer.
+
+# Option 2: stay available
+
+Answer with what you have. Both sides keep accepting writes. Ana in Paris buys the last seat; Ben in Boston buys the last seat. Everyone gets an answer, and the two copies now disagree. When the link returns, there are two sales of one seat.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cap-available-light.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 4: option 2, stay available; both sides keep accepting writes, Ana in Paris and Ben in Boston both buy the last seat, and the copies disagree." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cap-available-dark.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 4: option 2, stay available; both sides keep accepting writes, Ana in Paris and Ben in Boston both buy the last seat, and the copies disagree." .lightbox width="100%"}
+:::
+
+Both sides answer, and both sell the last seat. Watch the copies diverge. [CAP & Consistency, step 4.](https://designed-to-scale.vercel.app/#/cap/4){.external target="_blank"}
+:::::
+
+This is the right choice for likes, views, shopping carts and timelines: an answer now matters more than a perfect answer.
+
+# Healing: eventual consistency
+
+When the cable is repaired, the copies exchange what they missed. Left alone, they converge: **eventual consistency**. But somebody must decide what to do with the conflict:
+
+- **Last write wins.** Keep the write with the latest timestamp, silently drop the other. Simple, and one customer's sale disappears.
+- **Merge.** Keep both and let the application decide: refund one booking, add both items to the cart, add both likes to the counter. Some data types merge by themselves (counters, sets): these are *CRDTs*.
+
+**Last by whose clock?** Last write wins needs to know which write was last, and each server stamps writes with its own clock. Clocks drift. If the US server runs three seconds fast, a customer who saves an address through the US copy and corrects it two seconds later through the EU copy loses the correction: the older write has the later timestamp.
+
+# What CAP actually says
+
+The **CAP theorem**: when a network **P**artition happens, a replicated system must give up either **C**onsistency (every read sees the latest write, as if there were only one copy) or **A**vailability (every request to a working server gets an answer).
+
+It is not "pick two of three". Partitions are not optional, they happen, so the real choice is what to do *during* one. And when there is no partition, the trade-off moves to **latency**: waiting for the other copies is slower than answering alone (that refinement is called **PACELC**).
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+    P["Network partition?"] -- "yes" --> CH{"Choose"}
+    CH -- "consistency" --> C["Refuse what cannot<br/>be confirmed"]
+    CH -- "availability" --> A["Answer with local data,<br/>reconcile later"]
+    P -- "no" --> L{"Choose"}
+    L -- "consistency" --> CL["Wait for other copies:<br/>slower"]
+    L -- "latency" --> LL["Answer from one copy:<br/>maybe stale"]
+```
+
+# Quorums: tune the trade-off
+
+Many databases let you choose **per request**. With **N = 3** copies, a write waits for **W** copies to confirm, and a read asks **R** copies and keeps the newest answer. If **W + R > N**, every read overlaps at least one copy that saw the latest write. With W = 2 and R = 2, a read always reaches a fresh copy, and one copy can be down.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cap-quorum-light.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 8: quorums; with three copies, a write waits for W copies and a read asks R copies; with W plus R greater than N every read overlaps a copy that saw the latest write." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cap-quorum-dark.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 8: quorums; with three copies, a write waits for W copies and a read asks R copies; with W plus R greater than N every read overlaps a copy that saw the latest write." .lightbox width="100%"}
+:::
+
+W + R > N means every read meets a fresh copy. Tune the quorum. [CAP & Consistency, step 8.](https://designed-to-scale.vercel.app/#/cap/8){.external target="_blank"}
+:::::
+
+The same application can use different settings for different data. A like is confirmed by one copy and spread later (W = 1, R = 1): fast, always available, and nobody minds if a count is briefly off. A payment uses a majority for the write and for every read (W = 2, R = 2): slower, refused during a partition, and never wrong.
+
+# Consistency is a spectrum
+
+"Consistent" is not yes or no. Between the strongest and the weakest promise sit several useful ones:
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/cap-spectrum-light.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 10: consistency is a spectrum, from linearizable to eventual, with read-your-writes, monotonic reads and causal consistency in between." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/cap-spectrum-dark.webp){fig-alt="The Designed to Scale lesson CAP and Consistency at step 10: consistency is a spectrum, from linearizable to eventual, with read-your-writes, monotonic reads and causal consistency in between." .lightbox width="100%"}
+:::
+
+From linearizable to eventual, with useful promises in between. Compare them. [CAP & Consistency, step 10.](https://designed-to-scale.vercel.app/#/cap/10){.external target="_blank"}
+:::::
+
+| Promise | What a reader is guaranteed | Example where it matters |
+|---|---|---|
+| Linearizable (strong) | The latest write, as if there were one copy | Seats, stock, balances, locks |
+| Causal | Effects never appear before their causes | A reply never shows before the message it answers |
+| Read your writes | You always see your own changes | Your edited profile after saving |
+| Monotonic reads | Time never goes backwards for you | A timeline that does not lose posts on reload |
+| Eventual | Copies agree if writes stop for a while | Like counts, view counts, recommendations |
+
+The middle promises are often enough, and much cheaper than the strongest. [Replication](replication.qmd) shows how to get read-your-writes with a simple routing rule.
+
+::: {.callout-note}
+# Real example: choosing consistency from Spring Boot
+
+With **MongoDB**, the write concern says how many copies must confirm a write, and the read concern says which data a read may return. Spring Boot passes them in the connection string, and they can be changed per operation:
+
+~~~properties
+spring.data.mongodb.uri=mongodb://db-1,db-2,db-3/shop?replicaSet=rs0&w=majority&readConcernLevel=majority
+~~~
+
+~~~java
+// a like: one copy is enough, fast and always available
+mongoTemplate.withWriteConcern(WriteConcern.W1).save(like);
+
+// a payment: a majority must confirm before we answer "paid"
+mongoTemplate.withWriteConcern(WriteConcern.MAJORITY.withJournal(true)).save(payment);
+~~~
+
+With **Cassandra**, the consistency level is the quorum of this page, chosen per query:
+
+~~~java
+public interface PaymentRepository extends CassandraRepository<Payment, UUID> {
+    @Consistency(DefaultConsistencyLevel.QUORUM)
+    Optional<Payment> findByOrderId(UUID orderId);
+}
+~~~
+
+A relational database with one leader is consistent for everything that goes to the leader; the choice reappears as soon as reads go to [replicas](replication.qmd). The sister wiki introduces these NoSQL stores in [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}.
+:::
+
+# Try it: quorums with three copies
+
+Three copies of a record. A write reaches W of them; a read asks R of them. The cell measures how often a read returns the old value for different W and R, and what still works when one or two copies are down.
+
+::: {.code-unit #ex-sd04-8 data-id="Ex#SD04-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Quorums: stale reads and failures for different W and R</div>
+<div class="code-unit-tags"><span class="code-unit-tag">CAP</span> <span class="code-unit-tag">quorum</span> <span class="code-unit-tag">consistency</span></div>
+</div>
+
+[Ex#SD04-8](#ex-sd04-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Three copies, N = 3. Write to W of them, read from R of them.
+import random
+random.seed(8)
+
+N = 3
+def trial(W, R, down):
+    alive = [i for i in range(N) if i not in down]
+    if len(alive) < W:
+        return "write fails", None
+    written = set(random.sample(alive, W))        # the new value reached W copies
+    if len(alive) < R:
+        return "ok", "read fails"
+    asked = set(random.sample(alive, R))
+    return "ok", "fresh" if asked & written else "stale"
+
+print(f"{'W':>2} {'R':>2} {'R+W>N':>6} | {'stale reads':>11} | {'one copy down':>22} | {'two copies down':>22}")
+for W, R in [(1, 1), (2, 1), (2, 2), (3, 1), (1, 3)]:
+    res = [trial(W, R, set()) for _ in range(10_000)]
+    stale = sum(r[1] == "stale" for r in res) / len(res)
+    def status(down):
+        w, r = trial(W, R, down)
+        return f"write {'ok' if w == 'ok' else 'FAILS'}, read {'ok' if r in ('fresh', 'stale') else 'FAILS'}"
+    print(f"{W:>2} {R:>2} {str(R + W > N):>6} | {stale:>11.0%} | {status({0}):>22} | {status({0, 1}):>22}")
+```
+:::
+
+With W = 1 and R = 1, two reads out of three miss the new value, and everything keeps working with copies down. With W + R > N, stale reads disappear, and the price is availability: W = 2 cannot write with two copies down, W = 3 cannot write with any copy down, and R = 3 cannot read. That table is the CAP trade-off, one setting at a time.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Partition | Healthy copies that cannot talk | It will happen; plan for it |
+| Consistency (C) | Every read sees the latest write | For seats, stock, money |
+| Availability (A) | Every working server answers | For likes, carts, timelines |
+| Eventual consistency | Copies converge after the fact | Decide how conflicts merge |
+| Last write wins | Keep the latest timestamp | Simple; clocks drift and data is lost |
+| Quorum | W + R > N reads meet fresh copies | Choose per kind of data |
+| PACELC | Without partitions: consistency or latency | The everyday version of CAP |
+
+# Questions people ask
+
+**Is my PostgreSQL database CP or AP?** One PostgreSQL leader is consistent: during a problem it stops answering rather than answer wrongly. Add asynchronous replicas and send reads to them, and those reads are eventually consistent. The label belongs to how you use it, not to the product.
+
+**If partitions are rare, why care?** Because the everyday version of the same trade-off, latency against consistency, applies to every request, partition or not.
+
+**Can I avoid conflicts altogether?** Send all writes for one piece of data to one place (one leader, or one region that owns that record). Conflicts come from accepting writes to the same data in two places at once.
+
+**What is a CRDT?** A data type built so that copies can be merged in any order and always agree: counters that only add, sets with add and remove rules, text editors that merge concurrent edits. Collaborative editors use them.
 
 # See also
 
-- [Replication](replication.qmd)
-- [Consensus and leaders](consensus-and-leaders.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Unique IDs at scale](unique-ids-at-scale.qmd), the previous page.
+- [Consensus and leaders](consensus-and-leaders.qmd), the next page: how a majority decides.
+- [Replication](replication.qmd), lag and read-your-writes.
+- [Transactions and isolation](transactions-and-isolation.qmd), consistency inside one database.
+- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), consistency across services.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: MongoDB, Cassandra and Redis from Spring Boot.
+- [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}: a MongoDB application to try write concerns on.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: regions and availability zones, where partitions happen.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: CAP & Consistency](https://designed-to-scale.vercel.app/#/cap/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems, Part 4: Consistency Models](https://www.vidya-bodha.com/articles/distributed-systems-part-4-consistency-models){.external target="_blank"} and [Vidya: Design A Key-value Store](https://www.vidya-bodha.com/articles/design-a-distributed-key-value-store){.external target="_blank"}.
+- Eric Brewer, [CAP Twelve Years Later: How the Rules Have Changed](https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed/){.external target="_blank"} (2012).
+- [Jepsen: Consistency Models](https://jepsen.io/consistency){.external target="_blank"}, a map of the promises.
+- [MongoDB: Write Concern](https://www.mongodb.com/docs/manual/reference/write-concern/){.external target="_blank"} and [Read Concern](https://www.mongodb.com/docs/manual/reference/read-concern/){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 9.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

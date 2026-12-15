@@ -1,21 +1,316 @@
 ---
 title: "SQL versus NoSQL"
 subtitle: "Tables, documents or plain keys"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - sqlite3
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-hero-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 6, what NoSQL gives up: one app server writing to a document store and to an SQL database, used side by side." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-hero-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 6, what NoSQL gives up: one app server writing to a document store and to an SQL database, used side by side." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- What each kind of database is good at, and what it gives up.
-- Relational, document, key-value, wide-column and graph stores.
+::: {.shot-credit}
+Diagram: [Designed to Scale, SQL vs NoSQL](https://designed-to-scale.vercel.app/#/sql-nosql/6){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Three ways to keep a school
+
+A school keeps three kinds of records. The marks book is a grid: one row per student, one column per exam, and the head of studies can ask any question that crosses rows and columns. Each student's folder is different: one has a medical note, another a scholarship letter, a third only the enrolment form, and you always take the whole folder out at once. And the key cupboard at the entrance needs no structure at all: key number 14 opens room 14.
+
+Those are the three big families of databases. A **relational** (SQL) database is the marks book: tables with a fixed set of columns, linked by keys, queried with joins. A **document** store is the folders: each record is a self-contained document with its own shape. A **key-value** store is the key cupboard: give it a key, get a value, nothing else. The question of this page is not which one is best, but which one fits which kind of data.
+
+::: {.callout-tip}
+# Everyday example
+
+Your phone. The contacts app is close to a table: every contact has a name, a number and an email in the same places. Your photos are more like documents: each one carries its own bag of metadata, the place, the camera, the faces. And the Wi-Fi passwords the phone remembers are a key-value store: network name, password.
+:::
+
+# Tables, keys and joins
+
+In a relational database such as PostgreSQL, MySQL or the H2 database used in many Spring Boot labs, data lives in **tables** with a **schema**: every row of `orders` has the same columns, and the database refuses a row that does not fit. Tables point at each other with **keys** (an order has a `customer_id`), and a **join** puts them back together in one query.
+
+Two things make SQL the safe default for most applications:
+
+- **Any question, later.** Because the data is normalised (each fact stored once), you can ask questions nobody planned for: "customers in Girona who bought shoes and socks in the same order".
+- **Transactions.** Moving 50 euros from Ana to Ben is two updates. A transaction makes them happen together or not at all. The guarantees have a name, **ACID**: atomic, consistent, isolated, durable. Payments, orders and stock live in relational databases for that reason.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-transactions-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 2: moving 50 dollars from Ana to Ben is two updates, grouped in one transaction so that both happen or neither does." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-transactions-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 2: moving 50 dollars from Ana to Ben is two updates, grouped in one transaction so that both happen or neither does." .lightbox width="100%"}
+:::
+
+Two updates, one transaction: both happen or neither does. Watch the transfer. [SQL vs NoSQL, step 2.](https://designed-to-scale.vercel.app/#/sql-nosql/2){.external target="_blank"}
+:::::
+
+The price is rigidity. When the product catalogue arrives, shoes have sizes, laptops have processors and books have authors. A single `products` table grows hundreds of mostly empty columns, and every new kind of product means a migration.
+
+# Documents: each record its own shape
+
+A **document store** such as MongoDB keeps each record as a document, usually JSON: a shoe and a laptop can carry completely different fields, and the whole product is read in one fetch. Documents are independent of each other, so they spread naturally over many servers.
+
+What it gives up follows from the same idea. There are no joins across documents, so data is often **copied** into the documents that need it: an order document carries the product name and price at the time of purchase. That is exactly right for an order (it should keep the old price) and exactly wrong for a catalogue (it should show the new name). And the code must cope with every shape the collection has ever held, because the database no longer checks.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-documents-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 4: a document store keeps each product as a self-contained document; a shoe and a laptop have different fields and no migration is needed." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-documents-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 4: a document store keeps each product as a self-contained document; a shoe and a laptop have different fields and no migration is needed." .lightbox width="100%"}
+:::
+
+Each record its own shape. Compare the shoe and the laptop documents. [SQL vs NoSQL, step 4.](https://designed-to-scale.vercel.app/#/sql-nosql/4){.external target="_blank"}
+:::::
+
+# Key-value: just look it up
+
+The simplest store of all maps a key to a value: Redis, Memcached, DynamoDB in its simplest use. There are no queries and no joins: `get(key)` and `set(key, value)`, in about a millisecond. Because every key stands alone, the data splits over many machines almost for free ([sharding](sharding.qmd) by key).
+
+It is the right home for data that is always fetched by one id: sessions (see [stateless services](stateless-services.qmd)), shopping carts, feature flags, counters, and caches ([caching](caching.qmd)).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-key-value-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 5: a key-value store such as Redis or DynamoDB maps a key to a value; get and set by key in about a millisecond." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-key-value-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 5: a key-value store such as Redis or DynamoDB maps a key to a value; get and set by key in about a millisecond." .lightbox width="100%"}
+:::
+
+No queries, no joins: get and set by key. Open the lesson and see the lookup. [SQL vs NoSQL, step 5.](https://designed-to-scale.vercel.app/#/sql-nosql/5){.external target="_blank"}
+:::::
+
+# What each one gives up
+
+| | SQL | Document | Key-value |
+|---|---|---|---|
+| Data shape | Fixed tables, checked | Flexible documents | Opaque values |
+| Questions | Any, with joins | By document, some queries | By key only |
+| Transactions | Across rows and tables | Usually one document | One key |
+| Scaling writes | Hard, one leader | Built in | Built in |
+| Typical use | Orders, payments, users | Catalogues, content, profiles | Sessions, carts, caches |
+
+These are defaults, not laws, and the lines keep blurring: PostgreSQL stores and indexes JSON columns, MongoDB has multi-document transactions, and distributed SQL databases scale writes. The table is still the right first question: *what shape is my data, and how will I read it?*
+
+The sister wiki draws the same comparison, with a blog post split into tables on one side and kept as one document on the other.
+
+![](../images/sysdesign/sister-sql-vs-nosql.webp){fig-alt="Relational databases organise data into tables (blog post, blog tags, blog comments); non-relational databases keep the related data in a single document" .lightbox width="55%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}
+:::
+
+# Use each where it fits
+
+Real systems mix them, and the habit has a name: **polyglot persistence**. Money and orders stay relational for their transactions; the catalogue lives in documents; sessions and carts go to a key-value store; free-text search goes to a search engine.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    APP["Spring Boot<br/>application"] --> PG[("PostgreSQL<br/>orders, payments")]
+    APP --> MG[("MongoDB<br/>product catalogue")]
+    APP --> RD[("Redis<br/>sessions, carts")]
+    PG -- "stream of changes" --> ES[("Search engine<br/>full-text search")]
+    APP --> ES
+```
+
+The advice is to start with one database, usually a relational one, and add another only when a workload clearly does not fit. Every extra store is one more thing to run, back up, secure and keep in sync.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-search-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 8: a free-text search for red running shoes; LIKE on millions of rows is slow, so a search engine builds an inverted index fed by a stream of changes." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-search-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 8: a free-text search for red running shoes; LIKE on millions of rows is slow, so a search engine builds an inverted index fed by a stream of changes." .lightbox width="100%"}
+:::
+
+Search is a different job. See why LIKE is not a search engine. [SQL vs NoSQL, step 8.](https://designed-to-scale.vercel.app/#/sql-nosql/8){.external target="_blank"}
+:::::
+
+**The search box.** "Red running shoes" typed into a shop becomes `WHERE name LIKE '%red%'` in SQL: a scan of millions of rows that cannot rank results, forgive typos or match "shoe" with "shoes". A search engine such as Elasticsearch or OpenSearch keeps an *inverted index*, for every word the list of documents that contain it, and is fed from the main database by a stream of changes. The same reasoning leads to time-series stores for metrics, graph databases for relationships, column stores for analytics and [vector databases](vector-databases-at-scale.qmd) for similarity search.
+
+::: {.callout-note}
+# Real example: Spring Data, one interface for both worlds
+
+Spring Data gives SQL and NoSQL the same programming model: an annotated class and a repository interface. With **Spring Data JPA** the class is a table:
+
+~~~java
+@Entity
+@Table(name = "orders")
+public class Order {
+    @Id @GeneratedValue
+    private Long id;
+
+    @ManyToOne
+    private Customer customer;          // a foreign key, joined when needed
+
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
+    private List<OrderLine> lines = new ArrayList<>();
+}
+
+public interface OrderRepository extends JpaRepository<Order, Long> { }
+~~~
+
+With **Spring Data MongoDB** the class is a document, and the lines are inside it:
+
+~~~java
+@Document(collection = "products")
+public class Product {
+    @Id
+    private String id;
+    private String name;
+    private Map<String, Object> attributes;   // size for shoes, cpu for laptops
+}
+
+public interface ProductRepository extends MongoRepository<Product, String> {
+    List<Product> findByName(String name);
+}
+~~~
+
+~~~properties
+spring.datasource.url=jdbc:postgresql://localhost:5432/shop
+spring.data.mongodb.uri=mongodb://localhost:27017/catalog
+~~~
+
+The same application can hold both repositories. The sister wiki builds the JPA side in [Spring Boot: JPA Relationships](https://albertprofe.dev/springboot/boot-concepts-jpa-3.html){.external target="_blank"} and the MongoDB side in [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}.
+:::
+
+# Try it: one order, two ways
+
+The cell stores the same order as rows in four tables, read back with a join, and as one document. Then it renames a product and counts how many places must change.
+
+::: {.code-unit #ex-sd04-1 data-id="Ex#SD04-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One order as rows and as a document</div>
+<div class="code-unit-tags"><span class="code-unit-tag">SQL</span> <span class="code-unit-tag">document</span> <span class="code-unit-tag">join</span></div>
+</div>
+
+[Ex#SD04-1](#ex-sd04-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One order, two ways: relational rows with a join, and a single document.
+import sqlite3, json
+
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE products  (id INTEGER PRIMARY KEY, name TEXT, price REAL);
+CREATE TABLE orders    (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id));
+CREATE TABLE order_lines (order_id INTEGER REFERENCES orders(id),
+                          product_id INTEGER REFERENCES products(id), qty INTEGER);
+INSERT INTO customers VALUES (1, 'Ana');
+INSERT INTO products  VALUES (10, 'Running shoes', 79.0), (11, 'Socks', 9.5);
+INSERT INTO orders    VALUES (1001, 1);
+INSERT INTO order_lines VALUES (1001, 10, 1), (1001, 11, 3);
+""")
+
+# SQL: the order is spread over four tables and joined when read.
+rows = db.execute("""
+SELECT o.id, c.name, p.name, p.price, l.qty
+FROM orders o
+JOIN customers c   ON c.id = o.customer_id
+JOIN order_lines l ON l.order_id = o.id
+JOIN products p    ON p.id = l.product_id
+WHERE o.id = 1001
+""").fetchall()
+print("SQL, one join over 4 tables:")
+for r in rows:
+    print("  ", r)
+
+# Document: the same order as one self-contained record, read in one go.
+doc = {"_id": 1001, "customer": {"id": 1, "name": "Ana"},
+       "lines": [{"product": "Running shoes", "price": 79.0, "qty": 1},
+                 {"product": "Socks", "price": 9.5, "qty": 3}]}
+print("\nDocument, one read:")
+print("  ", json.dumps(doc))
+
+# The price of that freedom: copies. Rename a product sold in 1,000 orders.
+orders_with_shoes = 1000
+print("\nRename 'Running shoes' to 'Trail shoes':")
+print("  SQL:       1 row in products (every order sees it through the join)")
+print(f"  Documents: {orders_with_shoes} documents hold a copy of the name")
+print("             (fine for an order, which should keep the old name;")
+print("              wrong for a catalog, which should show the new one)")
+```
+:::
+
+The join reads four tables to rebuild the order; the document is one read. The rename shows the other side: one row in SQL, a thousand copies in documents. Neither is wrong; they suit different data.
+
+# Summary
+
+| Idea | In one line | When it fits |
+|---|---|---|
+| Relational (SQL) | Tables, keys, joins, transactions | The safe default; money, orders, users |
+| Document | Self-contained records with their own shape | Catalogues, content, records read whole |
+| Key-value | A key and a value, in a millisecond | Sessions, carts, flags, caches |
+| Search engine | An inverted index of words | Free-text search, ranking, typos |
+| Polyglot persistence | Several stores, each for its job | When one workload clearly does not fit |
+| ACID | Atomic, consistent, isolated, durable | When half-done work is unacceptable |
+
+# Questions people ask
+
+**Is NoSQL faster than SQL?** Not in general. A key-value lookup is fast because it does very little. A relational database with the right [index](indexes.qmd) answers a lookup by id in about a millisecond too. NoSQL stores are easier to *scale out* for writes, which is a different thing.
+
+**Is MongoDB schema-less?** The database does not enforce a schema, but your code still has one: the fields it reads. Without care you end up with several schemas in the same collection. Many teams add validation rules to the collection for that reason.
+
+**Can I use JSON in PostgreSQL instead?** Often, yes. A `jsonb` column with an index gives you flexible attributes inside a relational database, which is a good middle way for a catalogue that also needs transactions.
+
+**What do I choose for a new project?** One relational database, unless you already know a workload that does not fit. It is easier to add a specialised store later than to rebuild joins and transactions in application code.
 
 # See also
 
-- [Indexes](indexes.qmd)
-- [SQLite in Python](../bigdata/sqlite-in-python.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Indexes](indexes.qmd), the next page: why the same query can take two seconds or two milliseconds.
+- [Storage engines](storage-engines.qmd), what a database does with your write.
+- [Transactions and isolation](transactions-and-isolation.qmd), the I in ACID.
+- [Sharding](sharding.qmd) and [Replication](replication.qmd), how stores grow past one machine.
+- [SQLite in Python](../bigdata/sqlite-in-python.qmd), a relational database in one file.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: SQL and NoSQL databases from Spring Boot, with the comparison image above.
+- [Spring Boot: JPA and DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}, [Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"} and [Spring Boot: JPA Relationships](https://albertprofe.dev/springboot/boot-concepts-jpa-3.html){.external target="_blank"}: entities, repositories and joins.
+- [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}: the same kind of application on a document store.
+- [Spring Boot: H2 DB and Thymeleaf](https://albertprofe.dev/springboot/boot-what-create-th-h2.html){.external target="_blank"}: a relational database for labs.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: SQL vs NoSQL](https://designed-to-scale.vercel.app/#/sql-nosql/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Key-value Store](https://www.vidya-bodha.com/articles/design-a-distributed-key-value-store){.external target="_blank"} and [Vidya: Data Ownership and Read Models](https://www.vidya-bodha.com/articles/data-ownership-and-read-models){.external target="_blank"}.
+- [Spring Data JPA reference](https://docs.spring.io/spring-data/jpa/reference/){.external target="_blank"} and [Spring Data MongoDB reference](https://docs.spring.io/spring-data/mongodb/reference/){.external target="_blank"}.
+- [PostgreSQL: JSON types](https://www.postgresql.org/docs/current/datatype-json.html){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 2, data models and query languages.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

@@ -1,20 +1,304 @@
 ---
 title: "Unique IDs at scale"
 subtitle: "A name nobody else will ever use"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/ids-hero-light.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 8: Snowflake ids pack a millisecond timestamp, the machine id of the generator and a sequence number into one 64-bit number." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/ids-hero-dark.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 8: Snowflake ids pack a millisecond timestamp, the machine id of the generator and a sequence number into one 64-bit number." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Why one counter that everyone queues for does not scale.
-- UUIDs, time-based IDs and ranges handed out in blocks.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Unique IDs at Scale](https://designed-to-scale.vercel.app/#/unique-ids/8){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Two shards, two counters
+
+Every row needs a name: an id that a URL, a cache entry, an invoice or a refund can point at. On one database this is solved: an auto-increment column hands out 1001, 1002, 1003, and nobody ever thinks about it again.
+
+Then the orders table is [sharded](sharding.qmd). Each shard is its own database with its own counter, and both have just handed out 1004. Two different orders share an id. A link to `/orders/1004`, a cache entry or a refund could now mean either, and the day shards are merged or re-split, the rows collide. The question of this page is how to make ids that are **unique without a single counter that everybody queues for**, and which other properties matter on the way: size, order, and what an id gives away.
+
+::: {.callout-tip}
+# Everyday example
+
+Train tickets. One ticket office with a numbered roll is simple, until there are a hundred stations. So each station gets its own prefix (BCN-, GIR-, TGN-) and its own roll: unique everywhere, no phone calls between stations. A Spanish ID number works in a similar spirit: digits plus a check letter, and nobody needs to ask a central office at the moment of birth.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/ids-two-counters-light.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 2: two shards, two counters; each shard has its own counter and both hand out 1004 to different orders." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/ids-two-counters-dark.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 2: two shards, two counters; each shard has its own counter and both hand out 1004 to different orders." .lightbox width="100%"}
+:::
+
+Each shard has its own counter, and both say 1004. See the collision. [Unique IDs at Scale, step 2.](https://designed-to-scale.vercel.app/#/unique-ids/2){.external target="_blank"}
+:::::
+
+# Way 1: one counter, handed out in blocks
+
+The first answer keeps a counter, but moves it out of the shards into a small service whose only job is to hand out the next number: a **ticket server**. Uniqueness is back and ids still follow time. But every insert now costs an extra round trip, and if the ticket server is down, nobody can insert.
+
+So ask less often. Each application server reserves a **block** of, say, 1,000 ids in one call and hands them out from memory. That is one round trip per thousand inserts, and the server keeps working for a while if the ticket server is down. The price: ids no longer follow creation time exactly across servers (server 2's block may be lower than server 1's), and a restart wastes the rest of a block, leaving gaps.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/ids-blocks-light.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 4: each application server reserves a whole block of 1,000 ids in one call and hands them out from memory." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/ids-blocks-dark.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 4: each application server reserves a whole block of 1,000 ids in one call and hands them out from memory." .lightbox width="100%"}
+:::
+
+One round trip per thousand ids. Watch the blocks being handed out. [Unique IDs at Scale, step 4.](https://designed-to-scale.vercel.app/#/unique-ids/4){.external target="_blank"}
+:::::
+
+This is exactly what JPA does with a database **sequence** and an `allocationSize`: the block is fetched from the database and handed out by Hibernate.
+
+# Way 2: pick a number nobody else will
+
+The second answer needs no coordination at all: pick a number so large and so random that a collision is practically impossible. A **UUID** version 4 is 128 bits, 122 of them random. You could generate a billion a second for decades before two were likely to match. Any machine, any client, even a phone offline, can make one.
+
+Random ids have a hidden cost in the database. The primary key lives in a [B-tree](indexes.qmd), sorted by id. Counter ids always land on the **last page**, which stays in memory. Random ids land on a **random page** every time. Once the index is bigger than memory, most inserts must first fetch a cold page from disk, and pages split all over the tree.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/ids-random-index-light.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 6: counter ids always land on the last page of the B-tree index, random ids land on a random page every time." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/ids-random-index-dark.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 6: counter ids always land on the last page of the B-tree index, random ids land on a random page every time." .lightbox width="100%"}
+:::
+
+Counter ids land on the last page, random ids anywhere. Compare the inserts. [Unique IDs at Scale, step 6.](https://designed-to-scale.vercel.app/#/unique-ids/6){.external target="_blank"}
+:::::
+
+The fix is to **put the time in front**: **UUID version 7** starts with a millisecond timestamp and ends with random bits. It is still 128 bits, still needs no coordination, and new ids land near the end of the index again. It is the sensible default for new projects that want UUIDs.
+
+# Way 3: Snowflake ids
+
+Twitter needed ids that fit in **64 bits** (half a UUID, and a plain `long` in Java), sort by time and could be minted tens of thousands of times a second with no central counter. Its answer, **Snowflake**, packs three fields into one number:
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    T["41 bits<br/>milliseconds since an epoch"] --> M["10 bits<br/>machine id"]
+    M --> Q["12 bits<br/>sequence within the ms"]
+```
+
+Two machines can never produce the same id because their machine ids differ; one machine can produce 4,096 ids per millisecond; and the ids sort by time. Instagram, Discord and many others use variations of it; MongoDB's `ObjectId` is the same idea in 12 bytes (time, machine and process, counter).
+
+**The clock steps back.** Snowflake ids are unique only if a machine's clock never repeats a millisecond. But clocks get corrected: time sync notices that server 1 is two seconds fast and sets it back, and for two seconds it would stamp ids with times it has already used. The guard is simple: remember the last timestamp issued, and if the clock is behind it, wait (or refuse) until it catches up.
+
+# What an id gives away
+
+Ids end up in URLs, and people read them. A competitor places an order on Monday (#1004) and another on Tuesday (#1250), and now knows you take about 246 orders a day. Sequential ids are also easy to walk: change `/invoices/1004` to `/invoices/1005` and see what comes back. That is only a leak if [authorization](authorization.qmd) is missing, but it is an invitation. Time-based ids reveal exactly when each record was created.
+
+# Which id for which job
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/ids-which-light.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 11, which id for which job: two application servers, machine 5 and machine 6, writing ids to two shards with no shared counter." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/ids-which-dark.webp){fig-alt="The Designed to Scale lesson Unique IDs at Scale at step 11, which id for which job: two application servers, machine 5 and machine 6, writing ids to two shards with no shared counter." .lightbox width="100%"}
+:::
+
+Two machines, two shards, no shared counter. Open the lesson for its comparison of the five kinds of id. [Unique IDs at Scale, step 11.](https://designed-to-scale.vercel.app/#/unique-ids/11){.external target="_blank"}
+:::::
+
+| Kind | Size | Sorted by time | Needs | Use it for |
+|---|---|---|---|---|
+| Database counter | 64 bits | Yes | One database | One database, internal ids |
+| Ticket blocks (sequence) | 64 bits | Roughly | A ticket service or sequence | JPA with `SEQUENCE` |
+| UUID v4 | 128 bits | No | Nothing | Ids made by clients, tokens |
+| UUID v7 | 128 bits | Yes | A clock | The default for distributed systems |
+| Snowflake | 64 bits | Yes | Machine ids and a clock | Compact ids at very high rates |
+
+One database? Use its counter. Many writers and nothing shared? UUID v7. Compact numeric ids at a very high rate? Snowflake. And for ids that customers see, consider a separate public id (random or encoded) so the internal one stays internal.
+
+::: {.callout-note}
+# Real example: ids in Spring Data JPA and MongoDB
+
+JPA lets you choose the strategy per entity. `IDENTITY` is the database counter: simple, and Hibernate cannot batch inserts because it must ask for each id. `SEQUENCE` with an `allocationSize` is the block approach:
+
+~~~java
+@Entity
+public class Order {
+    @Id
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "order_seq")
+    @SequenceGenerator(name = "order_seq", sequenceName = "order_seq", allocationSize = 50)
+    private Long id;                    // one database call per 50 new orders
+}
+~~~
+
+For ids that need no coordination, Hibernate 6.2 and later can generate time-ordered UUIDs:
+
+~~~java
+@Entity
+public class Payment {
+    @Id
+    @UuidGenerator(style = UuidGenerator.Style.TIME)
+    private UUID id;                    // time first, so inserts stay near the end of the index
+}
+~~~
+
+~~~sql
+-- the sequence behind order_seq must step by the same 50
+CREATE SEQUENCE order_seq INCREMENT BY 50;
+~~~
+
+With **Spring Data MongoDB**, a `String` or `ObjectId` field annotated with `@Id` is filled by the driver with an `ObjectId`: time, machine and counter, made on the client. The sister wiki uses `UUID` ids in [Lab#SB08-3: H2 and API Rest](https://albertprofe.dev/springboot/sblab8-3.html){.external target="_blank"} and MongoDB ids in [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-mongodb-springboot.webp){fig-alt="A Spring Boot application with a REST controller, a service and a repository talking to MongoDB, called from a React, Axios or Angular front end" .lightbox width="45%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}
+:::
+
+In this architecture every document that reaches MongoDB gets an `ObjectId` made by the driver, with no counter shared between instances.
+
+# Try it: a Snowflake generator
+
+The cell builds a small Snowflake generator, makes ids on two machines in the same millisecond and decodes them. Then it sets the clock back, and finally inserts 20,000 ids into a sorted index to see where each one lands.
+
+::: {.code-unit #ex-sd04-7 data-id="Ex#SD04-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A Snowflake generator, a clock that steps back, and the index</div>
+<div class="code-unit-tags"><span class="code-unit-tag">Snowflake</span> <span class="code-unit-tag">UUID</span> <span class="code-unit-tag">B-tree</span></div>
+</div>
+
+[Ex#SD04-7](#ex-sd04-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Snowflake-style ids: 41 bits of time, 10 bits of machine, 12 bits of sequence.
+import time, uuid, random, bisect
+
+EPOCH_MS = 1_704_067_200_000          # 1 Jan 2024, our own epoch
+
+class Snowflake:
+    def __init__(self, machine):
+        self.machine, self.last_ms, self.seq = machine, -1, 0
+    def next_id(self, now_ms):
+        if now_ms < self.last_ms:
+            raise RuntimeError("clock moved back: refuse to make ids")
+        if now_ms == self.last_ms:
+            self.seq = (self.seq + 1) & 0xFFF          # 4,096 ids per ms
+        else:
+            self.seq = 0
+        self.last_ms = now_ms
+        return ((now_ms - EPOCH_MS) << 22) | (self.machine << 12) | self.seq
+
+def decode(i):
+    return {"ms since epoch": i >> 22, "machine": (i >> 12) & 0x3FF, "sequence": i & 0xFFF}
+
+now = int(time.time() * 1000)
+gen7, gen8 = Snowflake(7), Snowflake(8)
+ids = [gen7.next_id(now), gen7.next_id(now), gen8.next_id(now), gen7.next_id(now + 1)]
+for i in ids:
+    print(f"{i:>20}  {decode(i)}")
+print("Sorted by id = sorted by time, and machines 7 and 8 never collide.")
+
+try:
+    gen7.next_id(now - 5)
+except RuntimeError as e:
+    print("\nClock stepped back 5 ms ->", e)
+
+# Where does each new id land in a sorted index? At the end (time-ordered) or anywhere (random)?
+def append_share(make, n=20_000):
+    index, at_end = [], 0
+    for _ in range(n):
+        k = make()
+        pos = bisect.bisect(index, k)
+        at_end += pos == len(index)
+        index.insert(pos, k)
+    return at_end / n
+
+random.seed(1)
+t = [now]
+def snow():
+    t[0] += random.randint(0, 2)
+    return gen8.next_id(t[0])
+print(f"\nInserts that land at the end of the index:")
+print(f"  Snowflake ids:  {append_share(snow):.0%}  (one hot page, the rest stays in place)")
+print(f"  UUID v4:        {append_share(lambda: uuid.uuid4().int):.0%}  (writes all over the index)")
+```
+:::
+
+The ids from machines 7 and 8 differ in the middle bits, so they cannot collide, and sorting by id sorts by time. The generator refuses to make ids when the clock goes back, which is the guard of the clock case. And the last two lines are the index story in numbers: every Snowflake id lands at the end of the sorted index, while a UUID v4 lands almost never at the end, which in a real B-tree means a random page per insert.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| One counter per shard | Each shard says 1004 | Never on sharded data |
+| Ticket server | One central counter | Hand out blocks, not single ids |
+| UUID v4 | 122 random bits, no coordination | Fine for tokens; hard on B-trees |
+| UUID v7 | Time first, then random | The default for new distributed ids |
+| Snowflake | Time, machine, sequence in 64 bits | Compact and fast; guard the clock |
+| Ids in URLs | They leak volume and invite guessing | Authorization, and a public id |
+
+# Questions people ask
+
+**Are UUID collisions a real risk?** Not with a correct random generator. The risk is a broken one, for example cloned virtual machines that start with the same random state.
+
+**Is a UUID slower than a `long`?** It is twice the size, so indexes and foreign keys are bigger. The bigger cost is randomness in v4, which UUID v7 removes.
+
+**Can I use the creation time from the id instead of a `created_at` column?** You can, with Snowflake, UUID v7 or ObjectId. Many teams still keep the column, because it is easier to query and to read.
+
+**Why does my JPA id jump by 50 after a restart?** Because the rest of the block was lost when the application stopped. Gaps are normal and harmless; ids are names, not counts.
 
 # See also
 
-- [Sharding](sharding.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Consistent hashing](consistent-hashing.qmd), the previous page.
+- [CAP and consistency](cap-and-consistency.qmd), the next page.
+- [Sharding](sharding.qmd), where the problem starts.
+- [Indexes](indexes.qmd), why random ids are hard on B-trees.
+- [Authorization](authorization.qmd), why guessable ids must not be enough.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"} and [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"}: `@Id` and `@GeneratedValue`.
+- [Lab#SB08-3: H2 and API Rest](https://albertprofe.dev/springboot/sblab8-3.html){.external target="_blank"}: entities with UUID ids.
+- [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}: the MongoDB application in the image above.
+- [Lab#SE03-2: Library/Book, Sprint Zero](https://albertprofe.dev/javase/selab3-2.html){.external target="_blank"}: ids in a plain Java project.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Unique IDs at Scale](https://designed-to-scale.vercel.app/#/unique-ids/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Unique ID Generator in Distributed Systems](https://www.vidya-bodha.com/articles/design-a-unique-id-generator-in-distributed-systems){.external target="_blank"}.
+- [RFC 9562: Universally Unique IDentifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562){.external target="_blank"}, including UUID version 7.
+- [Twitter: Announcing Snowflake](https://blog.x.com/engineering/en_us/a/2010/announcing-snowflake){.external target="_blank"} (2010).
+- [Hibernate ORM: identifier generators](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#identifiers-generators){.external target="_blank"}.
+- [MongoDB: ObjectId](https://www.mongodb.com/docs/manual/reference/method/ObjectId/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

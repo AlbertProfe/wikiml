@@ -1,21 +1,313 @@
 ---
 title: "Indexes"
 subtitle: "Why the same query can take two seconds or two milliseconds"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - sqlite3
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/indexes-hero-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 3: CREATE INDEX on users email builds a B-tree; the root points to a branch, the branch to the page that holds the row, three hops instead of fifty million rows." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/indexes-hero-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 3: CREATE INDEX on users email builds a B-tree; the root points to a branch, the branch to the page that holds the row, three hops instead of fifty million rows." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- How an index avoids scanning every row.
-- The cost of indexes on writes.
-- Choosing which columns to index.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Indexes](https://designed-to-scale.vercel.app/#/indexes/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# The phone book
+
+Nobody reads a phone book page by page. Because it is sorted by surname, you open it in the middle, see whether the name you want comes before or after, and throw away half the book. Then you do it again. Fifty million names need only about 26 halvings.
+
+A database table without an index is a phone book that is not sorted. To find the user with the email `ana@mail.test`, the database must read every row, a **full table scan**, and the query gets slower every day as the table grows. An **index** is the sorted copy: a separate structure that keeps the values of a column in order, each with a pointer to its row. The table stays where it is; the index tells the database where to look.
+
+::: {.callout-tip}
+# Everyday example
+
+The index at the back of a textbook. To find "photosynthesis" you do not read 400 pages: you go to P in the index and it says page 212. The index costs a few pages of paper, and every new edition must update it. That is the whole trade-off of this page.
+:::
+
+# The B-tree
+
+Almost every relational database uses a **B-tree** for its indexes. It is a tree of sorted keys where each node is one disk page, typically 8 or 16 KB, holding hundreds of keys. The root says which branch covers your email, the branch says which leaf, and the leaf points to the page with the row.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+    R["Root<br/>a ... m | n ... z"] --> B1["Branch<br/>a ... f | g ... m"]
+    R --> B2["Branch<br/>n ... s | t ... z"]
+    B1 --> L1["Leaf<br/>ana ... ben"]
+    B1 --> L2["Leaf<br/>gil ... joan"]
+    L1 --> ROW["Table page<br/>row for ana"]
+```
+
+Because every level multiplies the reach by hundreds, **three or four levels cover billions of rows**, and the top levels are read so often that they stay in memory. That is why an indexed lookup costs about the same with a million rows as with a billion: a few page reads, about a millisecond, instead of seconds.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/indexes-btree-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 4: each B-tree node is one disk page holding hundreds of keys, so three or four levels cover billions of rows and the top levels stay in memory." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/indexes-btree-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 4: each B-tree node is one disk page holding hundreds of keys, so three or four levels cover billions of rows and the top levels stay in memory." .lightbox width="100%"}
+:::
+
+Hundreds of keys per page, three or four levels. See why B-trees stay shallow. [Indexes, step 4.](https://designed-to-scale.vercel.app/#/indexes/4){.external target="_blank"}
+:::::
+
+Primary keys get an index automatically. Columns you search on (`WHERE email = ?`), join on (`customer_id`) or sort on (`ORDER BY created_at`) usually need one too.
+
+# Every index has a price
+
+An index is a second copy of the data, kept sorted. When a user signs up, the row goes into the table **and into every index on it**. A table with six indexes does seven writes for each insert, and each index takes disk and memory.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/indexes-writes-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 5: every insert writes the row into the table and into every index on it; a table with 6 indexes does 7 writes per insert." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/indexes-writes-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 5: every insert writes the row into the table and into every index on it; a table with 6 indexes does 7 writes per insert." .lightbox width="100%"}
+:::
+
+Watch one sign-up land in the table and in every index. [Indexes, step 5.](https://designed-to-scale.vercel.app/#/indexes/5){.external target="_blank"}
+:::::
+
+So the rule is to index what you query, not everything. An index that no query uses is pure cost: it slows every write and saves nothing. Databases can tell you which indexes are never used (in PostgreSQL, `pg_stat_user_indexes`), and those are the first to drop.
+
+# Composite indexes: the order matters
+
+An index can cover several columns, for example `(country, city)`. It is sorted by country first and by city within each country, like a phone book sorted by surname and then by first name. It helps queries on country, or on country and city. A query on **city alone** cannot use it, for the same reason a phone book does not help you find everyone called Joan.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/indexes-composite-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 6: a composite index on country and city is sorted by country first, then by city; it helps queries on country, or country and city, but not city alone." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/indexes-composite-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 6: a composite index on country and city is sorted by country first, then by city; it helps queries on country, or country and city, but not city alone." .lightbox width="100%"}
+:::
+
+Sorted by the first column, then the second. Try a query on city alone. [Indexes, step 6.](https://designed-to-scale.vercel.app/#/indexes/6){.external target="_blank"}
+:::::
+
+Put first the column you always filter on. And some queries cannot use an index whatever its order:
+
+- **A leading wildcard.** `WHERE email LIKE '%@gmail.com'` says nothing about the start of the value, and the index is sorted by the start.
+- **A function on the column.** `WHERE lower(email) = ...` cannot use an index on `email`, because the index stores the original values. The fix is an *expression index* on `lower(email)`, or storing emails already in lower case.
+
+# Ask the database: EXPLAIN
+
+You do not have to guess. Put `EXPLAIN` in front of a query and the database shows its plan: which index it will use and how many rows it expects to read. `EXPLAIN ANALYZE` runs the query and reports the real time.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/indexes-explain-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 9: EXPLAIN shows the query plan; an index scan on a few rows is good news, a sequential scan on a big table is the red flag." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/indexes-explain-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 9: EXPLAIN shows the query plan; an index scan on a few rows is good news, a sequential scan on a big table is the red flag." .lightbox width="100%"}
+:::
+
+Index Scan is good news, Seq Scan on a big table is the red flag. Read the plan. [Indexes, step 9.](https://designed-to-scale.vercel.app/#/indexes/9){.external target="_blank"}
+:::::
+
+~~~sql
+EXPLAIN ANALYZE SELECT * FROM users WHERE email = 'ana@mail.test';
+
+-- before the index
+Seq Scan on users  (cost=0.00..1043512.00 rows=1 width=72) (actual time=1874.2..2103.5 rows=1 loops=1)
+  Filter: (email = 'ana@mail.test'::text)
+  Rows Removed by Filter: 49999999
+
+-- after CREATE INDEX idx_users_email ON users (email);
+Index Scan using idx_users_email on users  (cost=0.56..8.58 rows=1 width=72) (actual time=0.041..0.043 rows=1 loops=1)
+~~~
+
+**Covering indexes.** The login page only needs the id and the name. If the index stores those columns too, the database answers from the index alone and never visits the table: a *covering* index, written in PostgreSQL as `CREATE INDEX ON users (email) INCLUDE (id, name)`. It makes the index bigger, so keep it for the hottest queries.
+
+::: {.callout-note}
+# Real example: indexes in a Spring Boot application
+
+With Spring Data JPA, the query comes from a method name, and the index must exist in the database:
+
+~~~java
+@Entity
+@Table(name = "users", indexes = {
+    @Index(name = "idx_users_email", columnList = "email", unique = true),
+    @Index(name = "idx_users_country_city", columnList = "country, city")
+})
+public class User {
+    @Id @GeneratedValue
+    private Long id;
+    private String email;
+    private String country;
+    private String city;
+}
+
+public interface UserRepository extends JpaRepository<User, Long> {
+    Optional<User> findByEmail(String email);              // uses idx_users_email
+    List<User> findByCountryAndCity(String country, String city);
+}
+~~~
+
+The `@Index` annotation is only used when Hibernate generates the schema, which is fine for a lab but not for production. In production the schema lives in versioned migrations, for example with **Flyway**:
+
+~~~sql
+-- src/main/resources/db/migration/V7__index_users_email.sql
+CREATE UNIQUE INDEX CONCURRENTLY idx_users_email ON users (email);
+~~~
+
+~~~properties
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.show-sql=true
+spring.flyway.enabled=true
+~~~
+
+`show-sql` prints the SQL that each repository method sends, ready to paste after `EXPLAIN`. `CONCURRENTLY` builds the index in PostgreSQL without locking the table against writes, and Flyway needs that migration to run outside a transaction. The query methods are in [Spring Boot: JPA Queries](https://albertprofe.dev/springboot/boot-concepts-jpa-4.html){.external target="_blank"} on the sister wiki.
+:::
+
+![](../images/sysdesign/sister-jpa-stack.webp){fig-alt="The JPA stack: the application calls a Spring Data JPA repository, which goes through JPA, Hibernate and JDBC down to the database" .lightbox width="22%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"}
+:::
+
+A repository method goes down this stack and arrives at the database as SQL. The index is used, or not, at the bottom.
+
+# Try it: a scan, an index and its price
+
+The cell creates 100,000 users in SQLite, finds one by email without and with an index, prints the plans, and then measures the cost of indexes on inserts.
+
+::: {.code-unit #ex-sd04-2 data-id="Ex#SD04-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A full scan, an index, and the cost on inserts</div>
+<div class="code-unit-tags"><span class="code-unit-tag">index</span> <span class="code-unit-tag">EXPLAIN</span> <span class="code-unit-tag">B-tree</span></div>
+</div>
+
+[Ex#SD04-2](#ex-sd04-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A table of users, a lookup by email, and what an index changes.
+import sqlite3, time, random
+
+N = 100_000
+random.seed(7)
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, country TEXT, created INTEGER)")
+db.executemany("INSERT INTO users (email, country, created) VALUES (?, ?, ?)",
+               ((f"user{i}@mail.test", random.choice("ES FR DE IT PT".split()), i) for i in range(N)))
+
+def timed(sql, args=(), repeat=50):
+    t = time.perf_counter()
+    for _ in range(repeat):
+        db.execute(sql, args).fetchall()
+    return (time.perf_counter() - t) / repeat * 1000
+
+def plan(sql):
+    return " | ".join(r[-1] for r in db.execute("EXPLAIN QUERY PLAN " + sql))
+
+q = "SELECT * FROM users WHERE email = ?"
+target = (f"user{N - 5}@mail.test",)
+print(f"{N:,} users, find one by email")
+print(f"  no index:   {timed(q, target):7.2f} ms   plan: {plan(q.replace('?', repr(target[0])))}")
+db.execute("CREATE INDEX idx_users_email ON users (email)")
+print(f"  with index: {timed(q, target):7.3f} ms   plan: {plan(q.replace('?', repr(target[0])))}")
+
+# Queries the index cannot help: a function on the column, a leading wildcard.
+print("\nQueries the index cannot help:")
+for sql in ["SELECT * FROM users WHERE lower(email) = 'user5@mail.test'",
+            "SELECT * FROM users WHERE email LIKE '%5@mail.test'"]:
+    print(f"  WHERE {sql.split('WHERE ')[1]:<38} plan: {plan(sql)}")
+
+# The cost on writes: insert 20,000 rows with 0, 1 and 3 indexes.
+print("\nInsert 20,000 rows:")
+for extra in [[], ["email"], ["email", "country", "created"]]:
+    t = sqlite3.connect(":memory:")
+    t.execute("CREATE TABLE u (id INTEGER PRIMARY KEY, email TEXT, country TEXT, created INTEGER)")
+    for i, col in enumerate(extra):
+        t.execute(f"CREATE INDEX i{i} ON u ({col})")
+    start = time.perf_counter()
+    t.executemany("INSERT INTO u (email, country, created) VALUES (?, ?, ?)",
+                  ((f"x{random.random()}@mail.test", "ES", i) for i in range(20_000)))
+    t.commit()
+    print(f"  {len(extra)} index(es): {(time.perf_counter() - start) * 1000:6.0f} ms")
+```
+:::
+
+Read three things. The plan changes from `SCAN` to `SEARCH ... USING INDEX`, and the lookup drops from milliseconds to microseconds, a factor of about a thousand that grows with the table. The two queries with `lower()` and a leading `%` go back to `SCAN` although the index exists. And inserts get slower with every index added. Change `N` to `300_000` and the scan grows while the indexed lookup does not.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Full scan | Read every row to find one | The red flag in a plan |
+| Index | A sorted copy with pointers to rows | Index what you search, join and sort on |
+| B-tree | Hundreds of keys per page, 3–4 levels | Lookups stay fast at any size |
+| Write cost | Every index is written on every insert | Drop unused indexes |
+| Composite index | Sorted by the first column, then the next | Put the always-filtered column first |
+| Unusable queries | Leading wildcard, function on the column | Expression index, or change the query |
+| EXPLAIN | The database tells you its plan | Check before and after |
+| Covering index | The answer is in the index | For the hottest queries only |
+
+# Questions people ask
+
+**Why not index every column?** Every index slows every insert and update, takes memory that the hot data needs, and gives the planner more choices to get wrong. Most tables need a handful.
+
+**The index exists but the database does not use it. Why?** Either the query cannot use it (a function, a leading wildcard, the wrong column order), or the planner thinks a scan is cheaper because the query returns a large part of the table. `EXPLAIN` tells you which.
+
+**Does an index help a query that returns half the table?** No. Reading half the rows through an index is slower than reading the table in order. Indexes are for finding a few rows among many.
+
+**Hash index or B-tree?** A hash index finds exact matches only. A B-tree also does ranges (`BETWEEN`, `<`, `ORDER BY`), which is why it is the default.
 
 # See also
 
-- [Storage engines](storage-engines.qmd)
-- [System Design](sysdesign-index.qmd)
+- [SQL versus NoSQL](sql-versus-nosql.qmd), the previous page.
+- [Storage engines](storage-engines.qmd), the next page: what a database does with your write.
+- [Caching](caching.qmd), when even an indexed query is too slow.
+- [Latency and throughput](latency-and-throughput.qmd), the slow query behind a slow page.
+- [SQLite in Python](../bigdata/sqlite-in-python.qmd).
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: JPA Queries](https://albertprofe.dev/springboot/boot-concepts-jpa-4.html){.external target="_blank"}: query methods, JPQL and native queries.
+- [Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"}: entities, tables and columns.
+- [Lab#SB08-4: JPA](https://albertprofe.dev/springboot/sblab8-4.html){.external target="_blank"} and [Lab#SB08-3: H2 and API Rest](https://albertprofe.dev/springboot/sblab8-3.html){.external target="_blank"}: applications to try indexes on.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}.
+
+**Elsewhere**
+
+- [Designed to Scale: Indexes](https://designed-to-scale.vercel.app/#/indexes/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Databases in Depth, Part 1](https://www.vidya-bodha.com/articles/databases-in-depth-part-1){.external target="_blank"}: data files, index files and B-trees.
+- [Use The Index, Luke](https://use-the-index-luke.com/){.external target="_blank"}, SQL indexing for developers.
+- [PostgreSQL: Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html){.external target="_blank"} and [PostgreSQL: Indexes](https://www.postgresql.org/docs/current/indexes.html){.external target="_blank"}.
+- [Flyway documentation](https://documentation.red-gate.com/flyway){.external target="_blank"}.
+- [SQLite: EXPLAIN QUERY PLAN](https://www.sqlite.org/eqp.html){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::
