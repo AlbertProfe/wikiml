@@ -1,27 +1,310 @@
 ---
 title: "Lab#SD05-1: Rate limiting"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD05-1: Rate limiting**
 
-This page is a placeholder: the planned outline, not the lab yet.
+One client sends far more than its share. We first think about what a limit should promise, then build three limiters in the browser and compare them: a fixed window, a sliding window and a token bucket, on the edge of a minute, on three kinds of client, and across several gateways.
+
+The article that goes with this lab is [Rate limiting](rate-limiting.qmd), with [Timeouts and retries](timeouts-and-retries.qmd) on the other side of every `429`. The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Compare token bucket and sliding window.
+## What should a limit promise?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+"60 requests per minute" sounds precise, and it is not. Does it mean per calendar minute, or in any 60 seconds? May a client send all 60 in the first second? What if it talks to two gateways? Each limiter answers these differently, and the answers decide whether the limit protects the servers or only looks like it does.
 
-# Steps
+Two promises matter. **Long-run fairness**: over minutes, no client gets more than its share. **Short-run safety**: over a few seconds, no client can hit the servers with much more than its share. Bursts from real users (a page that loads twelve things) should still pass.
 
-1. Send a burst of requests from one client.
-2. Apply a token bucket and count what passes.
-3. Apply a sliding window and compare.
+::: {.callout-tip}
+# Everyday example
+
+A swimming pool that allows 60 swimmers an hour. If the rule is "60 per clock hour", a group can come in at 10:59 and another at 11:00, and for a while there are 120 people in the water. If the rule is "never more than 60 in the last hour", that cannot happen. And a turnstile that lets one person through each minute, with a small queue allowed, never lets the pool fill in a rush at all.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-hero-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 3: the token bucket; each client has a bucket of up to 10 tokens refilled at 10 per second, every request takes one, a real user's bucket stays mostly full while the runaway script's is always empty and gets 429." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-hero-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 3: the token bucket; each client has a bucket of up to 10 tokens refilled at 10 per second, every request takes one, a real user's bucket stays mostly full while the runaway script's is always empty and gets 429." .lightbox width="100%"}
+:::
+
+Tokens in, requests out. Watch the script's bucket stay empty. [Rate Limiting, step 3.](https://designed-to-scale.vercel.app/#/rate-limiting/3){.external target="_blank"}
+:::::
+
+## Three limiters
+
+- **Fixed window**: a counter per calendar minute, reset at :00.
+- **Sliding window**: count the requests in the last 60 seconds at every moment, exactly (a log of timestamps), or cheaply (this minute's count plus a weighted share of the previous minute's).
+- **Token bucket**: a bucket of tokens refilled at a steady rate; each request takes one.
+
+Before you run anything, predict:
+
+1. A limit of 100 a minute, and a client that sends 100 requests at 12:00:59.5 and 100 more at 12:01:00.5. How many does a fixed window let through? And a sliding window?
+2. A script at 20 requests a second against a limit of 60 a minute. Over ten minutes all three limiters let through about 600. Which one lets the most through in the worst 10 seconds?
+3. A limit of 10 a second, enforced by 10 gateways that each count alone. How many requests a second does one client really get?
+
+# Step 1: the edge of a window
+
+Two hundred requests within one second, straddling the minute boundary. A limit of 100 per minute.
+
+::: {.code-unit #ex-sd05-5 data-id="Ex#SD05-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">The edge of a fixed window</div>
+<div class="code-unit-tags"><span class="code-unit-tag">fixed window</span> <span class="code-unit-tag">sliding window</span> <span class="code-unit-tag">token bucket</span></div>
+</div>
+
+[Ex#SD05-5](#ex-sd05-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: the edge of a fixed window. Limit: 100 requests per minute.
+# A client sends 100 requests at 12:00:59.5 and 100 more at 12:01:00.5.
+times = [59.5] * 100 + [60.5] * 100
+
+def fixed_window(times, limit=100, size=60):
+    counts, ok = {}, 0
+    for t in times:
+        w = int(t // size)
+        if counts.get(w, 0) < limit:
+            counts[w] = counts.get(w, 0) + 1
+            ok += 1
+    return ok
+
+def sliding_log(times, limit=100, size=60):
+    log, ok = [], 0
+    for t in times:
+        log = [x for x in log if x > t - size]
+        if len(log) < limit:
+            log.append(t)
+            ok += 1
+    return ok
+
+def token_bucket(times, size=100, refill=100 / 60):
+    tokens, last, ok = float(size), 0.0, 0
+    for t in times:
+        tokens = min(size, tokens + (t - last) * refill)
+        last = t
+        if tokens >= 1:
+            tokens -= 1
+            ok += 1
+    return ok
+
+print("200 requests within one second, across the minute boundary. Limit 100 per minute.")
+for name, f in [("fixed window", fixed_window), ("sliding window log", sliding_log), ("token bucket", token_bucket)]:
+    print(f"  {name:<20} lets through {f(times):>3}")
+```
+:::
+
+The fixed window lets all 200 through: 100 count against the minute that is ending and 100 against the new one, so the client got **twice the limit in one second**. The sliding window log lets 100 through, because at 12:01:00.5 it still sees the 100 from half a second earlier. The token bucket lets 101: its full bucket, plus the one token refilled during that second.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-windows-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 4: windows against buckets; a fixed window lets a client send a full minute's budget just before and just after the minute changes, while a sliding window or a token bucket smooths that edge." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-windows-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 4: windows against buckets; a fixed window lets a client send a full minute's budget just before and just after the minute changes, while a sliding window or a token bucket smooths that edge." .lightbox width="100%"}
+:::
+
+Twice the limit in two seconds. See the edge of the window. [Rate Limiting, step 4.](https://designed-to-scale.vercel.app/#/rate-limiting/4){.external target="_blank"}
+:::::
+
+# Step 2: three limiters, three clients
+
+Ten minutes, a limit of 60 a minute. A steady user, an app that loads a page of 15 requests every 30 seconds, and a script at 20 a second. For each, the total let through and the most let through in any 10 seconds.
+
+::: {.code-unit #ex-sd05-6 data-id="Ex#SD05-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Three limiters on a steady user, a bursty app and a script</div>
+<div class="code-unit-tags"><span class="code-unit-tag">rate limiting</span> <span class="code-unit-tag">bursts</span> <span class="code-unit-tag">fairness</span></div>
+</div>
+
+[Ex#SD05-6](#ex-sd05-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: three limiters, three clients, ten minutes. Limit: 60 per minute (1 per second).
+import random
+random.seed(42)
+
+def fixed(times, limit=60, size=60):
+    c, ok = {}, []
+    for t in times:
+        w = int(t // size)
+        if c.get(w, 0) < limit:
+            c[w] = c.get(w, 0) + 1; ok.append(t)
+    return ok
+
+def sliding_counter(times, limit=60, size=60):
+    # the cheap version: this window's count plus a weighted share of the previous one
+    c, ok = {}, []
+    for t in times:
+        w = int(t // size)
+        frac = (t % size) / size
+        est = c.get(w, 0) + c.get(w - 1, 0) * (1 - frac)
+        if est < limit:
+            c[w] = c.get(w, 0) + 1; ok.append(t)
+    return ok
+
+def bucket(times, size=20, refill=1.0):
+    tok, last, ok = float(size), 0.0, []
+    for t in times:
+        tok = min(size, tok + (t - last) * refill); last = t
+        if tok >= 1:
+            tok -= 1; ok.append(t)
+    return ok
+
+def worst_10s(ok):
+    return max((sum(1 for x in ok if s <= x < s + 10) for s in range(0, 600)), default=0)
+
+clients = {
+    "steady user (0.5/s)": sorted(random.uniform(0, 600) for _ in range(300)),
+    "bursty app (pages of 15)": sorted(b + random.uniform(0, 1) for b in range(0, 600, 30) for _ in range(15)),
+    "script (20/s)": [i / 20 for i in range(12_000)],
+}
+print(f"{'client':<26} {'sent':>6} | {'fixed':>11} {'sliding':>11} {'bucket':>11}")
+print(f"{'':<26} {'':>6} | {'ok / 10s':>11} {'ok / 10s':>11} {'ok / 10s':>11}")
+for name, times in clients.items():
+    cells = []
+    for f in (fixed, sliding_counter, bucket):
+        ok = f(times)
+        cells.append(f"{len(ok):>5} / {worst_10s(ok):<3}")
+    print(f"{name:<26} {len(times):>6} | {cells[0]:>11} {cells[1]:>11} {cells[2]:>11}")
+print("\n'ok / 10s' = requests let through in total, and the most let through in any 10 seconds.")
+```
+:::
+
+Every limiter treats the two honest clients the same: everything passes, including the bursts of 15. They differ on the script. All three hold it to about 600 over ten minutes (the bucket a little more, its starting tokens), so the long-run promise holds. The short-run promise does not: the windows let the script send a whole minute's budget, 60 requests, within ten seconds (the fixed window in the first three seconds of every minute), while the bucket never lets more than 29 through in any ten seconds. If your servers care about seconds, not minutes, the bucket is the safer limiter.
+
+# Step 3: many gateways, one budget
+
+The load balancer spreads one client's 100 requests a second over several gateways. Each gateway enforces 10 a second, either with its own counter or with one counter shared in Redis.
+
+::: {.code-unit #ex-sd05-7 data-id="Ex#SD05-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Local counters against one shared counter</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gateways</span> <span class="code-unit-tag">Redis</span> <span class="code-unit-tag">distributed limits</span></div>
+</div>
+
+[Ex#SD05-7](#ex-sd05-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: many gateways, one budget. Limit: 10 per second per client.
+# The load balancer spreads one client's 100 requests per second over N gateways.
+def allowed(gateways, shared):
+    per_second = 100
+    if shared:                          # one counter in a shared store (Redis INCR)
+        return min(per_second, 10)
+    each = per_second / gateways        # each gateway counts alone
+    return gateways * min(each, 10)
+
+print(f"{'gateways':>9} {'local counters':>15} {'shared counter':>15}")
+for n in [1, 2, 5, 10]:
+    print(f"{n:>9} {allowed(n, False):>12.0f}/s {allowed(n, True):>12.0f}/s")
+print("\nWith local counters the limit grows with the number of gateways.")
+print("A shared counter costs about 1 ms per request and keeps the promise.")
+```
+:::
+
+With local counters, the limit grows with the number of gateways: ten gateways, ten budgets, a hundred requests a second for a client promised ten. One shared counter keeps the promise at the price of about a millisecond per request. In between, gateways can count locally and share their counts every second, accepting a small overshoot.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-shared-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 5: many gateways, one budget; with local counters a client spread over several gateways gets several times its limit, so the gateways share counters in a fast store such as Redis." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-shared-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 5: many gateways, one budget; with local counters a client spread over several gateways gets several times its limit, so the gateways share counters in a fast store such as Redis." .lightbox width="100%"}
+:::
+
+Ten gateways, ten budgets, unless they share one. Watch the counters. [Rate Limiting, step 5.](https://designed-to-scale.vercel.app/#/rate-limiting/5){.external target="_blank"}
+:::::
+
+# What this toy leaves out
+
+- **Who is "the client"?** We assumed a clean key. Real limiters must choose between API key, user, tenant and IP address, and layer them.
+- **Races.** Two gateways reading and writing a shared counter at the same moment can both let a request through. Real implementations use an atomic increment or a small Lua script in Redis.
+- **Cost is not one per request.** A search costs more than a lookup, and a model call with a long prompt costs far more than a short one; limits can take more tokens for heavier requests.
+- **What the client does next.** A rejected client that retries at once just comes back; a good `429` carries `Retry-After`, and good clients wait, with jitter, as in [Lab#SD05-2](sd05-2.qmd).
+
+::: {.callout-note}
+# Real example: the same comparison against a real gateway
+
+Spring Cloud Gateway's `RequestRateLimiter` is a token bucket in Redis (see the [article](rate-limiting.qmd)). To repeat Step 1 against it, start the gateway and Redis with Docker, set a bucket of 100 requests with a refill of 100 a minute, and send the 200 requests with a small script:
+
+~~~yaml
+filters:
+  - name: RequestRateLimiter
+    args:
+      redis-rate-limiter.replenishRate: 100      # tokens added each period
+      redis-rate-limiter.burstCapacity: 6000     # bucket: 100 requests of 60 tokens each
+      redis-rate-limiter.requestedTokens: 60     # 60 tokens per request: 100 per minute on a per-second refill
+~~~
+
+~~~bash
+for i in $(seq 1 200); do
+  curl -s -o /dev/null -w "%{http_code}
+" -H "X-Api-Key: test" http://localhost:8080/api/orders &
+done | sort | uniq -c        # count the 200s and the 429s
+~~~
+
+The trick in `requestedTokens` is how this gateway expresses a per-minute limit with a per-second refill. Run it twice, once with Redis and two gateways and once with two gateways that each use their own Redis, and you have Step 3 for real. The sister wiki's [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} page covers running the containers.
+:::
+
+# FAQ
+
+**Which limiter should I use?** A token bucket for most APIs: it allows honest bursts and caps both the average and the short-run rate. A sliding window counter when you need "N per minute" as users read it.
+
+**Why not just a fixed window?** It is fine for daily quotas, where the edge does not matter. For per-second or per-minute protection, the doubled edge is a real hole.
+
+**Where do the counters live?** In memory for one gateway; in Redis, or another fast shared store, for many.
+
+**What about very large numbers of clients?** Each bucket is two numbers, so millions of keys fit in Redis easily; give them an expiry so idle clients disappear.
 
 # See also
 
-- [Rate limiting](rate-limiting.qmd)
-- [System Design: Labs](labs.qmd)
+- [Rate limiting](rate-limiting.qmd), the article behind this lab.
+- [Lab#SD05-2: Retries with backoff and jitter](sd05-2.qmd), what a client should do with a 429.
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), where limiters live.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: status codes, including 429.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: Redis, where shared counters live.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running Redis and a gateway locally.
+- [General Vocabulary](https://albertprofe.dev/learning/learning-vocab-general.html){.external target="_blank"}: rate limiting among the terms.
+
+**Elsewhere**
+
+- [Designed to Scale: Rate Limiting](https://designed-to-scale.vercel.app/#/rate-limiting/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [Vidya: Design A Rate Limiter](https://www.vidya-bodha.com/articles/design-a-rate-limiter){.external target="_blank"}.
+- [Cloudflare: Counting things, a lot of different things](https://blog.cloudflare.com/counting-things-a-lot-of-different-things/){.external target="_blank"}, the sliding window counter at scale.
+- [Redis: Rate limiting](https://redis.io/glossary/rate-limiting/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

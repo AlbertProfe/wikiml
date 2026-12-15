@@ -1,22 +1,303 @@
 ---
 title: "Redundancy and failover"
 subtitle: "No single failure takes you down"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/redundancy-hero-light.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 5: spread across availability zones; one app server and one database copy in zone A and another in zone B, behind one load balancer, so a disaster in one zone takes out only half." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/redundancy-hero-dark.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 5: spread across availability zones; one app server and one database copy in zone A and another in zone B, behind one load balancer, so a disaster in one zone takes out only half." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Single points of failure.
-- Active and standby copies, and failover.
-- Availability in nines.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Redundancy & Failover](https://designed-to-scale.vercel.app/#/redundancy/5){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# How available is one of everything?
+
+A simple stack: a load balancer, an application server and a database. Each one is up 99.9% of the time, which sounds great. But a request needs **all three**, so their availabilities multiply: 0.999 × 0.999 × 0.999 is about 99.7%, which is **26 hours of downtime a year**.
+
+Availability is quoted in **nines**: 99.9% ("three nines") allows almost 9 hours a year, 99.99% about 53 minutes, 99.999% about 5 minutes. Each extra nine cuts the allowed downtime by ten, and usually costs a lot more than the one before.
+
+::: {.callout-tip}
+# Everyday example
+
+A car has one engine and one steering wheel, and if either fails, the trip is over. It has a spare tyre, because tyres fail often and a spare is cheap. A plane has two or four engines, and each can bring it home alone. Redundancy is deciding which parts deserve a spare, and making sure the spare can really do the job.
+:::
+
+# Every box is a single point of failure
+
+A **single point of failure** (SPOF) is anything whose failure alone takes the whole system down. In the simple stack, every component is one: a bad disk, a kernel panic, a botched deploy, and a million users see an error page. Assume each of these will happen; the question is what breaks when it does.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/redundancy-spof-light.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 2: every box is a single point of failure; the load balancer, the app server and the database are each marked, because the failure of any one alone stops the system." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/redundancy-spof-dark.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 2: every box is a single point of failure; the load balancer, the app server and the database are each marked, because the failure of any one alone stops the system." .lightbox width="100%"}
+:::
+
+Three boxes, three ways to fail. See each one marked. [Redundancy & Failover, step 2.](https://designed-to-scale.vercel.app/#/redundancy/2){.external target="_blank"}
+:::::
+
+# Redundancy: two of everything
+
+The answer is **redundancy**: at least two of everything, so that one can fail while the other carries on. Two load balancers sharing one address; several [stateless](stateless-services.qmd) application servers behind them, watched by [health checks](health-checks-and-failover.qmd); a database leader with a [replica](replication.qmd) ready to take over. With independent copies the availabilities no longer multiply down, they combine up: two copies at 99.9% fail together only 0.0001% of the time.
+
+The word that matters is **independent**.
+
+# Copies that fail together
+
+All those copies sit in one data centre. Then a power cut (or a flood, a cut fibre, a cooling failure) takes out the whole building, and every "redundant" copy with it. Failures that hit many components at once are **correlated failures**. Shared power, network, racks, software versions and even the same bad configuration push can take out every copy together.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/redundancy-together-light.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 4: copies that fail together; both copies of every tier sit in one data centre, and a power outage there takes all of them down at once." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/redundancy-together-dark.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 4: copies that fail together; both copies of every tier sit in one data centre, and a power outage there takes all of them down at once." .lightbox width="100%"}
+:::
+
+Two of everything, one building. Watch the power go. [Redundancy & Failover, step 4.](https://designed-to-scale.vercel.app/#/redundancy/4){.external target="_blank"}
+:::::
+
+# Spread across availability zones
+
+Cloud regions are split into **availability zones**: separate data centres, kilometres apart, each with its own power and network, joined by fast links (a millisecond or two). Put one application server and one database copy in each zone, and a zone-wide disaster takes out only half. The same idea works at every scale: spread across racks, across zones, and for the most critical systems across whole regions.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart TB
+    U["Users"] --> LB["Load balancer, in both zones"]
+    LB --> A1["App, zone A"]
+    LB --> B1["App, zone B"]
+    A1 --> DA[("Database leader, zone A")]
+    B1 --> DA
+    DA -- "replication" --> DB[("Database follower, zone B")]
+```
+
+# Zone A goes dark: failover
+
+Zone A loses power. Health checks fail, the load balancer stops sending traffic there, and the follower in zone B is **promoted** to leader. Users in the middle of a request may see an error and retry; within a minute everything runs from zone B.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/redundancy-failover-light.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 6: zone A goes dark; health checks fail, traffic moves to zone B and the follower there is promoted to leader, with everything running from one zone within a minute." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/redundancy-failover-dark.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 6: zone A goes dark; health checks fail, traffic moves to zone B and the follower there is promoted to leader, with everything running from one zone within a minute." .lightbox width="100%"}
+:::
+
+One zone gone, the other carries on. Watch the failover. [Redundancy & Failover, step 6.](https://designed-to-scale.vercel.app/#/redundancy/6){.external target="_blank"}
+:::::
+
+Zone B must have **enough spare capacity to carry all the traffic alone**. Two zones each running at 80% cannot fail over to each other: the survivor would need 160%. Redundancy you cannot afford to run on is not redundancy. With two zones, keep each below 50%; with three, below about 66%.
+
+# How fast, and how much lost?
+
+Two numbers describe a failover, and they should be agreed with the business before the design, because they decide it (and the bill):
+
+- **RTO**, recovery time objective: how long until the service is back. Seconds needs automatic failover; hours allows a person and a runbook.
+- **RPO**, recovery point objective: how much recent data you can afford to lose. With asynchronous replication the follower may be a few seconds behind, and those writes are gone; synchronous replication gets RPO to zero at the cost of slower writes.
+
+# Untested failover does not work
+
+A failover path that never runs quietly rots: a configuration drifts, a spare is too small, a script has a typo. You find out during the real outage. So teams **break things on purpose**, in production, during working hours, and watch the system cope. That is chaos engineering; Netflix's Chaos Monkey famously kills servers every day. Start smaller: a planned game day, one failure at a time, with everyone watching.
+
+# The bug that is everywhere at once
+
+A new release with a bug goes out to every server in both zones at the same moment, and every copy crashes on the same request. Redundancy does not help when all the copies share the same broken code. This is the most common cause of real outages: not hardware, but **changes** to code, configuration or infrastructure.
+
+The answer is to change things **in stages**. A **canary** release sends the new version to one server, or 1% of the traffic, and compares its error rate and latency with the others. If it looks worse, roll back: only 1% of users were affected, briefly. If it looks good, continue to 10%, 50%, 100%. Many teams also deploy one zone at a time, and ship risky code switched off behind a feature flag.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/redundancy-canary-light.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 10: canary releases; the new version goes to one server or one percent of the traffic first, its errors and latency are compared with the rest, and the rollout continues only if it looks healthy." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/redundancy-canary-dark.webp){fig-alt="The Designed to Scale lesson Redundancy & Failover at step 10: canary releases; the new version goes to one server or one percent of the traffic first, its errors and latency are compared with the rest, and the rollout continues only if it looks healthy." .lightbox width="100%"}
+:::
+
+One per cent first, then the rest. Watch the canary. [Redundancy & Failover, step 10.](https://designed-to-scale.vercel.app/#/redundancy/10){.external target="_blank"}
+:::::
+
+# Beyond zones: several regions
+
+Zones protect against a building failing. A whole region can still go down (a regional network or cloud control-plane outage), and it is far from users on other continents. Running in two regions, with a global DNS or anycast front door that sends users to the nearest healthy one, survives that. The hard part is the data: copies across an ocean replicate with about 100 ms of lag, which brings back every question of [CAP and consistency](cap-and-consistency.qmd). Most systems run in one region across zones, keep backups in another, and go multi-region only where the business truly needs it.
+
+# ML link: redundant model serving
+
+A model server is a service like any other, with two twists. GPUs are scarce, so "a spare in another zone" may mean a spare that costs a lot to keep idle; teams often keep a smaller fallback instead, a cheaper model or a cached answer, that is good enough while the main one recovers. And model providers fail too: an application that calls a hosted model can keep a second provider behind an AI gateway, as in [Inference economics and AI gateways](../aidev/inference-economics-and-ai-gateway.qmd). A new model version is a change like any other, so it goes out as a canary or in shadow mode first, as in [Load balancing for model serving](load-balancing-for-model-serving.qmd).
+
+::: {.callout-note}
+# Real example: a Spring Boot service across zones on Kubernetes and AWS
+
+Spring Boot exposes the probes that Kubernetes uses to stop sending traffic to a broken pod:
+
+~~~properties
+management.endpoint.health.probes.enabled=true
+management.endpoints.web.exposure.include=health
+# readiness fails while the database is unreachable, so the pod leaves the Service
+management.endpoint.health.group.readiness.include=readinessState,db
+~~~
+
+The Deployment runs three replicas spread over zones, and a disruption budget keeps two alive during maintenance:
+
+~~~yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+spec:
+  replicas: 3
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone   # one per zone, as far as possible
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: orders }
+      containers:
+        - name: orders
+          image: registry.example.com/orders:2.4.1
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: { app: orders }
+~~~
+
+For the database, Amazon RDS Multi-AZ keeps a synchronous standby in a second zone and fails over by itself in a minute or two, behind the same endpoint, so the application's connection string does not change. The sister wiki deploys Spring Boot on Kubernetes in [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"} and [Lab 5: k8s on Digital Ocean](https://albertprofe.dev/devops/devops-lab-k8sdigitalocean.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-k8s-cluster.webp){fig-alt="A Kubernetes cluster: the control plane with the API server, scheduler, controller manager and etcd, and three nodes each running a kubelet and a kube-proxy" .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}
+:::
+
+Kubernetes is redundancy as a service: you declare "three replicas, spread over zones" and the control plane keeps it true, replacing pods when nodes die. The control plane itself runs three or five copies of etcd, for the reasons in [consensus and leaders](consensus-and-leaders.qmd).
+
+# Try it: what does a copy buy?
+
+The availability of the simple stack, with one of each, with two of each, with two of each in one building, and with two of each in two zones.
+
+::: {.code-unit #ex-sd06-1 data-id="Ex#SD06-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Availability of a chain, with and without copies</div>
+<div class="code-unit-tags"><span class="code-unit-tag">availability</span> <span class="code-unit-tag">nines</span> <span class="code-unit-tag">redundancy</span></div>
+</div>
+
+[Ex#SD06-1](#ex-sd06-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# How available is a chain of parts, and what does a copy buy?
+def downtime(av):
+    m = (1 - av) * 365 * 24 * 60
+    return f"{m / 60:6.1f} h/year" if m >= 60 else f"{m:6.1f} min/year"
+
+def chain(*parts):            # all must work
+    r = 1.0
+    for p in parts: r *= p
+    return r
+
+def pair(p, n=2):            # any one of n copies is enough (if they fail independently)
+    return 1 - (1 - p) ** n
+
+p = 0.999
+print(f"{'setup':<50} {'availability':>12} {'downtime':>16}")
+rows = [
+    ("one part", p),
+    ("balancer + app + database, one of each", chain(p, p, p)),
+    ("same, two copies of each", chain(pair(p), pair(p), pair(p))),
+    ("two copies, but both in one data center (99.95%)", chain(pair(p), pair(p), pair(p), 0.9995)),
+    ("two copies in two zones", chain(pair(p), pair(p), pair(p), pair(0.9995))),
+]
+for name, a in rows:
+    print(f"{name:<50} {a:>11.4%} {downtime(a):>16}")
+print("\nCopies multiply the nines only if they fail independently. A shared building, a shared")
+print("config push or the same bad release puts the copies back in one chain.")
+```
+:::
+
+One of each gives 26 hours of downtime a year. Two independent copies of each bring it to under two minutes. Put both copies in one building that is up 99.95%, and the building becomes the chain's weakest link: back to more than four hours. Spread the copies over two zones and the minutes return. The model assumes copies fail independently, which is exactly what a shared building, a shared configuration or the same bad release break. Change the building to 99.99% and see how much it matters.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Nines | Availability as a share of time | Agree a target with the business |
+| Single point of failure | One part that takes everything down | Find every one |
+| Redundancy | Two of everything | Copies must fail independently |
+| Zones | Separate buildings, close together | One copy per zone; under 50% load each |
+| RTO and RPO | How fast back, how much lost | Decide first; they shape the design |
+| Changes | The most common cause of outages | Canaries, one zone at a time, test failover |
+
+# Questions people ask
+
+**Is two copies enough?** For many services, yes, if each can carry the full load. Three gives room to lose one during maintenance of another, which is why databases and Kubernetes control planes run three.
+
+**Active-active or active-passive?** Active-active (both copies serve traffic) uses the spare and proves it works every day. Active-passive is simpler, especially for databases, but the passive copy can rot unless failover is tested.
+
+**What about backups?** Redundancy protects against machines failing, not against mistakes: a bad delete is copied to every replica in a second. Backups, tested by restoring them, are a separate need; see [replication](replication.qmd).
+
+**Does more redundancy always help?** No. Every extra part is something else that can fail or be misconfigured. Add copies where failures are likely, and keep the failover path simple enough to test.
 
 # See also
 
-- [Health checks and failover](health-checks-and-failover.qmd)
-- [Replication](replication.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Health checks and failover](health-checks-and-failover.qmd), failover for application servers in detail.
+- [Replication](replication.qmd), the database copies behind failover.
+- [Rate limiting](rate-limiting.qmd), the next page: when the danger is too many requests.
+- [Consensus and leaders](consensus-and-leaders.qmd), choosing a new leader safely.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: replicas, Services and the cluster above.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: regions, zones, RDS and load balancers.
+- [Lab 5: k8s on Digital Ocean](https://albertprofe.dev/devops/devops-lab-k8sdigitalocean.html){.external target="_blank"}: a real deployment with replicas.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: running more than one copy of an application.
+
+**Elsewhere**
+
+- [Designed to Scale: Redundancy & Failover](https://designed-to-scale.vercel.app/#/redundancy/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems Part-7 (Failure Detection and Fault Tolerance)](https://www.vidya-bodha.com/articles/distributed-systems-part-7-failure-detection-and-fault-tolerance){.external target="_blank"}.
+- [AWS: Regions and Availability Zones](https://aws.amazon.com/about-aws/global-infrastructure/regions_az/){.external target="_blank"}.
+- [Google SRE book: Embracing risk](https://sre.google/sre-book/embracing-risk/){.external target="_blank"}.
+- [Kubernetes: Pod topology spread constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

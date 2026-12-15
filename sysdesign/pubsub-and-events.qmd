@@ -1,21 +1,292 @@
 ---
 title: "Pub/Sub and events"
 subtitle: "Announce that something happened"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/pubsub-hero-light.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 3: publish an event instead; the order service saves the order and publishes one OrderPlaced event to a topic, and email, inventory, analytics and loyalty each receive their own copy, checkout drops from 920 to 140 ms." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/pubsub-hero-dark.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 3: publish an event instead; the order service saves the order and publishes one OrderPlaced event to a topic, and email, inventory, analytics and loyalty each receive their own copy, checkout drops from 920 to 140 ms." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Publishers, topics and subscribers.
-- Letting whoever cares react, without anyone waiting.
-- Ordering and delivery guarantees.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Pub/Sub & Events](https://designed-to-scale.vercel.app/#/pubsub/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Checkout calls everyone
+
+When an order is placed, four other things must happen: send a confirmation email, reserve the stock, record analytics, add loyalty points. The order service calls each of them in turn and waits for every answer, so the shopper waits for all four, almost a second.
+
+Worse, the order service now depends on all of them. When the email service is down, the call fails, and **nobody can buy**, because of an email. And every new feature that cares about orders means changing, testing and redeploying the order service.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/pubsub-coupled-light.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 2: email is down, so nobody can buy; the order service calls email, inventory, analytics and loyalty in turn, and one failed call fails the whole checkout." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/pubsub-coupled-dark.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 2: email is down, so nobody can buy; the order service calls email, inventory, analytics and loyalty in turn, and one failed call fails the whole checkout." .lightbox width="100%"}
+:::
+
+One service down, every checkout fails. See the chain break. [Pub/Sub & Events, step 2.](https://designed-to-scale.vercel.app/#/pubsub/2){.external target="_blank"}
+:::::
+
+::: {.callout-tip}
+# Everyday example
+
+A school announcement. The head teacher could walk to every classroom and tell each teacher in person, waiting at each door. Or she can say it once on the loudspeaker, and every room that is listening hears it. A room that was empty finds the note on the board when it comes back.
+:::
+
+# Publish an event instead
+
+The order service now saves the order and **publishes one event**, `OrderPlaced`, to a **topic** on an event bus, then answers the shopper straight away. Email, inventory, analytics and loyalty each **subscribe** to the topic, and each receives its own copy. Checkout drops from 920 ms to 140 ms, and the order service no longer knows or cares who listens.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    O["Order service"] -- "OrderPlaced" --> T[("Topic: orders")]
+    T --> E["Email"]
+    T --> I["Inventory"]
+    T --> A["Analytics"]
+    T --> L["Loyalty"]
+    T -.->|"added later"| F["Fraud check"]
+```
+
+Common brokers: Apache Kafka, Amazon SNS with SQS, Google Pub/Sub, RabbitMQ with fanout exchanges, Redis Streams.
+
+# Queue or topic?
+
+The [previous page](message-queues.qmd) used a **queue**: each job goes to **one** worker; a queue shares out work. A **topic** does the opposite: each event goes to **every** subscriber; it spreads news. In one line: a queue says "someone do this", a topic says "this happened".
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/pubsub-queue-or-topic-light.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 4: queue or topic; a queue gives each job to one worker, a topic gives each event to every subscriber, and real systems give each subscribing service its own queue of events." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/pubsub-queue-or-topic-dark.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 4: queue or topic; a queue gives each job to one worker, a topic gives each event to every subscriber, and real systems give each subscribing service its own queue of events." .lightbox width="100%"}
+:::
+
+Someone do this, or this happened. Compare the two. [Pub/Sub & Events, step 4.](https://designed-to-scale.vercel.app/#/pubsub/4){.external target="_blank"}
+:::::
+
+Real systems combine them. Each subscribing *service* gets its own queue of the events (a subscription, or a **consumer group** in Kafka), and that queue is shared by however many *instances* of the service are running. So every service sees every event, and inside a service each event is handled once.
+
+# New features just subscribe
+
+A month later the business wants a fraud check on every order. Before, that meant changing the order service. Now the fraud team **subscribes** to `orders` and starts working, and the order service is not touched or even redeployed. This is the biggest gift of events: services can be added by other teams without asking.
+
+# A subscriber is down? It catches up
+
+Email is down again. This time checkout does not notice: the bus keeps email's copies of the events in its subscription until it is back. When email recovers, it works through the backlog and every confirmation goes out, a little late, none lost. A slow or broken subscriber delays only itself.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/pubsub-catch-up-light.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 6: a subscriber is down and catches up; while the email service is down its events wait in its subscription, checkout is unaffected, and email works through the backlog when it returns." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/pubsub-catch-up-dark.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 6: a subscriber is down and catches up; while the email service is down its events wait in its subscription, checkout is unaffected, and email works through the backlog when it returns." .lightbox width="100%"}
+:::
+
+Email down, checkout fine. Watch the events wait for it. [Pub/Sub & Events, step 6.](https://designed-to-scale.vercel.app/#/pubsub/6){.external target="_blank"}
+:::::
+
+# What events cost
+
+Events decouple services, and that has a price:
+
+- **The flow is harder to see.** "What happens when an order is placed?" is now spread across five code bases. Good [observability](observability.qmd), with a trace id carried in every event, becomes essential.
+- **Eventual consistency.** Subscribers act a little later. For a second, the order exists and the stock is not yet reserved.
+- **Duplicates and disorder.** Events can arrive twice or out of order, so every subscriber must be **idempotent** (handling `OrderPlaced 77` twice must not add the points twice).
+- **Events are a contract.** Name them as facts in the past tense (`OrderPlaced`, `PaymentFailed`), and change them as carefully as an API: add fields, never rename them.
+
+# Two cases from real life
+
+**Saved, but never announced.** The order service saves the order, then publishes the event. One day it crashes between the two steps: the order exists, but no event was sent. No email, no stock reserved, no points. Doing both "at once" across a database and a broker is not possible, so the fix is the **transactional outbox**: write the event into an `outbox` table **in the same database transaction** as the order. Either both are saved or neither is. A relay then publishes whatever is in the outbox and marks it sent, retrying until the bus accepts it (so, again, subscribers must handle duplicates). The relay can poll the table or read the database's own log, which is called change data capture (Debezium does this).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/pubsub-outbox-light.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 8: saved but never announced; the service crashes between saving the order and publishing the event, and the fix is a transactional outbox written in the same transaction and published by a relay." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/pubsub-outbox-dark.webp){fig-alt="The Designed to Scale lesson Pub/Sub & Events at step 8: saved but never announced; the service crashes between saving the order and publishing the event, and the fix is a transactional outbox written in the same transaction and published by a relay." .lightbox width="100%"}
+:::
+
+Order saved, event lost. See how the outbox closes the gap. [Pub/Sub & Events, step 8.](https://designed-to-scale.vercel.app/#/pubsub/8){.external target="_blank"}
+:::::
+
+**Replaying history.** Analytics finds a bug that miscounted revenue for the last 30 days. With a classic queue those events are gone once consumed. A **log-based** bus like Kafka keeps events for days or weeks: analytics fixes its code, rewinds its position to 30 days ago and reprocesses every event, and the other subscribers are not affected. The same retention lets a brand-new subscriber build its data from history instead of starting empty.
+
+# ML link: events that feed models
+
+Many ML systems are subscribers. A recommendation service listens to `ProductViewed` and `OrderPlaced` to update features within seconds; a fraud model scores every `PaymentAttempted`; a search index subscribes to `DocumentUpdated` and re-embeds only the changed documents, which keeps a [vector index](vector-databases-at-scale.qmd) fresh without nightly rebuilds. Kafka's retention gives a second gift: when the model or the feature code changes, the team can replay last month's events to rebuild the features, and to compare the old and new model on the same history. Streams of events at this scale are the subject of [batch and stream processing](batch-and-stream-processing.qmd).
+
+::: {.callout-note}
+# Real example: OrderPlaced with Spring Boot and Kafka
+
+The order service writes the order and the outbox row in one transaction:
+
+~~~java
+@Transactional
+public Order place(Cart cart) {
+    Order order = orders.save(Order.from(cart));
+    outbox.save(new OutboxEvent("orders", order.id().toString(),
+            json.write(new OrderPlaced(order.id(), order.customerId(), order.total()))));
+    return order;                       // both rows commit, or neither does
+}
+~~~
+
+A small relay publishes what is pending, keyed by order id so that the events of one order stay in order:
+
+~~~java
+@Scheduled(fixedDelay = 500)
+@Transactional
+public void relay() {
+    for (OutboxEvent e : outbox.findTop100BySentFalseOrderByIdAsc()) {
+        kafka.send(e.topic(), e.key(), e.payload()).join();   // wait for the broker's ack
+        e.markSent();
+    }
+}
+~~~
+
+Each subscriber is its own consumer group, so each gets every event:
+
+~~~java
+@KafkaListener(topics = "orders", groupId = "email")
+public void onOrder(OrderPlaced event) {
+    if (sent.alreadySent(event.orderId())) return;     // idempotent: duplicates are harmless
+    mail.sendConfirmation(event);
+    sent.remember(event.orderId());
+}
+~~~
+
+~~~properties
+spring.kafka.bootstrap-servers=kafka:9092
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.producer.acks=all
+spring.kafka.producer.properties.enable.idempotence=true
+~~~
+
+Spring Modulith's event publication registry does the outbox part for events inside one application. The sister wiki introduces the services that sit on either side of a topic in [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-webhook-polling.webp){fig-alt="What is a webhook, a ByteByteGo diagram: with polling the payment service keeps asking the external payment processor for the result, with a webhook the processor calls back once when the payment is done." .lightbox width="55%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: webhook](https://albertprofe.dev/devops/devops-network-webhook.html){.external target="_blank"}
+:::
+
+A webhook is pub/sub across company borders: instead of polling Stripe for the result of a payment, you register an address and Stripe publishes the event to you when it happens. The same idea, on one phone, is the subject of the next page.
+
+# Try it: calls in a row against one event
+
+Checkout tells four services, first by calling them in turn, then by publishing one event. Then the email service goes down for ten minutes.
+
+::: {.code-unit #ex-sd05-3 data-id="Ex#SD05-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Checkout: four direct calls against one published event</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pub/sub</span> <span class="code-unit-tag">events</span> <span class="code-unit-tag">decoupling</span></div>
+</div>
+
+[Ex#SD05-3](#ex-sd05-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Checkout must tell four services. Calls in a row, or one published event?
+import random
+random.seed(3)
+services = {"email": 400, "inventory": 250, "analytics": 120, "loyalty": 150}   # ms each
+SAVE, PUBLISH = 90, 50                                                          # ms
+
+sync = SAVE + sum(services.values())
+evented = SAVE + PUBLISH
+print(f"Checkout, calling everyone in turn: {sync} ms")
+print(f"Checkout, publishing OrderPlaced:   {evented} ms")
+
+# Each service is up 99.5% of the time. With direct calls, checkout needs all of them.
+up = 0.995
+print(f"\nChance checkout works, direct calls: {up ** 4 * 100:.2f}%  (needs all four)")
+print(f"Chance checkout works, with events:  {up * 100:.2f}%  (needs only its own database and the bus)")
+
+# Email is down for 10 minutes. Orders keep coming at 5 per second.
+down_s, rate = 600, 5
+waiting = down_s * rate
+catch_up = 40                                     # email sends 40 per second when back
+print(f"\nEmail down for {down_s // 60} min: {waiting:,} events wait in its subscription.")
+print(f"Back up, it sends {catch_up}/s while new ones arrive at {rate}/s:"
+      f" caught up in about {waiting / (catch_up - rate):.0f} s. Nothing lost, checkout never noticed.")
+```
+:::
+
+Publishing cuts checkout from about a second to 140 ms, because the shopper no longer waits for email. It also raises the chance that checkout works: with direct calls, checkout fails whenever any of the four fails (0.995 to the fourth power is 98%), and with events it only needs its own database and the bus. While email is down, 3,000 events wait in its subscription and are sent within a minute and a half of its return. Change the services' availability to 99.9% and see how much of the difference is left.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Event | A fact: this happened | Past tense, versioned like an API |
+| Topic | Every subscriber gets a copy | One consumer group per service |
+| Decoupling | The publisher does not know who listens | New features subscribe, no redeploy |
+| Catch up | A subscriber that is down only delays itself | Durable subscriptions |
+| Outbox | Save the event with the data | Same transaction, relay publishes |
+| Replay | A log keeps history | Kafka retention for rebuilds and new readers |
+
+# Questions people ask
+
+**Events or direct calls?** Direct calls when the caller needs the answer now (is this card valid?). Events when the caller only needs to announce something and others react in their own time.
+
+**Do events replace a database?** No. Each service keeps its own data; events tell others that it changed. Building a service's state only from events (event sourcing) is a further step, powerful and harder.
+
+**How big should an event be?** Enough for most subscribers to act without calling back: ids plus the few fields they need. Not the whole database row.
+
+**What if a subscriber needs the events in order?** Key them (by order id or customer id) so that one partition carries all events for one key, as on the [queues page](message-queues.qmd).
 
 # See also
 
-- [Message queues](message-queues.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Message queues](message-queues.qmd), the previous page: one message, one worker.
+- [Real-time updates](real-time-updates.qmd), the next page: telling the user, not another service.
+- [Sagas and distributed transactions](sagas-and-distributed-transactions.qmd), events that must all succeed or be undone.
+- [Batch and stream processing](batch-and-stream-processing.qmd), events at the scale of data pipelines.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: webhook](https://albertprofe.dev/devops/devops-network-webhook.html){.external target="_blank"}: webhooks against polling, with the diagram above.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: the services on both sides of a topic.
+- [Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}: AMQP, MQTT and the other messaging protocols.
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book shelf, with Kafka in the interview classics.
+
+**Elsewhere**
+
+- [Designed to Scale: Pub/Sub & Events](https://designed-to-scale.vercel.app/#/pubsub/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Apache Kafka: Crash Course](https://www.vidya-bodha.com/articles/apache-kafka-crash-course){.external target="_blank"}.
+- [Vidya: Design A Notification System](https://www.vidya-bodha.com/articles/design-a-notification-system){.external target="_blank"}.
+- [Spring for Apache Kafka](https://docs.spring.io/spring-kafka/reference/){.external target="_blank"}.
+- [microservices.io: Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html){.external target="_blank"}.
+- Martin Kleppmann, *Designing Data-Intensive Applications*, chapter 11.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

@@ -1,21 +1,299 @@
 ---
 title: "Observability"
 subtitle: "Metrics, logs and traces"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/obs-hero-light.webp){fig-alt="The Designed to Scale lesson Observability at step 5: traces, following one request everywhere; every hop of one checkout is a span with a start and a duration, joined by one trace id, and the waterfall shows 2.1 of its 2.4 seconds spent waiting for the fraud API." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/obs-hero-dark.webp){fig-alt="The Designed to Scale lesson Observability at step 5: traces, following one request everywhere; every hop of one checkout is a span with a start and a duration, joined by one trace id, and the waterfall shows 2.1 of its 2.4 seconds spent waiting for the fraud API." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Finding out what is wrong, where, and why.
-- Service level indicators and objectives.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Observability](https://designed-to-scale.vercel.app/#/observability/5){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Checkout is slow. Where?
+
+Support tickets pile up: checkout takes several seconds. A checkout touches the gateway, the order service, inventory, payments, a database and a third-party fraud API. Somewhere in there a request is waiting, but the team cannot see it. Every server's CPU looks fine, and nobody knows where to start. If users find problems before you do, you are flying blind.
+
+**Observability** is being able to answer new questions about a running system from the outside, without shipping new code to ask them. It rests on three kinds of data, each good at one question: **metrics** say *where* it hurts, **logs** say *what* happened, and **traces** say *where the time went* for one request across many services.
+
+::: {.callout-tip}
+# Everyday example
+
+A hospital. The monitor above the bed shows a few numbers over time: pulse, pressure, oxygen (metrics). The nurse's notes say what happened and when (logs). And when a patient is moved from A&E to X-ray to a ward, the chart that follows them shows how long each step took (a trace). A doctor needs all three, and an alarm that rings only when the patient is in danger, not every time a number moves.
+:::
+
+# Metrics: numbers over time
+
+Every service records a few numbers about the requests it handles, and sends them to a time-series store with dashboards. The **RED** method is a good start, per service and per endpoint: **R**ate (requests per second), **E**rrors (the share that fail) and **D**uration (latency, as percentiles). Common stacks: Prometheus with Grafana, Datadog, CloudWatch.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/obs-metrics-light.webp){fig-alt="The Designed to Scale lesson Observability at step 2: metrics, numbers over time; every service records its rate, errors and duration, and the dashboard shows that inventory and the database are fast while the slowness lives on the payments path." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/obs-metrics-dark.webp){fig-alt="The Designed to Scale lesson Observability at step 2: metrics, numbers over time; every service records its rate, errors and duration, and the dashboard shows that inventory and the database are fast while the slowness lives on the payments path." .lightbox width="100%"}
+:::
+
+Rate, errors, duration for every service. See the slow path light up. [Observability, step 2.](https://designed-to-scale.vercel.app/#/observability/2){.external target="_blank"}
+:::::
+
+Duration must be **percentiles**, not averages. An average of 270 ms can hide a p99 of 2.4 seconds: one checkout in a hundred is ten times slower than the rest, and those are often the biggest customers, with the biggest carts. The cell at the end of this page shows it.
+
+# Alert on what users feel
+
+Do not wake people for "CPU above 80%": it fires constantly and often means nothing. Alert on **symptoms users feel**. Pick an **SLI**, a service level indicator, such as "the share of checkouts faster than 1 s"; set an **SLO**, a target for it, such as 99.9% over 30 days; and alert when the remaining **error budget** (the 0.1% you are allowed to miss) is burning too fast.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/obs-slo-light.webp){fig-alt="The Designed to Scale lesson Observability at step 3: alert on what users feel; the SLO is 99.9 percent of checkouts under one second, and the alert fires when the error budget burns too fast rather than when the CPU is high." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/obs-slo-dark.webp){fig-alt="The Designed to Scale lesson Observability at step 3: alert on what users feel; the SLO is 99.9 percent of checkouts under one second, and the alert fires when the error budget burns too fast rather than when the CPU is high." .lightbox width="100%"}
+:::
+
+An SLO and its budget, not a CPU alarm. Watch the budget burn. [Observability, step 3.](https://designed-to-scale.vercel.app/#/observability/3){.external target="_blank"}
+:::::
+
+The error budget turns reliability into a number the whole team shares: while it lasts, ship features; when it is gone, fix reliability first.
+
+# Logs: the story, line by line
+
+Metrics say where; logs say what happened. Each service writes timestamped events, but at thousands of requests a second, lines from different requests interleave into noise. The trick: give every request an **id** at the gateway, pass it along on every call, and include it in every log line. Filter by one id and you get one request's story across every service. Write logs as structured JSON, not free text, so that you can filter by request id, user, service or status:
+
+~~~json
+{"ts":"2026-12-15T15:42:07.311Z","level":"WARN","service":"payments",
+ "traceId":"4bf92f3577b34da6","orderId":77,"msg":"fraud check slow","durationMs":2140}
+~~~
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/obs-logs-light.webp){fig-alt="The Designed to Scale lesson Observability at step 4: logs, the story line by line; every service writes timestamped events, and a request id added at the gateway and carried on every call lets you filter one request's story out of the noise." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/obs-logs-dark.webp){fig-alt="The Designed to Scale lesson Observability at step 4: logs, the story line by line; every service writes timestamped events, and a request id added at the gateway and carried on every call lets you filter one request's story out of the noise." .lightbox width="100%"}
+:::
+
+One id on every line. Filter one request out of thousands. [Observability, step 4.](https://designed-to-scale.vercel.app/#/observability/4){.external target="_blank"}
+:::::
+
+# Traces: follow one request everywhere
+
+A **distributed trace** records every hop of one request as a **span**, with a start time and a duration, all joined by the same **trace id**. Drawn as a waterfall, it shows exactly where the time goes. In the lesson's checkout, 2.1 of the 2.4 seconds are spent waiting for the third-party fraud API. Nobody's CPU was busy, which is why nobody saw it.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    S["Services"] -- "metrics" --> P[("Prometheus")]
+    S -- "logs with traceId" --> LG[("Log store")]
+    S -- "spans" --> TR[("Trace store")]
+    P --> G["Dashboards and SLO alerts"]
+    LG --> G
+    TR --> G
+    G -- "page" --> O["On-call engineer"]
+```
+
+With the cause known, the fix is quick: call the fraud API with a 300 ms timeout (see [timeouts and retries](timeouts-and-retries.qmd)), cache recent scores, and review the rare slow cases afterwards. The same dashboards then **prove it worked**: p99 drops from 2.4 s to 310 ms, and the SLO alert clears.
+
+| Signal | Answers | Strength | Cost |
+|---|---|---|---|
+| Metrics | Where does it hurt, and since when? | Cheap, fast, good for alerts | No detail about one request |
+| Logs | What exactly happened? | Full detail | Large volumes, needs ids to join |
+| Traces | Where did one request spend its time? | Shows the path across services | Usually sampled |
+
+# Two cases from real life
+
+**3 a.m., errors spike.** The pager fires: checkout errors jumped from 0.1% to 6% at 03:12. The dashboard points at inventory, and the deploy log shows a configuration change to inventory at 03:10. Good practice is to **mitigate first**: roll the change back, restore service, and investigate the root cause afterwards, not the other way round. Put deploys and configuration changes on the dashboards as markers: "what changed?" is the first question in almost every incident.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/obs-incident-light.webp){fig-alt="The Designed to Scale lesson Observability at step 7: 3 a.m., errors spike; checkout errors jump from 0.1 to 6 percent at 03:12, the dashboard points at inventory, and the deploy log shows a configuration change two minutes earlier." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/obs-incident-dark.webp){fig-alt="The Designed to Scale lesson Observability at step 7: 3 a.m., errors spike; checkout errors jump from 0.1 to 6 percent at 03:12, the dashboard points at inventory, and the deploy log shows a configuration change two minutes earlier." .lightbox width="100%"}
+:::
+
+Errors at 03:12, a change at 03:10. Follow the incident. [Observability, step 7.](https://designed-to-scale.vercel.app/#/observability/7){.external target="_blank"}
+:::::
+
+**Learn from it: the post-mortem.** After the incident, the team writes a short post-mortem: a timeline, the impact, the root cause, and the actions that stop it happening again. It is **blameless**: the question is how the system let a mistake through, not who made it. In the lesson's case, configuration changes now go through the same canary rollout as code, as in [redundancy and failover](redundancy-and-failover.qmd).
+
+# ML link: watching a model in production
+
+A model can be "up" and still wrong. On top of the usual RED metrics, a model service watches what is special to it: **latency per token** and time to first token for language models, **GPU use** and queue depth, **cost** per request, and the **inputs and outputs** themselves. When the inputs drift away from the training data (a new product range, a new kind of user), the model's quality falls silently, so teams track input distributions and, where they can, the quality of the answers against later ground truth. For agents, a trace is the natural record of a run: every model call, tool call and decision as a span, which is the subject of [Agent observability](../aidev/agent-observability.qmd).
+
+::: {.callout-note}
+# Real example: metrics, traces and logs in Spring Boot
+
+Spring Boot Actuator with Micrometer gives the RED metrics for every endpoint, ready for Prometheus, and Micrometer Tracing adds trace ids to every call and every log line:
+
+~~~xml
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+<dependency>
+  <groupId>io.micrometer</groupId>
+  <artifactId>micrometer-registry-prometheus</artifactId>
+</dependency>
+<dependency>
+  <groupId>io.micrometer</groupId>
+  <artifactId>micrometer-tracing-bridge-otel</artifactId>
+</dependency>
+<dependency>
+  <groupId>io.opentelemetry</groupId>
+  <artifactId>opentelemetry-exporter-otlp</artifactId>
+</dependency>
+~~~
+
+~~~properties
+management.endpoints.web.exposure.include=health,prometheus
+# percentiles for the SLO: how many requests were under 1 s
+management.metrics.distribution.percentiles-histogram.http.server.requests=true
+management.metrics.distribution.slo.http.server.requests=300ms,1s
+# send every trace while learning; sample in production
+management.tracing.sampling.probability=1.0
+management.otlp.tracing.endpoint=http://otel-collector:4318/v1/traces
+# structured JSON logs, with traceId and spanId on every line
+logging.structured.format.console=ecs
+~~~
+
+A custom business metric is one line, and shows up next to the built-in ones:
+
+~~~java
+meterRegistry.counter("orders.placed", "channel", order.channel()).increment();
+~~~
+
+And the SLO alert in Prometheus: page when, over the last five minutes, checkouts slower than a second run at 14.4 times the rate the SLO allows, which would spend a 30-day budget in about two days (a simple version of a burn-rate alert):
+
+~~~yaml
+- alert: CheckoutSlowBurningBudget
+  expr: |
+    1 - (
+      sum(rate(http_server_requests_seconds_bucket{uri="/api/checkout", le="1.0"}[5m]))
+      / sum(rate(http_server_requests_seconds_count{uri="/api/checkout"}[5m]))
+    ) > 0.001 * 14.4
+  for: 5m
+~~~
+
+The sister wiki introduces Actuator in [Spring Boot: fundamentals](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}, and places monitoring in the software life cycle in [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"} and [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-devops-lifecycle.webp){fig-alt="The DevOps life cycle as a loop of eight stages: planning, coding, building, testing, release, deploy, operate and monitor." .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}
+:::
+
+In the sister wiki's DevOps loop, Monitor is the stage that closes the circle: what the metrics, logs and traces of this page show becomes the input of the next round of planning.
+
+# Try it: average or percentiles?
+
+Ten thousand checkouts: most take about 200 ms, and 3% wait two seconds for a slow fraud API. The cell prints the average and the percentiles, then checks an SLO of 99.9% under one second.
+
+::: {.code-unit #ex-sd06-4 data-id="Ex#SD06-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Averages hide the tail; an SLO shows it</div>
+<div class="code-unit-tags"><span class="code-unit-tag">percentiles</span> <span class="code-unit-tag">SLO</span> <span class="code-unit-tag">error budget</span></div>
+</div>
+
+[Ex#SD06-4](#ex-sd06-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Average or percentiles? Latency of 10,000 checkouts, a few of them stuck on a slow fraud API.
+import random, statistics
+random.seed(21)
+lat = [random.lognormvariate(5.3, 0.3) for _ in range(9_700)] + \
+      [random.uniform(2000, 2600) for _ in range(300)]          # 3% wait for the fraud API
+lat.sort()
+pct = lambda p: lat[int(p / 100 * len(lat)) - 1]
+print(f"average {statistics.mean(lat):6.0f} ms   <- looks fine")
+for p in [50, 90, 95, 99]:
+    print(f"p{p:<6} {pct(p):6.0f} ms")
+
+# SLO: 99.9% of checkouts under 1 s, measured over 30 days.
+slo, per_day = 0.999, 200_000
+budget = (1 - slo) * per_day * 30
+slow_today = sum(x > 1000 for x in lat) / len(lat) * per_day
+print(f"\nSLO 99.9% under 1 s. Error budget for 30 days: {budget:,.0f} slow checkouts.")
+print(f"Today {slow_today:,.0f} checkouts were slow: the budget would last {budget / slow_today:.1f} days.")
+print("That is the alert worth waking someone for, not 'CPU above 80%'.")
+```
+:::
+
+The average, 272 ms, looks healthy; the p50 and even the p95 agree. The p99 is 2.4 seconds: the 3% stuck on the fraud API are invisible in every number except the tail. Against the SLO, those slow checkouts would spend a whole month's error budget in about a day, which is exactly the alert worth waking someone for. Change the share of slow checkouts from 300 to 30 and see the budget last for ten days.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Metrics | Numbers over time | RED for every service; percentiles, not averages |
+| SLI, SLO, error budget | What users feel, a target, the allowance | Alert on budget burn, not on CPU |
+| Logs | The story of what happened | Structured JSON with a request id |
+| Traces | One request across every service | Trace ids propagated on every call |
+| Incidents | Mitigate first | Roll back, then investigate |
+| Post-mortems | Learn without blame | Timeline, impact, cause, actions |
+
+# Questions people ask
+
+**Monitoring or observability?** Monitoring watches for problems you knew to expect (disk full, service down). Observability lets you investigate problems you did not expect, by asking new questions of the data you already collect.
+
+**Should every request be traced?** In development, yes. In production, traces are usually sampled (1% to 10%), with all slow and failed requests kept.
+
+**How many alerts should a team have?** Few, and every one should need a human. An alert that is regularly ignored trains people to ignore alerts.
+
+**Where do I start with an existing service?** Add Actuator and the RED metrics, a dashboard per service, one SLO for the most important user journey, and a request id in the logs. Traces next.
 
 # See also
 
-- [Monitoring and drift](../mlops/monitoring-and-drift.qmd)
-- [Observability: traces, logs and cost](../aidev/agent-observability.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Timeouts and retries](timeouts-and-retries.qmd), the previous page, and the fix in this page's case.
+- [Latency and throughput](latency-and-throughput.qmd), percentiles from the start.
+- [Redundancy and failover](redundancy-and-failover.qmd), canary releases checked against metrics.
+- [Agent observability](../aidev/agent-observability.qmd), traces for agents.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: fundamentals](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}: Actuator, the start of every metric on this page.
+- [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"} and [Software Lifecycle](https://albertprofe.dev/devops/devops-what-lifecycle.html){.external target="_blank"}: monitoring in the life cycle.
+- [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: classic infrastructure monitoring.
+- [Spring Boot Vocabulary](https://albertprofe.dev/learning/learning-vocab-spring-boot.html){.external target="_blank"}: Actuator and the terms around it.
+
+**Elsewhere**
+
+- [Designed to Scale: Observability](https://designed-to-scale.vercel.app/#/observability/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Metrics Monitoring and Alerting System](https://www.vidya-bodha.com/articles/design-a-metrics-monitoring-and-alerting-system){.external target="_blank"}.
+- [Google SRE workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/){.external target="_blank"}.
+- [Spring Boot: Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html){.external target="_blank"}.
+- [OpenTelemetry documentation](https://opentelemetry.io/docs/){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

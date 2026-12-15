@@ -1,20 +1,298 @@
 ---
 title: "Real-time updates"
 subtitle: "How the server tells you something happened"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/realtime-hero-light.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 6: WebSockets; one connection is upgraded from HTTP and stays open, and Alice and Bob exchange messages both ways through the chat server with no new request for each one." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/realtime-hero-dark.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 6: WebSockets; one connection is upgraded from HTTP and stays open, and Alice and Bob exchange messages both ways through the chat server with no new request for each one." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Polling, long polling, WebSockets and server-sent events.
-- ML link: streaming tokens from a language model.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Real-time Updates](https://designed-to-scale.vercel.app/#/realtime/6){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Bob sent a message. How does Alice find out?
+
+HTTP is a conversation where the client always speaks first: it asks, the server answers, done. That is perfect for loading a page and useless for a chat, where the news starts on the server. Bob's message has reached the server; Alice's phone does not know yet, and the server has no way to call it.
+
+There are four ways out, from the simplest to the most capable: **polling**, **long polling**, **server-sent events** and **WebSockets**. They all appear in real systems, often side by side.
+
+::: {.callout-tip}
+# Everyday example
+
+Waiting for a parcel. You can go down to the door every five minutes to check (polling). You can stand at the door until it comes, then go back up and wait again (long polling). You can ask the courier to ring the bell when they arrive (server-sent events). Or you can keep a phone call open with the courier all day and talk both ways (WebSockets).
+:::
+
+# Polling: keep asking
+
+The simplest answer: the app asks "anything new?" every two seconds. It works with any server, any proxy and any client, and it is a fine answer for a dashboard that refreshes every minute.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/realtime-polling-light.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 2: polling; the phone asks the server for new messages every two seconds and almost every answer is nothing new." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/realtime-polling-dark.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 2: polling; the phone asks the server for new messages every two seconds and almost every answer is nothing new." .lightbox width="100%"}
+:::
+
+Ask again and again. Count how many answers are empty. [Real-time Updates, step 2.](https://designed-to-scale.vercel.app/#/realtime/2){.external target="_blank"}
+:::::
+
+It does not scale for a chat. A million users asking every two seconds is half a million requests a second, and 95% of them get "nothing new". You pay for a fleet of servers whose main job is saying no, and polling faster to cut the delay makes it worse: **halve the delay, double the requests**.
+
+# Long polling: hold the request open
+
+The app asks, and the server **does not answer until there is something to say** (or until about 30 seconds pass). When Bob's message arrives, the server answers the waiting request at once, and the app immediately asks again. The delay drops to almost nothing, and empty answers almost disappear.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/realtime-long-polling-light.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 4: long polling; the server holds Alice's request open and answers it the moment Bob's message arrives, then the phone asks again." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/realtime-long-polling-dark.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 4: long polling; the server holds Alice's request open and answers it the moment Bob's message arrives, then the phone asks again." .lightbox width="100%"}
+:::
+
+The server waits before answering. Watch the request hang until news arrives. [Real-time Updates, step 4.](https://designed-to-scale.vercel.app/#/realtime/4){.external target="_blank"}
+:::::
+
+It is still plain HTTP, so it passes every proxy and firewall, which is why it remains the fallback inside many libraries. The cost is a new request after every message, and a waiting request held on the server for each user.
+
+# Server-sent events: one response that never ends
+
+With **server-sent events** (SSE) the client makes one ordinary request, and the server answers with `Content-Type: text/event-stream` and simply **never finishes the response**. Each time there is news, it writes a small event down the same open connection:
+
+~~~text
+event: message
+id: 1042
+data: {"from": "Bob", "text": "On my way"}
+
+event: message
+id: 1043
+data: {"from": "Bob", "text": "Five minutes"}
+~~~
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/realtime-sse-light.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 5: server-sent events; one HTTP response stays open and the server writes a new event down it each time there is news." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/realtime-sse-dark.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 5: server-sent events; one HTTP response stays open and the server writes a new event down it each time there is news." .lightbox width="100%"}
+:::
+
+One response, many events. Watch the stream stay open. [Real-time Updates, step 5.](https://designed-to-scale.vercel.app/#/realtime/5){.external target="_blank"}
+:::::
+
+It is one-way, server to client, and it is still HTTP, so proxies, compression and authentication work as usual. Browsers reconnect by themselves and send the last `id` they saw, so nothing is missed. For notifications, live scores, progress bars and **the tokens of a language model**, SSE is the simplest good answer.
+
+# WebSockets: talk both ways
+
+A **WebSocket** starts as an HTTP request that asks to be upgraded, and then becomes a raw, two-way channel: both sides can send messages whenever they want, with a few bytes of overhead each. That is what chat, multiplayer games, collaborative editors and trading screens need.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    B["Bob"] -- "WebSocket" --> S2["Chat server 2"]
+    S2 -- "save first" --> DB[("Message store")]
+    S2 -- "publish to channel alice" --> PS[("Pub/sub")]
+    PS --> S1["Chat server 1"]
+    S1 -- "WebSocket" --> A["Alice"]
+```
+
+| Technique | Direction | Delay | Cost on the server | Good for |
+|---|---|---|---|---|
+| Polling | Client asks | Half the interval | A request per user per interval | Dashboards, rare updates |
+| Long polling | Client asks, server waits | Near zero | A held request per user | A fallback that always works |
+| Server-sent events | Server to client | Near zero | One open connection per user | Notifications, feeds, LLM tokens |
+| WebSockets | Both ways | Near zero | One open connection per user | Chat, games, collaboration |
+
+# Scaling: which server has Alice?
+
+Each open connection costs memory, so a million users need many chat servers. Now Bob's socket is on server 2 and Alice's is on server 1, and server 2 cannot deliver to her directly. So the servers relay through **pub/sub**: server 2 publishes to Alice's channel, and whichever server holds her socket is subscribed and forwards it. It is the [previous page](pubsub-and-events.qmd) again: pub/sub is how real-time systems spread messages across servers. Redis pub/sub or a message broker usually plays that part.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/realtime-which-server-light.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 7: scaling, which server has Alice; Bob is connected to server 2 and Alice to server 1, so server 2 publishes to Alice's channel and server 1 forwards the message." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/realtime-which-server-dark.webp){fig-alt="The Designed to Scale lesson Real-time Updates at step 7: scaling, which server has Alice; Bob is connected to server 2 and Alice to server 1, so server 2 publishes to Alice's channel and server 1 forwards the message." .lightbox width="100%"}
+:::
+
+Two servers, two sockets. Watch a message take the long way round. [Real-time Updates, step 7.](https://designed-to-scale.vercel.app/#/realtime/7){.external target="_blank"}
+:::::
+
+The load balancer must also cope with connections that last hours: it should keep each one on its server and, when a server is drained for a deploy, close sockets gently so that clients reconnect elsewhere.
+
+# Two cases from real life
+
+**Alice's phone is offline.** Alice goes into the underground; her socket drops, and Bob's messages have nowhere to go. So every message is **saved first, then pushed** if the recipient is connected. When Alice reconnects, her app says "the last message I saw was 1041" and fetches everything after it. If she stays offline, a mobile push notification (APNs, FCM) wakes her phone. Real-time delivery is an optimisation; the stored message is the truth.
+
+**Who is online.** The green dot next to a name needs **presence**: each app sends a small heartbeat every 30 seconds, and the server records "last seen". No heartbeat for a minute means offline. With a million users that is about 33,000 heartbeats a second, so presence lives in a fast store with expiring keys (Redis), and changes are pushed only to people who are looking at that contact. Presence is approximate by design; a few seconds of delay is fine.
+
+# ML link: streaming the answer of a model
+
+A language model writes its answer one token at a time, and a long answer takes several seconds. Waiting for the whole answer feels broken; seeing it appear feels fast, even when the total time is the same. So model APIs stream with **server-sent events**: each event carries the next few tokens, and a last event says the answer is complete. The same open connection is how agents report progress ("searching the docs", "running the tests") while a long task runs. The client side is in [Calling a model from code](../aidev/calling-a-model-from-code.qmd), and the serving side in [LLM and RAG serving](../rag/llm-and-rag-serving.qmd).
+
+::: {.callout-note}
+# Real example: Spring Boot with SSE and WebSockets
+
+Server-sent events need nothing but Spring MVC. A model's answer, streamed with Spring AI:
+
+~~~java
+@GetMapping(path = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public Flux<String> stream(@RequestParam String question) {
+    return chatClient.prompt().user(question).stream().content();   // one event per chunk
+}
+~~~
+
+Without WebFlux, an `SseEmitter` does the same for notifications:
+
+~~~java
+@GetMapping(path = "/notifications", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public SseEmitter subscribe(Principal user) {
+    SseEmitter emitter = new SseEmitter(0L);          // no timeout: the response stays open
+    emitters.add(user.getName(), emitter);            // later: emitter.send(event)
+    return emitter;
+}
+~~~
+
+For chat, WebSockets with STOMP, relayed through a broker so that every server can reach every user:
+
+~~~java
+@Configuration
+@EnableWebSocketMessageBroker
+public class ChatConfig implements WebSocketMessageBrokerConfigurer {
+    public void registerStompEndpoints(StompEndpointRegistry r) { r.addEndpoint("/ws"); }
+
+    public void configureMessageBroker(MessageBrokerRegistry r) {
+        r.enableStompBrokerRelay("/queue", "/topic").setRelayHost("rabbitmq");   // shared by all servers
+        r.setApplicationDestinationPrefixes("/app");
+    }
+}
+
+@MessageMapping("/send")
+public void send(ChatMessage m, Principal from) {
+    store.save(m);                                                    // save first
+    template.convertAndSendToUser(m.to(), "/queue/messages", m);      // then push
+}
+~~~
+
+The sister wiki uses server push in a real application in [Spring Boot: Vaadin Flow](https://albertprofe.dev/springboot/boot-concepts-vaadin-flow.html){.external target="_blank"} and [Lab#SB08-2: Vaadin](https://albertprofe.dev/springboot/sblab8-2.html){.external target="_blank"}, where Atmosphere chooses between WebSocket, long polling and SSE.
+:::
+
+![](../images/sysdesign/sister-websocket-http.webp){fig-alt="HTTP compared with WebSocket: messaging pattern, duplex, server push, connections, overhead, caching and support, with WebSocket full duplex over one connection after an upgrade." .lightbox width="60%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network: Websocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}
+:::
+
+The sister wiki's table is the short version of this page: HTTP is request and response, one direction at a time; a WebSocket is upgraded once and then talks both ways on one connection.
+
+# Try it: what does each technique cost?
+
+A million users, twenty messages per user per hour. For each technique, the cell computes the average delay before Alice sees a message, the requests per second the servers must answer, and the share of answers that carry nothing.
+
+::: {.code-unit #ex-sd05-4 data-id="Ex#SD05-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Polling, long polling and push: delay against cost</div>
+<div class="code-unit-tags"><span class="code-unit-tag">polling</span> <span class="code-unit-tag">SSE</span> <span class="code-unit-tag">WebSockets</span></div>
+</div>
+
+[Ex#SD05-4](#ex-sd05-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Bob sends Alice a message. How fast does she see it, and what does it cost?
+USERS = 1_000_000
+MSGS_PER_USER_PER_HOUR = 20
+
+print(f"{'technique':<24} {'average delay':>14} {'requests/s':>12} {'empty answers':>14}")
+for every in [1, 2, 10, 30]:
+    req = USERS / every
+    useful = USERS * MSGS_PER_USER_PER_HOUR / 3600
+    print(f"{'polling every ' + str(every) + ' s':<24} {every / 2:>12.1f} s {req:>12,.0f} {1 - useful / req:>13.0%}")
+
+# Long polling: one open request per user, renewed after each message or after 30 s.
+renew = USERS / 30 + USERS * MSGS_PER_USER_PER_HOUR / 3600
+print(f"{'long polling (30 s)':<24} {'~0.1 s':>14} {renew:>12,.0f} {'few':>14}")
+# SSE or WebSockets: one connection per user stays open; only real messages travel.
+push = USERS * MSGS_PER_USER_PER_HOUR / 3600
+print(f"{'SSE or WebSockets':<24} {'~0.05 s':>14} {push:>12,.0f} {'0%':>14}")
+print(f"\nOpen connections to hold for SSE or WebSockets: {USERS:,}."
+      f" At 10 KB each that is about {USERS * 10 / 1024 / 1024:.0f} GB of memory, spread over many servers.")
+```
+:::
+
+Polling every second costs a million requests a second, 99% of them empty, for an average delay of half a second; polling every 30 seconds is cheaper and far too slow for a chat. Long polling and push both give delays of a tenth of a second or less; push only moves the messages that exist. Its cost moves elsewhere, to a million open connections held in memory, which is why chat servers are tuned for connections, not requests. Change `MSGS_PER_USER_PER_HOUR` to 2 (a notification feed) and see how polling looks then.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Polling | Ask again and again | Fine for rare updates; wasteful for chat |
+| Long polling | The server waits to answer | The fallback that always works |
+| Server-sent events | One response that never ends | Notifications and model tokens |
+| WebSockets | A two-way channel | Chat, games, collaboration |
+| Fan-out across servers | Relay through pub/sub | Redis or a broker between chat servers |
+| Offline users | Save first, push second | Catch up on reconnect; push notifications |
+
+# Questions people ask
+
+**SSE or WebSockets?** If only the server talks (notifications, feeds, model tokens), SSE: simpler, plain HTTP, reconnects by itself. If both sides talk often (chat, games), WebSockets.
+
+**Do proxies and load balancers break them?** Old ones could. Today's load balancers support both, but check idle timeouts: a connection with no traffic for 60 seconds may be closed, so send a small heartbeat.
+
+**How many connections can one server hold?** Tens or hundreds of thousands, if the server is built for it (non-blocking I/O) and the operating system limits are raised. The limit is usually memory.
+
+**Are webhooks real-time updates?** Yes, between servers: the other company calls your address when something happens. See the diagram on [pub/sub and events](pubsub-and-events.qmd).
 
 # See also
 
-- [REST, RPC and GraphQL](rest-rpc-and-graphql.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Pub/Sub and events](pubsub-and-events.qmd), the previous page, and the relay between chat servers.
+- [REST, RPC and GraphQL](rest-rpc-and-graphql.qmd), the request and response world.
+- [Load balancing](load-balancing.qmd), with long-lived connections.
+- [Redundancy and failover](redundancy-and-failover.qmd), the next chapter.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: Websocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}: WebSocket against HTTP.
+- [Network: webhook](https://albertprofe.dev/devops/devops-network-webhook.html){.external target="_blank"}: push between servers.
+- [Spring Boot: Vaadin Flow](https://albertprofe.dev/springboot/boot-concepts-vaadin-flow.html){.external target="_blank"} and [Lab#SB08-2: Vaadin](https://albertprofe.dev/springboot/sblab8-2.html){.external target="_blank"}: server push in a Spring Boot application.
+- [Network: Client-server](https://albertprofe.dev/devops/devops-network-clientserver.html){.external target="_blank"}: the request and response model this page goes beyond.
+
+**Elsewhere**
+
+- [Designed to Scale: Real-time Updates](https://designed-to-scale.vercel.app/#/realtime/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Chat System](https://www.vidya-bodha.com/articles/design-a-chat-system){.external target="_blank"}.
+- [MDN: Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events){.external target="_blank"} and [MDN: The WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API){.external target="_blank"}.
+- [Spring Framework: WebSockets](https://docs.spring.io/spring-framework/reference/web/websocket.html){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

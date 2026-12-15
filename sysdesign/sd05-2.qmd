@@ -1,27 +1,310 @@
 ---
 title: "Lab#SD05-2: Retries with backoff and jitter"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD05-2: Retries with backoff and jitter**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A payment service has a bad ten seconds, and its callers retry. We first think about when retries help and when they hurt, then measure it in the browser: a retry storm over time, the moments at which retries land with and without jitter, and what a circuit breaker saves while a service is down.
+
+The article that goes with this lab is [Timeouts and retries](timeouts-and-retries.qmd), with [Rate limiting](rate-limiting.qmd) on the other side. The cells are plain Python with a fixed random seed: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-See how retries can overload a struggling service.
+## When does a retry help?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A retry is a bet that the next attempt will succeed. Against a **blip** (a dropped packet, one server restarting) the bet is excellent: the cause is gone a moment later. Against **overload** the bet is terrible: the cause is too many requests, and a retry is one more. The caller cannot easily tell the two apart, so the retry policy has to be safe in both cases.
 
-# Steps
+Three tools make it safe. **Backoff** waits longer before each attempt, giving the service room. **Jitter** randomises the wait, so that callers who failed together do not come back together. And a **circuit breaker** stops calling altogether while the service is clearly down.
 
-1. Make a service slow and let clients retry at once.
-2. Watch the retry storm.
-3. Add backoff and jitter and compare.
+::: {.callout-tip}
+# Everyday example
+
+A concert's ticket website opens at ten o'clock and falls over. Fifty thousand fans press refresh every second, all together, and keep it down. If each fan waited a random few seconds, then a bit longer each time, the site would see a steady stream it could serve instead of a wall every second. And a sign saying "sale paused, back at 10:30" would save everyone the clicking.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-hero-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 4: retries become a storm; payments is overloaded and every caller retries three times at once, so each failed request becomes four and the struggling service gets four times its normal load." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-hero-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 4: retries become a storm; payments is overloaded and every caller retries three times at once, so each failed request becomes four and the struggling service gets four times its normal load." .lightbox width="100%"}
+:::
+
+Each failure becomes four requests. Watch the storm build. [Timeouts & Retries, step 4.](https://designed-to-scale.vercel.app/#/timeouts-retries/4){.external target="_blank"}
+:::::
+
+## What should we measure?
+
+For the storm: the **load offered** to the service, the **success rate**, the **requests lost** for good, and how long the trouble lasts **after its cause is gone**. For jitter: the **peak** number of retries landing in any 100 ms. For the breaker: how many calls still go to a dead service, and how much **time callers spend waiting** for timeouts.
+
+Before you run anything, predict:
+
+1. Payments can serve 100 a second, but only 30 for ten seconds. Callers send 80 a second. With three immediate retries, is the offered load during the trouble about 80, 160 or 300 a second? Do the retries save requests, or lose more?
+2. A thousand clients fail at the same moment and retry with exponential backoff but no jitter. How many land in the busiest 100 ms: about 100, 500 or 1,000?
+3. Payments is down for 30 seconds and each call waits for an 800 ms timeout. How much waiting time does a circuit breaker save: a little, or nearly all of it?
+
+# Step 1: a retry storm
+
+Payments serves 100 requests a second, except from second 10 to 20, when it can serve 30. When it is overloaded it gets worse, because it wastes work on requests that time out anyway. Callers send 80 new requests a second and retry failures at once, the next second.
+
+::: {.code-unit #ex-sd05-8 data-id="Ex#SD05-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A retry storm: no retries, one, three</div>
+<div class="code-unit-tags"><span class="code-unit-tag">retry storm</span> <span class="code-unit-tag">overload</span> <span class="code-unit-tag">cascading failure</span></div>
+</div>
+
+[Ex#SD05-8](#ex-sd05-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: a retry storm. Payments can serve 100 requests per second.
+# From t=10 to t=20 it struggles and can serve only 30. Callers send 80 new requests each second.
+# Overloaded, it gets worse: time spent on requests that will time out is wasted.
+def run(retries, seconds=60):
+    waiting = [0.0] * (retries + 2)      # waiting[k]: requests about to make attempt k+1
+    rows = []
+    for t in range(seconds):
+        capacity = 30 if 10 <= t < 20 else 100
+        attempts = [80.0] + waiting[1:]
+        offered = sum(attempts)
+        # an overloaded server also wastes work on requests that time out anyway
+        served = offered if offered <= capacity else capacity * (capacity / offered) ** 0.5
+        ok_share = served / offered
+        waiting = [0.0] * (retries + 2)
+        gave_up = 0.0
+        for k, n in enumerate(attempts):
+            failed = n * (1 - ok_share)
+            if k < retries:
+                waiting[k + 1] += failed     # retry at once, next second
+            else:
+                gave_up += failed
+        rows.append((t, offered, offered * ok_share, gave_up))
+    return rows
+
+for retries in [0, 1, 3]:
+    rows = run(retries)
+    healthy = next(t for t, off, ok, _ in rows if t >= 20 and off <= 100)
+    lost = sum(g for *_, g in rows)
+    label = {0: "no retries", 1: "1 retry", 3: "3 retries"}[retries]
+    print(f"{label:<11} offered {rows[15][1]:>5.0f}/s at t=15, success rate {rows[15][2] / rows[15][1]:>4.0%},"
+          f" requests lost {lost:>5.0f}, calm again at t={healthy} s")
+print("\nRetries at once do not add capacity. They add load to the one service that has none,")
+print("so fewer requests succeed per second and the trouble lasts longer than its cause.")
+```
+:::
+
+Without retries, the trouble costs 616 requests and ends the moment its cause does, at second 20. With three immediate retries, the service sees 303 requests a second instead of 80, succeeds on only 3% of attempts, **loses more requests**, not fewer, and stays in trouble until second 38: eighteen seconds after payments was ready again. The retries became the outage. Change the overload exponent from `0.5` to `0` (a service that does not get worse under load) and retries save requests again; real services usually do get worse.
+
+# Step 2: when do the retries land?
+
+A thousand clients fail at the same moment and retry four times: after a fixed 1 second, with exponential backoff (1, 2, 4, 8 seconds), and with exponential backoff and **full jitter** (a random wait between zero and the backoff). The cell counts the retries landing in the busiest 100 ms.
+
+::: {.code-unit #ex-sd05-9 data-id="Ex#SD05-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Synchronised retries against jittered backoff</div>
+<div class="code-unit-tags"><span class="code-unit-tag">backoff</span> <span class="code-unit-tag">jitter</span> <span class="code-unit-tag">thundering herd</span></div>
+</div>
+
+[Ex#SD05-9](#ex-sd05-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: when do the retries land? 1,000 clients all fail at t=0 and retry.
+import random
+random.seed(7)
+CLIENTS, BASE, CAP = 1000, 0.5, 30.0
+
+def schedule(policy):
+    times = []
+    for _ in range(CLIENTS):
+        t = 0.0
+        for attempt in range(1, 5):
+            if policy == "fixed 1 s":
+                wait = 1.0
+            elif policy == "exponential":
+                wait = min(CAP, BASE * 2 ** attempt)
+            else:                                    # exponential with full jitter
+                wait = random.uniform(0, min(CAP, BASE * 2 ** attempt))
+            t += wait
+            times.append(t)
+    return times
+
+def peak(times, width=0.1):
+    buckets = {}
+    for x in times:
+        b = int(x / width)
+        buckets[b] = buckets.get(b, 0) + 1
+    return max(buckets.values())
+
+print(f"{'policy':<28} {'peak retries in any 100 ms':>27}")
+for p in ["fixed 1 s", "exponential", "exponential + full jitter"]:
+    print(f"{p:<28} {peak(schedule(p)):>27,}")
+print("\nWithout jitter, the 1,000 clients stay in step and hit the service together, every time.")
+print("Jitter spreads the same retries over time, so the service sees a slope, not a wall.")
+```
+:::
+
+Without jitter, it does not matter how clever the backoff is: the thousand clients failed together, wait the same time, and return together, all thousand in the same instant, on every attempt. That wall is called a **thundering herd**. Full jitter spreads the same retries over the whole backoff window, and the peak falls from 1,000 to about 157. The service sees a slope instead of a wall, and a slope is something it can serve.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-backoff-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 5: back off with jitter; retries wait 100, then 200, then 400 milliseconds plus a random part, a retry budget caps them at 10 percent, and the load on payments falls from four times to 1.2 times normal." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-backoff-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 5: back off with jitter; retries wait 100, then 200, then 400 milliseconds plus a random part, a retry budget caps them at 10 percent, and the load on payments falls from four times to 1.2 times normal." .lightbox width="100%"}
+:::
+
+Wait longer each time, and not all together. Watch the load fall. [Timeouts & Retries, step 5.](https://designed-to-scale.vercel.app/#/timeouts-retries/5){.external target="_blank"}
+:::::
+
+# Step 3: a circuit breaker
+
+Payments is down for the first 30 seconds of a minute. Orders arrive at 50 a second and each call to payments waits for an 800 ms timeout before failing. With a breaker: after 20 failures in a row it opens, fails calls at once ("payment pending"), and every 5 seconds lets one trial call through.
+
+::: {.code-unit #ex-sd05-10 data-id="Ex#SD05-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A circuit breaker: calls, waiting time and failing fast</div>
+<div class="code-unit-tags"><span class="code-unit-tag">circuit breaker</span> <span class="code-unit-tag">timeouts</span> <span class="code-unit-tag">fail fast</span></div>
+</div>
+
+[Ex#SD05-10](#ex-sd05-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: a circuit breaker. Payments is down from t=0 to t=30 s.
+# Each call waits for an 800 ms timeout before it fails. Orders arrive at 50 per second.
+def run(breaker):
+    state, opened_at, failures, waited, calls, fast = "closed", None, 0, 0.0, 0, 0
+    for tick in range(0, 600):                       # 60 s in steps of 100 ms
+        t = tick / 10
+        down = t < 30
+        for _ in range(5):                           # 5 orders per 100 ms
+            if breaker and state == "open":
+                if t - opened_at >= 5:               # after 5 s, let one trial through
+                    state = "half-open"
+                else:
+                    fast += 1                        # fail at once: "payment pending"
+                    continue
+            calls += 1
+            if down:
+                waited += 0.8
+                failures += 1
+                if breaker and (state == "half-open" or failures >= 20):
+                    state, opened_at = "open", t
+            else:
+                failures, state = 0, "closed"
+    return calls, waited, fast
+
+for label, b in [("no breaker", False), ("circuit breaker", True)]:
+    calls, waited, fast = run(b)
+    print(f"{label:<16} calls to payments {calls:>5,}   time spent waiting for timeouts {waited:>6,.0f} s"
+          f"   failed fast {fast:>5,}")
+print("\nThe breaker cannot make payments work. It stops 'waiting 800 ms to learn it is down',")
+print("which frees the threads for everything else and gives payments room to recover.")
+```
+:::
+
+Without a breaker, 1,500 calls go to a dead service in those 30 seconds, and callers spend 1,200 seconds of thread time waiting for timeouts: at 50 orders a second, that is 40 threads stuck all the time, enough to exhaust a small pool. With the breaker, only 20 calls plus one trial every 5 seconds reach payments, waiting drops to 20 seconds, and 1,490 orders fail fast into the "payment pending" queue. The breaker does not make payments work. It stops the waiting, which keeps the caller healthy and leaves payments alone to recover.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-breaker-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 6: a circuit breaker; after too many failures it opens and fails calls to payments instantly, and every 30 seconds it lets one trial call through to see if payments is back." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-breaker-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 6: a circuit breaker; after too many failures it opens and fails calls to payments instantly, and every 30 seconds it lets one trial call through to see if payments is back." .lightbox width="100%"}
+:::
+
+Stop calling for a while, then test the water. Watch the breaker trip. [Timeouts & Retries, step 6.](https://designed-to-scale.vercel.app/#/timeouts-retries/6){.external target="_blank"}
+:::::
+
+# What this toy leaves out
+
+- **Callers are not all the same.** Real systems have several layers of callers, each with its own retries; three layers of three retries is up to 64 attempts per click. Retry at one layer only.
+- **A retry budget.** Instead of "three retries per request", many systems allow retries up to 10% of the traffic, which caps the storm whatever happens.
+- **Idempotency.** We counted requests, not money. A retried payment without an idempotency key can charge twice; see the [article](timeouts-and-retries.qmd).
+- **Recovery is gradual.** Real services come back slowly (cold caches, connection pools filling), and a breaker that closes all at once can knock them over again; half-open trials help.
+
+::: {.callout-note}
+# Real example: the same policies in Resilience4j
+
+The three steps of this lab map one to one onto Resilience4j settings in a Spring Boot service (the full example is in the [article](timeouts-and-retries.qmd)):
+
+~~~yaml
+resilience4j:
+  retry:
+    instances:
+      payments:
+        max-attempts: 3                     # Step 1: few attempts
+        wait-duration: 100ms
+        enable-exponential-backoff: true    # Step 2: backoff...
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true        # ...with jitter
+  circuitbreaker:
+    instances:
+      payments:
+        minimum-number-of-calls: 20         # Step 3: judge after 20 calls
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5s     # trial call every 5 s
+        permitted-number-of-calls-in-half-open-state: 1
+~~~
+
+To see it for real, run a small payments service that sleeps for 30 seconds when a flag is set, call it from a load script, and watch `resilience4j_circuitbreaker_state` in the Actuator metrics while you flip the flag; see [Observability](observability.qmd). The sister wiki's [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} is a good base for both services.
+:::
+
+# FAQ
+
+**Full jitter or "equal jitter"?** Full jitter (a random wait from zero to the backoff) spreads load best; equal jitter (half fixed, half random) guarantees a minimum wait. Both are far better than none.
+
+**How many retries?** Usually two or three, at one layer, with a retry budget on top. More retries mostly add load.
+
+**Should the breaker open on slow calls too?** Yes: a service answering in 10 seconds is nearly as bad as one that is down. Resilience4j can count slow calls as failures.
+
+**What if the caller is a user's browser?** The same rules apply in the frontend: backoff with jitter, and respect `Retry-After`. Thousands of browsers retrying together are the classic thundering herd.
 
 # See also
 
-- [Timeouts and retries](timeouts-and-retries.qmd)
-- [System Design: Labs](labs.qmd)
+- [Timeouts and retries](timeouts-and-retries.qmd), the article behind this lab.
+- [Lab#SD05-1: Rate limiting](sd05-1.qmd), the limiter that sends the 429s.
+- [Message queues](message-queues.qmd), where "payment pending" waits.
+- [Redundancy and failover](redundancy-and-failover.qmd), when a service is down for longer.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: building the services to test against.
+- [Spring Boot: fundamentals](https://albertprofe.dev/springboot/boot-what-basics.html){.external target="_blank"}: Actuator, where the breaker's state shows up.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running both services locally.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: why calls between services multiply.
+
+**Elsewhere**
+
+- [Designed to Scale: Timeouts & Retries](https://designed-to-scale.vercel.app/#/timeouts-retries/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [AWS Architecture Blog: Exponential backoff and jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/){.external target="_blank"}.
+- [AWS Builders' Library: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/){.external target="_blank"}.
+- [Resilience4j: CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

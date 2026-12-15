@@ -1,22 +1,325 @@
 ---
 title: "REST, RPC and GraphQL"
 subtitle: "Three ways for programs to ask each other for things"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/apis-hero-light.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 4: GraphQL; the phone sends one query to a GraphQL endpoint, which fetches the parts from the Users and Posts services and returns one response, three round trips become one and 48 KB becomes 3 KB." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/apis-hero-dark.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 4: GraphQL; the phone sends one query to a GraphQL endpoint, which fetches the parts from the Users and Posts services and returns one response, three round trips become one and 48 KB becomes 3 KB." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Resources, remote calls and queries.
-- What each costs a client on a slow network.
-- ML link: a prediction API and streaming responses.
+::: {.shot-credit}
+Diagram: [Designed to Scale, REST, RPC & GraphQL](https://designed-to-scale.vercel.app/#/apis/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# Programs need a contract
+
+A mobile app shows a profile: the name, the avatar, the last three posts and the number of followers. The data lives on the servers, so the app has to ask for it. An **API** is the agreed way to ask: which addresses exist, what to send, and what comes back. It is a contract between two programs written by different people, often in different years.
+
+There are three common styles of contract, and most real systems use more than one: **REST** for public and simple APIs, **GraphQL** when many different screens need different shapes of the same data, and **RPC** (today usually gRPC) between services inside the data centre.
+
+::: {.callout-tip}
+# Everyday example
+
+A restaurant. With REST you order from the menu, one dish at a time, each with its own number. With GraphQL you hand the waiter a note: "the soup, but only half, and the dessert without cream". With RPC you are the chef shouting to the next station in the kitchen, in the kitchen's own short words. Same food, three ways of asking.
+:::
+
+# REST: resources and verbs
+
+REST treats data as **resources** with addresses (`/users/42`, `/users/42/posts`) and uses the HTTP verbs on them: `GET` to read, `POST` to create, `PUT` or `PATCH` to update, `DELETE` to remove. The answer carries a status code (`200`, `201`, `404`) and usually JSON.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/apis-rest-light.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 2: REST; data as resources with addresses such as /users/42 and /users/42/posts, read and changed with the HTTP verbs GET, POST, PUT, PATCH and DELETE." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/apis-rest-dark.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 2: REST; data as resources with addresses such as /users/42 and /users/42/posts, read and changed with the HTTP verbs GET, POST, PUT, PATCH and DELETE." .lightbox width="100%"}
+:::
+
+Resources with addresses, verbs on them. See the three calls of a profile screen. [REST, RPC & GraphQL, step 2.](https://designed-to-scale.vercel.app/#/apis/2){.external target="_blank"}
+:::::
+
+It is simple, every tool understands it, and a `GET` answer can be **cached** by the browser and by a [CDN](content-delivery.qmd) because the address says exactly what it is. That is why most public APIs are REST.
+
+The weakness shows on a phone. The profile screen needs three calls (the user, the posts, the follower count), often one after another because one needs an id from the previous answer, and each round trip on a mobile network costs about 100 ms. Each endpoint also returns the whole object, fields the screen never shows. The lesson's numbers: three round trips and 48 KB for a screen that uses 3 KB.
+
+# GraphQL: ask for exactly what you need
+
+With GraphQL the client sends **one query** that describes the shape it wants. A GraphQL server, often in front of several services, fetches each part and returns just those fields:
+
+~~~graphql
+query Profile {
+  user(id: 42) {
+    name
+    avatarUrl
+    followers { totalCount }
+    posts(last: 3) { title createdAt }
+  }
+}
+~~~
+
+One round trip, 3 KB. It shines when many clients (iOS, Android, web, TV) each need slightly different data from the same backend, and the backend team does not want a new endpoint for every screen.
+
+The price is on the server. A client can ask for anything the schema allows, including followers of followers of followers with all their posts, and one innocent query can melt a service. Production GraphQL needs **depth and cost limits**, and often a list of approved (persisted) queries. And because queries usually go as a `POST` to one URL, ordinary HTTP caches cannot help without extra work.
+
+# Inside the data centre: RPC
+
+Behind the API, services call each other all the time. Here the usual choice is **RPC**, remote procedure call: calling a function on another machine as if it were local. Today that mostly means **gRPC**: the contract is a typed schema in Protocol Buffers, code for both sides is generated from it, messages are compact binary over HTTP/2, and calls can stream in both directions.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/apis-rpc-light.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 6: RPC inside the data centre; services call each other with gRPC, a typed Protocol Buffers contract, generated code on both sides and compact binary messages over HTTP/2." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/apis-rpc-dark.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 6: RPC inside the data centre; services call each other with gRPC, a typed Protocol Buffers contract, generated code on both sides and compact binary messages over HTTP/2." .lightbox width="100%"}
+:::
+
+Typed calls between services, compact and fast. Follow a call inside the data centre. [REST, RPC & GraphQL, step 6.](https://designed-to-scale.vercel.app/#/apis/6){.external target="_blank"}
+:::::
+
+~~~protobuf
+syntax = "proto3";
+
+service Profiles {
+  rpc GetProfile (ProfileRequest) returns (Profile);
+}
+
+message ProfileRequest { int64 user_id = 1; }
+message Profile {
+  string name = 1;
+  string avatar_url = 2;
+  int64 followers = 3;
+}
+~~~
+
+It is fast and strict: a field of the wrong type does not compile. It is a poor fit for browsers, which cannot speak gRPC directly, so it stays inside.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    PH["Phone app"] -- "GraphQL query" --> GW["API gateway"]
+    WEB["Partner"] -- "REST, cached" --> GW
+    GW -- "gRPC" --> U["Users service"]
+    GW -- "gRPC" --> P["Posts service"]
+    P -- "gRPC" --> F["Followers service"]
+```
+
+They mix happily: REST or GraphQL at the edge for clients, gRPC between services inside.
+
+| Style | Best for | Watch out for | Typical place |
+|---|---|---|---|
+| REST | Public APIs, simple CRUD, caching | Many calls per screen, whole objects | The edge, partners |
+| GraphQL | Many clients with different screens | Expensive queries, harder caching | The edge, mobile backends |
+| gRPC | Service-to-service calls | Not for browsers, binary to debug | Inside the data centre |
+
+# Two cases from real life
+
+**A list with two million items.** A celebrity has two million followers. Nobody returns that in one answer: APIs return lists in **pages**. `?offset=40000&limit=20` looks simple, but the database still walks past 40,000 rows to find the page, and if someone follows meanwhile, items shift between pages. A **cursor** says "the 20 after this one": `?after=f_88213&limit=20`. Each page costs the same, however deep, and nothing is skipped or repeated.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/apis-pages-light.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 7: paging a list of two million followers; offset paging walks past every earlier row, a cursor asks for the items after the last one seen and costs the same on every page." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/apis-pages-dark.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 7: paging a list of two million followers; offset paging walks past every earlier row, a cursor asks for the items after the last one seen and costs the same on every page." .lightbox width="100%"}
+:::
+
+Offset or cursor. See what the database walks for a deep page. [REST, RPC & GraphQL, step 7.](https://designed-to-scale.vercel.app/#/apis/7){.external target="_blank"}
+:::::
+
+**Renaming a field breaks old apps.** A tidy-up renames `name` to `display_name`. The new app is fine, but millions of phones still run last year's version, and their profile screens crash. Mobile apps cannot be forced to update, so APIs change **additively**: add the new field, keep the old one, mark it deprecated, and remove it only when the traffic that reads it has gone. When a real break is unavoidable, it gets a new version (`/v2/`) and both live side by side for a while.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/apis-versions-light.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 8: renaming a field breaks old apps; last year's app still reads name after the server renamed it display_name, so APIs add fields and keep the old ones." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/apis-versions-dark.webp){fig-alt="The Designed to Scale lesson REST, RPC & GraphQL at step 8: renaming a field breaks old apps; last year's app still reads name after the server renamed it display_name, so APIs add fields and keep the old ones." .lightbox width="100%"}
+:::
+
+Old phones keep old code. Watch a rename break them. [REST, RPC & GraphQL, step 8.](https://designed-to-scale.vercel.app/#/apis/8){.external target="_blank"}
+:::::
+
+# ML link: a prediction API, and tokens as they come
+
+A model behind an API is just another API. A prediction endpoint is usually REST (`POST /predict` with JSON in and out), and the same rules apply: version it, never rename fields, and page long results. Between the gateway and the model servers, many teams use gRPC, which is what NVIDIA Triton and TensorFlow Serving speak.
+
+Language models add one twist: the answer takes seconds, and users want to see it as it is written. The API answers with **server-sent events**, one small event per group of tokens, on a response that stays open until the last one. That is the subject of [real-time updates](real-time-updates.qmd), and the client side is in [Calling a model from code](../aidev/calling-a-model-from-code.qmd).
+
+::: {.callout-note}
+# Real example: one Spring Boot service, three styles
+
+A REST controller, with paging by cursor:
+
+~~~java
+@RestController
+@RequestMapping("/api/v1/users")
+public class UserController {
+
+    @GetMapping("/{id}")
+    public UserDto user(@PathVariable long id) {
+        return users.find(id);
+    }
+
+    @GetMapping("/{id}/followers")
+    public CursorPage<FollowerDto> followers(@PathVariable long id,
+                                       @RequestParam(required = false) String after,
+                                       @RequestParam(defaultValue = "20") int limit) {
+        return followers.after(id, after, Math.min(limit, 100));   // items + nextCursor, page size capped
+    }
+}
+~~~
+
+The same data as GraphQL with Spring for GraphQL: a schema in `src/main/resources/graphql/schema.graphqls` and a controller that maps it:
+
+~~~java
+@Controller
+public class ProfileGraphQlController {
+
+    @QueryMapping
+    public User user(@Argument long id) { return users.find(id); }
+
+    @SchemaMapping(typeName = "User")
+    public List<Post> posts(User user, @Argument int last) { return posts.latest(user.id(), last); }
+}
+~~~
+
+~~~properties
+spring.graphql.path=/graphql
+# in production, do not hand the full schema to anyone who asks
+spring.graphql.schema.introspection.enabled=false
+~~~
+
+A query depth limit is one bean (`MaxQueryDepthInstrumentation` from graphql-java). And for a gRPC client between services, the generated stub is called like a local method, with a deadline:
+
+~~~java
+Profile p = profilesStub
+        .withDeadlineAfter(300, TimeUnit.MILLISECONDS)
+        .getProfile(ProfileRequest.newBuilder().setUserId(42).build());
+~~~
+
+The sister wiki builds REST APIs step by step in [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} and [Lab#SB03-1: APIs & cloud](https://albertprofe.dev/springboot/sblab3.html){.external target="_blank"}, and describes the styles in [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}, [Network: graphQL](https://albertprofe.dev/devops/devops-network-graphql.html){.external target="_blank"} and [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"}.
+:::
+
+![](../images/sysdesign/sister-api-protocols.webp){fig-alt="API protocols compared, a ByteByteGo poster: REST, GraphQL, gRPC, SOAP, WebSocket, webhooks, MQTT and AMQP, with when each one is used." .lightbox width="60%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}
+:::
+
+The sister wiki's poster puts the three styles of this page next to the ones that push data instead of being asked: WebSocket and webhooks, which come back in [real-time updates](real-time-updates.qmd) and [pub/sub and events](pubsub-and-events.qmd).
+
+# Try it: round trips and pages
+
+The profile screen with three REST calls, one tailored endpoint and one GraphQL query; then the rows the database walks for one page of a two-million list, with offset and with a cursor.
+
+::: {.code-unit #ex-sd05-1 data-id="Ex#SD05-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Round trips per screen, and offset against cursor paging</div>
+<div class="code-unit-tags"><span class="code-unit-tag">REST</span> <span class="code-unit-tag">GraphQL</span> <span class="code-unit-tag">paging</span></div>
+</div>
+
+[Ex#SD05-1](#ex-sd05-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# One profile screen: name, avatar, last three posts, follower count.
+RTT = 100          # ms for one round trip on a phone network
+SERVER = 20        # ms of server work per call
+
+def screen(calls, kb):
+    # calls made one after another, because each needs an id from the last
+    return calls * (RTT + SERVER), kb
+
+rows = [
+    ("REST, three calls",       *screen(3, 48)),
+    ("REST, one BFF endpoint",  *screen(1, 6)),
+    ("GraphQL, one query",      *screen(1, 3)),
+]
+print(f"{'style':<24} {'wait':>7} {'data':>7}")
+for name, ms, kb in rows:
+    print(f"{name:<24} {ms:>5} ms {kb:>4} KB")
+
+# Paging a list of 2,000,000 followers, 20 per page.
+print("\nRows the database walks to serve one page:")
+print(f"{'page':>8} {'offset paging':>14} {'cursor paging':>14}")
+for page in [1, 100, 2_000, 50_000]:
+    offset = (page - 1) * 20
+    print(f"{page:>8,} {offset + 20:>14,} {20:>14,}")
+```
+:::
+
+On a phone, the number of round trips matters more than the size of each answer: three calls in a row cost three times the wait, whatever the server does. A single tailored REST endpoint (a "backend for frontend") gets the same wait as GraphQL; GraphQL saves you writing one for every screen. And offset paging gets slower with every page, while a cursor stays at 20 rows. Change `RTT` to 30 ms (a good office network) and see how much smaller the difference becomes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| API | A contract between programs | Design it, document it, keep it |
+| REST | Resources plus HTTP verbs | Default for public APIs; cache the GETs |
+| GraphQL | One query, exactly the fields | Many clients; add depth and cost limits |
+| gRPC | Typed, fast calls between services | Inside the data centre |
+| Paging | Lists come in pages | Cursors, not deep offsets |
+| Evolution | Old clients live for years | Add fields, never rename; version real breaks |
+
+# Questions people ask
+
+**Is GraphQL a replacement for REST?** No. It is a better fit when many clients need different shapes of the same data. For a simple public API, REST is easier to cache, to document and to secure.
+
+**Why not use gRPC everywhere?** Browsers cannot call it directly, and binary messages are harder to inspect by hand. It is excellent between services you own.
+
+**What status code for "too many requests"?** `429`, with a `Retry-After` header. That is the subject of [rate limiting](rate-limiting.qmd).
+
+**Should a write be safe to repeat?** Yes, whenever a client might retry it. `PUT` and `DELETE` are meant to be idempotent; for a `POST` that charges money, send an idempotency key, see [timeouts and retries](timeouts-and-retries.qmd).
 
 # See also
 
-- [Real-time updates](real-time-updates.qmd)
-- [Calling a model from code](../aidev/calling-a-model-from-code.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Message queues](message-queues.qmd), the next page: when the answer can wait.
+- [Real-time updates](real-time-updates.qmd), when the server must speak first.
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), the gateway in front of the services.
+- [Calling a model from code](../aidev/calling-a-model-from-code.qmd), the client side of a model API.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: controllers, HTTP messages and status codes.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}, [Network: graphQL](https://albertprofe.dev/devops/devops-network-graphql.html){.external target="_blank"} and [Network: gRPC](https://albertprofe.dev/devops/devops-network-grpc.html){.external target="_blank"}.
+- [Network Protocols](https://albertprofe.dev/devops/devops-network-protocols.html){.external target="_blank"}: the poster above and a roadmap of API styles.
+- [Lab#SB03-1: APIs & cloud](https://albertprofe.dev/springboot/sblab3.html){.external target="_blank"}: a Spring Boot API, step by step.
+
+**Elsewhere**
+
+- [Designed to Scale: REST, RPC & GraphQL](https://designed-to-scale.vercel.app/#/apis/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Rest API Design](https://www.vidya-bodha.com/articles/rest-api-design){.external target="_blank"}.
+- [GraphQL: Learn](https://graphql.org/learn/){.external target="_blank"} and [Spring for GraphQL](https://docs.spring.io/spring-graphql/reference/){.external target="_blank"}.
+- [gRPC: Introduction](https://grpc.io/docs/what-is-grpc/introduction/){.external target="_blank"}.
+- [Google API design guide](https://cloud.google.com/apis/design){.external target="_blank"}, on resources, versions and compatibility.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

@@ -1,23 +1,314 @@
 ---
 title: "Rate limiting"
 subtitle: "A fair budget for every client"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/rate-hero-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 3: the token bucket; each client has a bucket of up to 10 tokens refilled at 10 per second, every request takes one, a real user's bucket stays mostly full while the runaway script's is always empty and gets 429." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/rate-hero-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 3: the token bucket; each client has a bucket of up to 10 tokens refilled at 10 per second, every request takes one, a real user's bucket stays mostly full while the runaway script's is always empty and gets 429." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Token bucket, leaky bucket, fixed and sliding windows.
-- Where the limiter sits.
-- ML link: per-key limits on a model API, and tokens per minute.
-- A small runnable comparison of token bucket and sliding window.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Rate Limiting](https://designed-to-scale.vercel.app/#/rate-limiting/3){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One script, everyone suffers
+
+A customer's script has a bug: it calls your API in a tight loop, 5,000 requests a second. The API servers spend almost all their time on it, and real users' requests queue behind the flood and time out. Nobody attacked you; one client simply took more than its share. Shared capacity needs a **fairness rule**, and without one, the noisiest client wins.
+
+::: {.callout-tip}
+# Everyday example
+
+A school photocopier with a code for each teacher and a monthly allowance. Most teachers never notice the limit. The one who tries to print 3,000 pages the morning of an exam is stopped at their allowance, and everyone else can still make their copies. The allowance is not a punishment; it is what keeps the machine available for all.
+:::
+
+# A rate limiter at the front door
+
+Put a **rate limiter** in the gateway in front of the API. Each client, identified by API key, user id or IP address, gets a budget, say 10 requests per second. Requests within budget pass through. The rest are rejected **immediately** with `429 Too Many Requests`, before they cost the API anything: the gateway answers in microseconds, and the application servers never see the flood.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-front-door-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 2: a rate limiter at the front door; the gateway checks each client's budget, lets requests within it through, and answers the rest with 429 before they reach the API." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-front-door-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 2: a rate limiter at the front door; the gateway checks each client's budget, lets requests within it through, and answers the rest with 429 before they reach the API." .lightbox width="100%"}
+:::
+
+Rejected at the door, before they cost anything. Watch the 429s. [Rate Limiting, step 2.](https://designed-to-scale.vercel.app/#/rate-limiting/2){.external target="_blank"}
+:::::
+
+# How it counts: the token bucket
+
+The most common algorithm is the **token bucket**. Each client has a bucket holding up to 10 tokens, refilled at 10 per second. Every request takes a token; an empty bucket means `429`. A real user's bucket stays mostly full. The script empties its bucket at once and stays empty. Two numbers, two jobs: the **bucket size** allows short bursts (a page that loads twelve things at once), and the **refill rate** caps the long-run average.
+
+The other common algorithms count requests in **windows**:
+
+- A **fixed window** counts requests per calendar minute and resets at :00. It is easy, but a client can send a full minute's budget at 12:00:59 and another at 12:01:00: double the limit in two seconds.
+- A **sliding window** counts the last 60 seconds at every moment, exactly (a log of timestamps) or approximately (this minute's count plus a weighted share of the last one). It smooths the edge.
+- A **leaky bucket** lets requests out at a steady rate, whatever arrives, which suits a fragile partner API that must never see bursts.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-windows-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 4: windows against buckets; a fixed window lets a client send a full minute's budget just before and just after the minute changes, while a sliding window or a token bucket smooths that edge." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-windows-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 4: windows against buckets; a fixed window lets a client send a full minute's budget just before and just after the minute changes, while a sliding window or a token bucket smooths that edge." .lightbox width="100%"}
+:::
+
+Twice the limit in two seconds. See the edge of the window. [Rate Limiting, step 4.](https://designed-to-scale.vercel.app/#/rate-limiting/4){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    C["Client request"] --> G{"Tokens left for this key?"}
+    G -- "yes, take one" --> API["API servers"]
+    G -- "no" --> R["429 Too Many Requests, Retry-After"]
+    G -.-|"shared counter"| RD[("Redis")]
+```
+
+| Algorithm | Allows bursts | Memory per client | Edge effect | Typical use |
+|---|---|---|---|---|
+| Fixed window | Up to 2x at the boundary | One counter | Yes | Simple quotas |
+| Sliding window log | No | One timestamp per request | No | Exact, small limits |
+| Sliding window counter | A little | Two counters | Small | Gateways at scale |
+| Token bucket | Yes, up to the bucket size | Tokens and a time | No | Most APIs |
+| Leaky bucket | No, steady outflow | A queue | No | Protecting a fragile partner |
+
+# Many gateways, one budget
+
+One gateway is not enough, so you run several behind a [load balancer](load-balancing.qmd). If each counts on its own, a client spread across 10 gateways gets **10 times** its limit. So the gateways keep the counters in a **shared, fast store**, usually Redis: each request does an atomic increment and checks the total. That adds about a millisecond per request. Some systems trade a little accuracy for speed by counting locally and synchronising every second.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-shared-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 5: many gateways, one budget; with local counters a client spread over several gateways gets several times its limit, so the gateways share counters in a fast store such as Redis." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-shared-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 5: many gateways, one budget; with local counters a client spread over several gateways gets several times its limit, so the gateways share counters in a fast store such as Redis." .lightbox width="100%"}
+:::
+
+Ten gateways, ten budgets, unless they share one. Watch the counters. [Rate Limiting, step 5.](https://designed-to-scale.vercel.app/#/rate-limiting/5){.external target="_blank"}
+:::::
+
+# Tell clients how to behave
+
+A good `429` says when to come back: a `Retry-After: 30` header, plus headers that show the limit and what is left. Well-behaved clients slow down and retry later, and the script's owner can see what happened and fix their loop. Publish the limits in the API documentation, and offer higher tiers for customers who genuinely need more.
+
+~~~http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+RateLimit-Limit: 600
+RateLimit-Remaining: 0
+RateLimit-Reset: 30
+~~~
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-headers-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 6: tell clients how to behave; the 429 carries a Retry-After header and the remaining budget, the client slows down, and the script's owner fixes the loop." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-headers-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 6: tell clients how to behave; the 429 carries a Retry-After header and the remaining budget, the client slows down, and the script's owner fixes the loop." .lightbox width="100%"}
+:::
+
+A 429 that says when to come back. See the client slow down. [Rate Limiting, step 6.](https://designed-to-scale.vercel.app/#/rate-limiting/6){.external target="_blank"}
+:::::
+
+# Two cases from real life
+
+**One customer's 10,000 users.** You sell your API to companies. One customer runs a nightly import with 10,000 well-behaved users, each under their personal limit, together using 70% of your capacity, and every other customer slows down every night. Per-user limits cannot see this. Add limits **per tenant** (customer account), sized by their plan, on top of per-user limits. Limits are layered: per user, per tenant, per endpoint, and a global one.
+
+**Launch day.** Rate limits stop one client hogging capacity. On launch day everyone arrives at once, each within their limit, and the total is still more than you can serve. Then **load shedding** decides what to drop: background work such as prefetching, recommendations and analytics is rejected first, so that logins and checkouts keep working. Failing some requests on purpose beats failing all of them by accident.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/rate-shed-light.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 8: when everyone spikes, shed load; background requests such as prefetching, recommendations and analytics are rejected first so that logins and checkouts keep working." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/rate-shed-dark.webp){fig-alt="The Designed to Scale lesson Rate Limiting at step 8: when everyone spikes, shed load; background requests such as prefetching, recommendations and analytics are rejected first so that logins and checkouts keep working." .lightbox width="100%"}
+:::
+
+Drop the least important first. Watch checkouts survive. [Rate Limiting, step 8.](https://designed-to-scale.vercel.app/#/rate-limiting/8){.external target="_blank"}
+:::::
+
+# ML link: tokens per minute
+
+Model APIs are rate limited on two budgets at once: **requests per minute** and **tokens per minute**, because one request with a 100,000-token prompt costs as much GPU time as a thousand small ones. A gateway in front of your own models should do the same, and count tokens, not only requests: estimate the prompt's tokens before the call, take them from the bucket, and settle the difference when the answer's length is known. Per-key and per-tenant limits keep one runaway agent loop, which can send thousands of calls in minutes, from spending the month's budget. The developer's side of this, limits as a guardrail and as a cost control, is in [Guardrails and safety](../aidev/guardrails-and-safety.qmd) and [Inference economics and AI gateways](../aidev/inference-economics-and-ai-gateway.qmd).
+
+::: {.callout-note}
+# Real example: limits in Spring Cloud Gateway and in a service
+
+Spring Cloud Gateway has a token bucket built in, with the counters in Redis so that every gateway shares them:
+
+~~~yaml
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: orders
+          uri: http://orders:8080
+          predicates:
+            - Path=/api/orders/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10     # tokens per second
+                redis-rate-limiter.burstCapacity: 20     # bucket size
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@apiKeyResolver}"
+~~~
+
+~~~java
+@Bean
+KeyResolver apiKeyResolver() {   // one bucket per API key
+    return exchange -> Mono.justOrEmpty(exchange.getRequest().getHeaders().getFirst("X-Api-Key"))
+            .defaultIfEmpty("anonymous");
+}
+~~~
+
+Inside a single service, Bucket4j gives the same bucket in a few lines, for example in a filter:
+
+~~~java
+Bucket bucket = Bucket.builder()
+        .addLimit(Bandwidth.builder().capacity(20).refillGreedy(10, Duration.ofSeconds(1)).build())
+        .build();
+
+if (!bucket.tryConsume(1)) {
+    response.setStatus(429);
+    response.setHeader("Retry-After", "1");
+    return;
+}
+~~~
+
+The status codes, including `429` and `503`, are on the poster below from [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} on the sister wiki.
+:::
+
+![](../images/sysdesign/sister-http-status.webp){fig-alt="HTTP status codes poster: 1xx information, 2xx success, 3xx redirection, 4xx client errors including 429 Too Many Requests, and 5xx server errors including 503 Service Unavailable." .lightbox width="45%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}
+:::
+
+Two lines on the poster matter on this page: `429 Too Many Requests`, the client asked too often, and `503 Service Unavailable`, the server is shedding load. Both tell a good client to slow down and try later.
+
+# Try it: a token bucket
+
+Ten tokens, refilled at ten per second. A real user making three requests a second, a page that loads twelve things at once, and a runaway script at 5,000 requests a second, for ten seconds each.
+
+::: {.code-unit #ex-sd06-2 data-id="Ex#SD06-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A token bucket: a user, a burst and a runaway script</div>
+<div class="code-unit-tags"><span class="code-unit-tag">rate limiting</span> <span class="code-unit-tag">token bucket</span> <span class="code-unit-tag">429</span></div>
+</div>
+
+[Ex#SD06-2](#ex-sd06-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A token bucket: 10 tokens, refilled at 10 per second. One real user and one runaway script.
+import random
+random.seed(5)
+
+class Bucket:
+    def __init__(self, size=10, refill=10.0):
+        self.size, self.refill, self.tokens, self.last = size, refill, float(size), 0.0
+    def allow(self, t):
+        self.tokens = min(self.size, self.tokens + (t - self.last) * self.refill)
+        self.last = t
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return True
+        return False
+
+def run(times):
+    b = Bucket()
+    ok = sum(b.allow(t) for t in times)
+    return ok, len(times) - ok
+
+user = sorted(random.uniform(0, 10) for _ in range(30))                 # 3 requests/s, bursty
+burst = sorted(random.uniform(4, 4.3) for _ in range(12))      # page load: 12 at once
+script = [i / 5000 for i in range(50_000)]                              # 5,000 requests/s for 10 s
+
+for name, times in [("real user (3/s)", user), ("page load burst (12 at once)", burst), ("runaway script (5,000/s)", script)]:
+    ok, rejected = run(times)
+    print(f"{name:<30} allowed {ok:>6,}  rejected with 429 {rejected:>7,}")
+print("\nThe user never notices. The burst passes too: the bucket holds 10 and refills while it arrives.")
+print("The script gets the full bucket once, then 10 per second, about 110 in 10 s, and nothing more.")
+```
+:::
+
+The user never sees a `429`, and neither does the burst of twelve: the bucket holds ten and refills a little while the burst arrives. The script gets the full bucket once and then ten per second, about 110 requests in ten seconds out of 50,000; the other 49,891 are turned away at the door. Change the bucket size to 2 and see the burst start to fail; that is the knob that decides how bursty a well-behaved client may be. The lab [Lab#SD05-1](sd05-1.qmd) compares the token bucket with windows.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Rate limit | A fair budget per client | Key it by API key, user or tenant |
+| Token bucket | Bursts up to the size, average at the refill rate | The default algorithm |
+| Windows | Count per period | Sliding, not fixed, to avoid the edge |
+| Shared counters | Many gateways, one budget | Redis, an atomic increment |
+| Good 429s | Tell the client when to return | Retry-After and limit headers |
+| Load shedding | Drop the least important first | Protect logins and checkouts |
+
+# Questions people ask
+
+**Where should the limiter sit?** At the edge, in the API gateway, so that rejected requests cost nothing. Services can add their own limits for what they call, to protect their dependencies.
+
+**By IP address or by key?** By key or user when you have one: many users can share one IP (an office, a mobile network). By IP for anonymous traffic and login pages.
+
+**Is a rate limiter a defence against attacks?** Against clumsy ones and against abuse of a login form, yes. A large distributed attack needs protection in front of you, from the CDN or the cloud provider.
+
+**What should the client do with a 429?** Wait for `Retry-After`, then retry, with backoff and jitter, as in [timeouts and retries](timeouts-and-retries.qmd).
 
 # See also
 
-- [Lab#SD05-1: Rate limiting](sd05-1.qmd)
-- [Guardrails and safety](../aidev/guardrails-and-safety.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Redundancy and failover](redundancy-and-failover.qmd), the previous page: when parts fail.
+- [Timeouts and retries](timeouts-and-retries.qmd), the next page: the caller's side of a 429.
+- [Lab#SD05-1: Rate limiting](sd05-1.qmd).
+- [Service discovery and gateways](service-discovery-and-gateways.qmd), the gateway where limits live.
+- [Guardrails and safety](../aidev/guardrails-and-safety.qmd), limits on model calls.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: status codes and the poster above.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: designing an API that clients can use well.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: Redis, where shared counters live.
+- [General Vocabulary](https://albertprofe.dev/learning/learning-vocab-general.html){.external target="_blank"}: rate limiting among the terms.
+
+**Elsewhere**
+
+- [Designed to Scale: Rate Limiting](https://designed-to-scale.vercel.app/#/rate-limiting/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Design A Rate Limiter](https://www.vidya-bodha.com/articles/design-a-rate-limiter){.external target="_blank"}.
+- [Spring Cloud Gateway: RequestRateLimiter](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/gatewayfilter-factories/requestratelimiter-factory.html){.external target="_blank"}.
+- [Bucket4j](https://bucket4j.com/){.external target="_blank"}.
+- [Stripe: Scaling your API with rate limiters](https://stripe.com/blog/rate-limiters){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+Images from our sister wiki: [albertprofe.dev](https://albertprofe.dev){.external target="_blank"}, linked under each image.
+:::

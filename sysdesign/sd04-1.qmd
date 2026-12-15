@@ -1,27 +1,281 @@
 ---
 title: "Lab#SD04-1: A message queue absorbing a traffic spike"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD04-1: A message queue absorbing a traffic spike**
 
-This page is a placeholder: the planned outline, not the lab yet.
+A spike of work arrives, ten times the normal rate for ten seconds. We first think about what a queue can and cannot do, then measure it in the browser: what fails without a queue, how long jobs wait with one, and what happens when the arrivals stay above capacity for hours.
+
+The article that goes with this lab is [Message queues](message-queues.qmd), with [Pub/Sub and events](pubsub-and-events.qmd) next to it. The cells are plain Python, with no randomness: results repeat, and nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Turn a spike of work into a backlog that workers drain.
+## What does a queue change?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+Without a queue, work must be done when it arrives, so capacity has to match the **peak**. With a queue, work can wait, so capacity only has to match the **average**, and the difference shows up as **waiting time**. That is the whole trade: a queue swaps failures for delay.
 
-# Steps
+It cannot swap forever. If arrivals stay above what the workers finish, the backlog grows without end. A queue buys time, not capacity.
 
-1. Send a spike of requests straight to workers and see what fails.
-2. Put a queue in front and watch the backlog grow and drain.
-3. Change the number of workers.
+::: {.callout-tip}
+# Everyday example
+
+The supermarket on Saturday morning. Five tills, and a coach full of shoppers arrives at once. Nobody is sent home: a line forms, and the tills work through it at their usual pace. If a coach arrived every five minutes all day, though, the line would reach the car park by lunchtime, and only more tills would help.
+:::
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/queues-hero-light.webp){fig-alt="The Designed to Scale lesson Message Queues at step 3: a spike becomes a backlog; uploads jump tenfold, the web tier only enqueues and stays fast, and the jobs wait in the queue while the workers keep a steady pace." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/queues-hero-dark.webp){fig-alt="The Designed to Scale lesson Message Queues at step 3: a spike becomes a backlog; uploads jump tenfold, the web tier only enqueues and stays fast, and the jobs wait in the queue while the workers keep a steady pace." .lightbox width="100%"}
+:::
+
+Uploads times ten; the web tier stays fast. Watch the backlog form. [Message Queues, step 3.](https://designed-to-scale.vercel.app/#/queues/3){.external target="_blank"}
+:::::
+
+## What should we measure?
+
+Three numbers tell the story of a queue: the **peak backlog** (how many jobs wait at the worst moment), the **wait** of a job, as percentiles (p50 and p99, as on [latency and throughput](latency-and-throughput.qmd)), and the **time to drain** (when the backlog is empty again).
+
+Before you run anything, predict:
+
+1. Workers that finish 100 jobs a second, a normal load of 60 a second, and a spike of 400 a second for 10 seconds. Without a queue, what share of all requests fails in that minute: about 10%, 40% or 75%?
+2. With a queue and the same 100 a second, how long does the job that waits longest wait: about 3 s, 30 s or 300 s?
+3. Arrivals 5% above capacity, all day. After six hours, is the oldest job minutes old, or hours?
+
+# Step 1: no queue
+
+The workers can finish 100 jobs a second, and requests go straight to them. Whatever is over 100 in a second fails.
+
+::: {.code-unit #ex-sd04-13 data-id="Ex#SD04-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">No queue: a spike straight into the workers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">queue</span> <span class="code-unit-tag">spike</span> <span class="code-unit-tag">capacity</span></div>
+</div>
+
+[Ex#SD04-13](#ex-sd04-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: no queue. Requests go straight to workers that can finish 100 jobs per second.
+CAPACITY = 100                                   # jobs per second the workers can finish
+arrivals = [60] * 20 + [400] * 10 + [60] * 30    # normal, a 10 s spike, normal again
+
+failed = served = 0
+worst = 0
+for a in arrivals:
+    ok = min(a, CAPACITY)
+    served += ok
+    failed += a - ok
+    worst = max(worst, (a - ok) / a)
+print(f"{sum(arrivals):,} requests in {len(arrivals)} s, a spike of 400/s for 10 s")
+print(f"served {served:,}, failed {failed:,} ({failed / sum(arrivals):.0%} of all requests)")
+print(f"during the spike, {worst:.0%} of requests fail every second")
+print("and the workers sit at 60% busy before and after: capacity wasted, then not enough.")
+```
+:::
+
+3,000 of 7,000 requests fail, 43%, all in ten seconds: three quarters of every spike second. And the same workers are only 60% busy before and after. Capacity sized for the average is wasted most of the time and too small at the peak; sizing it for the peak (400 a second) would mean four times the workers, idle almost always.
+
+# Step 2: a queue in front
+
+Now the web tier only enqueues, and the workers take jobs in order at their pace. We try three worker capacities and measure the backlog, the waits, and when the queue is empty again.
+
+::: {.code-unit #ex-sd04-14 data-id="Ex#SD04-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A queue in front: backlog, waits and time to drain</div>
+<div class="code-unit-tags"><span class="code-unit-tag">backlog</span> <span class="code-unit-tag">percentiles</span> <span class="code-unit-tag">workers</span></div>
+</div>
+
+[Ex#SD04-14](#ex-sd04-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: a queue in front. The web tier only enqueues; workers take jobs in order.
+from collections import deque
+arrivals = [60] * 20 + [400] * 10 + [60] * 90
+
+def run(capacity):
+    q, waits, peak, empty_at = deque(), [], 0, None
+    for t, a in enumerate(arrivals):
+        q.extend([t] * a)
+        for _ in range(min(capacity, len(q))):
+            waits.append(t - q.popleft())
+        peak = max(peak, len(q))
+        if t >= 30 and not q and empty_at is None:
+            empty_at = t
+    waits.sort()
+    p = lambda x: waits[int(x * len(waits)) - 1]
+    return peak, p(0.5), p(0.99), max(waits), empty_at
+
+print(f"{'workers':>8} {'peak backlog':>13} {'p50 wait':>9} {'p99 wait':>9} {'max wait':>9} {'empty at':>9}")
+for cap in [100, 150, 250]:
+    peak, p50, p99, mx, empty = run(cap)
+    print(f"{cap:>6}/s {peak:>13,} {p50:>7} s {p99:>7} s {mx:>7} s {('t=' + str(empty) + ' s') if empty else 'never':>9}")
+print("\nNo request fails at any size. What the workers buy is how long the oldest job waits.")
+```
+:::
+
+Nobody fails at any size. With 100 a second, the backlog peaks at 3,000 jobs, the median job waits 11 seconds and the unlucky ones 30; the queue is empty again at second 104, more than a minute after the spike ended, because the spare capacity is only 40 a second. With 150 the wait at p99 halves, and with 250 the spike barely registers. More workers do not change whether jobs are lost; they change **how long the oldest one waits**.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/queues-workers-light.webp){fig-alt="The Designed to Scale lesson Message Queues at step 4: add workers to drain the backlog; several workers pull from the same queue, so the backlog shrinks faster with each one added." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/queues-workers-dark.webp){fig-alt="The Designed to Scale lesson Message Queues at step 4: add workers to drain the backlog; several workers pull from the same queue, so the backlog shrinks faster with each one added." .lightbox width="100%"}
+:::
+
+More workers on the same queue. Watch it drain faster. [Message Queues, step 4.](https://designed-to-scale.vercel.app/#/queues/4){.external target="_blank"}
+:::::
+
+# Step 3: when the backlog never drains
+
+Arrivals at 105 a second, workers at 100, for six hours. Three answers: a plain queue; autoscaling that adds 10 workers whenever the oldest job is older than 10 minutes; and a queue capped at 50,000 jobs that tells new producers to try later.
+
+::: {.code-unit #ex-sd04-15 data-id="Ex#SD04-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Arrivals above capacity: a plain queue, autoscaling and a cap</div>
+<div class="code-unit-tags"><span class="code-unit-tag">autoscaling</span> <span class="code-unit-tag">queue age</span> <span class="code-unit-tag">backpressure</span></div>
+</div>
+
+[Ex#SD04-15](#ex-sd04-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: when the backlog never drains. Arrivals are 5% above capacity, all day.
+from collections import deque
+ARRIVE, CAPACITY, HOURS = 105, 100, 6
+
+def run(autoscale=False, cap_queue=None):
+    q = deque()                      # batches: [second they arrived, how many]
+    length, workers, rejected, report = 0, CAPACITY, 0, []
+    for t in range(HOURS * 3600):
+        room = ARRIVE if cap_queue is None else max(0, min(ARRIVE, cap_queue - length))
+        rejected += ARRIVE - room    # told "try later", clearly
+        if room:
+            q.append([t, room]); length += room
+        todo = min(workers, length)
+        length -= todo
+        while todo:
+            take = min(todo, q[0][1])
+            q[0][1] -= take; todo -= take
+            if q[0][1] == 0:
+                q.popleft()
+        age = t - q[0][0] if q else 0
+        if autoscale and age > 600 and t % 60 == 0:   # oldest job older than 10 min
+            workers += 10
+        if t % 3600 == 3599:
+            report.append((t // 3600 + 1, length, age, workers))
+    return report, rejected
+
+for label, kw in [("plain queue", {}), ("autoscale on queue age", {"autoscale": True}),
+                  ("queue capped at 50,000", {"cap_queue": 50_000})]:
+    report, rejected = run(**kw)
+    print(label)
+    for h, length, age, w in report:
+        print(f"  after {h} h: backlog {length:>7,}  oldest job {age / 60:5.1f} min  workers {w}")
+    if rejected:
+        print(f"  rejected with 'try later': {rejected:,}")
+```
+:::
+
+The plain queue grows by 18,000 jobs an hour, forever; after six hours the oldest job is 17 minutes old and still getting older. Autoscaling on **age** notices after about three and a half hours, adds ten workers, and the backlog starts to fall. The cap stops the growth at once but turns 58,000 jobs into "try later": honest, and only acceptable if the producers can really retry. Alert on age early, and you get to choose calmly between the last two.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/queues-never-drains-light.webp){fig-alt="The Designed to Scale lesson Message Queues at step 10: when the backlog never drains; arrivals stay above what the workers can finish, the oldest job gets older, an alert fires on its age and the queue is capped with a try-later answer." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/queues-never-drains-dark.webp){fig-alt="The Designed to Scale lesson Message Queues at step 10: when the backlog never drains; arrivals stay above what the workers can finish, the oldest job gets older, an alert fires on its age and the queue is capped with a try-later answer." .lightbox width="100%"}
+:::
+
+Arrivals above capacity, hour after hour. Watch the oldest job age. [Message Queues, step 10.](https://designed-to-scale.vercel.app/#/queues/10){.external target="_blank"}
+:::::
+
+# What this toy leaves out
+
+- **Jobs are not all the same size.** Real transcodes take 5 seconds or 5 minutes; a few long jobs make waits far more uneven than here.
+- **Workers fail.** A crashed worker's job comes back after the visibility timeout, and poison messages go to a dead-letter queue; see [Message queues](message-queues.qmd).
+- **Autoscaling is not instant.** New workers take minutes to start, longer for GPU machines, and scaling down too eagerly makes the backlog bounce.
+- **Producers react.** Clients that get "try later" retry, and if they retry at once they make the flood worse; see [timeouts and retries](timeouts-and-retries.qmd).
+
+::: {.callout-note}
+# Real example: watching queue age in a Spring Boot worker
+
+With RabbitMQ, the worker's concurrency can scale between two bounds by itself, and the age of the oldest message can be measured in the worker and exported as a metric:
+
+~~~java
+@RabbitListener(queues = "transcode", concurrency = "4-32")   // grows under load, up to 32 consumers
+public void handle(TranscodeJob job, @Header("timestamp") Date enqueuedAt) {
+    queueAge.record(Duration.between(enqueuedAt.toInstant(), Instant.now()));
+    transcoder.run(job);
+}
+~~~
+
+~~~java
+Timer queueAge = Timer.builder("transcode.queue.age")
+        .publishPercentiles(0.5, 0.99)
+        .register(meterRegistry);
+~~~
+
+An alert on `transcode_queue_age_seconds{quantile="0.99"} > 600` is the "oldest job older than 10 minutes" rule of Step 3. On Kubernetes, KEDA can scale the worker Deployment on the queue length or age directly. The producer sets the timestamp with `MessageProperties.setTimestamp`; metrics are covered in [Observability](observability.qmd).
+:::
+
+# FAQ
+
+**Is a bigger queue always better?** No. A huge queue hides a capacity problem until jobs are hours old. A cap with a clear "try later" is often kinder than a promise that will be kept too late.
+
+**Why alert on age and not on length?** Length depends on the job size and the number of workers; age is what users feel. Ten thousand jobs that each take a second are fine with a thousand workers and a disaster with ten.
+
+**How many workers do I need?** At least the average arrival rate divided by the rate one worker can finish, plus spare capacity for spikes: Step 2 shows how the spare decides the drain time.
+
+**What if order matters?** Then jobs with the same key must go to the same worker, which limits how much adding workers helps; see partitions in [Message queues](message-queues.qmd).
 
 # See also
 
-- [Message queues](message-queues.qmd)
-- [System Design: Labs](labs.qmd)
+- [Message queues](message-queues.qmd), the article behind this lab.
+- [Pub/Sub and events](pubsub-and-events.qmd), one message to many readers.
+- [Lab#SD01-1: Latency percentiles and a queue](sd01-1.qmd), queueing from the start.
+- [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd), adding workers.
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: scaling out with workers and queues.
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: running and scaling worker Deployments.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: SQS and autoscaling groups.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running RabbitMQ locally to try the real thing.
+
+**Elsewhere**
+
+- [Designed to Scale: Message Queues](https://designed-to-scale.vercel.app/#/queues/1){.external target="_blank"}, the interactive lesson behind the crops.
+- [Vidya: Design A Distributed Message Queue](https://www.vidya-bodha.com/articles/design-a-distributed-message-queue){.external target="_blank"}.
+- [KEDA: RabbitMQ scaler](https://keda.sh/docs/latest/scalers/rabbitmq-queue/){.external target="_blank"}.
+- [Little's law](https://en.wikipedia.org/wiki/Little%27s_law){.external target="_blank"}, the arithmetic behind backlogs and waits.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::

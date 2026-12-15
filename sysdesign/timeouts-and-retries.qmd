@@ -1,23 +1,325 @@
 ---
 title: "Timeouts and retries"
 subtitle: "Calling a struggling service safely"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/retry-hero-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 4: retries become a storm; payments is overloaded and every caller retries three times at once, so each failed request becomes four and the struggling service gets four times its normal load." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![](../images/sysdesign/retry-hero-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 4: retries become a storm; payments is overloaded and every caller retries three times at once, so each failed request becomes four and the struggling service gets four times its normal load." .lightbox width="100%" fig-align="center"}
+:::
+:::
 
-- Giving up in time.
-- Retries with backoff and jitter, and when to stop.
-- Retry storms and circuit breakers.
-- A small runnable comparison of retries with and without backoff.
+::: {.shot-credit}
+Diagram: [Designed to Scale, Timeouts & Retries](https://designed-to-scale.vercel.app/#/timeouts-retries/4){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya)
+:::
+
+# One slow service takes down another
+
+The payment service starts answering in 30 seconds instead of 50 ms. The order service calls it and simply waits, with no limit. Each waiting call holds a thread; within a minute all 200 are stuck, and the order service cannot even serve pages that do not need payments. A slow dependency has become a full outage. This is a **cascading failure**: trouble spreads upstream through every caller that waits.
+
+In a system of many services, every call crosses a network to a machine that can be slow, overloaded or gone. This page is about the four habits that keep one service's bad day from becoming everyone's: **timeouts**, **careful retries**, **circuit breakers** and **bulkheads**, plus the **idempotency key** that makes retrying safe.
+
+::: {.callout-tip}
+# Everyday example
+
+Phoning a busy office. You do not wait on hold all afternoon: after a few minutes you hang up and send an email instead (a timeout and a fallback). If the line is busy you try again, but a bit later each time, not every ten seconds (backoff). And if the whole office is closed for the day, you stop calling and try tomorrow (a circuit breaker).
+:::
+
+# Set a timeout, have a fallback
+
+Give **every** outgoing call a timeout: if payments has not answered in 800 ms, give up and free the thread. Then **degrade gracefully**: accept the order as "payment pending" and charge it shortly after from a queue. The order service stays up for everything else.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-timeout-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 2: set a timeout and have a fallback; the order service gives up on payments after 800 ms, frees the thread and accepts the order as payment pending." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-timeout-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 2: set a timeout and have a fallback; the order service gives up on payments after 800 ms, frees the thread and accepts the order as payment pending." .lightbox width="100%"}
+:::
+
+Give up after 800 ms, keep the order. Watch the threads come back. [Timeouts & Retries, step 2.](https://designed-to-scale.vercel.app/#/timeouts-retries/2){.external target="_blank"}
+:::::
+
+Set timeouts from real latency: a bit above the dependency's p99, and always **shorter than your own caller's** timeout, or your answer arrives after nobody is waiting for it. Many HTTP clients have no timeout at all by default, so "every call has a timeout" is a rule worth checking in code review.
+
+# Retry the blips
+
+Many failures are momentary: a dropped packet, a server restarting, a brief hiccup. Trying again a moment later usually works; in the lesson, one retry takes successful checkouts from 72% to 97%. Only retry errors that might succeed next time (timeouts, `503`, `429` after its `Retry-After`); retrying a `400 Bad Request` just fails again.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-blips-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 3: retry the blips; one retry on timeouts and 503 errors turns most momentary failures into successes, and successful checkouts rise from 72 to 97 percent." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-blips-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 3: retry the blips; one retry on timeouts and 503 errors turns most momentary failures into successes, and successful checkouts rise from 72 to 97 percent." .lightbox width="100%"}
+:::
+
+One retry rescues most blips. Watch the amber retries. [Timeouts & Retries, step 3.](https://designed-to-scale.vercel.app/#/timeouts-retries/3){.external target="_blank"}
+:::::
+
+# Retries become a storm
+
+Then payments gets genuinely overloaded, and every caller retries three times, immediately. Each failed request becomes four, so the struggling service now gets four times its normal load. It can never recover: the retries themselves keep it down. Your own clients have become a denial-of-service attack. And retries **multiply across layers**: three retries at each of three layers is up to 64 calls for one click.
+
+# Back off, with jitter
+
+Wait before retrying, and wait longer each time: 100 ms, then 200, then 400, which is **exponential backoff**. Add randomness (**jitter**) so that thousands of clients do not retry in the same instant. Cap the attempts, and cap the share of traffic that may be retries (a **retry budget** of about 10%). Payments gets room to recover: in the lesson, its load falls from four times normal to 1.2.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-backoff-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 5: back off with jitter; retries wait 100, then 200, then 400 milliseconds plus a random part, a retry budget caps them at 10 percent, and the load on payments falls from four times to 1.2 times normal." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-backoff-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 5: back off with jitter; retries wait 100, then 200, then 400 milliseconds plus a random part, a retry budget caps them at 10 percent, and the load on payments falls from four times to 1.2 times normal." .lightbox width="100%"}
+:::
+
+Wait longer each time, and not all together. Watch the load fall. [Timeouts & Retries, step 5.](https://designed-to-scale.vercel.app/#/timeouts-retries/5){.external target="_blank"}
+:::::
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: failures above threshold
+    Open --> HalfOpen: wait 30 s
+    HalfOpen --> Closed: trial call succeeds
+    HalfOpen --> Open: trial call fails
+```
+
+# Circuit breaker: stop calling for a while
+
+Payments goes fully down. Even with timeouts, every call wastes 800 ms finding that out. A **circuit breaker** watches the failures; past a threshold it **opens** and fails calls instantly, without trying. Every 30 seconds it lets one trial call through (**half-open**). If that succeeds, it **closes** again and traffic flows, gradually, so the service is not flooded the moment it is back. Meanwhile the "payment pending" orders are charged from a queue: no order lost, and the rest of the site never went down.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-breaker-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 6: a circuit breaker; after too many failures it opens and fails calls to payments instantly, and every 30 seconds it lets one trial call through to see if payments is back." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-breaker-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 6: a circuit breaker; after too many failures it opens and fails calls to payments instantly, and every 30 seconds it lets one trial call through to see if payments is back." .lightbox width="100%"}
+:::
+
+Stop calling for a while, then test the water. Watch the breaker trip. [Timeouts & Retries, step 6.](https://designed-to-scale.vercel.app/#/timeouts-retries/6){.external target="_blank"}
+:::::
+
+It is the breaker in your house: it trips to protect the wiring, not to fix the fault.
+
+# Retries must not charge twice
+
+A nasty case: payments charges the card, but the response is lost on the way back. The order service times out and retries, and the customer is charged **twice**. The fix is an **idempotency key**: a unique id per order, sent with every attempt. Payments remembers the result for each key and returns it again for duplicates instead of charging again. Any operation that may be retried must be safe to repeat, and for anything that moves money, a key is the only reliable way.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-idempotent-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 8: retries must not charge twice; the charge succeeds but the reply is lost, the retry carries the same idempotency key, and payments returns the saved result instead of charging again." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-idempotent-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 8: retries must not charge twice; the charge succeeds but the reply is lost, the retry carries the same idempotency key, and payments returns the saved result instead of charging again." .lightbox width="100%"}
+:::
+
+Same key, same answer, one charge. Watch the duplicate stopped. [Timeouts & Retries, step 8.](https://designed-to-scale.vercel.app/#/timeouts-retries/8){.external target="_blank"}
+:::::
+
+# Pass the deadline along
+
+The shopper's browser gives up after 2 seconds. If the order service has already spent 1.8 seconds, it is pointless for payments to start a fresh 800 ms of work: nobody will see the answer. So each request carries a **deadline**, "answer by 12:00:02.000", and every service checks the time left and passes the remaining budget on; with none left, it stops at once. gRPC propagates deadlines for you.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/retry-deadline-light.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 9: pass the deadline along; each request carries the time by which the answer is needed, and every service passes on only the time that is left." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/retry-deadline-dark.webp){fig-alt="The Designed to Scale lesson Timeouts & Retries at step 9: pass the deadline along; each request carries the time by which the answer is needed, and every service passes on only the time that is left." .lightbox width="100%"}
+:::
+
+The time left travels with the request. Watch the budget shrink. [Timeouts & Retries, step 9.](https://designed-to-scale.vercel.app/#/timeouts-retries/9){.external target="_blank"}
+:::::
+
+# Bulkheads: separate pools
+
+Remember the 200 stuck threads? The order service can also protect itself by giving each dependency **its own pool**: 40 threads for payments, 40 for inventory, the rest for everything else. When payments is slow, only its 40 fill up; browsing, search and the cart keep working. Like the watertight compartments in a ship's hull, this is the **bulkhead** pattern.
+
+# ML link: calling a model
+
+Model calls are the slowest and most expensive calls most applications make, so these habits matter twice. A generation can take 30 seconds, so the timeout must be generous but never infinite, and streaming (see [real-time updates](real-time-updates.qmd)) lets the client detect a stalled answer early. Providers answer `429` when you exceed your tokens per minute, and `529` or `503` when they are overloaded: retry those with backoff and jitter, respect `Retry-After`, and never retry a `400` caused by a prompt that is too long. A fallback can be a smaller model or another provider behind a gateway, and an agent loop needs a retry budget of its own, or one flaky tool can make it spend the month's money in an hour. The developer's side is in [Calling a model from code](../aidev/calling-a-model-from-code.qmd).
+
+::: {.callout-note}
+# Real example: Resilience4j in a Spring Boot service
+
+A timeout on the HTTP client itself, so that no call can hang:
+
+~~~java
+@Bean
+RestClient paymentsClient(RestClient.Builder builder) {
+    var settings = ClientHttpRequestFactorySettings.defaults()
+            .withConnectTimeout(Duration.ofMillis(300))
+            .withReadTimeout(Duration.ofMillis(800));
+    return builder.baseUrl("http://payments:8080")
+            .requestFactory(ClientHttpRequestFactoryBuilder.detect().build(settings))
+            .build();
+}
+~~~
+
+Retry with backoff and jitter, a circuit breaker and a bulkhead, all in configuration:
+
+~~~yaml
+resilience4j:
+  retry:
+    instances:
+      payments:
+        max-attempts: 3
+        wait-duration: 100ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true          # jitter
+        randomized-wait-factor: 0.5
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - org.springframework.web.client.HttpServerErrorException$ServiceUnavailable
+  circuitbreaker:
+    instances:
+      payments:
+        sliding-window-size: 50
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 1
+  bulkhead:
+    instances:
+      payments:
+        max-concurrent-calls: 40
+~~~
+
+~~~java
+@Retry(name = "payments")
+@CircuitBreaker(name = "payments", fallbackMethod = "pending")
+@Bulkhead(name = "payments")
+public PaymentResult charge(Order order) {
+    return payments.post().uri("/charges")
+            .header("Idempotency-Key", order.id().toString())   // the same key on every attempt
+            .body(ChargeRequest.of(order))
+            .retrieve().body(PaymentResult.class);
+}
+
+PaymentResult pending(Order order, Throwable cause) {
+    pendingCharges.enqueue(order);                // charge it later from a queue
+    return PaymentResult.pending(order.id());
+}
+~~~
+
+The breaker's state is visible in the Actuator health and metrics endpoints, which brings us to [observability](observability.qmd). The sister wiki's [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"} covers the REST calls these annotations wrap.
+:::
+
+# Try it: one retry, many retries, and jitter
+
+First a flaky dependency that fails 3% of the time, with and without retries; then an overloaded one, where each failure is retried at once; then the waits that backoff with full jitter gives four callers.
+
+::: {.code-unit #ex-sd06-3 data-id="Ex#SD06-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Retries that help, retries that hurt, and jittered backoff</div>
+<div class="code-unit-tags"><span class="code-unit-tag">retries</span> <span class="code-unit-tag">backoff</span> <span class="code-unit-tag">jitter</span></div>
+</div>
+
+[Ex#SD06-3](#ex-sd06-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Retries: how one retry rescues blips, and how blind retries multiply load.
+import random
+random.seed(8)
+
+def success(p_fail, retries):
+    return 1 - p_fail ** (retries + 1)
+
+print("A flaky dependency that fails 3% of calls, independently:")
+for r, label in [(0, "no retry"), (1, "one retry"), (2, "two retries")]:
+    print(f"  {label:<12} {success(0.03, r):.3%} of calls succeed")
+
+print("\nThe dependency is overloaded and fails 90% of calls. Each caller retries at once:")
+for r, label in [(0, "no retry"), (1, "one retry"), (3, "three retries")]:
+    load = sum(0.9 ** k for k in range(r + 1))          # expected attempts per request
+    print(f"  {label:<14} {load:.1f}x the normal load on a service that is already drowning")
+
+print("\nRetries at every layer multiply: three layers, three retries each ->", 4 ** 3, "calls for one click.")
+
+print("\nBackoff with full jitter: the wait before each retry (base 100 ms, cap 5 s)")
+for attempt in range(1, 6):
+    cap = min(5000, 100 * 2 ** attempt)
+    waits = [round(random.uniform(0, cap)) for _ in range(4)]
+    print(f"  retry {attempt}: up to {cap:>5} ms, four callers wait {waits}")
+```
+:::
+
+Against blips, one retry is almost magic: 97% becomes 99.9%. Against an overloaded service, every retry is more load on the one part that has none; three retries nearly triple it. Backoff spaces the attempts out, and full jitter picks a random wait up to the cap, so four callers that failed together come back at four different moments. Change the failure rate to 0.5 and see where retries stop helping. The lab [Lab#SD05-2](sd05-2.qmd) runs a whole retry storm and a circuit breaker over time.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Timeout | Never wait forever | A bit above the dependency's p99, below your caller's |
+| Fallback | Something useful when the call fails | Degrade, do not fail everything |
+| Retry | Try again after a blip | Only errors that may succeed; few attempts |
+| Backoff and jitter | Wait longer, and not together | Exponential, randomised, with a retry budget |
+| Circuit breaker | Stop calling a service that is down | Open, half-open, closed |
+| Idempotency key | Same request, same effect | Required for anything that may be retried |
+| Deadline and bulkhead | Budget the time; separate the pools | Pass deadlines on; a pool per dependency |
+
+# Questions people ask
+
+**Who should retry: the client, the gateway or the service?** One layer only, usually the one closest to the failing call. Retries stacked at every layer are how a blip becomes a storm.
+
+**What timeout should I pick?** Measure the dependency's p99 and set the timeout a little above it. Then check that the timeouts along the path add up to less than what the user will wait.
+
+**Is a circuit breaker the same as a rate limiter?** No. A [rate limiter](rate-limiting.qmd) protects a service from its callers; a circuit breaker protects a caller (and the struggling service) from calls that are sure to fail.
+
+**Can I retry a POST?** Only with an idempotency key, or when the operation is idempotent by design.
 
 # See also
 
-- [Lab#SD05-2: Retries with backoff and jitter](sd05-2.qmd)
-- [Calling a model from code](../aidev/calling-a-model-from-code.qmd)
-- [System Design](sysdesign-index.qmd)
+- [Rate limiting](rate-limiting.qmd), the previous page: the other side of a 429.
+- [Observability](observability.qmd), the next page: seeing where the time goes.
+- [Lab#SD05-2: Retries with backoff and jitter](sd05-2.qmd).
+- [Message queues](message-queues.qmd), where "charge it later" waits.
+- [Calling a model from code](../aidev/calling-a-model-from-code.qmd), retries and timeouts in client code.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: the calls these patterns protect, and the status codes they read.
+- [Network: API Rest](https://albertprofe.dev/devops/devops-network-rest.html){.external target="_blank"}: connection pools and other performance basics.
+- [DevOps: Agile and Microservices](https://albertprofe.dev/devops/devops-what-agile-microservice.html){.external target="_blank"}: why calls between services multiply.
+- [Spring Boot Vocabulary](https://albertprofe.dev/learning/learning-vocab-spring-boot.html){.external target="_blank"}: Actuator and the other terms used here.
+
+**Elsewhere**
+
+- [Designed to Scale: Timeouts & Retries](https://designed-to-scale.vercel.app/#/timeouts-retries/1){.external target="_blank"}, the interactive lesson behind the screenshots.
+- [Vidya: Distributed Systems Part-7 (Failure Detection and Fault Tolerance)](https://www.vidya-bodha.com/articles/distributed-systems-part-7-failure-detection-and-fault-tolerance){.external target="_blank"}.
+- [AWS Builders' Library: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/){.external target="_blank"}.
+- [Resilience4j documentation](https://resilience4j.readme.io/docs){.external target="_blank"}.
+- [Stripe: Idempotent requests](https://docs.stripe.com/api/idempotent_requests){.external target="_blank"}.
+
+::: {.shot-credit}
+Screenshots: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::
