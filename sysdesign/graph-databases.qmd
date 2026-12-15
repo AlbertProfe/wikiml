@@ -1,0 +1,432 @@
+---
+title: "Graph databases"
+subtitle: "Data that is mostly connections"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+---
+
+::: {.column-page-right}
+::: {.light-only}
+![](../images/sysdesign/graph-hero-light.webp){fig-alt="The property graph of the page: Ana, Ben, Cleo and Dan are Person nodes, Dune is a Book node, FOLLOWS and BOUGHT are relationships with properties, and a dashed arrow shows a suggestion found by a traversal." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/graph-hero-dark.webp){fig-alt="The property graph of the page: Ana, Ben, Cleo and Dan are Person nodes, Dune is a Book node, FOLLOWS and BOUGHT are relationships with properties, and a dashed arrow shows a suggestion found by a traversal." .lightbox width="100%" fig-align="center"}
+:::
+:::
+
+::: {.shot-credit}
+Diagram: original, drawn for this wiki.
+:::
+
+# When the question is about the links
+
+Most data is about things: users, orders, documents. Some questions are about the **links** between things: who follows whom, which accounts share a device, which paragraph mentions which person. A **graph database** stores the links as first-class data, next to the things, and answers questions by *walking* from one thing to the next.
+
+This page is about what that means, when it beats a relational database and when it does not, and why it keeps appearing in machine learning: recommendations, fraud detection and, since 2024, [RAG](../rag/why-rag.qmd) over a *knowledge graph*. It comes right after [Vector databases at scale](vector-databases-at-scale.qmd) because the two are used together more and more.
+
+::: {.callout-tip}
+# Everyday example
+
+A metro map. The stations are the things; the lines between them are what you care about. "How do I get from Girona to Bellvitge with one change?" is answered by following lines from station to station, not by reading a table of stations. A graph database is that map, with any kind of station and any kind of line.
+:::
+
+# The model: nodes, relationships and properties
+
+The most common model is the **property graph**, the one in the picture at the top:
+
+- A **node** is a thing. It has one or more **labels** (the type: `Person`, `Book`) and **properties** (key and value pairs: `name`, `born`).
+- A **relationship** (an *edge*) connects two nodes. It has exactly one **type** (`FOLLOWS`, `BOUGHT`), a **direction**, and its own properties (`rating: 5`).
+- A **traversal** is a walk: start at some nodes, follow relationships of some types for some number of steps, and collect what you reach.
+
+Compare it with the tables you know. A node is like a row, a label like a table name. A relationship is like a foreign key, but it is stored as a real thing with a type and properties, and it is the same for one-to-many and many-to-many, with no join table. Adding a new kind of relationship is adding data, not a migration.
+
+The other model you will meet is **RDF**, the triple store of the semantic web (subject, predicate, object, queried with SPARQL). It is common in open data and ontologies; for application development the property graph is the usual choice, and it is the one of this page.
+
+# Traversals in Cypher
+
+**Cypher** is Neo4j's query language, and its idea is to draw the pattern you look for in ASCII art: parentheses for nodes, arrows for relationships.
+
+~~~cypher
+// Create two people, one book and some links
+CREATE (ana:Person {name: 'Ana', born: 1990}),
+       (ben:Person {name: 'Ben'}),
+       (dune:Book {title: 'Dune', year: 1965}),
+       (ana)-[:FOLLOWS]->(ben),
+       (ana)-[:BOUGHT {date: date('2026-11-02')}]->(dune);
+
+// Who does Ana follow?
+MATCH (:Person {name: 'Ana'})-[:FOLLOWS]->(friend)
+RETURN friend.name;
+
+// Friends of friends that Ana does not follow yet, best first
+MATCH (me:Person {name: 'Ana'})-[:FOLLOWS]->(:Person)-[:FOLLOWS]->(s:Person)
+WHERE s <> me AND NOT (me)-[:FOLLOWS]->(s)
+RETURN s.name, count(*) AS mutual
+ORDER BY mutual DESC LIMIT 5;
+
+// Any depth: people reachable in 1 to 4 FOLLOWS hops
+MATCH (:Person {name: 'Ana'})-[:FOLLOWS*1..4]->(p:Person)
+RETURN DISTINCT p.name;
+~~~
+
+The last query is the interesting one: `*1..4` means "between one and four hops", and the depth is a parameter of the query, not of its structure. Cypher is not the only syntax: **GQL** (ISO/IEC 39075, 2024) is the standard graph query language, close to Cypher, and **SQL/PGQ** adds graph patterns to SQL itself (part of SQL:2023).
+
+# When a graph beats the joins, and when it does not
+
+The same questions can be asked of a relational database. One hop is one join; two hops, two joins; and so on. For a *fixed, small* depth that is perfectly fine, and PostgreSQL is good at it:
+
+~~~sql
+-- Friends of friends in SQL: two joins on a follows(follower, followee) table
+SELECT f2.followee, count(*) AS mutual
+FROM follows f1
+JOIN follows f2 ON f2.follower = f1.followee
+WHERE f1.follower = 7 AND f2.followee <> 7
+GROUP BY f2.followee ORDER BY mutual DESC LIMIT 5;
+~~~
+
+Two things change as the questions get deeper. The SQL needs one more join per hop, and a *variable* depth needs a recursive query (`WITH RECURSIVE`), which is harder to write and to tune. And each hop is an [index](indexes.qmd) lookup: cheap, but a few page reads each time, and the number of candidate rows multiplies at every step.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/indexes-btree-light.webp){fig-alt="The Designed to Scale lesson Indexes at step 4: each B-tree node is one disk page holding hundreds of keys, so three or four levels cover billions of rows and the top levels stay in memory." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/indexes-btree-dark.webp){fig-alt="The Designed to Scale lesson Indexes at step 4: each B-tree node is one disk page holding hundreds of keys, so three or four levels cover billions of rows and the top levels stay in memory." .lightbox width="100%"}
+:::
+
+A join hop is an index lookup, a few page reads. A graph store follows a pointer. [Indexes, step 4.](https://designed-to-scale.vercel.app/#/indexes/4){.external target="_blank"}
+:::::
+
+A native graph database stores, with each node, direct references to its relationships (Neo4j calls this **index-free adjacency**). A hop is then following a pointer, and the cost of a traversal depends on *how much of the graph it touches*, not on how big the whole graph is. That is the whole advantage, and it grows with the depth.
+
+| | Relational (SQL) | Graph (Cypher) |
+|---|---|---|
+| Unit of data | Rows in tables | Nodes and relationships |
+| Links | Foreign keys, join tables | Stored relationships with type and properties |
+| One or two hops | Fine with an index | Fine |
+| Many hops, or unknown depth | Many joins or recursive queries; slows as the data grows | Natural; cost follows the part of the graph visited |
+| Totals and reports over everything | Excellent | Not what it is built for |
+| Schema | Strict, migrations | Flexible; new labels and relationships any time |
+| Maturity and tooling | Decades, everywhere | Younger, smaller ecosystem |
+
+Choose a graph database when the questions are **about paths and neighbourhoods** (recommendations, fraud rings, network and dependency analysis, knowledge graphs) and the depth is more than two or three hops or not known in advance. Stay relational when the data is tabular, the queries are lookups, filters and aggregations, and the links are shallow. Many teams start with PostgreSQL, as the page on [SQL versus NoSQL](sql-versus-nosql.qmd) advises, and add a graph store only for the one feature that needs it.
+
+# Neo4j and the others
+
+**Neo4j** is the best known: a native property graph database, with the Cypher language, ACID transactions, a browser UI, a Java driver over the Bolt protocol, and a graph data science library for algorithms such as community detection. The Community edition runs on one machine; clustering is in the Enterprise edition and the managed service.
+
+| Option | Model and language | Good for |
+|---|---|---|
+| Neo4j | Property graph, Cypher | The default for application graphs; the best learning resources |
+| Amazon Neptune | Property graph (openCypher, Gremlin) and RDF (SPARQL), managed | Graphs on AWS without running a server |
+| Memgraph | Property graph, Cypher, in memory | Real-time analytics on streaming data |
+| ArangoDB and similar | Multi-model: documents, graphs, key-value | One store for mixed data |
+| PostgreSQL with recursive queries or the Apache AGE extension | Relational, with graph queries | Modest graphs, next to the data you already have |
+| RDF triple stores | Triples, SPARQL | Ontologies, linked open data |
+
+# Scaling a graph is the hard part
+
+Reads scale as with any database: **replicas** hold copies of the graph and share the queries ([Replication](replication.qmd)). Writes and size are harder, because a graph has no natural cut. A [shard](sharding.qmd) is easy to choose for users (hash the id), but a traversal follows the links wherever they lead, and a link that crosses two machines turns a pointer into a network call. Splitting a graph well means cutting as few relationships as possible, which is itself a difficult problem.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sharding-scatter-light.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; top 10 users by followers is not keyed by user, so the application asks every shard and merges the answers." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sharding-scatter-dark.webp){fig-alt="The Designed to Scale lesson Sharding at step 7: queries that span every shard; top 10 users by followers is not keyed by user, so the application asks every shard and merges the answers." .lightbox width="100%"}
+:::
+
+A query that is not keyed by one id asks every shard, and a traversal is like that. [Sharding, step 7.](https://designed-to-scale.vercel.app/#/sharding/7){.external target="_blank"}
+:::::
+
+In practice, check the [napkin math](napkin-math.qmd) first. A graph of hundreds of millions of relationships fits in the memory and disk of one large machine, and a single primary with replicas is then simpler and faster than a distributed graph. Keep the whole graph on one machine as long as possible (see [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd)), and ask whether the part that needs the graph is much smaller than the whole data: often it is, and the graph store can hold only that part, fed from the main database by [events](pubsub-and-events.qmd).
+
+# Three uses in machine learning
+
+## Knowledge graphs and GraphRAG
+
+A **knowledge graph** turns text into nodes (people, places, products, concepts) and relationships ("works at", "is part of", "caused by"). It is built by asking a model to extract entities and relationships from each chunk, and it answers a kind of question that vector search handles badly: the ones that need *several facts linked together*, or a view of the *whole collection*.
+
+[Vector search](vector-databases-at-scale.qmd) finds the paragraphs that sound like the question. "Which suppliers are affected if the Girona warehouse closes?" needs a path (warehouse, shipments, suppliers) that may be spread over twenty paragraphs, none of which sounds like the question. A graph follows the path; and the vector index finds the *entry points*.
+
+**GraphRAG** (Edge et al., Microsoft, 2024) goes one step further for questions such as "what are the main themes in these documents?". At indexing time, a model builds the knowledge graph, a community detection algorithm groups its nodes into communities at several levels, and a model writes a summary for each community. At query time, the summaries answer the global question, in a map-reduce manner.
+
+![](../images/sysdesign/graphrag-pipeline.webp){fig-alt="The GraphRAG pipeline: at indexing time, source documents become text chunks, then entities and relationships, then a knowledge graph, then graph communities; at query time, community summaries become community answers, then a global answer." .lightbox width="70%" fig-align="center"}
+
+::: {.shot-credit}
+Figure 1 from [Edge et al., From Local to Global: A Graph RAG Approach to Query-Focused Summarization](https://arxiv.org/abs/2404.16130){.external target="_blank"} (2024), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/){.external target="_blank"}, cropped
+:::
+
+![](../images/sysdesign/graphrag-communities.webp){fig-alt="A graph of entity nodes drawn as circles, sized by degree and coloured by community; the nodes form several large clusters, each one a community found by the Leiden algorithm." .lightbox width="45%" fig-align="center"}
+
+::: {.shot-credit}
+Figure 4(a) from [Edge et al., 2024](https://arxiv.org/abs/2404.16130){.external target="_blank"}, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/){.external target="_blank"}: the communities found in a graph built from a news dataset, cropped
+:::
+
+The everyday version, "local" GraphRAG, is simpler and what most applications need. The vector index finds a few entry nodes, a Cypher query expands to their neighbours, and the chunks and relations found go into the prompt:
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    Q["Question"] --> V["Vector index<br/>finds entry nodes"]
+    V --> G["Cypher<br/>follows the edges"]
+    G --> C["Context:<br/>chunks and relations"]
+    C --> L["Prompt for the model"]
+    D[("Neo4j<br/>nodes and vectors")] --- V
+    D --- G
+```
+
+Neo4j can hold both: it has a vector index on node properties, so the same database stores the graph and the embeddings, and one query can mix a similarity search with a traversal. Building the graph is the expensive part (a model call per chunk), so measure whether the questions you really get need it; [RAG failure modes](../rag/rag-failure-modes.qmd) and [Agentic RAG](../rag/agentic-rag.qmd) cover the cases where plain retrieval is not enough. The vector side of the pipeline is [RAG indexing](../rag/rag-indexing.qmd) and [RAG retrieval](../rag/rag-retrieval.qmd).
+
+## Recommendations
+
+"People who bought this also bought", "people you may know" and "courses similar to the ones you finished" are all the same pattern: from a user, follow links to similar users or items, and count what you find at the end. That is the friends-of-friends query of this page, and it is why recommendation was the first big use of graph databases. In a real system, the graph gives candidates quickly and a model ranks them.
+
+## Fraud rings
+
+Fraud is rarely one account: it is a *group* of accounts sharing a device, an address, a phone number or a card. In a table, each account looks normal. In a graph, accounts, devices and cards are nodes, "uses" is the relationship, and a ring appears as a small, tightly connected cluster. Finding connected components, or running a community detection algorithm, flags them; the signals (size of the cluster, age of the accounts) then go to a classifier or to a human. The cell below finds three planted rings this way.
+
+## And graph neural networks
+
+A graph can also be the *input of a model*. A **graph neural network** (GNN) learns a vector for each node from its own features and its neighbours', and uses it to predict a label for a node or the existence of a link, as in fraud scoring or recommendation. That is a topic for the deep learning part of this wiki, which has no page on it yet, and the best introduction is the open [Stanford CS224W](https://web.stanford.edu/class/cs224w/){.external target="_blank"} course. The graph database is where the data lives; the GNN is one of the things trained on it.
+
+# Spring Boot with Neo4j
+
+The Spring Boot approach to a graph is the one you know from JPA: entities, a repository, and queries. **Spring Data Neo4j** plays the role of Spring Data JPA, with Neo4j's Java driver instead of Hibernate and JDBC.
+
+::: {.callout-note}
+# Real example: friends of friends with Spring Data Neo4j
+
+Start Neo4j locally with Docker (the browser UI is on port 7474, the Bolt protocol on 7687):
+
+~~~bash
+docker run --rm -p 7474:7474 -p 7687:7687 \
+  -e NEO4J_AUTH=neo4j/change-me-please neo4j:5
+~~~
+
+Add `spring-boot-starter-data-neo4j` to the project and configure the connection:
+
+~~~properties
+spring.neo4j.uri=bolt://localhost:7687
+spring.neo4j.authentication.username=neo4j
+spring.neo4j.authentication.password=change-me-please
+~~~
+
+The entities carry the labels and the relationships:
+
+~~~java
+@Node("Person")
+public class Person {
+    @Id
+    private String name;
+
+    @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
+    private Set<Person> follows = new HashSet<>();
+
+    protected Person() { }
+    public Person(String name) { this.name = name; }
+
+    public String getName() { return name; }
+    public Set<Person> getFollows() { return follows; }
+}
+~~~
+
+The repository is an interface, as in JPA, and the Cypher of this page goes in a `@Query`:
+
+~~~java
+public interface PersonRepository extends Neo4jRepository<Person, String> {
+
+    @Query("""
+        MATCH (me:Person {name: $name})-[:FOLLOWS]->(:Person)-[:FOLLOWS]->(s:Person)
+        WHERE s <> me AND NOT (me)-[:FOLLOWS]->(s)
+        RETURN s.name AS name, count(*) AS mutual
+        ORDER BY mutual DESC LIMIT 5
+        """)
+    List<Suggestion> suggestionsFor(String name);
+
+    interface Suggestion {
+        String getName();
+        long getMutual();
+    }
+}
+~~~
+
+~~~java
+@RestController
+class SuggestionController {
+    private final PersonRepository people;
+    SuggestionController(PersonRepository people) { this.people = people; }
+
+    @GetMapping("/people/{name}/suggestions")
+    List<PersonRepository.Suggestion> suggestions(@PathVariable String name) {
+        return people.suggestionsFor(name);
+    }
+}
+~~~
+
+Derived queries such as `findByName` work as in JPA; the `@Query` is for the traversals that a method name cannot say. The sister wiki covers the stack underneath in [Spring Boot: JPA and DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"} and the annotations in [Spring Boot: Annotations](https://albertprofe.dev/springboot/boot-concepts-annotations.html){.external target="_blank"}. For the vector side, [Spring AI](../aidev/spring-ai.qmd) has a [Neo4j vector store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html){.external target="_blank"}, so one Neo4j can serve the graph queries and the similarity search of a RAG service.
+:::
+
+![](../images/sysdesign/sister-jpa-stack.webp){fig-alt="The JPA stack: the application calls a Spring Data JPA repository, which goes through JPA, Hibernate and JDBC down to the database" .lightbox width="22%" fig-align="center"}
+
+::: {.shot-credit}
+Image: [albertprofe.dev, Spring Boot: JPA Mappings](https://albertprofe.dev/springboot/boot-concepts-jpa-2.html){.external target="_blank"}
+:::
+
+The picture shows the JPA stack. With Neo4j the layers below the repository change (the Neo4j driver instead of Hibernate and JDBC), and the repository on top looks the same. As in the page on [indexes](indexes.qmd), Java is not run in the cells of this wiki; the cell below does the same thinking in plain Python.
+
+# Try it: hops, joins and rings
+
+The cell builds a random network of 3,000 people who each follow 20 others and does three things. It suggests friends of friends for person 7 by counting mutual follows. It compares the rows that a chain of self-joins would produce at each depth with the people a traversal actually reaches. And it finds fraud rings: it creates 1,200 accounts with one device each, plants three rings of six accounts that share a device, and finds the connected groups.
+
+::: {.code-unit #ex-sd04-16 data-id="Ex#SD04-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Friends of friends, join rows against reach, and fraud rings</div>
+<div class="code-unit-tags"><span class="code-unit-tag">graph</span> <span class="code-unit-tag">traversal</span> <span class="code-unit-tag">connected components</span></div>
+</div>
+
+[Ex#SD04-16](#ex-sd04-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# A small social graph held as an adjacency dictionary: who follows whom.
+import random
+from collections import Counter, deque
+random.seed(4)
+
+N, FOLLOWS = 3_000, 20
+follows = {p: set() for p in range(N)}
+for p in range(N):
+    while len(follows[p]) < FOLLOWS:
+        q = random.randrange(N)
+        if q != p:
+            follows[p].add(q)
+
+# 1. Friends of friends, ranked by how many of my friends follow them.
+me = 7
+mutual = Counter(f2 for f1 in follows[me] for f2 in follows[f1]
+                 if f2 != me and f2 not in follows[me])
+print("Suggestions for person 7 (person, mutual follows):")
+print("  ", mutual.most_common(5))
+
+# 2. Depth: paths a self-join would produce, against people a traversal reaches.
+print("\n hops   join rows (paths)   distinct people reached")
+paths = {me: 1}                    # walks of length k, counted without listing them
+seen, frontier = {me}, {me}
+for hop in range(1, 5):
+    nxt = Counter()
+    for p, n in paths.items():
+        for q in follows[p]:
+            nxt[q] += n
+    paths = nxt
+    frontier = {q for p in frontier for q in follows[p]} - seen
+    seen |= frontier
+    print(f"{hop:>5} {sum(paths.values()):>19,} {len(seen) - 1:>25,}")
+
+# 3. Fraud rings: accounts that share a device, found as connected groups.
+accounts = {f"acc{i}": {f"dev{random.randrange(20_000)}"} for i in range(1_200)}
+for ring in range(3):                      # three planted rings of 6 accounts
+    shared = f"dev_ring{ring}"
+    for k in range(6):
+        accounts[f"ring{ring}_{k}"] = {shared, f"dev{random.randrange(20_000)}"}
+by_device = {}
+for acc, devs in accounts.items():
+    for d in devs:
+        by_device.setdefault(d, set()).add(acc)
+left, groups = set(accounts), []
+while left:
+    start = left.pop()
+    group, todo = {start}, deque([start])
+    while todo:
+        a = todo.popleft()
+        for d in accounts[a]:
+            for b in by_device[d] - group:
+                group.add(b); todo.append(b)
+    left -= group
+    groups.append(group)
+big = sorted((g for g in groups if len(g) >= 4), key=len, reverse=True)
+print(f"\n{len(accounts):,} accounts, {len(groups):,} connected groups; groups of 4 or more:")
+for g in big:
+    print(f"  {len(g)} accounts, e.g. {sorted(g)[:3]}")
+```
+:::
+
+Look at the table of hops. At depth 4 the chain of joins would produce 160,000 paths for one person, but only 2,999 different people exist: the join repeats work for every path, while a traversal remembers where it has been and visits each node once. In a real social network the gap grows with every hop, which is what a graph database is built to avoid. The last part shows why fraud analysts like graphs: each account has a single, unremarkable device, and the three rings are only visible when you look at the *connections*. Try `FOLLOWS = 50`, or plant five rings instead of three.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Property graph | Nodes with labels and properties, typed directed relationships | Model the nouns as nodes, the verbs as relationships |
+| Traversal | Walk from some nodes along some relationships | Write the pattern in Cypher |
+| Graph versus joins | Pointers instead of repeated lookups | Use a graph for deep or variable-depth questions |
+| When not | Tabular data, reports, lookups | Stay with PostgreSQL |
+| Scaling | Replicas are easy, sharding a graph is hard | Keep it on one machine as long as it fits |
+| Knowledge graph and GraphRAG | Entities and relations extracted from text | Combine the vector index and the graph |
+| Recommendations | Friends of friends, counted | Graph for candidates, model for ranking |
+| Fraud rings | Shared devices form clusters | Connected components, then classify |
+| GNN | A model that learns from the graph | See CS224W; not covered here |
+| Spring Boot | Spring Data Neo4j | Entities, repository, `@Query` |
+
+# Questions people ask
+
+**Do I need a graph database for RAG?** No. Most RAG systems work with a vector index and good [retrieval](../rag/rag-retrieval.qmd). Consider a graph when the questions are about relations between things or about the whole collection, and when you can afford to build and keep the graph up to date.
+
+**Is a graph database faster than PostgreSQL?** For many-hop traversals, usually yes, by a lot. For lookups, filters and aggregations, no: PostgreSQL is excellent, and with a few joins it handles graph-like questions too.
+
+**Property graph or RDF?** For an application, a property graph (Neo4j, Cypher) is the simpler start. RDF and SPARQL are for sharing and linking data between organisations, with ontologies.
+
+**Can the graph and the vectors live in one database?** Yes: Neo4j has vector indexes, and so do several other stores. It keeps one system and lets a single query combine similarity and traversal. A separate vector database can be better when the vector side is much bigger than the graph.
+
+**Where do the nodes and relationships come from?** From your own database, by copying the tables and foreign keys, or from text, by asking a model to extract entities and relations. The second is where most of the cost and most of the errors are, so check a sample by hand.
+
+**Is a GNN a graph database?** No. A graph database stores and queries a graph; a GNN is a neural network that learns from one.
+
+# See also
+
+- [Vector databases at scale](vector-databases-at-scale.qmd), the previous page.
+- [Databases on AWS](databases-on-aws.qmd), the next page: Neptune and the other AWS services.
+- [SQL versus NoSQL](sql-versus-nosql.qmd), the choice of store, and [Indexes](indexes.qmd), the cost of a join hop.
+- [Replication](replication.qmd) and [Sharding](sharding.qmd), the tools for scaling it.
+- [RAG indexing](../rag/rag-indexing.qmd), [RAG retrieval](../rag/rag-retrieval.qmd) and [Agentic RAG](../rag/agentic-rag.qmd), where a graph is added to RAG.
+- [Embeddings](../generative/embeddings.qmd), what the vector side stores.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: JPA and DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: the repository stack that Spring Data Neo4j mirrors.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: data sources and databases in Spring Boot.
+- [Spring Boot: Model](https://albertprofe.dev/springboot/boot-concepts-model.html){.external target="_blank"}: entities and the model layer.
+- [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"}: another non-relational store with Spring Boot.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}: the words of databases.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running Neo4j locally.
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book notes behind this chapter.
+
+**Elsewhere**
+
+- [Neo4j: Graph database concepts](https://neo4j.com/docs/getting-started/appendix/graphdb-concepts/){.external target="_blank"} and the [Cypher manual](https://neo4j.com/docs/cypher-manual/current/){.external target="_blank"}.
+- [Spring Data Neo4j reference](https://docs.spring.io/spring-data/neo4j/reference/){.external target="_blank"} and [Spring AI: Neo4j vector store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html){.external target="_blank"}.
+- [Neo4j Graph Data Science](https://neo4j.com/docs/graph-data-science/current/){.external target="_blank"}, community detection and other algorithms.
+- Edge et al., [From Local to Global: A Graph RAG Approach to Query-Focused Summarization](https://arxiv.org/abs/2404.16130){.external target="_blank"} (2024), and the [GraphRAG project](https://microsoft.github.io/graphrag/){.external target="_blank"}.
+- [Stanford CS224W: Machine Learning with Graphs](https://web.stanford.edu/class/cs224w/){.external target="_blank"}, for GNNs.
+- Martin Kleppmann, [Designing Data-Intensive Applications](https://dataintensive.net/){.external target="_blank"}, chapter 2 (data models and query languages, graph-like data models).
+
+::: {.shot-credit}
+Margin crops: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya). GraphRAG figures: Edge et al., CC BY 4.0.
+:::

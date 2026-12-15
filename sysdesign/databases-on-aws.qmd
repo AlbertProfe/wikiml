@@ -1,0 +1,567 @@
+---
+title: "Databases on AWS"
+subtitle: "Which database to use, and what AWS calls it"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+---
+
+::: {.column-page-right}
+![](../images/sysdesign/aws-which-database-milan.webp){fig-alt="The chart Which database to use? by TechWorld with Milan: a decision tree from data type (structured, semi-structured, unstructured) to the kind of database, with the AWS, Google Cloud, Azure and Oracle services and the open-source options for each; for AWS: RDS and Aurora, Redshift and Athena, DynamoDB, ElastiCache, Keyspaces, Timestream, QLDB, Neptune, DocumentDB, OpenSearch, vector options and S3." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Chart: [TechWorld with Milan](https://newsletter.techworld-with-milan.com/){.external target="_blank"} by Dr Milan Milanović, from [the original post](https://x.com/milan_milanovic/status/2118244449331630385){.external target="_blank"}
+:::
+
+# One chart, one cloud
+
+The previous pages of this chapter are about kinds of databases: relational, key-value, cache, document, graph, vectors, files. Every cloud sells all of them under its own names, and the hard part for a developer is the translation: "I need a cache" becomes *which product, and how do I connect to it from Spring Boot?*
+
+The chart above, by Milan Milanović, is a good map for that. It starts from the type of data on the left and ends, row by row, with the service of each cloud and the open-source options. This page reads **the AWS column**, because AWS is our cloud, and for each row gives the answer, the page of this wiki about that kind of database, a short Spring Boot example and the labs of the sister wiki that use it.
+
+::: {.callout-tip}
+# Everyday example
+
+A school building. The classrooms, the library, the secretary's filing cabinet and the storage room all hold "things", but nobody puts the books in the filing cabinet. Each room is built for one way of using what it holds. The chart is the plan of the building: which room, for which kind of thing, and what each cloud calls it.
+:::
+
+# Reading the chart
+
+Read it from the left. The first question is the **shape of the data**: structured (a schema of rows and columns), semi-structured (JSON, key and value, links) or unstructured (files). The second is the **use case**: transactions or analytics, a dictionary or a cache, paths between things, similarity between embeddings. The AWS column then gives one or two services.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+    A["What do I store?"] --> R["Rows with relations"]
+    A --> K["Items by key"]
+    A --> D["Documents"]
+    A --> G["Links and paths"]
+    A --> V["Embeddings"]
+    A --> F["Files"]
+    R --> R2["RDS or Aurora"]
+    K --> K2["DynamoDB<br/>ElastiCache for a cache"]
+    D --> D2["DocumentDB"]
+    G --> G2["Neptune"]
+    V --> V2["Aurora pgvector<br/>OpenSearch, S3 Vectors"]
+    F --> F2["S3"]
+```
+
+The chart has more rows than this page: **columnar** analytics (Redshift, Athena), **wide column** (Keyspaces), **time series** (Timestream), an **immutable ledger** (QLDB, whose support AWS announced it would end in 2025, so check before choosing it) and **text search** (OpenSearch, which also appears under vectors). They matter, and they are for later pages. The seven rows below are the ones an application developer meets first, and the ones the sister wiki's labs touch.
+
+# Relational: RDS, Aurora, Neon and H2
+
+**The answer: Amazon RDS or Amazon Aurora**, with PostgreSQL as the default engine, as in [SQL versus NoSQL](sql-versus-nosql.qmd). **RDS** is a managed database server: AWS runs PostgreSQL, MySQL, MariaDB, SQL Server or Oracle for you, with backups, patches and an optional standby in a second zone ([failover](health-checks-and-failover.qmd)). **Aurora** is AWS's own PostgreSQL- and MySQL-compatible engine, with storage shared by the instances, quick read replicas ([replication](replication.qmd)) and a *serverless* version that follows the load. For a course project, a plain RDS PostgreSQL instance is the simplest; Aurora is for when the replicas and the failover time matter.
+
+Two more names are useful in a course. **Neon** is serverless PostgreSQL outside the AWS console: a free plan, a database in a minute, and it sleeps when idle, which suits a demo. **H2** is a database that runs inside the JVM, in memory, with nothing to install: ideal for local development and tests, never for production.
+
+The rules of the previous pages do not change: the same [indexes](indexes.qmd), the same [transactions](transactions-and-isolation.qmd), the same SQL.
+
+::: {.callout-note}
+# Real example: one application, three databases
+
+Spring Boot **profiles** let the same code run on H2 at home, Neon in a demo and RDS in production; only the properties change:
+
+~~~properties
+# application-local.properties   (run with --spring.profiles.active=local)
+spring.datasource.url=jdbc:h2:mem:school
+spring.h2.console.enabled=true
+spring.jpa.hibernate.ddl-auto=create-drop
+
+# application-neon.properties
+spring.datasource.url=jdbc:postgresql://${NEON_HOST}/${NEON_DATABASE}?sslmode=require
+spring.datasource.username=${NEON_USERNAME}
+spring.datasource.password=${NEON_PASSWORD}
+spring.jpa.hibernate.ddl-auto=validate
+
+# application-prod.properties   (RDS or Aurora PostgreSQL)
+spring.datasource.url=jdbc:postgresql://${DB_ENDPOINT}:5432/school
+spring.datasource.username=${DB_USERNAME}
+spring.datasource.password=${DB_PASSWORD}
+spring.jpa.hibernate.ddl-auto=validate
+~~~
+
+The entities and the repositories are identical in the three. In production the password comes from the environment, or better from AWS Secrets Manager, and the schema from a migration tool, not from `ddl-auto`.
+:::
+
+**On the sister wiki:** [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"} (H2 locally, PostgreSQL with Neon in the cloud), [Lab#SB00-5: Rest and JPA-H2](https://albertprofe.dev/springboot/sblab0-5.html){.external target="_blank"}, [Lab#SB08-3: H2 and API Rest](https://albertprofe.dev/springboot/sblab8-3.html){.external target="_blank"} and [Spring Boot: H2 DB and Thymeleaf](https://albertprofe.dev/springboot/boot-what-create-th-h2.html){.external target="_blank"}.
+
+# Key-value: DynamoDB
+
+**The answer: Amazon DynamoDB**, AWS's key-value and document store: a table, a **partition key** (and optionally a **sort key**), and reads and writes by key in a few milliseconds at almost any size. It is serverless: no instance to run, and you pay per request or for the capacity you reserve. The price of that scale is the one of every key-value store, in [SQL versus NoSQL](sql-versus-nosql.qmd): you design the table around the **questions you will ask**, because a question that does not use the key is a scan. Partitioning by key is the idea of [consistent hashing](consistent-hashing.qmd) and [sharding](sharding.qmd), done for you, and the consistency choices are those of the [CAP page](cap-and-consistency.qmd).
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-key-value-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 5: a key-value store such as Redis or DynamoDB maps a key to a value; get and set by key in about a millisecond." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-key-value-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 5: a key-value store such as Redis or DynamoDB maps a key to a value; get and set by key in about a millisecond." .lightbox width="100%"}
+:::
+
+No queries, no joins: get and set by key. [SQL vs NoSQL, step 5.](https://designed-to-scale.vercel.app/#/sql-nosql/5){.external target="_blank"}
+:::::
+
+::: {.callout-note}
+# Real example: the AWS SDK Enhanced Client
+
+With the AWS SDK for Java v2, a table is a bean with a partition key and a sort key. This one stores a student's enrolments, so "all the courses of student 7" is one query:
+
+~~~java
+@DynamoDbBean
+public class Enrolment {
+    private String studentId;
+    private String courseId;
+    private int grade;
+
+    @DynamoDbPartitionKey
+    public String getStudentId() { return studentId; }
+    public void setStudentId(String studentId) { this.studentId = studentId; }
+
+    @DynamoDbSortKey
+    public String getCourseId() { return courseId; }
+    public void setCourseId(String courseId) { this.courseId = courseId; }
+
+    public int getGrade() { return grade; }
+    public void setGrade(int grade) { this.grade = grade; }
+}
+~~~
+
+~~~java
+@Configuration
+class DynamoConfig {
+    @Bean
+    DynamoDbTable<Enrolment> enrolments() {
+        DynamoDbEnhancedClient client = DynamoDbEnhancedClient.builder()
+                .dynamoDbClient(DynamoDbClient.create())   // region and credentials from the environment
+                .build();
+        return client.table("enrolments", TableSchema.fromBean(Enrolment.class));
+    }
+}
+
+@Service
+class EnrolmentService {
+    private final DynamoDbTable<Enrolment> table;
+    EnrolmentService(DynamoDbTable<Enrolment> table) { this.table = table; }
+
+    void save(Enrolment e) { table.putItem(e); }
+
+    List<Enrolment> ofStudent(String studentId) {
+        return table.query(QueryConditional.keyEqualTo(Key.builder().partitionValue(studentId).build()))
+                .items().stream().toList();
+    }
+}
+~~~
+
+"All the students of course C3" is not a question of this key: it needs a **global secondary index** on `courseId`, or it becomes a scan. The cell at the end of the page counts the difference.
+:::
+
+**On the sister wiki:** [Lab#SB03-1: APIs and cloud](https://albertprofe.dev/springboot/sblab3.html){.external target="_blank"} (a Spring Boot server on DynamoDB), [Lab#RE04-1: todo and server](https://albertprofe.dev/reactjs/rjslab4.html){.external target="_blank"}, [Lab#RE05-2: chat, backend](https://albertprofe.dev/reactjs/rjslab5-2.html){.external target="_blank"} and [Lab#RE05-3: chat and AWS](https://albertprofe.dev/reactjs/rjslab5-3.html){.external target="_blank"} (React with API Gateway, Lambda and DynamoDB).
+
+# Cache: ElastiCache
+
+**The answer: Amazon ElastiCache**, managed in-memory stores (Valkey, Redis OSS or Memcached), with a serverless option. It keeps a copy of what is expensive to read in front of a slower database, as in [Caching](caching.qmd): a hit answers in about a millisecond, a miss reads the database and saves a copy. An ElastiCache cluster lives **inside your VPC**, so a laptop cannot reach it directly: the application that uses it runs in AWS too, or you go through a tunnel.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/caching-hero-light.webp){fig-alt="The Designed to Scale lesson Caching at step 3: an in-memory cache such as Redis in front of the database; the server checks the cache first, a hit returns in about a millisecond and a miss reads the database and saves a copy." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/caching-hero-dark.webp){fig-alt="The Designed to Scale lesson Caching at step 3: an in-memory cache such as Redis in front of the database; the server checks the cache first, a hit returns in about a millisecond and a miss reads the database and saves a copy." .lightbox width="100%"}
+:::
+
+Check the cache first, then the database. [Caching, step 3.](https://designed-to-scale.vercel.app/#/caching/3){.external target="_blank"}
+:::::
+
+::: {.callout-note}
+# Real example: `@Cacheable` over ElastiCache
+
+Spring's cache abstraction hides the store; the Redis starter points it at the cluster:
+
+~~~properties
+spring.cache.type=redis
+spring.cache.redis.time-to-live=10m
+spring.data.redis.host=school-cache.abc123.use1.cache.amazonaws.com
+spring.data.redis.port=6379
+spring.data.redis.ssl.enabled=true
+~~~
+
+~~~java
+@Service
+public class CourseService {
+    private final CourseRepository repository;
+    public CourseService(CourseRepository repository) { this.repository = repository; }
+
+    @Cacheable(value = "courses", key = "#id")
+    public Course find(Long id) {
+        return repository.findById(id).orElseThrow();    // runs only on a cache miss
+    }
+
+    @CacheEvict(value = "courses", key = "#course.id")
+    public Course update(Course course) {
+        return repository.save(course);                  // the stale copy is removed
+    }
+}
+~~~
+
+Add `@EnableCaching` to a configuration class. The hard part is not the annotation but the [invalidation](caching.qmd) and the time to live.
+:::
+
+**On the sister wiki:** no lab uses a cache yet; [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"} names Redis among the tools for scaling out.
+
+# Document: DocumentDB
+
+**The answer: Amazon DocumentDB**, a managed document database with a **MongoDB-compatible API**: your Spring Data MongoDB code and drivers talk to it, but it is AWS's own engine, not MongoDB, so some features and operators differ. Check the compatibility notes before moving an existing MongoDB application. Documents are the model of [SQL versus NoSQL](sql-versus-nosql.qmd) for records that each have their own shape, such as a product catalogue or a user profile.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/sqlnosql-documents-light.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 4: a document store keeps each product as a self-contained document; a shoe and a laptop have different fields and no migration is needed." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/sqlnosql-documents-dark.webp){fig-alt="The Designed to Scale lesson SQL vs NoSQL at step 4: a document store keeps each product as a self-contained document; a shoe and a laptop have different fields and no migration is needed." .lightbox width="100%"}
+:::
+
+Each record its own shape. [SQL vs NoSQL, step 4.](https://designed-to-scale.vercel.app/#/sql-nosql/4){.external target="_blank"}
+:::::
+
+::: {.callout-note}
+# Real example: Spring Data MongoDB against DocumentDB
+
+The code is the same as for MongoDB; the connection string has three DocumentDB details: TLS, reads from replicas and no retryable writes.
+
+~~~properties
+spring.data.mongodb.uri=mongodb://${DOCDB_USER}:${DOCDB_PASSWORD}@${DOCDB_HOST}:27017/school?tls=true&readPreference=secondaryPreferred&retryWrites=false
+~~~
+
+~~~java
+@Document("courses")
+public class Course {
+    @Id
+    private String id;
+    private String name;
+    private List<String> topics;
+    // constructor, getters and setters
+}
+
+public interface CourseRepository extends MongoRepository<Course, String> {
+    List<Course> findByTopicsContaining(String topic);
+}
+~~~
+
+The cluster's certificate (`global-bundle.pem` from AWS) must be trusted by the JVM, for example by importing it into a truststore passed with `-Djavax.net.ssl.trustStore`. Like ElastiCache, DocumentDB is reachable only from inside the VPC.
+:::
+
+**On the sister wiki:** [Lab#SB00-6: Rest and MongoDB](https://albertprofe.dev/springboot/sblab0-6.html){.external target="_blank"} builds the application on MongoDB; pointing it at DocumentDB is a change of connection string, plus the checks above.
+
+# Graph: Neptune
+
+**The answer: Amazon Neptune**, a managed graph database that speaks the property-graph language **openCypher** (over the Bolt protocol, as Neo4j does) and Gremlin, and RDF with SPARQL. What graphs are for, and when they beat joins, is the previous page, [Graph databases](graph-databases.qmd); Neptune is the choice when the rest of your system is on AWS and you do not want to run Neo4j yourself.
+
+::: {.callout-note}
+# Real example: the Neo4j driver against Neptune
+
+Neptune accepts the **Neo4j Java driver** with a `bolt://` URL to the cluster endpoint, on port 8182 and with encryption:
+
+~~~java
+@Bean(destroyMethod = "close")
+Driver neptune(@Value("${neptune.endpoint}") String endpoint) {
+    return GraphDatabase.driver("bolt://" + endpoint + ":8182",
+            AuthTokens.none(),
+            Config.builder().withEncryption()
+                  .withTrustStrategy(Config.TrustStrategy.trustSystemCertificates())
+                  .build());
+}
+
+List<String> suggestions(Driver neptune, String name) {
+    try (Session session = neptune.session()) {
+        return session.run("""
+                MATCH (me:Person {name: $name})-[:FOLLOWS]->(:Person)-[:FOLLOWS]->(s:Person)
+                WHERE s <> me AND NOT (me)-[:FOLLOWS]->(s)
+                RETURN s.name AS name, count(*) AS mutual
+                ORDER BY mutual DESC LIMIT 5
+                """, Map.of("name", name))
+            .list(row -> row.get("name").asString());
+    }
+}
+~~~
+
+This is the query of the Graph databases page. Spring Data Neo4j is written for Neo4j, so for Neptune start with the driver and your own queries, and read the Neptune notes on openCypher and IAM authentication.
+:::
+
+**On the sister wiki:** no lab uses a graph database yet. [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} is the base for adding one.
+
+# Vectors: Aurora pgvector, OpenSearch and S3 Vectors
+
+**The answer: three, from small to large.** The chart shows OpenSearch, Aurora PostgreSQL with pgvector and Neptune ML (embeddings for graphs). Amazon S3 Vectors, a newer service that is not in the chart, completes the picture. The decision of [Vector databases at scale](vector-databases-at-scale.qmd) applies: start with the database you already run.
+
+| Option | What it is | Choose it when |
+|---|---|---|
+| **Aurora or RDS PostgreSQL with pgvector** | Vectors in a table, next to the rows they describe | Up to a few million vectors; you want one system and transactions |
+| **Amazon OpenSearch** (Service or Serverless) | A search engine with k-NN indexes | You also need full-text search and hybrid search; filtering and tuning |
+| **Amazon S3 Vectors** | Vector buckets and indexes in S3, with a query API | Very large collections queried now and then, where cost matters more than the lowest latency |
+
+Spring AI hides the difference behind its `VectorStore` interface, so the code of a [RAG](../rag/why-rag.qmd) service is the same for the three, and the choice is a starter and a few properties:
+
+::: {.callout-note}
+# Real example: one `VectorStore`, three AWS backends
+
+~~~properties
+# Aurora or RDS PostgreSQL with pgvector (the starter for pgvector)
+spring.datasource.url=jdbc:postgresql://${DB_ENDPOINT}:5432/school
+spring.ai.vectorstore.pgvector.index-type=HNSW
+spring.ai.vectorstore.pgvector.dimensions=768
+
+# Amazon OpenSearch (the starter for OpenSearch)
+spring.ai.vectorstore.opensearch.uris=https://${OPENSEARCH_ENDPOINT}
+spring.ai.vectorstore.opensearch.index-name=course-chunks
+
+# Amazon S3 Vectors (spring-ai-starter-vector-store-s3)
+spring.ai.vectorstore.s3.vector-bucket-name=school-vectors
+spring.ai.vectorstore.s3.index-name=course-chunks
+~~~
+
+~~~java
+@Service
+public class CourseSearch {
+    private final VectorStore store;
+    public CourseSearch(VectorStore store) { this.store = store; }
+
+    public void index(List<Document> chunks) { store.add(chunks); }
+
+    public List<Document> search(String question) {
+        return store.similaritySearch(SearchRequest.builder().query(question).topK(5).build());
+    }
+}
+~~~
+
+[Vector databases at scale](vector-databases-at-scale.qmd) has the pgvector version in full, and [Spring AI](../aidev/spring-ai.qmd) the rest of the application side.
+:::
+
+**On the sister wiki:** no lab uses a vector store yet; [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"} covers the PostgreSQL data source that pgvector builds on.
+
+# Files: S3
+
+**The answer: Amazon S3**, object storage: buckets of objects addressed by key, very cheap per gigabyte, practically unlimited, and the base of the rest of AWS (backups, logs, static sites, data lakes, and now vectors). The rule of [Files and media](files-and-media.qmd) holds here: the **file goes to S3, and the database keeps only its key and metadata**. And the phone or browser should upload **straight to S3** with a short-lived *presigned URL*, so the bytes never pass through your server.
+
+::::: {.column-margin}
+::: {.light-only}
+![](../images/sysdesign/files-presigned-light.webp){fig-alt="The Designed to Scale lesson Files and Media at step 5: upload straight to storage; the app checks the user, writes a pending row and replies with a presigned URL that allows one upload to one key for 15 minutes." .lightbox width="100%"}
+:::
+
+::: {.dark-only}
+![](../images/sysdesign/files-presigned-dark.webp){fig-alt="The Designed to Scale lesson Files and Media at step 5: upload straight to storage; the app checks the user, writes a pending row and replies with a presigned URL that allows one upload to one key for 15 minutes." .lightbox width="100%"}
+:::
+
+The app signs a permission, the phone sends the bytes. [Files & Media, step 5.](https://designed-to-scale.vercel.app/#/files/5){.external target="_blank"}
+:::::
+
+::: {.callout-note}
+# Real example: a presigned upload URL
+
+~~~java
+@Configuration
+class S3Config {
+    @Bean S3Presigner presigner() { return S3Presigner.create(); }   // region and credentials from the environment
+}
+
+@Service
+public class UploadService {
+    private final S3Presigner presigner;
+    public UploadService(S3Presigner presigner) { this.presigner = presigner; }
+
+    public String uploadUrl(String key) {
+        PutObjectRequest put = PutObjectRequest.builder()
+                .bucket("school-files").key(key).contentType("application/pdf").build();
+        PutObjectPresignRequest request = PutObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofMinutes(15))
+                .putObjectRequest(put).build();
+        return presigner.presignPutObject(request).url().toString();
+    }
+}
+~~~
+
+A controller returns this URL to the client after checking who the user is and saving a "pending" row with the key; the client does an HTTP `PUT` of the file to it.
+:::
+
+**On the sister wiki:** [Lab 3: Spring Boot and AWS S3 publisher](https://albertprofe.dev/devops/devops-lab-springbookss3.html){.external target="_blank"} and [Lab 2: Spring Boot AWS AEB manually](https://albertprofe.dev/devops/devops-lab-springbooksintro.html){.external target="_blank"} use S3 as the place where the application's `.jar` is published for Elastic Beanstalk; [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"} is the overview of the services.
+
+# Which one would I pick
+
+| I need | I pick | Why | Page |
+|---|---|---|---|
+| A course project, an app with users and orders | RDS PostgreSQL | Joins, transactions, tools I know | [SQL versus NoSQL](sql-versus-nosql.qmd) |
+| The same, but with many readers and fast failover | Aurora PostgreSQL | Replicas and failover built in | [Replication](replication.qmd) |
+| A demo or a class project in the cloud, for free | Neon | A free plan and no AWS account to watch | [SQL versus NoSQL](sql-versus-nosql.qmd) |
+| Local development and tests | H2 | Nothing to install | [Indexes](indexes.qmd) |
+| Huge numbers of items read by key | DynamoDB | Scales by key, serverless | [Consistent hashing](consistent-hashing.qmd) |
+| Faster reads of the same data | ElastiCache | A copy in memory | [Caching](caching.qmd) |
+| Records with a variable shape, from Mongo | DocumentDB | The MongoDB API, managed | [SQL versus NoSQL](sql-versus-nosql.qmd) |
+| Paths and neighbourhoods | Neptune | openCypher over Bolt | [Graph databases](graph-databases.qmd) |
+| Embeddings for a RAG assistant | Aurora pgvector first | One system, one backup | [Vector databases at scale](vector-databases-at-scale.qmd) |
+| Embeddings in the hundreds of millions | OpenSearch or S3 Vectors | Built for size | [Vector databases at scale](vector-databases-at-scale.qmd) |
+| Files, images, PDFs, backups | S3 | Cheap, durable, direct upload | [Files and media](files-and-media.qmd) |
+
+# A short note on cost
+
+Calm numbers first: none on this page, because prices change and depend on the region. What does not change is the *shape* of the bill, and it is worth knowing before you click "create".
+
+- **Some services bill while they exist, even idle.** An RDS, Aurora, ElastiCache, DocumentDB or Neptune cluster is charged for the time it runs. Stop or delete what you are not using, and set an [AWS Budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html){.external target="_blank"} alert before you create anything.
+- **Serverless and pay-per-use options exist** for most rows: DynamoDB on demand, Aurora Serverless v2 (which can pause when idle), ElastiCache Serverless, OpenSearch Serverless, S3 and S3 Vectors. They are the friendly choice for a class project; some of them still have a minimum charge, so read each pricing page.
+- **The AWS Free Tier** gives new accounts a limited trial, and some services have a small free allowance of their own. Read the [Free Tier page](https://aws.amazon.com/free/){.external target="_blank"} for what applies to your account today.
+- **Outside AWS**, Neon has a free plan and H2 costs nothing, which is why they appear in our labs.
+- **Data leaving AWS and cross-zone traffic are billed too**; the [napkin math](napkin-math.qmd) is as useful for money as for memory.
+
+# Try it: the key, the index and the picker
+
+The cell has two parts. The first builds a DynamoDB-style table of 20,000 enrolments and counts how many items are read to answer a question by key, the same question without a key (a scan) and with a secondary index. The second is a small **picker**: the table above as code, applied to eight workloads.
+
+::: {.code-unit #ex-sd04-17 data-id="Ex#SD04-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Query, scan and secondary index; a database picker</div>
+<div class="code-unit-tags"><span class="code-unit-tag">DynamoDB</span> <span class="code-unit-tag">access patterns</span> <span class="code-unit-tag">choosing a database</span></div>
+</div>
+
+[Ex#SD04-17](#ex-sd04-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Part 1: why a key-value store needs the access patterns first (a DynamoDB-style table).
+import random
+random.seed(16)
+
+COURSES = [f"C{n}" for n in range(50)]
+table = {}                                   # (partition key, sort key) -> item
+for s in range(2_000):
+    for c in random.sample(COURSES, 10):
+        table[(f"STUDENT#{s}", f"ENROLLED#{c}")] = {"course": c, "grade": random.randint(4, 10)}
+
+def query(pk):                               # one partition: reads only that student's items
+    items = [v for (p, _), v in table.items() if p == pk]
+    return items, len(items)
+
+def scan_for_course(course):                 # no key to use: read every item in the table
+    return [k for k, v in table.items() if v["course"] == course], len(table)
+
+by_course = {}                               # a global secondary index: course -> keys
+for k, v in table.items():
+    by_course.setdefault(v["course"], []).append(k)
+
+_, read_q = query("STUDENT#7")
+_, read_s = scan_for_course("C3")
+print(f"Items in the table: {len(table):,}")
+print(f"Courses of student 7 (query by key):   {read_q:>6,} items read")
+print(f"Students of course C3 (scan):          {read_s:>6,} items read")
+print(f"Students of course C3 (secondary index):{len(by_course['C3']):>5,} items read")
+
+# Part 2: a tiny picker. The rules are the table of this page.
+RULES = [
+    (lambda w: w["data"] == "files",            "S3 (keep the path in the database)"),
+    (lambda w: w["data"] == "vectors" and w["rows"] > 50_000_000, "S3 Vectors or OpenSearch"),
+    (lambda w: w["data"] == "vectors",          "Aurora PostgreSQL with pgvector"),
+    (lambda w: w["query"] == "paths",           "Neptune"),
+    (lambda w: w["query"] == "by key" and w["latency_ms"] <= 1 and w["cache"], "ElastiCache"),
+    (lambda w: w["query"] == "by key" and w["rows"] > 100_000_000, "DynamoDB"),
+    (lambda w: w["data"] == "documents" and w["mongo"], "DocumentDB"),
+    (lambda w: w["transactions"] or w["query"] == "joins", "RDS or Aurora (PostgreSQL)"),
+]
+def pick(w):
+    for test, answer in RULES:
+        if test(w):
+            return answer
+    return "RDS or Aurora (PostgreSQL), the default"
+
+def w(data, query, rows, latency_ms=50, cache=False, mongo=False, transactions=False):
+    return dict(data=data, query=query, rows=rows, latency_ms=latency_ms,
+                cache=cache, mongo=mongo, transactions=transactions)
+
+cases = {
+    "School grades and enrolments":       w("rows", "joins", 2_000_000, transactions=True),
+    "Session tokens, read on every call": w("rows", "by key", 5_000_000, latency_ms=1, cache=True),
+    "Billions of IoT readings by device": w("rows", "by key", 5_000_000_000),
+    "Course catalogue already in Mongo":  w("documents", "by key", 200_000, mongo=True),
+    "Who follows whom, four hops":        w("edges", "paths", 300_000_000),
+    "Chunks for a RAG assistant":         w("vectors", "similar", 3_000_000),
+    "Chunks for a huge archive":          w("vectors", "similar", 500_000_000),
+    "Lecture videos and PDFs":            w("files", "by key", 10_000),
+}
+print("\nWorkload -> first rule that matches")
+for name, load in cases.items():
+    print(f"  {name:<38} {pick(load)}")
+```
+:::
+
+Reading by key touches 10 items; the same table, asked a question its key does not answer, touches all 20,000; the secondary index brings it back to the 402 that match. That is the whole discipline of DynamoDB: list the questions first, then design the keys and the indexes. The picker is only a few rules, and that is the point of the chart: most of the time, the shape of the data and the question decide, and the product follows. Change a workload (more rows, a joins query) and watch the answer move.
+
+# Summary
+
+| Row of the chart | AWS | In one line |
+|---|---|---|
+| Relational | RDS, Aurora (Neon, H2 around them) | The default; PostgreSQL; profiles for local, demo and production |
+| Key-value | DynamoDB | Scales by key; design the access patterns first |
+| Cache | ElastiCache | A copy in memory; inside the VPC; the hard part is invalidation |
+| Document | DocumentDB | The MongoDB API, managed; check compatibility |
+| Graph | Neptune | openCypher over Bolt; use the driver |
+| Vectors | Aurora pgvector, OpenSearch, S3 Vectors | One `VectorStore` in Spring AI; start with pgvector |
+| Files | S3 | Object storage; the database keeps the key |
+| Cost | Serverless, Free Tier, budgets | Know which services bill while idle |
+
+# Questions people ask
+
+**Do I need AWS to learn this?** No. PostgreSQL and H2 locally, Neon for a free cloud database and Docker for Redis or MongoDB cover most of it. Use AWS when you want to learn the managed services themselves.
+
+**RDS or Aurora?** Start with RDS PostgreSQL. Move to Aurora when you need many read replicas, faster failover or the serverless version, and have measured that you do.
+
+**Is DynamoDB a replacement for PostgreSQL?** No. It is excellent for known access patterns at large scale and poor for ad hoc questions, joins and reports. Many systems use both: PostgreSQL for the core data, DynamoDB for one high-volume access pattern.
+
+**Can I use one database for everything?** For a small system, yes, and it is a good idea: PostgreSQL stores rows, JSON documents and vectors, and caches do not need a separate service until reads hurt. Add a store when a clear need shows up.
+
+**Why not put the files in the database?** They make backups and replication heavy and cannot be served by a CDN. Put them in S3 and keep the key.
+
+**What about the other clouds?** The chart has a column for each: Google Cloud, Azure and Oracle Cloud. The kinds of database are the same, and so are the questions. Only the names and the prices change.
+
+# See also
+
+- [Graph databases](graph-databases.qmd), the previous page.
+- [SQL versus NoSQL](sql-versus-nosql.qmd), the choice of store, and [Vector databases at scale](vector-databases-at-scale.qmd) and [Files and media](files-and-media.qmd), two rows in detail.
+- [Caching](caching.qmd), [Replication](replication.qmd) and [Sharding](sharding.qmd).
+- [Napkin math](napkin-math.qmd), for sizes and costs.
+- [System Design](sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the overview of the services we use.
+- [Spring Boot: Data and DB](https://albertprofe.dev/springboot/boot-concepts-data.html){.external target="_blank"}: data sources, H2 and the databases of Spring Boot.
+- [Spring Boot: JPA and DI](https://albertprofe.dev/springboot/boot-concepts-jpa.html){.external target="_blank"}: the repository stack.
+- [DataBase Vocabulary](https://albertprofe.dev/learning/learning-vocab-data-base.html){.external target="_blank"}: the words of databases.
+- [PRA#05-FullStack: Airport App](https://albertprofe.dev/ifcd0210-25/labs-ifcd0210-25/PRA-05-FullStack-v0.1.html){.external target="_blank"}: H2 and Neon.
+- [Lab#SB03-1: APIs and cloud](https://albertprofe.dev/springboot/sblab3.html){.external target="_blank"}, [Lab#RE05-3: chat and AWS](https://albertprofe.dev/reactjs/rjslab5-3.html){.external target="_blank"}: DynamoDB.
+- [Lab 3: Spring Boot and AWS S3 publisher](https://albertprofe.dev/devops/devops-lab-springbookss3.html){.external target="_blank"}: S3.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: PostgreSQL, Redis or MongoDB on your laptop.
+
+**Elsewhere**
+
+- [TechWorld with Milan](https://newsletter.techworld-with-milan.com/), the newsletter of the chart, and [the post with the chart](https://x.com/milan_milanovic/status/2118244449331630385){.external target="_blank"}.
+- [AWS: Choosing an AWS database service](https://docs.aws.amazon.com/decision-guides/latest/databases-on-aws-how-to-choose/databases-on-aws-how-to-choose.html){.external target="_blank"}, AWS's own decision guide.
+- [Aurora Serverless v2: scaling to zero](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html){.external target="_blank"} and [Neon documentation](https://neon.com/docs/introduction){.external target="_blank"}.
+- [DynamoDB Enhanced Client](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/ddb-en-client-getting-started.html){.external target="_blank"} and [Amazon ElastiCache](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.html){.external target="_blank"}.
+- [Connecting to DocumentDB with a MongoDB Java driver](https://docs.aws.amazon.com/documentdb/latest/devguide/java-pg-connect-mongo-driver.html){.external target="_blank"} and [Neptune: openCypher over Bolt](https://docs.aws.amazon.com/neptune/latest/userguide/access-graph-opencypher-bolt.html){.external target="_blank"}.
+- [Spring AI: S3 Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/s3-vector-store.html){.external target="_blank"}, [OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html){.external target="_blank"} and [PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html){.external target="_blank"}.
+- [Amazon S3: presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html){.external target="_blank"} and [H2 Database](https://www.h2database.com/){.external target="_blank"}.
+
+::: {.shot-credit}
+Chart: TechWorld with Milan. Margin crops: interactive lessons from [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"} by Dilum Sanjaya (@DilumSanjaya).
+:::
