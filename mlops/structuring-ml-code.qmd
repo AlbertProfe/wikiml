@@ -1,23 +1,211 @@
 ---
 title: "Structuring ML code"
 subtitle: "From one notebook to code that can be rerun"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# From one notebook to code that can be rerun
 
-::: {.callout-warning}
-# Draft
+Most ML projects start in a notebook: load the data, try a few features, train, look at the score. This is a good way to explore. It becomes a problem when the model has to be trained again next week, by someone else, or with new data. Cells run out of order, values are typed in several places, and nobody knows which run produced the saved model.
 
-This page is a placeholder: the planned outline, not the article yet.
+**Structuring ML code** means organising the work so that it can be rerun from start to end, read by others, and tested. It is the first practical step of MLOps, described on [What is MLOps and the ML life cycle](what-is-mlops.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A cook who keeps every note of an experiment on loose papers can still cook the dish once. To cook it again next month, the notes must be put in order: ingredients, steps, oven temperature, and what changed between tries. Structuring ML code is putting the loose papers in order.
 :::
 
-# What this page will cover
+# What goes wrong in a single notebook
 
-- Why a single notebook becomes hard to rerun and to test.
-- Separate modules for data, features, training, evaluation and serving.
-- Configuration files instead of values hidden in code.
-- A simple project layout, and the annotated note from January 2025 turned into this page.
+- **Hidden state.** A cell run twice changes a result, and the order of execution is not the order on the page.
+- **Copied values.** The same threshold or path appears in several cells, and one copy is forgotten when it changes.
+- **Mixed steps.** Cleaning, features, training and evaluation are interleaved, so one step cannot be reused alone.
+- **No record.** The settings of the run that produced a model are not saved with it.
+
+# Separate the steps
+
+Split the work into steps with clear inputs and outputs:
+
+| Step | Input | Output |
+|---|---|---|
+| Data | Raw files | Clean table |
+| Features | Clean table | Features and labels |
+| Training | Features, settings | Trained model |
+| Evaluation | Model, held-out data | Metrics |
+| Serving | Model, new input | Prediction |
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    C["Configuration"] --> D["Data"]
+    C --> F["Features"]
+    C --> T["Training"]
+    R["Raw files"] --> D
+    D --> F
+    F --> T
+    T --> M["Saved model"]
+    M --> E["Evaluation"]
+    M --> S["Serving"]
+```
+
+Each step can then be rerun, tested and replaced on its own. The same feature code should be used for training and serving, to avoid training-serving skew, as on [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+
+# Settings in one place
+
+Put every setting in one configuration: paths, seed, split share, learning rate, number of epochs, threshold. The code reads the configuration, and a change is made in one place. The configuration can be saved with the results, so each run records how it was produced. This is also the basis of [Reproducibility](reproducibility.qmd).
+
+# A simple project layout
+
+A small project can use a layout like this:
+
+```
+project/
+  config.yaml        settings of the run
+  data/              raw and prepared data, not edited by hand
+  src/
+    data.py          load and clean
+    features.py      build features
+    train.py         train and save the model
+    evaluate.py      compute metrics
+    serve.py         load the model and predict
+  models/            saved models
+  tests/             checks for each step
+  README.md          how to run everything
+```
+
+Notebooks can stay for exploration and plots. The steps that must be repeated move into scripts or modules that the notebook can also call.
+
+# Try it: one pipeline, settings in one place
+
+The cell runs a small pipeline, from data to evaluation, that reads all its settings from one `config` dictionary. It then changes one setting at a time and reruns the original configuration.
+
+::: {.code-unit #ex-op01-2 data-id="Ex#OP01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One pipeline that reads its settings from one configuration</div>
+<div class="code-unit-tags"><span class="code-unit-tag">project structure</span> <span class="code-unit-tag">configuration</span> <span class="code-unit-tag">pipeline</span></div>
+</div>
+
+[Ex#OP01-2](#ex-op01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Structuring ML code: the same small pipeline, with settings in one place.
+import random
+
+config = {          # one place for every setting
+    "seed": 7,
+    "test_share": 0.25,
+    "threshold": 0.5,
+    "learning_rate": 0.1,
+    "epochs": 60,
+}
+
+def make_data(n, seed):
+    random.seed(seed)
+    rows = []
+    for _ in range(n):
+        hours = random.uniform(0, 10)
+        late = random.randint(0, 5)
+        passed = random.random() < 1 / (1 + 2.718281828 ** (-(0.9 * hours - 0.6 * late - 3)))
+        rows.append(([hours, late], passed))
+    return rows
+
+def split(rows, test_share, seed):
+    rows = rows[:]
+    random.seed(seed)
+    random.shuffle(rows)
+    k = int(len(rows) * (1 - test_share))
+    return rows[:k], rows[k:]
+
+def train(rows, lr, epochs):
+    w = [0.0, 0.0]; b = 0.0
+    for _ in range(epochs):
+        for x, y in rows:
+            p = 1 / (1 + 2.718281828 ** (-(w[0] * x[0] + w[1] * x[1] + b)))
+            g = p - (1 if y else 0)
+            w[0] -= lr * g * x[0]; w[1] -= lr * g * x[1]; b -= lr * g
+    return w, b
+
+def evaluate(model, rows, threshold):
+    w, b = model
+    ok = 0
+    for x, y in rows:
+        p = 1 / (1 + 2.718281828 ** (-(w[0] * x[0] + w[1] * x[1] + b)))
+        ok += (p >= threshold) == y
+    return ok / len(rows)
+
+def run(cfg):
+    data = make_data(800, cfg["seed"])
+    train_rows, test_rows = split(data, cfg["test_share"], cfg["seed"])
+    model = train(train_rows, cfg["learning_rate"], cfg["epochs"])
+    return evaluate(model, test_rows, cfg["threshold"]), model
+
+acc, model = run(config)
+print("config:", config)
+print(f"test accuracy: {acc:.1%}")
+print(f"weights: hours {model[0][0]:.3f}, late tasks {model[0][1]:.3f}, bias {model[1]:.3f}\n")
+
+for change in [{"epochs": 10}, {"learning_rate": 0.01}, {"threshold": 0.7}]:
+    cfg = dict(config); cfg.update(change)
+    a, _ = run(cfg)
+    print(f"change {str(change):<24} test accuracy {a:.1%}")
+acc2, _ = run(config)
+print(f"\noriginal config again: {acc2:.1%} (same as the first run: {acc2 == acc})")
+```
+:::
+
+Each change touches only the configuration, and the pipeline runs again from start to end. Running the original configuration again gives exactly the same accuracy, because the seed and every setting are fixed. Try changing the seed or the test share, and see how the result changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Notebook | Good for exploring | Keep it for exploration |
+| Hidden state | Cells run out of order | Move repeated steps into scripts |
+| Steps | Data, features, training, evaluation, serving | Give each step clear inputs and outputs |
+| Configuration | All settings in one place | Read settings from it, save it with results |
+| Project layout | Folders by role | Separate code, data, models and tests |
+| Same feature code | Training and serving | Share it to avoid skew |
+
+# Questions people ask
+
+**Should I stop using notebooks?** No. Use them to explore, and move the steps that must be repeated into code that runs from start to end.
+
+**How many modules do I need?** As many as there are clear steps. Start with data, features, training and evaluation.
+
+**Where should settings live?** In one configuration file or dictionary, not spread through the code.
+
+**Does structure slow down experiments?** At first it takes a little time. It saves time as soon as a run must be repeated or compared.
+
+**How does this relate to pipelines?** A pipeline runs the same steps automatically, as on [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd).
 
 # See also
 
-- [Reproducibility](reproducibility.qmd)
-- [What is MLOps and the ML life cycle](what-is-mlops.qmd)
-- [MLOps](mlops-index.qmd)
+- [What is MLOps and the ML life cycle](what-is-mlops.qmd).
+- [Reproducibility](reproducibility.qmd), rerunning a structured pipeline.
+- [Data pipelines & quality](../bigdata/data-pipelines.qmd) and [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+- [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: keeping code and its history.
+
+**Elsewhere**
+
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}, starting with a simple pipeline.
+- [Cookiecutter Data Science](https://cookiecutter-data-science.drivendata.org/){.external target="_blank"}, a common project layout for data science.

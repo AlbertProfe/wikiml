@@ -1,23 +1,164 @@
 ---
 title: "Reproducibility"
 subtitle: "The same code and data give the same model"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Getting the same result twice
 
-::: {.callout-warning}
-# Draft
+A result that cannot be repeated is hard to trust. If a model scored 86% yesterday and 83% today with the same code, it is not clear whether something changed, or whether the difference is only chance. **Reproducibility** means that the same code, the same data and the same settings produce the same model and the same results.
 
-This page is a placeholder: the planned outline, not the article yet.
+It matters for comparing models, for explaining a result, and for going back to a model that worked. It builds on structured code with settings in one place, as on [Structuring ML code](structuring-ml-code.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A baker writes down the recipe, the brand of flour and the oven temperature. A month later, the same bread comes out the same. If the notes say only "some flour" and "a hot oven", the bread will be different each time. Reproducibility is writing down everything that affects the result.
 :::
 
-# What this page will cover
+# What can change a result
 
-- Random seeds, pinned environments and recorded settings.
-- Recording the data version and the code commit of each run.
-- Why "it worked on my laptop" fails, and how to avoid it.
+| Source of change | Example | What to record |
+|---|---|---|
+| Randomness | Random split, random initial weights | The seed |
+| Code | A fix or a new feature | The Git commit |
+| Data | New rows, corrected labels | The data version or a hash |
+| Settings | Learning rate, epochs, threshold | The configuration |
+| Environment | Library versions, Python version | A list of packages and versions |
+| Hardware | GPU operations that are not deterministic | The hardware, and deterministic settings if available |
+
+# Seeds
+
+Many steps use random numbers: splitting data, shuffling, initialising weights. A **seed** fixes the sequence of random numbers, so the same steps give the same result. Set the seed once, from the configuration, and use it everywhere randomness appears.
+
+A fixed seed makes a run repeatable. It does not make the result certain: another seed can give a slightly different score. When comparing models, run several seeds and compare averages.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    S["Seed"] --> RUN["Training run"]
+    C["Code commit"] --> RUN
+    D["Data version"] --> RUN
+    G["Configuration"] --> RUN
+    V["Environment versions"] --> RUN
+    RUN --> O["Same model, same results"]
+```
+
+# Code, data and environment
+
+- **Code**: keep it in Git, and record the commit of each run. See [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"} on our sister wiki.
+- **Data**: keep raw data unchanged, and record which version trained each model, as on [Versioning data, code and models](versioning-data-code-models.qmd).
+- **Environment**: record library versions in a requirements file or a lock file, or package the environment in a container, as with [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}.
+
+# Why "it worked on my laptop" fails
+
+A run on another machine can differ because of library versions, a different data file, a missing seed, or settings changed by hand. Recording code, data, settings, seed and environment with each result turns "it worked" into "it can be rerun". [Experiment tracking](experiment-tracking.qmd) stores this information for every run.
+
+# Try it: with and without a fixed seed
+
+The cell trains the same small model three times without a fixed seed, three times with seed 42, and with three different seeds, each repeated.
+
+::: {.code-unit #ex-op01-3 data-id="Ex#OP01-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Training with and without a fixed seed</div>
+<div class="code-unit-tags"><span class="code-unit-tag">reproducibility</span> <span class="code-unit-tag">random seed</span> <span class="code-unit-tag">rerun</span></div>
+</div>
+
+[Ex#OP01-3](#ex-op01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Reproducibility: rerun training with and without a fixed seed.
+import random
+
+def train_and_score(seed=None):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(600):
+        x = rng.uniform(0, 10)
+        y = rng.random() < 1 / (1 + 2.718281828 ** (-(x - 5)))
+        rows.append((x, y))
+    rng.shuffle(rows)
+    train, test = rows[:450], rows[450:]
+    w, b = 0.0, 0.0
+    for _ in range(40):
+        for x, y in train:
+            p = 1 / (1 + 2.718281828 ** (-(w * x + b)))
+            g = p - (1 if y else 0)
+            w -= 0.05 * g * x; b -= 0.05 * g
+    ok = sum(((1 / (1 + 2.718281828 ** (-(w * x + b)))) >= 0.5) == y for x, y in test)
+    return round(ok / len(test), 4), round(w, 4)
+
+print("No fixed seed: three runs")
+for i in range(3):
+    acc, w = train_and_score(None)
+    print(f"  run {i + 1}: accuracy {acc:.2%}, weight {w}")
+
+print("\nFixed seed 42: three runs")
+for i in range(3):
+    acc, w = train_and_score(42)
+    print(f"  run {i + 1}: accuracy {acc:.2%}, weight {w}")
+
+print("\nDifferent seeds give different, but repeatable, results:")
+for s in [1, 2, 3]:
+    a1 = train_and_score(s); a2 = train_and_score(s)
+    print(f"  seed {s}: accuracy {a1[0]:.2%}, repeated {a2[0]:.2%}")
+```
+:::
+
+Without a fixed seed, each run gives a different accuracy and different weights. With seed 42, the three runs are identical. Different seeds give different results, but each seed repeats exactly. Try other seeds, and see how much the accuracy varies.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Reproducibility | Same code, data and settings, same result | Record everything that affects the result |
+| Seed | Fixes the random numbers | Set it from the configuration |
+| Several seeds | Results vary with the seed | Compare averages |
+| Code version | Which code ran | Record the Git commit |
+| Data version | Which data trained the model | Record a version or hash |
+| Environment | Library versions | Requirements, lock file or container |
+| Run record | All of the above together | Save it with the results |
+
+# Questions people ask
+
+**Does a fixed seed guarantee the same result everywhere?** Not always. Different library versions or hardware can change results, especially on GPUs. Record them too.
+
+**Is reproducibility the same as replicability?** Reproducibility means rerunning the same work and getting the same result. Replicability usually means getting a similar result with new data or a new implementation.
+
+**Should I use only one seed?** For rerunning, yes. For comparing models, several seeds give a fairer picture.
+
+**What if the data changes every day?** Record the snapshot or time range used for each run.
+
+**Where is this information stored?** In the run record of an experiment tracker, as on [Experiment tracking](experiment-tracking.qmd).
 
 # See also
 
-- [Versioning data, code and models](versioning-data-code-models.qmd)
-- [Structuring ML code](structuring-ml-code.qmd)
-- [Experiment tracking](experiment-tracking.qmd)
-- [MLOps](mlops-index.qmd)
+- [Structuring ML code](structuring-ml-code.qmd), settings in one place.
+- [What is MLOps and the ML life cycle](what-is-mlops.qmd).
+- [Versioning data, code and models](versioning-data-code-models.qmd) and [Experiment tracking](experiment-tracking.qmd).
+- [Splits & data leakage](../bigdata/splits-and-leakage.qmd), splitting data fairly.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: recording the code version of each run.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: packaging the environment so it runs the same elsewhere.
+
+**Elsewhere**
+
+- [The Turing Way: Guide for Reproducible Research](https://book.the-turing-way.org/reproducible-research/reproducible-research){.external target="_blank"}.
+- [PyTorch: Reproducibility](https://docs.pytorch.org/docs/stable/notes/randomness.html){.external target="_blank"}, seeds and non-deterministic operations.

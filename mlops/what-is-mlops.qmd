@@ -1,24 +1,169 @@
 ---
 title: "What is MLOps and the ML life cycle"
 subtitle: "From a trained model to a system that keeps working"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model is not finished when it is trained
 
-::: {.callout-warning}
-# Draft
+A model that scores well in a notebook is a good start, and only a start. To be useful, it has to reach the people or systems that use its predictions, keep working as the data changes, and be replaced safely when a better one is ready. **MLOps** is the set of practices that makes this possible: it brings the habits of software operations, such as version control, testing, automation and monitoring, to machine learning.
 
-This page is a placeholder: the planned outline, not the article yet.
+DevOps, the practice MLOps extends, is introduced on our sister wiki: [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}.
+
+::: {.callout-tip}
+# Everyday example
+
+A cook who invents a good dish at home has done the creative part. A restaurant still needs the recipe written down, the ingredients bought the same way every week, the dish checked before it is served, and someone to notice when customers stop ordering it. MLOps is that restaurant work for a model.
 :::
 
-# What this page will cover
+# The ML life cycle
 
-- The ML life cycle: data, training, evaluation, deployment, monitoring, and back to data.
-- What MLOps adds to DevOps: data and models change as well as code.
-- MLOps levels 0, 1 and 2: manual, pipeline automation, CI/CD/CT.
-- Where the other MLOps pages fit in the life cycle.
+A model goes through a loop, not a straight line:
+
+1. **Data**: collect, clean and prepare the data, and define the labels. This is covered in [Data](../bigdata/bigdata-index.qmd).
+2. **Training**: fit the model.
+3. **Evaluation**: measure it on data it has not seen, as on [Model evaluation](../evaluation/evaluation-index.qmd).
+4. **Deployment**: package the model and release it, as on [Training versus serving](training-versus-serving.qmd).
+5. **Monitoring**: watch inputs, predictions and quality, as on [Monitoring and drift](monitoring-and-drift.qmd).
+6. **Back to data**: new data and monitoring results decide when to train again.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    D["Data"] --> T["Training"]
+    T --> E["Evaluation"]
+    E --> P["Deployment"]
+    P --> M["Monitoring"]
+    M --> D
+    M --> T
+```
+
+Each step produces something that the next step depends on: a dataset, a trained model, an evaluation result, a deployed version. MLOps keeps these steps repeatable and connected, so that any model in use can be traced back to the code and data that produced it.
+
+# What MLOps adds to DevOps
+
+DevOps automates building, testing and releasing software. MLOps does the same, and adds two things that change over time besides code:
+
+| | DevOps | MLOps |
+|---|---|---|
+| What changes | Code | Code, data and the model |
+| What is tested | The code behaves as specified | The code, the data and the quality of the model |
+| What is deployed | An application | An application, a model and its preprocessing |
+| What is monitored | Errors, latency, availability | Also inputs, predictions and model quality |
+| When to rebuild | When code changes | Also when data changes or the model drifts |
+
+A model can get worse without any code change, because the world changed. That is why MLOps adds monitoring and retraining to the usual release process.
+
+# MLOps levels
+
+Google describes three levels of MLOps, by how much of the process is automated:
+
+- **Level 0, manual.** Data preparation, training, evaluation and deployment are scripts or notebooks run by hand. Common for a first model or a proof of concept.
+- **Level 1, pipeline automation.** The training steps run as a pipeline, which can be repeated and scheduled, for example to retrain on new data. Deployment is still a separate step.
+- **Level 2, CI/CD/CT.** Code changes are tested and deployed automatically, and pipelines are retrained and redeployed automatically when needed: continuous integration, continuous delivery and continuous training.
+
+Higher levels are not always better. A small project with few releases can work well at level 0. The right level depends on how often the model changes and how costly a mistake is.
+
+# Where the other pages fit
+
+| Life cycle step | MLOps chapter |
+|---|---|
+| Prepare the work | Foundations: structuring code, reproducibility |
+| Train and compare | Experiments and versioning |
+| Automate | Pipelines and automation |
+| Deploy | Serving and deployment |
+| Watch and retrain | Monitoring and operations |
+
+# Try it: manual steps at each MLOps level
+
+The cell lists the manual steps of one model release at each level, and an illustrative time to deliver a fix or a retrained model.
+
+::: {.code-unit #ex-op01-1 data-id="Ex#OP01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Manual steps and delivery time at each MLOps level</div>
+<div class="code-unit-tags"><span class="code-unit-tag">MLOps levels</span> <span class="code-unit-tag">life cycle</span> <span class="code-unit-tag">automation</span></div>
+</div>
+
+[Ex#OP01-1](#ex-op01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# MLOps levels: how many manual steps a model release needs, and how long a fix takes.
+levels = [
+    ("level 0: manual",        ["prepare data", "train", "evaluate", "copy model to server", "deploy by hand", "check by hand"], 0),
+    ("level 1: pipeline",      ["start pipeline", "check evaluation", "approve deployment"], 1),
+    ("level 2: CI/CD/CT",      ["merge change", "approve deployment"], 2),
+]
+fix_hours = {0: 5 * 24, 1: 8, 2: 2}   # time to deliver a fix or a retrained model
+
+print(f"{'level':<22}{'manual steps':>13}{'time to deliver a fix':>24}")
+for name, steps, lvl in levels:
+    h = fix_hours[lvl]
+    t = f"{h / 24:.0f} days" if h >= 24 else f"{h} hours"
+    print(f"{name:<22}{len(steps):>13}{t:>24}")
+    print("    " + " -> ".join(steps))
+
+releases_per_month = 4
+print(f"\nWith {releases_per_month} releases a month:")
+for name, steps, lvl in levels:
+    print(f"  {name:<22}{len(steps) * releases_per_month:>3} manual steps")
+```
+:::
+
+At level 0, every release needs six manual steps, and a fix takes days. At level 1, the pipeline does the repeated work, and at level 2 a merged change starts the tests and the deployment. The times are illustrative, not measurements: the point is that automation shortens the path from a change to a release. Change `releases_per_month` to see how the manual work grows with the number of releases.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| MLOps | Operations practices for machine learning | Make models repeatable, releasable and watched |
+| ML life cycle | A loop from data to monitoring and back | Connect the steps and record what each produced |
+| DevOps | Code is what changes | MLOps adds data and the model |
+| Level 0 | Manual steps | Fine for a first model |
+| Level 1 | Training pipeline | Repeat and schedule training |
+| Level 2 | CI/CD/CT | Test, deploy and retrain automatically |
+| Right level | Depends on change rate and risk | Automate where manual work hurts |
+
+# Questions people ask
+
+**Is MLOps only for large companies?** No. Even a small project benefits from a fixed seed, a recorded data version and a simple way to redeploy.
+
+**Is MLOps the same as DevOps?** It builds on DevOps, and adds data, models, model quality and retraining.
+
+**Do I need level 2?** Not always. Start with repeatable steps, and automate more when releases become frequent.
+
+**Where does evaluation fit?** Evaluation decides whether a model is good enough, before release and with live users, as on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd).
+
+**What comes first?** Structure the code and make runs reproducible, the next two pages of this chapter.
 
 # See also
 
-- [Structuring ML code](structuring-ml-code.qmd)
-- [Reproducibility](reproducibility.qmd)
-- [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}
-- [MLOps](mlops-index.qmd)
+- [Structuring ML code](structuring-ml-code.qmd), from one notebook to modules.
+- [Reproducibility](reproducibility.qmd), the same code and data give the same model.
+- [Training versus serving](training-versus-serving.qmd) and [Monitoring and drift](monitoring-and-drift.qmd).
+- [Problem framing](../foundations/problem-framing.qmd), before the life cycle starts.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}: DevOps, the practice MLOps extends.
+- [Software Lifecycle](https://albertprofe.dev/devops/devops-what-lifecycle.html){.external target="_blank"}: the life cycle of software, from development to monitoring.
+
+**Elsewhere**
+
+- [Google Cloud: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}, the MLOps levels 0, 1 and 2.
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}.
+- [Continuous Delivery for Machine Learning](https://martinfowler.com/articles/cd4ml.html){.external target="_blank"}.
