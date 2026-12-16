@@ -60,7 +60,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 15 Dec 2026, 22:53 | [c0bc985](https://github.com/AlbertProfe/wikiml/commit/c0bc985){.external target="_blank"} | System Design wave 5, Architecture and Security: 7 articles, plus the article AWS Cognito | 250 | 19 |
 | 16 Dec 2026, 08:01 | [3cb936d](https://github.com/AlbertProfe/wikiml/commit/3cb936d){.external target="_blank"} | The 7 moved ML system design pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift, Online and offline evaluation, LLM and RAG serving | 257 | 12 |
 | 16 Dec 2026, 08:19 | [9e2871d](https://github.com/AlbertProfe/wikiml/commit/9e2871d){.external target="_blank"} | The backlog page `BACKLOG.md` at the root, with a small Backlog link in the Home footer; not in the sidebar | 257 | 12 |
-| 16 Dec 2026, 10:15 | this ship | MLOps skeleton: 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units (Ex#OP04-1, Ex#OP05-1); Home MLOps card "20 pages · skeleton" | 257 | 30 |
+| 16 Dec 2026, 10:15 | [4ef5d12](https://github.com/AlbertProfe/wikiml/commit/4ef5d12){.external target="_blank"} | MLOps skeleton: 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units (Ex#OP04-1, Ex#OP05-1); Home MLOps card "20 pages · skeleton" | 257 | 30 |
 
 # Pending
 
