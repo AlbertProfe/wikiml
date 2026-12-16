@@ -44,7 +44,7 @@ Count of 16 Dec 2026, 10:30, on branch `mlops/wave1-foundations` (fd9d0dc), with
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **260** | **27** | **47** | **42** | **5** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4.
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. On branch `images/moved-pages` (not shipped yet), images are 843 (webp 419).
 
 # Ship log
 
@@ -111,19 +111,24 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | MLOps | [Lab#OP03-1: A pipeline as a DAG, with checks before release](mlops/op03-1.qmd) | Draft, skeleton |
 | MLOps | [Lab#OP05-1: A model life cycle end to end](mlops/op05-1.qmd) | Draft, skeleton |
 
-## Pages with no images (7)
+## Pages with no images (2)
 
-These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded.
+These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (branch `images/moved-pages`, not shipped yet); two still have none.
 
 | Section | Page | Status |
 |---|---|---|
-| Foundations | [Problem framing](foundations/problem-framing.qmd) | Written, no images yet |
-| Data | [Data pipelines for ML](bigdata/ml-data-pipelines.qmd) | Written, no images yet |
-| Data | [Feature stores](bigdata/feature-stores.qmd) | Written, no images yet |
-| MLOps | [Training versus serving](mlops/training-versus-serving.qmd) | Written, no images yet |
-| MLOps | [Monitoring and drift](mlops/monitoring-and-drift.qmd) | Written, no images yet |
 | Model evaluation | [Online and offline evaluation](evaluation/online-and-offline-evaluation.qmd) | Written, no images yet |
 | RAG and agents | [LLM and RAG serving](rag/llm-and-rag-serving.qmd) | Written, no images yet |
+
+## Done: images added to moved pages (5)
+
+| Section | Page | Images |
+|---|---|---|
+| Foundations | [Problem framing](foundations/problem-framing.qmd) | Hero: the ML workflow, from cubevic's Problem Framing notes |
+| Data | [Data pipelines for ML](bigdata/ml-data-pipelines.qmd) | Hero: production ML pipeline, from JFrog |
+| Data | [Feature stores](bigdata/feature-stores.qmd) | Hero: offline and online architecture; body: Feast streaming feature views, both from The Data Lakehouse Hub |
+| MLOps | [Training versus serving](mlops/training-versus-serving.qmd) | Hero: MLOps 101 key components; body: feature engineering patterns, both from AI in Practice |
+| MLOps | [Monitoring and drift](mlops/monitoring-and-drift.qmd) | Hero: MLOps 101 training-serving skew, from AI in Practice |
 
 ## Articles with no labs (7)
 
@@ -149,7 +154,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 
 | Reminder | Since | Shown |
 |---|---|---|
-| The 7 moved ML system design pages have no images yet: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift, Online and offline evaluation, LLM and RAG serving | 16 Dec 2026, 07:57 | On every stats pages count |
+| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images on branch `images/moved-pages`) | 16 Dec 2026, 07:57 | On every stats pages count |
 
 # To archive
 
