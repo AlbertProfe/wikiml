@@ -30,6 +30,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 11:48 | 287 | 268 | 19 | no change: ship of MLOps wave 3 | 47 / 44 / 3 | Ship of 16 Dec 2026, 11:47. Images 851. Reminder: 3 pages still have no images, Online and offline evaluation, LLM and RAG serving, and Testing ML systems |
 | 16 Dec 2026, 12:03 | 287 | 271 | 16 | done +3, pending −3: MLOps wave 4, the Serving and deployment chapter; labs unchanged | 47 / 44 / 3 | MLOps wave 4 on branch `mlops/wave4-serving`, preview for review, not shipped. Images 852 (webp 428). Reminder: 3 shipped pages still have no images, Online and offline evaluation, LLM and RAG serving, and Testing ML systems; the wave 4 pages Deployment strategies and Model serving on AWS have no images yet either |
 | 16 Dec 2026, 12:19 | 287 | 271 | 16 | no change in pages: images from Albert on the MLOps wave 4 branch | 47 / 44 / 3 | MLOps wave 4 on branch `mlops/wave4-serving`, preview for review, not shipped. 4 images added: two from AWS on Model serving on AWS, ByteByteGo on Deployment strategies, and Albert Profe on Testing ML systems. Images 856 (webp 432). Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
+| 16 Dec 2026, 12:33 | 287 | 271 | 16 | no change in pages: images from Albert on the MLOps wave 4 branch | 47 / 44 / 3 | MLOps wave 4 on branch `mlops/wave4-serving`, preview for review, not shipped. 2 images from Albert Profe added: heroes on Online and offline evaluation and LLM and RAG serving. Images 858 (webp 434). Reminder: every moved page now has an image |
 
 ## Latest count by section
 
@@ -51,7 +52,7 @@ Count of 16 Dec 2026, 12:03, on branch `mlops/wave4-serving` (185622a), with `ml
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **271** | **16** | **47** | **44** | **3** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432).
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432). With the heroes on Online and offline evaluation and LLM and RAG serving, images are 858 (webp 434).
 
 # Ship log
 
@@ -85,7 +86,7 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd); landing note updated | Shipped 16 Dec 2026 |
 | Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Shipped 16 Dec 2026 |
 | Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd); images from albertprofe.dev on 3 pages: heroes on ML pipelines and orchestration, CI/CD/CT and Lab#OP03-1, and the Jenkinsfile in the margin of CI/CD/CT; Testing ML systems had no image yet, and got a hero image from Albert on the wave 4 branch | Shipped 16 Dec 2026 |
-| Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd); images on all three pages: a hero from albertprofe.dev on Packaging and containers, a ByteByteGo hero on Deployment strategies, and on Model serving on AWS a hero from AWS (the SageMaker inference workflow) with the Amazon Bedrock and Amazon SageMaker AI banner from AWS in the body; also a hero from Albert on Testing ML systems (wave 3) | Written on branch `mlops/wave4-serving`, preview for review, not shipped |
+| Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd); images on all three pages: a hero from albertprofe.dev on Packaging and containers, a ByteByteGo hero on Deployment strategies, and on Model serving on AWS a hero from AWS (the SageMaker inference workflow) with the Amazon Bedrock and Amazon SageMaker AI banner from AWS in the body; also a hero from Albert on Testing ML systems (wave 3), and heroes from Albert on Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | Written on branch `mlops/wave4-serving`, preview for review, not shipped |
 | Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd), and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | Planned |
 | Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
 
@@ -110,14 +111,12 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | MLOps | [MLOps: Labs](mlops/labs.qmd) | Draft index, skeleton |
 | MLOps | [Lab#OP05-1: A model life cycle end to end](mlops/op05-1.qmd) | Draft, skeleton |
 
-## Pages with no images (2)
+## Pages with no images (0)
 
-These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (shipped on 16 Dec 2026); two still have none.
+These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (shipped on 16 Dec 2026); two still have none. On 16 Dec 2026, 12:25 and 12:28, Albert sent images for Online and offline evaluation and LLM and RAG serving, added on the MLOps wave 4 branch. Every moved page now has an image.
 
 | Section | Page | Status |
 |---|---|---|
-| Model evaluation | [Online and offline evaluation](evaluation/online-and-offline-evaluation.qmd) | Written, no images yet |
-| RAG and agents | [LLM and RAG serving](rag/llm-and-rag-serving.qmd) | Written, no images yet |
 
 ## Done: images added to moved pages (5)
 
@@ -153,7 +152,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 
 | Reminder | Since | Shown |
 |---|---|---|
-| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images, shipped 16 Dec 2026). | 16 Dec 2026, 07:57 | On every stats pages count |
+| Every moved page now has an image: Albert sent images for Online and offline evaluation and LLM and RAG serving on 16 Dec 2026, added on the MLOps wave 4 branch (the other 5 got images, shipped 16 Dec 2026). | 16 Dec 2026, 07:57 | On every stats pages count |
 
 # To archive
 
