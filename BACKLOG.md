@@ -21,7 +21,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 15 Dec 2026, 22:57 | 269 | 250 | 19 | total +1, done +8, pending −7 | 44 / 42 / 2 | After System Design wave 5 and AWS Cognito |
 | 16 Dec 2026, 08:01 | 269 | 257 | 12 | done +7, pending −7 | 44 / 42 / 2 | After the 7 moved ML system design pages. Reminder: these 7 pages have no images yet |
 | 16 Dec 2026, 08:19 | 270 | 258 | 12 | total +1, done +1: this backlog page, now counted | 44 / 42 / 2 | After the backlog page. Counted with `ml-stats.py`, which counts published `.md` pages. Reminder: the 7 pages have no images yet |
-| 16 Dec 2026, 10:07 | 287 | 257 | 30 | total +17, pending +18, done −1: MLOps skeleton, 17 new Draft pages, and MLOps: Labs becomes a Draft index | 47 / 42 / 5 | Branch `mlops/skeleton`, not shipped yet. Reminder: the 7 pages have no images yet |
+| 16 Dec 2026, 10:07 | 287 | 257 | 30 | total +17, pending +18, done −1: MLOps skeleton, 17 new Draft pages, and MLOps: Labs becomes a Draft index | 47 / 42 / 5 | MLOps skeleton, shipped 16 Dec 2026. Reminder: the 7 pages have no images yet |
 
 ## Latest count by section
 
@@ -60,6 +60,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 15 Dec 2026, 22:53 | [c0bc985](https://github.com/AlbertProfe/wikiml/commit/c0bc985){.external target="_blank"} | System Design wave 5, Architecture and Security: 7 articles, plus the article AWS Cognito | 250 | 19 |
 | 16 Dec 2026, 08:01 | [3cb936d](https://github.com/AlbertProfe/wikiml/commit/3cb936d){.external target="_blank"} | The 7 moved ML system design pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift, Online and offline evaluation, LLM and RAG serving | 257 | 12 |
 | 16 Dec 2026, 08:19 | [9e2871d](https://github.com/AlbertProfe/wikiml/commit/9e2871d){.external target="_blank"} | The backlog page `BACKLOG.md` at the root, with a small Backlog link in the Home footer; not in the sidebar | 257 | 12 |
+| 16 Dec 2026, 10:15 | this ship | MLOps skeleton: 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units (Ex#OP04-1, Ex#OP05-1); Home MLOps card "20 pages · skeleton" | 257 | 30 |
 
 # Pending
 
