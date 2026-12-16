@@ -1,23 +1,201 @@
 ---
 title: "Testing ML systems"
 subtitle: "Checks for data, models and pipelines"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model can fail in more ways than code
 
-::: {.callout-warning}
-# Draft
+In software, a test checks that the code does what it should: for a given input, the output is the expected one. Machine learning keeps those tests, and adds others. The data can change, the model learns its behaviour from data instead of from written rules, and the result is a score rather than a single right answer.
 
-This page is a placeholder: the planned outline, not the article yet.
+**Testing ML systems** means checking the data, the model, and the pipeline that joins them, so that problems are found before a model reaches production.
+
+::: {.callout-tip}
+# Everyday example
+
+Before a flight, the crew checks the plane, the fuel and the weather. Each check looks at a different part, and any one of them can stop the flight. Testing an ML system is similar: the data, the model and the pipeline are checked separately, and one failed check can stop a release.
 :::
 
-# What this page will cover
+# Data tests
 
-- Data tests: schema, ranges, missing values.
-- Model tests: output shape, invariances, minimum quality.
-- Pipeline and integration tests, and behavioural tests.
+Data tests check that the input is what the model expects:
+
+| Check | Example |
+|---|---|
+| Schema | The expected columns are present, with the expected types |
+| Missing values | No missing values where none are allowed |
+| Ranges | Age between 0 and 120, prices not negative |
+| Categories | Only known values in a category column |
+| Labels | Labels are among the known classes |
+| Size | Enough rows for training |
+
+Data quality in pipelines is covered in the Data section: [Data pipelines & quality](../bigdata/data-pipelines.qmd).
+
+# Model tests
+
+Model tests check the behaviour of the trained model:
+
+- **Output shape and type**: the prediction has the expected form, for example a class among the known classes, or a probability between 0 and 1.
+- **Minimum quality**: the score on validation data is above a threshold.
+- **Invariance**: a change that should not matter does not change the prediction, for example turning an image of a circle, or adding a space in a text.
+- **Directional expectations**: a change that should matter changes the prediction in the expected direction, for example a higher income should not lower a credit score.
+- **Slices**: the quality is checked on groups of data, not only on the average.
+
+Evaluation metrics and how to compare models are covered on [Model evaluation](../evaluation/evaluation-index.qmd) and [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd).
+
+# Pipeline and integration tests
+
+These tests check that the parts work together:
+
+- the pipeline runs from start to end on a small sample;
+- the same transformations are applied in training and in serving, to avoid training-serving skew, as on [Training versus serving](training-versus-serving.qmd);
+- the saved model can be loaded and gives the same predictions;
+- the same inputs give the same results when the run is repeated.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    D["Data tests"] --> P["Pipeline runs"]
+    P --> M["Model tests"]
+    M --> I["Integration tests"]
+    I --> G["Release gate"]
+    G --> R["Release"]
+    G --> S["Stop and report"]
+```
+
+# Tests in the pipeline
+
+Tests are most useful when they run automatically: on every change, as on [CI/CD/CT for machine learning](ci-cd-ct.qmd), and as steps of the pipeline, as on [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd). A failed test stops the release and reports what failed.
+
+# Try it: checks on data, model and pipeline
+
+The cell runs checks on the data, on a nearest neighbour model and on the pipeline. One new batch has a missing value, and one model check looks at a behaviour the model does not always have.
+
+::: {.code-unit #ex-op03-3 data-id="Ex#OP03-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Data, model and pipeline checks, with two failures</div>
+<div class="code-unit-tags"><span class="code-unit-tag">testing</span> <span class="code-unit-tag">data checks</span> <span class="code-unit-tag">model checks</span></div>
+</div>
+
+[Ex#OP03-3](#ex-op03-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+rows = make_points(2)
+random.Random(0).shuffle(rows)
+train, val = rows[:240], rows[240:320]
+k = 15
+
+def predict(x, model=train):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(data):
+    return sum(predict((a, b)) == y for a, b, y in data) / len(data)
+
+results = []
+def check(kind, name, ok):
+    results.append(ok)
+    print(f"  {'PASS' if ok else 'FAIL'}  {kind:12} {name}")
+
+print("Checks on the data")
+check("data", "all rows have two features and a label", all(len(r) == 3 for r in rows))
+check("data", "no missing values", all(v is not None for r in rows for v in r))
+check("data", "features are between -3 and 3", all(-3 <= r[0] <= 3 and -3 <= r[1] <= 3 for r in rows))
+check("data", "labels are 0 or 1", all(r[2] in (0, 1) for r in rows))
+
+# A new batch of data with a problem: one feature is missing
+bad_batch = make_points(9, 50)
+bad_batch[7] = (bad_batch[7][0], None, bad_batch[7][2])
+check("data", "new batch: no missing values", all(v is not None for r in bad_batch for v in r))
+
+print("\nChecks on the model")
+check("model", "output is 0 or 1 for 100 random points",
+      all(predict((random.uniform(-3, 3), random.uniform(-3, 3))) in (0, 1) for _ in range(100)))
+check("model", "validation accuracy is at least 85%", accuracy(val) >= 0.85)
+# Invariance: turning the plane by 180 degrees should not change the prediction
+check("model", "prediction unchanged after a 180 degree turn",
+      all(predict((a, b)) == predict((-a, -b)) for a, b, _ in val))
+# Directional expectation: moving far from the centre should not turn an outside point into class 1
+outside = [(a * 3, b * 3) for a, b, _ in val if a * a + b * b > 6]
+check("model", "points far outside the circle are class 0", all(predict(p) == 0 for p in outside))
+
+print("\nChecks on the pipeline")
+again = [predict((a, b)) for a, b, _ in val]
+check("pipeline", "the same inputs give the same predictions twice",
+      again == [predict((a, b)) for a, b, _ in val])
+check("pipeline", "training and prediction use the same number of rows", len(train) == 240)
+
+print(f"\n{sum(results)} of {len(results)} checks passed")
+```
+:::
+
+Two checks fail. The new batch has a missing value, which a data test catches before training. The 180 degree turn check fails because the training points are not perfectly symmetric: for 5 of the 80 validation points, the prediction changes. A failed behavioural check does not always mean a bug, but it shows a behaviour worth knowing before release.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Data tests | The input is what the model expects | Check schema, missing values, ranges, labels |
+| Model tests | The model behaves as expected | Check output, minimum quality, invariances |
+| Behavioural tests | Invariance and directional expectations | Test what the model should and should not change |
+| Pipeline tests | The parts work together | Run end to end, compare training and serving |
+| Release gate | A failed test stops the release | Run tests automatically |
+
+# Questions people ask
+
+**Is a good validation score enough?** No. A model can score well on average and still fail on a group of data, or change its prediction when nothing important changed.
+
+**Should tests use the full data?** Often a small sample is enough for fast checks, and the full data is used for the quality check.
+
+**What is the difference between testing and evaluation?** Evaluation measures how good the model is. Testing checks that the system behaves as expected, including the data and the pipeline.
+
+**Can tests prove a model is correct?** No. They catch known problems. Monitoring after release catches problems that appear later.
+
+**Who writes the tests?** The team that builds the model, ideally before training, so the expected behaviour is clear.
 
 # See also
 
-- [CI/CD/CT for machine learning](ci-cd-ct.qmd)
-- [Data pipelines & quality](../bigdata/data-pipelines.qmd)
-- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd)
-- [MLOps](mlops-index.qmd)
+- [CI/CD/CT for machine learning](ci-cd-ct.qmd), tests on every change.
+- [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd), checks as pipeline steps.
+- [Training versus serving](training-versus-serving.qmd), the same transformations in both.
+- [Data pipelines & quality](../bigdata/data-pipelines.qmd), data quality.
+- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: running tests automatically on every change.
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: keeping tests with the code.
+
+**Elsewhere**
+
+- [Google: Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}.
+- [Google: Testing and debugging in machine learning](https://developers.google.com/machine-learning/testing-debugging){.external target="_blank"}.

@@ -1,23 +1,211 @@
 ---
 title: "CI/CD/CT for machine learning"
 subtitle: "Test, deploy and retrain on every change"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Changes arrive all the time
 
-::: {.callout-warning}
-# Draft
+Code changes, data changes, and the world the model works in changes. Each change can improve a model or break it. If every change is tested and released by hand, mistakes slip through, and releases become rare and risky.
 
-This page is a placeholder: the planned outline, not the article yet.
+**CI/CD** comes from software engineering: **continuous integration** tests every change, and **continuous delivery** releases it safely. Machine learning adds a third part, **continuous training**: the model is retrained when the data or the code changes. Together they are called **CI/CD/CT**.
+
+::: {.callout-tip}
+# Everyday example
+
+A newspaper checks every article before printing: spelling, facts, layout. The checks run for every article, not only once a week, so a mistake is found before readers see it. CI/CD/CT does the same for a model: every change goes through the same checks before it reaches production.
 :::
 
-# What this page will cover
+# Continuous integration
 
-- Continuous integration: tests and builds on each change.
-- Continuous delivery: packaging and deploying a model safely.
-- Continuous training: retraining when data changes or drift appears.
+**Continuous integration (CI)** runs on every change to the code. It usually:
+
+- installs the environment;
+- runs the tests, as on [Testing ML systems](testing-ml-systems.qmd);
+- checks the code style;
+- builds the package or the container image, as on [Packaging and containers for models](packaging-and-containers.qmd).
+
+If a check fails, the change is not merged or released. The code is kept in Git, and each commit can start the pipeline. Git is covered on our sister wiki: [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}.
+
+# Continuous delivery
+
+**Continuous delivery (CD)** takes a change that passed CI and brings it to production in a safe way:
+
+1. package the model and its code, often as a container;
+2. deploy to a test environment;
+3. run checks there;
+4. release to production, sometimes gradually, as on [Deployment strategies](deployment-strategies.qmd);
+5. keep the previous version ready for rollback, as on [Model registry](model-registry.qmd).
+
+In machine learning, the thing delivered is not only code. It is a **pipeline** that trains a model, or a model that was trained and approved.
+
+# Continuous training
+
+**Continuous training (CT)** retrains the model automatically. It can start:
+
+- on a schedule, for example every week;
+- when new data arrives;
+- when monitoring detects drift, as on [Retraining and feedback loops](retraining-and-feedback-loops.qmd);
+- when the training code changes.
+
+A retrained model is not deployed just because it is new. It goes through the same evaluation and checks, and replaces the current model only if it is good enough.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    G["Commit in Git"] --> CI["CI: tests and build"]
+    CI --> CT["CT: training pipeline"]
+    D["New data or drift"] --> CT
+    CT --> EV["Evaluate and check"]
+    EV --> CD["CD: package and deploy"]
+    CD --> M["Monitoring"]
+    M --> D
+```
+
+# Tools
+
+CI/CD tools such as Jenkins, GitHub Actions and GitLab CI run the steps on every change. Jenkins pipelines are covered on our sister wiki: [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}, with a worked example in [Lab 4: Spring Boot Docker/Jenkins](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}. These tools run on a server, not in the browser, so they are shown here by their behaviour rather than as runnable cells.
+
+# Try it: four commits through CI, CT and CD
+
+The cell imitates a CI/CD/CT pipeline for four commits. Each commit goes through the tests. A model change retrains the model, and the new model is deployed only if it is not worse than the one in production. A failing test stops the pipeline.
+
+::: {.code-unit #ex-op03-2 data-id="Ex#OP03-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Four commits through continuous integration, training and delivery</div>
+<div class="code-unit-tags"><span class="code-unit-tag">CI/CD</span> <span class="code-unit-tag">continuous training</span> <span class="code-unit-tag">release</span></div>
+</div>
+
+[Ex#OP03-2](#ex-op03-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+rows = make_points(2)
+random.Random(0).shuffle(rows)
+train, val = rows[:240], rows[240:320]
+
+def knn_predict(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn_predict(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+def tests_pass(k):
+    # CI: a few checks on the code before anything is trained for release
+    checks = {
+        "k is a positive odd number": isinstance(k, int) and k > 0 and k % 2 == 1,
+        "prediction is 0 or 1": knn_predict(train, (0.0, 0.0), k) in (0, 1),
+        "the centre of the circle is class 1": knn_predict(train, (0.0, 0.0), k) == 1,
+    }
+    return checks
+
+production = {"version": 1, "k": 5, "val_accuracy": accuracy(train, val, 5)}
+history = [f"version 1 in production, k = 5, validation {production['val_accuracy']:.1%}"]
+
+def pipeline(commit, change):
+    print(f"Commit {commit}: {change['text']}")
+    # 1. Continuous integration
+    checks = tests_pass(change.get("k", production["k"]))
+    failed = [name for name, ok in checks.items() if not ok]
+    if failed:
+        print(f"  CI: tests failed ({failed[0]}). Pipeline stopped.\n")
+        return
+    print(f"  CI: {len(checks)} tests passed")
+    # 2. Continuous training, only when the change asks for a new model
+    if change["kind"] == "code_only":
+        print("  CT: no retraining needed, the model does not change")
+        print("  CD: code change packaged and deployed, model unchanged\n")
+        return
+    k = change["k"]
+    acc = accuracy(train, val, k)
+    print(f"  CT: retrained with k = {k}, validation {acc:.1%}")
+    # 3. Continuous delivery, only if the new model is good enough
+    if acc >= production["val_accuracy"]:
+        production.update(version=production["version"] + 1, k=k, val_accuracy=acc)
+        history.append(f"version {production['version']} deployed, k = {k}, validation {acc:.1%}")
+        print(f"  CD: not worse than production, version {production['version']} deployed\n")
+    else:
+        print(f"  CD: worse than production ({production['val_accuracy']:.1%}), not deployed\n")
+
+pipeline("b17e2d0", {"text": "change k from 5 to 15", "kind": "model", "k": 15})
+pipeline("c40aa91", {"text": "change k to 4", "kind": "model", "k": 4})
+pipeline("d92f3c5", {"text": "improve the logging, model unchanged", "kind": "code_only"})
+pipeline("e55b8a7", {"text": "change k from 15 to 9", "kind": "model", "k": 9})
+
+print("Deployment history:")
+for h in history:
+    print("  " + h)
+```
+:::
+
+The first commit retrains with `k = 15`, improves validation accuracy from 88.8% to 92.5%, and version 2 is deployed. The second commit sets `k = 4`, which fails a test, so the pipeline stops before training. The third commit changes only the logging, so the code is deployed and the model stays the same. The fourth commit retrains with `k = 9`, which scores 88.8%, worse than production, so it is not deployed.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Continuous integration | Test every change | Run tests and builds on each commit |
+| Continuous delivery | Release safely | Package, check, deploy, keep rollback ready |
+| Continuous training | Retrain automatically | Start on schedule, new data, drift or code change |
+| Gate | A check that can stop the release | Deploy a new model only if it is good enough |
+| Tools | Jenkins, GitHub Actions, GitLab CI | Run the pipeline on every change |
+
+# Questions people ask
+
+**What is the difference between delivery and deployment?** Continuous delivery keeps every change ready to release, sometimes with a manual approval. Continuous deployment releases automatically.
+
+**Does every commit retrain the model?** No. A change to logging or documentation does not need a new model. Retraining is started by changes that affect the model, by new data, or by drift.
+
+**What if the retrained model is worse?** It is not deployed. The current model stays in production, and the result is recorded.
+
+**Is CI/CD/CT only for large teams?** No. Even one person benefits from the same checks on every change.
+
+**Where do the tests come from?** From [Testing ML systems](testing-ml-systems.qmd).
 
 # See also
 
-- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd)
-- [Testing ML systems](testing-ml-systems.qmd)
-- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}
-- [MLOps](mlops-index.qmd)
+- [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd), the steps the pipeline runs.
+- [Testing ML systems](testing-ml-systems.qmd), the checks that CI runs.
+- [Model registry](model-registry.qmd), versions and rollback.
+- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: pipelines that run on every change.
+- [Lab 4: Spring Boot Docker/Jenkins](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: a CI/CD example with Docker and Jenkins.
+- [Lab 6: Spring Boot AWS codecommit](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}: a CI/CD example on AWS.
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: commits that start the pipeline.
+
+**Elsewhere**
+
+- [Martin Fowler: Continuous Delivery for Machine Learning](https://martinfowler.com/articles/cd4ml.html){.external target="_blank"}.
+- [Google: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}.

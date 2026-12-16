@@ -1,28 +1,302 @@
 ---
 title: "Lab#OP03-1: A pipeline as a DAG, with checks before release"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
+::: {.labs}
+📘 **Lab#OP03-1: A pipeline as a DAG, with checks before release**
 
-::: {.callout-warning}
-# Draft
+Training a model means running several steps in order, and releasing it means trusting that the data and the model passed their checks. This lab builds a small pipeline that knows the order of its steps, reuses results when nothing changed, and **stops the release when a check fails**.
 
-This page is a placeholder: the planned outline, not the lab yet.
+We first think through the steps, then run them in the browser: the order from the DAG, a first run, a cached rerun, a model that fails the quality check, and a data file with a missing value.
+
+The articles that go with this lab are [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](ci-cd-ct.qmd) and [Testing ML systems](testing-ml-systems.qmd). Orchestrators such as Airflow or Jenkins do not run in the browser, so the cell imitates a pipeline with plain Python and a fixed random seed: results repeat, and there is nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Run training as ordered steps, skip steps whose inputs did not change, and stop a release when a check fails.
+## Why describe the steps?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+When steps are run by hand, the order lives in someone's memory. If the order is written down as dependencies, a program can find the order, run the steps, and know which steps are affected when something changes.
 
-# Steps
+::: {.callout-tip}
+# Everyday example
 
-1. Describe the steps and their dependencies, and run them in order.
-2. Hash the inputs of each step and reuse results when nothing changed.
-3. Add data and quality checks, and see a release stop when one fails.
+A recipe lists its steps, but a kitchen with several cooks also needs to know which steps can happen at the same time, and which must wait. A sauce can simmer while the vegetables are cut, but it cannot be served before it is cooked. A DAG is that list of "must wait for".
+:::
+
+## Why stop a release?
+
+A pipeline that always releases will release bad models too: a model trained on broken data, or a model that scores below what is acceptable. A **check** is a step that looks at the data or the result and decides whether the pipeline may continue. If it fails, the steps after it are skipped, and the release does not happen.
+
+## The steps
+
+1. **Order.** Describe the steps and their dependencies, and find an order.
+2. **Run.** Run every step in that order.
+3. **Cache.** Run again with the same inputs, and reuse the saved results.
+4. **Model check.** Change the model and raise the minimum accuracy, and see the release stop.
+5. **Data check.** Give the pipeline a data file with a missing value, and see the release stop early.
+
+Before you run anything, predict:
+
+1. When only `k` changes, which steps can be reused from the cache?
+2. If the data check fails, does the model get trained?
+3. If a release is stopped, is the model in production changed?
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    L["Load data"] --> CD["Check data"]
+    CD --> S["Split"]
+    S --> T["Train"]
+    S --> E["Evaluate"]
+    T --> E
+    E --> CM["Check model"]
+    CM --> R["Release"]
+    CD --> X["Stop if failed"]
+    CM --> X
+```
+
+# The pipeline
+
+The pipeline has seven steps:
+
+| Step | Depends on | What it does |
+|---|---|---|
+| load_data | | Reads the data |
+| check_data | load_data | Looks for missing values and unknown labels |
+| split | check_data | Splits into training and validation |
+| train | split | Trains a nearest neighbour model with `k` |
+| evaluate | train, split | Computes the validation accuracy |
+| check_model | evaluate | Passes if the accuracy is at least the minimum |
+| release | check_model | Releases the model |
+
+The data is the same as in [Lab#OP02-1](op02-1.qmd): 400 points, class 1 inside a circle, with 10% of the labels flipped.
+
+# Step 1: the order from the DAG
+
+The cell finds an order where every step comes after the steps it depends on.
+
+# Step 2: the first run
+
+Every step is computed, the checks pass, and the model is released.
+
+# Step 3: the same inputs again
+
+Each step stores a fingerprint of its inputs. When the fingerprint is the same, the saved result is reused.
+
+# Step 4: the model check fails
+
+The model is trained with `k = 51`, and the minimum accuracy is raised to 90%.
+
+# Step 5: the data check fails
+
+A new data file has one missing value.
+
+::: {.code-unit #lab-op03-1 data-id="Lab#OP03-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A pipeline as a DAG, with checks before release</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pipeline</span> <span class="code-unit-tag">DAG</span> <span class="code-unit-tag">checks</span></div>
+</div>
+
+[Lab#OP03-1](#lab-op03-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+# ---------- the DAG: each step lists the steps it needs ----------
+dag = {
+    "load_data": [],
+    "check_data": ["load_data"],
+    "split": ["check_data"],
+    "train": ["split"],
+    "evaluate": ["train", "split"],
+    "check_model": ["evaluate"],
+    "release": ["check_model"],
+}
+
+def run_order(dag):
+    order, done = [], set()
+    while len(order) < len(dag):
+        ready = sorted(s for s, deps in dag.items() if s not in done and all(d in done for d in deps))
+        if not ready:
+            raise ValueError("cycle in the DAG")
+        order += ready
+        done.update(ready)
+    return order
+
+cache = {}
+
+def run_pipeline(data, k, min_accuracy):
+    res, states = {}, {}
+    stopped = None
+    for step in run_order(dag):
+        if stopped:
+            states[step] = "skipped"
+            continue
+        deps = [fingerprint(res[d]) for d in dag[step]]
+        setting = {"load_data": None, "train": k, "check_model": min_accuracy}.get(step)
+        if step == "load_data":
+            key = fingerprint(data)
+        else:
+            key = fingerprint({"deps": deps, "setting": setting})
+        if step in cache and cache[step][0] == key:
+            res[step] = cache[step][1]
+            states[step] = "cached"
+        else:
+            res[step] = compute(step, res, data, k, min_accuracy)
+            cache[step] = (key, res[step])
+            states[step] = "computed"
+        # a failed check stops everything that comes after it
+        if step in ("check_data", "check_model") and not res[step]["passed"]:
+            stopped = step
+    return states, res, stopped
+
+def compute(step, res, data, k, min_accuracy):
+    if step == "load_data":
+        return data
+    if step == "check_data":
+        rows = res["load_data"]
+        problems = []
+        if any(v is None for r in rows for v in r):
+            problems.append("missing values")
+        if any(r[2] not in (0, 1) for r in rows):
+            problems.append("labels outside 0 and 1")
+        return {"passed": not problems, "problems": problems}
+    if step == "split":
+        rows = list(res["check_data"] and res["load_data"])
+        random.Random(0).shuffle(rows)
+        return {"train": rows[:240], "val": rows[240:320]}
+    if step == "train":
+        return {"k": k, "rows": res["split"]["train"]}
+    if step == "evaluate":
+        model, kk = res["train"]["rows"], res["train"]["k"]
+        ok = 0
+        for x1, x2, y in res["split"]["val"]:
+            near = sorted(model, key=lambda p: (p[0] - x1) ** 2 + (p[1] - x2) ** 2)[:kk]
+            ok += (1 if sum(p[2] for p in near) * 2 > kk else 0) == y
+        return {"val_accuracy": ok / len(res["split"]["val"])}
+    if step == "check_model":
+        acc = res["evaluate"]["val_accuracy"]
+        return {"val_accuracy": acc, "passed": acc >= min_accuracy}
+    if step == "release":
+        return {"released": True}
+
+def show(title, states, res, stopped):
+    print(title)
+    for step in run_order(dag):
+        print(f"  {step:12} {states[step]}")
+    if "evaluate" in res and states.get("evaluate") != "skipped":
+        print(f"  validation accuracy {res['evaluate']['val_accuracy']:.1%}")
+    if stopped == "check_data":
+        print(f"  RELEASE STOPPED: data check failed ({', '.join(res['check_data']['problems'])})")
+    elif stopped == "check_model":
+        print("  RELEASE STOPPED: model check failed")
+    elif res.get("release", {}).get("released") and states.get("release") != "skipped":
+        print("  released")
+    print()
+
+print("Step 1. Order from the DAG:", " -> ".join(run_order(dag)), "\n")
+
+data = make_points(2)
+s, r, st = run_pipeline(data, k=15, min_accuracy=0.85)
+show("Step 2. First run, k = 15:", s, r, st)
+
+s, r, st = run_pipeline(data, k=15, min_accuracy=0.85)
+show("Step 3. Same inputs again:", s, r, st)
+
+s, r, st = run_pipeline(data, k=51, min_accuracy=0.90)
+show("Step 4. k = 51, and the minimum accuracy raised to 90%:", s, r, st)
+
+bad = make_points(9, 400)
+bad[12] = (bad[12][0], None, bad[12][2])
+s, r, st = run_pipeline(bad, k=15, min_accuracy=0.85)
+show("Step 5. A new data file with a missing value:", s, r, st)
+```
+:::
+
+# Reading the results
+
+- **Step 1.** The order is load_data, check_data, split, train, evaluate, check_model, release.
+- **Step 2.** Every step is computed, the validation accuracy is 92.5%, and the model is released.
+- **Step 3.** Every step is cached, and the result is the same.
+- **Step 4.** Loading, checking the data and splitting are cached. Training and the steps after it are computed again. With `k = 51`, the accuracy is 87.5%, below 90%, so the release is skipped.
+- **Step 5.** The data is loaded, the data check fails because of missing values, and every later step is skipped. The model is not trained.
+
+# Try it yourself
+
+- Change `k` in step 4 to 15, keeping the minimum at 90%. Is the model released?
+- Add a cycle to the DAG, for example make load_data depend on release, and see the error.
+- Remove the missing value from the bad file and run step 5 again.
+
+# What this toy leaves out
+
+- Real orchestrators run steps on different machines, retry failed steps, and keep a history of runs.
+- Real checks are more detailed: schema, ranges, slices of data, and comparisons with the model in production.
+- A stopped release is reported to the team, often by the CI tool.
+
+# Summary
+
+| Step | What happens | Result |
+|---|---|---|
+| Order | Dependencies give the order | Seven steps in order |
+| First run | Every step computed | Released, 92.5% |
+| Same inputs | Every step cached | Released, same result |
+| Model check | `k = 51`, minimum 90% | Release stopped, 87.5% |
+| Data check | Missing value | Release stopped before training |
+
+# Questions people ask
+
+**Why check the data before training?** Training on broken data wastes time and can produce a model that looks fine but learned from wrong inputs.
+
+**Is caching safe?** Yes, if the fingerprint includes everything that affects the step: its settings, its code and the results it depends on.
+
+**What happens to production when a release stops?** Nothing changes. The model in production stays as it is.
 
 # See also
 
-- [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd)
-- [CI/CD/CT for machine learning](ci-cd-ct.qmd)
-- [MLOps: Labs](labs.qmd)
+- [ML pipelines and orchestration](ml-pipelines-and-orchestration.qmd).
+- [CI/CD/CT for machine learning](ci-cd-ct.qmd).
+- [Testing ML systems](testing-ml-systems.qmd).
+- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd).
+- [MLOps: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: pipelines with steps and checks.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: packaging steps so they run the same everywhere.
+
+**Elsewhere**
+
+- [Google: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}.

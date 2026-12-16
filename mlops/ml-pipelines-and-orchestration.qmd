@@ -1,23 +1,247 @@
 ---
 title: "ML pipelines and orchestration"
 subtitle: "Training as a chain of steps that runs by itself"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Training is a chain of steps
 
-::: {.callout-warning}
-# Draft
+Training a model is not one action. The data is loaded, cleaned and split, the model is trained, it is evaluated, and if it is good enough it is registered. When this is done by hand in a notebook, each step depends on someone remembering to run it, in the right order, with the right inputs.
 
-This page is a placeholder: the planned outline, not the article yet.
+An **ML pipeline** describes these steps and how they depend on each other, so the whole chain can run by itself. An **orchestrator** is the tool that runs the pipeline: it starts each step when its inputs are ready, reruns what failed, and keeps a record of every run.
+
+::: {.callout-tip}
+# Everyday example
+
+A bakery prepares bread in steps: mix, rest, shape, bake, cool. Shaping cannot start before resting ends, and baking cannot start before shaping. A good baker knows the order and what each step needs. A pipeline is that knowledge written down, so the steps run in order without someone watching each one.
 :::
 
-# What this page will cover
+# Steps as a DAG
 
-- Steps as a DAG: prepare data, train, evaluate, register.
-- Caching unchanged steps, schedules and triggers.
-- Orchestrators, and links to the pipeline basics in Data.
+The dependencies between steps form a **directed acyclic graph**, or **DAG**:
+
+- **Directed**: each link has a direction, from the step that produces a result to the step that uses it.
+- **Acyclic**: there are no loops, so the steps can always be put in an order.
+
+For example, *evaluate* needs the trained model and the validation data, so it depends on *train* and *split*. From the DAG, the orchestrator finds an order where every step runs after the steps it depends on. Steps that do not depend on each other can run at the same time.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    L["Load data"] --> P["Prepare"]
+    P --> S["Split"]
+    S --> T["Train"]
+    S --> E["Evaluate"]
+    T --> E
+    E --> C["Check quality"]
+    C --> R["Register model"]
+```
+
+Pipelines that prepare data, and the checks on data quality, are covered in the Data section: [Data pipelines & quality](../bigdata/data-pipelines.qmd) and [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+
+# Caching unchanged steps
+
+Many pipeline runs change only one thing: a setting, or a new batch of data. Rerunning every step wastes time, especially when preparing data or training takes long.
+
+An orchestrator can **cache** the result of each step together with a fingerprint of its inputs: the step's settings and the results of the steps it depends on. On the next run:
+
+- if the fingerprint is the same, the saved result is reused;
+- if it changed, the step is computed again, and so are the steps that depend on it.
+
+This is why pipelines record the inputs of each step, as on [Versioning data, code and models](versioning-data-code-models.qmd).
+
+# Schedules and triggers
+
+A pipeline can start:
+
+| Start | Example |
+|---|---|
+| By hand | A data scientist runs it while exploring |
+| On a schedule | Every night at 02:00 |
+| On new data | When a new data file arrives |
+| On a code change | When a commit is pushed, as on [CI/CD/CT for machine learning](ci-cd-ct.qmd) |
+| On a signal | When monitoring detects drift, as on [Monitoring and drift](monitoring-and-drift.qmd) |
+
+# Orchestrators
+
+Common orchestrators are Apache Airflow, Kubeflow Pipelines, Prefect and Dagster, and on AWS, SageMaker Pipelines. They differ in setup and features, but they share the same ideas: a DAG of steps, runs recorded, retries, schedules and, often, caching.
+
+# Try it: a pipeline with cached steps
+
+The cell describes a small pipeline of six steps and finds the order from their dependencies. It then runs the pipeline four times: the first run, a run with nothing changed, a run where only `k` changed, and a run with new data. Each step is shown as computed or cached.
+
+::: {.code-unit #ex-op03-1 data-id="Ex#OP03-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A pipeline as a DAG, with unchanged steps reused from the cache</div>
+<div class="code-unit-tags"><span class="code-unit-tag">pipeline</span> <span class="code-unit-tag">DAG</span> <span class="code-unit-tag">cache</span></div>
+</div>
+
+[Ex#OP03-1](#ex-op03-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+# The pipeline: each step names the steps it depends on
+steps = {
+    "load_data": [],
+    "prepare": ["load_data"],
+    "split": ["prepare"],
+    "train": ["split"],
+    "evaluate": ["train", "split"],
+    "check": ["evaluate"],
+}
+
+def run_order(steps):
+    order, done = [], set()
+    while len(order) < len(steps):
+        ready = [s for s, deps in steps.items() if s not in done and all(d in done for d in deps)]
+        if not ready:
+            raise ValueError("cycle in the pipeline")
+        for s in sorted(ready):
+            order.append(s); done.add(s)
+    return order
+
+cache = {}      # step -> (input fingerprint, result)
+runs_made = {}  # step -> how many times it was really computed
+
+def run_pipeline(config):
+    results, log = {}, []
+    for step in run_order(steps):
+        inputs = {"config": config.get(step), "deps": [fingerprint(results[d]) for d in steps[step]]}
+        if step == "load_data":
+            inputs["config"] = config["data"]
+        key = fingerprint(inputs)
+        if step in cache and cache[step][0] == key:
+            results[step] = cache[step][1]
+            log.append((step, "cached"))
+            continue
+        results[step] = compute(step, results, config)
+        cache[step] = (key, results[step])
+        runs_made[step] = runs_made.get(step, 0) + 1
+        log.append((step, "computed"))
+    return results, log
+
+def compute(step, results, config):
+    if step == "load_data":
+        return config["data"]
+    if step == "prepare":
+        return [r for r in results["load_data"] if r[0] is not None and r[1] is not None]
+    if step == "split":
+        rows = list(results["prepare"])
+        random.Random(0).shuffle(rows)
+        return {"train": rows[:240], "val": rows[240:320], "test": rows[320:]}
+    if step == "train":
+        return {"k": config["train"]["k"], "rows": results["split"]["train"]}
+    if step == "evaluate":
+        model, k = results["train"]["rows"], results["train"]["k"]
+        val = results["split"]["val"]
+        ok = 0
+        for x1, x2, y in val:
+            near = sorted(model, key=lambda p: (p[0] - x1) ** 2 + (p[1] - x2) ** 2)[:k]
+            ok += (1 if sum(p[2] for p in near) * 2 > k else 0) == y
+        return {"val_accuracy": ok / len(val)}
+    if step == "check":
+        acc = results["evaluate"]["val_accuracy"]
+        return {"val_accuracy": acc, "passed": acc >= config["check"]["min_accuracy"]}
+
+def show(title, log, results):
+    print(title)
+    for step, state in log:
+        print(f"  {step:10} {state}")
+    c = results["check"]
+    print(f"  validation accuracy {c['val_accuracy']:.1%}, check {'passed' if c['passed'] else 'failed'}\n")
+
+data_v1 = make_points(2)
+config = {"data": data_v1, "train": {"k": 15}, "check": {"min_accuracy": 0.85}}
+
+print("Run order from the dependencies:", " -> ".join(run_order(steps)), "\n")
+
+r, log = run_pipeline(config)
+show("Run 1: first run, every step is computed", log, r)
+
+r, log = run_pipeline(config)
+show("Run 2: nothing changed", log, r)
+
+config["train"] = {"k": 5}
+r, log = run_pipeline(config)
+show("Run 3: only k changed, from 15 to 5", log, r)
+
+config["data"] = make_points(2) + make_points(7, 200)
+r, log = run_pipeline(config)
+show("Run 4: new data arrived", log, r)
+```
+:::
+
+On the first run every step is computed. When nothing changes, every step is cached. When only `k` changes, loading, preparing and splitting are cached, and only training and the steps after it are computed again. When new data arrives, every step is computed again, because every step depends on the data.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| ML pipeline | Training as a chain of steps | Describe the steps and their inputs |
+| DAG | Steps and dependencies, no loops | Let the orchestrator find the order |
+| Orchestrator | The tool that runs the pipeline | Use one when runs repeat |
+| Cache | Reuse a step when its inputs did not change | Record fingerprints of inputs |
+| Schedule | Run at fixed times | Use for regular retraining |
+| Trigger | Run when something happens | New data, a commit, or drift |
+
+# Questions people ask
+
+**Is a pipeline the same as a script?** A script runs its lines in order. A pipeline also knows the dependencies, can rerun only what changed, retry failed steps and record each run.
+
+**Do I need an orchestrator for a small project?** Not always. A script that runs the steps in order is a start. An orchestrator helps when runs are long, frequent or shared.
+
+**What happens when a step fails?** The orchestrator records the failure, can retry the step, and does not run the steps that depend on it.
+
+**Can steps run in parallel?** Yes, when they do not depend on each other.
+
+**Where are the checks?** Checks can be steps of the pipeline, as on [Testing ML systems](testing-ml-systems.qmd) and in [Lab#OP03-1](op03-1.qmd).
 
 # See also
 
-- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd)
-- [Data pipelines & quality](../bigdata/data-pipelines.qmd)
-- [CI/CD/CT for machine learning](ci-cd-ct.qmd)
-- [MLOps](mlops-index.qmd)
+- [Structuring ML code](structuring-ml-code.qmd), the steps of a project.
+- [CI/CD/CT for machine learning](ci-cd-ct.qmd), pipelines started by changes.
+- [Testing ML systems](testing-ml-systems.qmd), checks inside the pipeline.
+- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd).
+- [Data pipelines & quality](../bigdata/data-pipelines.qmd), pipeline basics in Data.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}: automation in software operations.
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: pipelines of steps in CI/CD.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: packaging each step so it runs the same everywhere.
+
+**Elsewhere**
+
+- [Google: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}.
+- [Amazon SageMaker Pipelines](https://docs.aws.amazon.com/sagemaker/latest/dg/pipelines.html){.external target="_blank"}.
