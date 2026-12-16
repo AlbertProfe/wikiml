@@ -32,6 +32,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 12:19 | 287 | 271 | 16 | no change in pages: images from Albert on the MLOps wave 4 branch | 47 / 44 / 3 | MLOps wave 4 on branch `mlops/wave4-serving`, preview for review, not shipped. 4 images added: two from AWS on Model serving on AWS, ByteByteGo on Deployment strategies, and Albert Profe on Testing ML systems. Images 856 (webp 432). Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
 | 16 Dec 2026, 12:33 | 287 | 271 | 16 | no change in pages: images from Albert on the MLOps wave 4 branch | 47 / 44 / 3 | MLOps wave 4 on branch `mlops/wave4-serving`, preview for review, not shipped. 2 images from Albert Profe added: heroes on Online and offline evaluation and LLM and RAG serving. Images 858 (webp 434). Reminder: every moved page now has an image |
 | 16 Dec 2026, 12:37 | 287 | 271 | 16 | no change: ship of MLOps wave 4 | 47 / 44 / 3 | Ship of 16 Dec 2026, 12:36. Images 858 (webp 434). Reminder: every moved page now has an image |
+| 16 Dec 2026, 14:08 | 287 | 273 | 14 | done +2, pending −2: MLOps wave 5, the 2 articles of Monitoring and operations; labs unchanged | 47 / 44 / 3 | Ship of 16 Dec 2026, 14:06: MLOps image fixes and wave 5. Images 865 (webp 441). Reminder: every moved page now has an image |
 
 ## Latest count by section
 
@@ -75,12 +76,13 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 11:20 | [a6aedbc](https://github.com/AlbertProfe/wikiml/commit/a6aedbc){.external target="_blank"} | MLOps wave 2, Experiments and versioning: Experiment tracking, Versioning data, code and models (with Albert's versioning image), Model registry (with Padicho's promotion flow image), and Lab#OP02-1; MLOps 101 feature engineering patterns image recompressed under 300 KB | 264 | 23 |
 | 16 Dec 2026, 11:47 | [fbbd65e](https://github.com/AlbertProfe/wikiml/commit/fbbd65e){.external target="_blank"} | MLOps wave 3, Pipelines and automation: ML pipelines and orchestration, CI/CD/CT for machine learning, Testing ML systems, and Lab#OP03-1; images from albertprofe.dev on 3 of these pages | 268 | 19 |
 | 16 Dec 2026, 12:36 | [87d351a](https://github.com/AlbertProfe/wikiml/commit/87d351a){.external target="_blank"} | MLOps wave 4, Serving and deployment: Packaging and containers for models, Deployment strategies, Model serving on AWS; images on all three pages; also heroes from Albert on Testing ML systems, Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | 271 | 16 |
+| 16 Dec 2026, 14:06 | this ship | MLOps image fixes and wave 5: Albert's heroes on Reproducibility, What is MLOps and the ML life cycle, Monitoring and drift, Retraining and feedback loops, and Model governance, model cards and responsible operations; the life cycle and Model registry images cropped, with the originals kept; the Model serving on AWS hero with a title and the 5 steps; the 2 wave 5 articles, Retraining and feedback loops and Model governance, model cards and responsible operations | 273 | 14 |
 
 # Pending
 
 ## MLOps plan and waves
 
-Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 was shipped on 16 Dec 2026. Wave 2 was shipped on 16 Dec 2026. Wave 3 was shipped on 16 Dec 2026. Wave 4 was shipped on 16 Dec 2026.
+Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 was shipped on 16 Dec 2026. Wave 2 was shipped on 16 Dec 2026. Wave 3 was shipped on 16 Dec 2026. Wave 4 was shipped on 16 Dec 2026. The wave 5 articles were shipped on 16 Dec 2026.
 
 | Step | Contents | Status |
 |---|---|---|
@@ -89,12 +91,12 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Shipped 16 Dec 2026 |
 | Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd); images from albertprofe.dev on 3 pages: heroes on ML pipelines and orchestration, CI/CD/CT and Lab#OP03-1, and the Jenkinsfile in the margin of CI/CD/CT; Testing ML systems had no image yet, and got a hero image from Albert on the wave 4 branch | Shipped 16 Dec 2026 |
 | Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd); images on all three pages: a hero from albertprofe.dev on Packaging and containers, a ByteByteGo hero on Deployment strategies, and on Model serving on AWS a hero from AWS (the SageMaker inference workflow) with the Amazon Bedrock and Amazon SageMaker AI banner from AWS in the body; also a hero from Albert on Testing ML systems (wave 3), and heroes from Albert on Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | Shipped 16 Dec 2026 |
-| Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd) (Ex#OP05-2), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd) (Ex#OP05-3), each with a hero card from Albert Profe; and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | The 2 articles are done on branch `mlops/image-fixes`, preview for review, not shipped (16 Dec 2026, 13:52). Lab#OP05-1, Resources and the cross-link pass are still planned |
+| Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd) (Ex#OP05-2), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd) (Ex#OP05-3), each with a hero card from Albert Profe; and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | The 2 articles were shipped on 16 Dec 2026. Lab#OP05-1, Resources and the cross-link pass are still planned |
 | Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
 
 **Image fixes, 16 Dec 2026, 13:29 (Albert):** on branch `mlops/image-fixes`, preview for review, not shipped. A hero from Albert Profe on [Reproducibility](mlops/reproducibility.qmd). The life cycle image on [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd) trimmed to the diagram. The promotion flow image on [Model registry](mlops/model-registry.qmd) with the baked-in credit cropped out and the white space trimmed; the originals are kept as `*_orig.webp`. On [Model serving on AWS](mlops/model-serving-on-aws.qmd), the hero gets the title "From model artifacts to a live endpoint" and a numbered list of the 5 steps in two columns.
 
-## Drafts still pending (16)
+## Drafts still pending (14)
 
 | Section | Page | Status |
 |---|---|---|
@@ -110,8 +112,6 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | System Design | [System Design: Labs](sysdesign/labs.qmd) | Draft |
 | System Design | [Lab#SD06-1: Design an ML prediction service end to end](sysdesign/sd06-1.qmd) | Draft, whole-system lab |
 | System Design | [Lab#SD06-2: Design an LLM serving stack](sysdesign/sd06-2.qmd) | Draft, whole-system lab |
-| MLOps | [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd) | Draft, skeleton |
-| MLOps | [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd) | Draft, skeleton |
 | MLOps | [MLOps: Labs](mlops/labs.qmd) | Draft index, skeleton |
 | MLOps | [Lab#OP05-1: A model life cycle end to end](mlops/op05-1.qmd) | Draft, skeleton |
 
