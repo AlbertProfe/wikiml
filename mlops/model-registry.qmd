@@ -1,23 +1,188 @@
 ---
 title: "Model registry"
 subtitle: "Versions that can be approved, promoted and rolled back"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Which model is in production?
 
-::: {.callout-warning}
-# Draft
+Tracking keeps a record of every run, and versioning links each model to its code and data. One question remains: among all the models that were trained, **which one is the model we serve, which one is being tested, and which one can we go back to?**
 
-This page is a placeholder: the planned outline, not the article yet.
+A **model registry** is the catalogue of model versions. Each version is registered with its lineage, moves through stages such as candidate and production, and can be promoted or replaced by version. It is the place where the team agrees on which model is which.
+
+::: {.callout-tip}
+# Everyday example
+
+A theatre keeps a list of its actors for each role: the actor on stage tonight, the understudy who is ready, and actors who played the role before. If the lead is ill, the understudy goes on, and everyone knows who is on stage. A model registry is that list for models.
 :::
 
-# What this page will cover
+# Registering a version
 
-- Registering model versions and their lineage.
-- Stages: candidate, approved, in production, archived.
-- Promotion and rollback by version.
+A candidate model, usually the best run of an experiment, is **registered** under a model name. The registry gives it the next version number and stores:
+
+- the run that produced it, with its parameters and metrics;
+- its lineage: the code commit and the data version, as on [Versioning data, code and models](versioning-data-code-models.qmd);
+- its stage;
+- notes, such as who approved it and why.
+
+Versions are never overwritten. A new model is a new version, so older versions stay available.
+
+# Stages
+
+| Stage | Meaning | Who decides |
+|---|---|---|
+| Candidate | Registered, not yet checked | The person who trained it |
+| Approved | Checked and accepted for release | A reviewer, with evaluation results |
+| Production | The version being served | The release process |
+| Archived | Replaced, kept for reference or rollback | The release process |
+
+Some registries use these stage names, others use labels or aliases such as "champion". The idea is the same: each version has a clear status, and only one version is in production for a given model.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    T["Best tracked run"] --> C["Candidate version"]
+    C --> A["Approved version"]
+    A --> P["Production version"]
+    P --> R["Archived version"]
+    R --> P
+```
+
+# Promotion and rollback
+
+**Promotion** moves a version to production. The version that was in production moves to archived, and the change is written in the history.
+
+**Rollback** is a promotion in the other direction: an earlier version is promoted back to production. Because old versions are kept, rollback does not need retraining. It only changes which version is served. How a new version is released with limited risk, for example with a canary, is covered on [Deployment strategies](deployment-strategies.qmd).
+
+# Tools
+
+- **MLflow Model Registry** stores model versions with their stages or aliases, lineage and notes.
+- **SageMaker Model Registry** on AWS groups model versions in model package groups, with an approval status for each version. AWS is introduced on our sister wiki: [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}.
+
+# Try it: a tiny registry
+
+The cell keeps a registry as a list of versions. It registers three candidates from tracked runs, promotes the best one, promotes a newer version, and then rolls back to the previous one. Each step prints the registry.
+
+::: {.code-unit #ex-op02-3 data-id="Ex#OP02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Register, promote and roll back model versions</div>
+<div class="code-unit-tags"><span class="code-unit-tag">model registry</span> <span class="code-unit-tag">promotion</span> <span class="code-unit-tag">rollback</span></div>
+</div>
+
+[Ex#OP02-3](#ex-op02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+registry = []          # every registered version, in order
+history = []           # every stage change, in order
+
+def register(run, k, val_accuracy, data):
+    version = len(registry) + 1
+    registry.append({"version": version, "run": run, "k": k,
+                     "val_accuracy": val_accuracy, "data": data, "stage": "candidate"})
+    history.append(f"version {version} registered from {run} as candidate")
+    return version
+
+def find(version):
+    return registry[version - 1]
+
+def production():
+    live = [m for m in registry if m["stage"] == "production"]
+    return live[0] if live else None
+
+def promote(version):
+    current = production()
+    if current:
+        current["stage"] = "archived"
+        history.append(f"version {current['version']} moved to archived")
+    find(version)["stage"] = "production"
+    history.append(f"version {version} promoted to production")
+
+def show(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} val {m['val_accuracy']:.1%}  "
+              f"{m['data']:10} {m['stage']}")
+    p = production()
+    print(f"  in production: {'v' + str(p['version']) if p else 'none'}\n")
+
+# Three candidates come out of the tracked runs
+register("run-3", 5, 0.8875, "points@v1")
+register("run-5", 15, 0.925, "points@v1")
+register("run-6", 25, 0.8875, "points@v2")
+show("After registering three candidates:")
+
+promote(2)
+show("Version 2 is approved and promoted:")
+
+# A new version looks fine offline, is promoted, and then fails in production
+register("run-8", 51, 0.9125, "points@v2")
+promote(4)
+show("Version 4 is promoted:")
+
+# Rollback: put the previous production version back
+previous = 2
+promote(previous)
+show(f"Rollback to version {previous}:")
+
+print("History:")
+for h in history:
+    print("  " + h)
+```
+:::
+
+Version 2, from run-5, is promoted to production. When version 4 is promoted, version 2 moves to archived. The rollback promotes version 2 again, and version 4 is archived. Nothing is deleted, and the history shows every change. Try registering another version and promoting it.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Model registry | The catalogue of model versions | Register every candidate worth keeping |
+| Version | One registered model, never overwritten | Add new versions, keep old ones |
+| Stage | Candidate, approved, production, archived | Keep one version in production |
+| Lineage | The run, code and data of the version | Store it with the version |
+| Promotion | Move a version to production | Record who approved it and why |
+| Rollback | Promote an earlier version again | Keep archived versions available |
+
+# Questions people ask
+
+**Is the registry the same as tracking?** No. Tracking records every run. The registry keeps the model versions that matter, with their status.
+
+**Should every run be registered?** No. Register the candidates that could be released. The other runs stay in the tracker.
+
+**Does rollback retrain the model?** No. It serves an earlier version that is still stored.
+
+**Who approves a promotion?** It depends on the team. The important part is that approval is recorded, with the evaluation results behind it.
+
+**What happens after promotion?** The version is deployed and then monitored, as on [Monitoring and drift](monitoring-and-drift.qmd).
 
 # See also
 
-- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd)
-- [Deployment strategies](deployment-strategies.qmd)
-- [Experiment tracking](experiment-tracking.qmd)
-- [MLOps](mlops-index.qmd)
+- [Experiment tracking](experiment-tracking.qmd), where candidates come from.
+- [Versioning data, code and models](versioning-data-code-models.qmd), the lineage of a version.
+- [Deployment strategies](deployment-strategies.qmd), releasing a new version with limited risk.
+- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the cloud where SageMaker Model Registry runs.
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: versions and history for code.
+
+**Elsewhere**
+
+- [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/){.external target="_blank"}.
+- [Amazon SageMaker Model Registry](https://docs.aws.amazon.com/sagemaker/latest/dg/model-registry.html){.external target="_blank"}.

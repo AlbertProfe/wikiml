@@ -1,23 +1,187 @@
 ---
 title: "Versioning data, code and models"
 subtitle: "Trace a model back to its code and its data"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model is made of more than code
 
-::: {.callout-warning}
-# Draft
+Software is versioned with Git: every commit has an identifier, and any earlier state can be recovered. A machine learning model depends on more than its code. It depends on the **data** it learned from, on the **settings** of the run, and on the **environment**. If any of these changes, the model can change.
 
-This page is a placeholder: the planned outline, not the article yet.
+**Versioning** in machine learning means giving a clear identity to each of these parts, and linking every model to the exact versions that produced it. Then a question like "which data trained the model in production?" has an answer.
+
+::: {.callout-tip}
+# Everyday example
+
+A pharmacy keeps the batch number of every medicine it sells. If a problem is found in one batch, the pharmacy knows which boxes came from it and who received them. Versioning does the same for models: each model carries the "batch numbers" of its code and its data.
 :::
 
-# What this page will cover
+# What to version
 
-- What to version: code, data, configuration and the model.
-- Dataset snapshots and hashes.
-- Linking a model to the exact code and data that produced it.
+| Part | How it is versioned | Why |
+|---|---|---|
+| Code | Git commits and tags | Recover the exact training code |
+| Data | Snapshots, versions or hashes | Know which data trained the model |
+| Configuration | A settings file kept in Git | Know the choices of the run |
+| Environment | Requirements, lock file or container image | Run the same code the same way |
+| Model | A model version, saved as an artefact | Know which model is which |
+
+Code versioning with Git is covered on our sister wiki: [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}. Environments in containers are covered on [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}.
+
+# Dataset snapshots and hashes
+
+Code is small and changes line by line, so Git works well for it. Data is often large, and it changes by adding, removing or correcting rows. Two common ways to version it:
+
+- **Snapshots**: keep a copy of the data as it was at one moment, with a name such as `points@v1` and `points@v2`. Simple, but copies take space.
+- **Hashes**: compute a fingerprint of the file, for example with SHA-256. The same content always gives the same hash, and any change, even one label, gives a different one. A hash does not store the data, but it proves which data was used.
+
+Tools such as DVC keep the large files outside Git and store a small pointer with the hash in Git, so code and data versions travel together. Dataset versioning in data pipelines is covered on [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    C["Code commit"] --> RUN["Training run"]
+    D["Data snapshot and hash"] --> RUN
+    G["Configuration"] --> RUN
+    E["Environment"] --> RUN
+    RUN --> M["Model version"]
+    M --> L["Lineage: model, code, data"]
+```
+
+# Linking a model to its code and data
+
+The link between a model and its inputs is called **lineage**. A model with lineage can answer:
+
+- Which code commit trained it?
+- Which data version, and which hash, did it learn from?
+- Which settings were used?
+
+The lineage is recorded with the run, as on [Experiment tracking](experiment-tracking.qmd), and kept with the model version in the registry, as on [Model registry](model-registry.qmd). With lineage, a model can be rebuilt, a problem can be traced to its cause, and a result can be explained.
+
+# Try it: fingerprints of data and models
+
+The cell creates two dataset snapshots, computes a short hash of each, and trains a model on each one. It records the code commit and the data version with every model. Then it checks a file against a recorded hash, before and after one label is changed.
+
+::: {.code-unit #ex-op02-2 data-id="Ex#OP02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Dataset hashes, model hashes and the lineage of a model</div>
+<div class="code-unit-tags"><span class="code-unit-tag">versioning</span> <span class="code-unit-tag">hash</span> <span class="code-unit-tag">lineage</span></div>
+</div>
+
+[Ex#OP02-2](#ex-op02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random, hashlib, json
+
+def make_points(seed, n, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    text = json.dumps(obj, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:10]
+
+# Two dataset snapshots: the second adds 200 new labelled points
+snapshots = {
+    "points@v1": make_points(2, 400),
+    "points@v2": make_points(2, 400) + make_points(7, 200),
+}
+code_commit = "a3f91c2"   # the Git commit of the training code, recorded with each model
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+models = {}
+print(f"{'model':9}{'code':9}{'data':11}{'rows':>5}  {'data hash':10}  {'model hash':10}")
+for i, (name, rows) in enumerate(snapshots.items(), 1):
+    k = 15
+    model_id = f"model-{i}"
+    models[model_id] = {
+        "code": code_commit,
+        "data": name,
+        "data_hash": fingerprint(rows),
+        "k": k,
+        "model_hash": fingerprint({"k": k, "rows": rows}),
+        "rows": rows,
+    }
+    m = models[model_id]
+    print(f"{model_id:9}{m['code']:9}{m['data']:11}{len(rows):>5}  {m['data_hash']:10}  {m['model_hash']:10}")
+
+# A file that claims to be points@v1, but one label was changed
+changed = [list(r) for r in snapshots["points@v1"]]
+changed[0][2] = 1 - changed[0][2]
+print("\nCheck a file against the recorded hash of points@v1:")
+print("  original file:", "match" if fingerprint(snapshots["points@v1"]) == models["model-1"]["data_hash"] else "different")
+print("  file with one changed label:", "match" if fingerprint(changed) == models["model-1"]["data_hash"] else "different")
+
+print("\nLineage of model-2:")
+m = models["model-2"]
+print(f"  model-2 <- data {m['data']} ({m['data_hash']}), code {m['code']}, k = {m['k']}")
+```
+:::
+
+The two snapshots have different hashes, and so do the two models. The original file matches the recorded hash of `points@v1`, while the file with one changed label does not. The lineage of model-2 names its data, the hash of that data, its code commit and its setting `k`.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Versioning | A clear identity for each part | Version code, data, settings, environment and model |
+| Code version | A Git commit | Record the commit of each run |
+| Snapshot | The data as it was at one moment | Name snapshots, keep raw data unchanged |
+| Hash | A fingerprint of the content | Store it to prove which data was used |
+| Model version | One saved model | Give each saved model a version |
+| Lineage | The link from a model to its inputs | Record code, data and settings with the model |
+
+# Questions people ask
+
+**Can I put large datasets in Git?** Usually not. Git is made for code. Large data is kept in storage, and Git keeps a pointer or a hash.
+
+**Is a file name enough to identify data?** No. A file called `data.csv` can be overwritten. A version name together with a hash identifies the content.
+
+**What if the data lives in a database that changes all the time?** Record the query and the time, or export a snapshot for training.
+
+**Do I need lineage for every model?** For models that are used by others, yes. It is what makes a result explainable and a model rebuildable.
+
+**Where is the lineage kept?** With the run in the tracker, and with the model version in the registry.
 
 # See also
 
-- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd)
-- [Experiment tracking](experiment-tracking.qmd)
-- [Model registry](model-registry.qmd)
-- [MLOps](mlops-index.qmd)
+- [Reproducibility](reproducibility.qmd), the same code and data give the same model.
+- [Experiment tracking](experiment-tracking.qmd), where versions are recorded with each run.
+- [Model registry](model-registry.qmd), model versions and their lineage.
+- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd), data versions in the pipeline.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: versioning code with commits and tags.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: versioning the environment as an image.
+
+**Elsewhere**
+
+- [DVC: Data and model versioning](https://dvc.org/doc/use-cases/versioning-data-and-models){.external target="_blank"}.
+- [Git documentation](https://git-scm.com/doc){.external target="_blank"}.

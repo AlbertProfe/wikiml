@@ -1,23 +1,191 @@
 ---
 title: "Experiment tracking"
 subtitle: "Know which run produced which result"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Every run leaves a trace
 
-::: {.callout-warning}
-# Draft
+When a model is built, it is rarely trained once. The same data is tried with other settings, other features, another algorithm. After a few days there are dozens of results, and a simple question becomes hard to answer: **which run produced the model we liked, and with which settings?**
 
-This page is a placeholder: the planned outline, not the article yet.
+**Experiment tracking** answers it. Every training run is recorded with what went in, what came out, and what it produced. Later, the runs can be compared side by side, and any result can be traced back to the run that made it.
+
+It builds on the habits of the Foundations chapter: code that can be rerun, as on [Structuring ML code](structuring-ml-code.qmd), and results that repeat, as on [Reproducibility](reproducibility.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A cook tries a soup several times: more salt, less salt, a longer simmer, another stock. If nothing is written down, the best bowl is remembered as "the one from Tuesday", and nobody knows how it was made. A cook who notes each try, with its ingredients and a score, can go back to the best one and make it again. Experiment tracking is that notebook for training runs.
 :::
 
-# What this page will cover
+# What a run records
 
-- Runs, parameters, metrics and artefacts.
-- Comparing runs and choosing a candidate model.
-- MLflow Tracking, and SageMaker Experiments on AWS.
+A **run** is one execution of training with one set of choices. A tracker stores, for each run:
+
+| Recorded | Examples | Why it matters |
+|---|---|---|
+| Parameters | Learning rate, epochs, number of neighbours, seed | Know which choices produced the result |
+| Metrics | Accuracy, loss, F1 score, on training and validation data | Compare runs fairly |
+| Artefacts | The saved model, plots, reports | Keep what the run produced |
+| Code version | The Git commit | Know which code ran |
+| Data version | A snapshot name or a hash | Know which data was used |
+| Tags and notes | "baseline", "tried class weights" | Find runs again later |
+| Time and duration | Start time, minutes of training | Know when, and how expensive |
+
+The code version and the data version are covered on [Versioning data, code and models](versioning-data-code-models.qmd).
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    P["Parameters"] --> R["Run record"]
+    C["Code commit"] --> R
+    D["Data version"] --> R
+    R --> T["Training run"]
+    T --> M["Metrics"]
+    T --> A["Artefacts: saved model"]
+    M --> X["Compare runs"]
+    A --> X
+    X --> B["Candidate model"]
+```
+
+# Comparing runs
+
+With the runs recorded, comparison becomes a table: one row per run, the parameters and the metrics in columns. Sort by the metric that matters, and look at the best runs together, not only at the winner.
+
+Two habits keep the comparison honest:
+
+- **Compare on validation data**, not on the training data. A model can score perfectly on the data it learned from and still do poorly on new data.
+- **Keep the test data aside.** The test set is used once, at the end, to check the chosen candidate, as on [Model evaluation](../evaluation/evaluation-index.qmd).
+
+When two runs are close, look at cost and simplicity too. A smaller or faster model that scores almost the same is often the better choice.
+
+# Tools
+
+- **MLflow Tracking** is an open source tracker. Code logs parameters, metrics and artefacts with a few calls, and a web interface lists and compares the runs. MLflow also includes a model registry, covered on [Model registry](model-registry.qmd).
+- **SageMaker Experiments** is the tracking service on AWS. It groups SageMaker training jobs into experiments and trials, and records their parameters, metrics and artefacts. AWS is introduced on our sister wiki: [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}.
+
+The idea is the same in both: record every run, then compare.
+
+# Try it: a small tracking log
+
+MLflow does not run in the browser, so the cell keeps a tracking log in plain Python: a list of run records. It trains the same small model, a nearest neighbour classifier, seven times with a different number of neighbours `k`, records the parameters and metrics of each run, and compares them.
+
+::: {.code-unit #ex-op02-1 data-id="Ex#OP02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Seven runs in a tracking log, compared on validation data</div>
+<div class="code-unit-tags"><span class="code-unit-tag">experiment tracking</span> <span class="code-unit-tag">runs</span> <span class="code-unit-tag">compare</span></div>
+</div>
+
+[Ex#OP02-1](#ex-op02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+rows = make_points(2)
+random.Random(0).shuffle(rows)
+train, val = rows[:240], rows[240:320]
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+# A tiny tracking log: one record per run
+runs = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    runs.append({
+        "run": f"run-{len(runs) + 1}",
+        "params": {"k": k, "data": "points-v1", "split_seed": 0},
+        "metrics": {"train_accuracy": accuracy(train, train, k),
+                    "val_accuracy": accuracy(train, val, k)},
+        "artefact": f"knn-k{k}",
+    })
+
+print(f"{'run':7}{'k':>4}{'train':>9}{'validation':>12}  artefact")
+for r in runs:
+    m = r["metrics"]
+    print(f"{r['run']:7}{r['params']['k']:>4}{m['train_accuracy']:>9.1%}{m['val_accuracy']:>12.1%}  {r['artefact']}")
+
+ranked = sorted(runs, key=lambda r: (-r["metrics"]["val_accuracy"], r["params"]["k"]))
+best = ranked[0]
+print(f"\nBest on validation: {best['run']} (k = {best['params']['k']}), {best['metrics']['val_accuracy']:.1%}")
+print("Top three:", ", ".join(f"{r['run']} {r['metrics']['val_accuracy']:.1%}" for r in ranked[:3]))
+
+train_best = max(runs, key=lambda r: r["metrics"]["train_accuracy"])
+print(f"Best on training data: {train_best['run']} (k = {train_best['params']['k']}), "
+      f"{train_best['metrics']['train_accuracy']:.1%} on training, "
+      f"{train_best['metrics']['val_accuracy']:.1%} on validation")
+```
+:::
+
+The best run on validation data is run-5, with `k = 15` and 92.5%. On the training data, run-1 with `k = 1` scores 100%, because each point is its own nearest neighbour, but only 80.0% on validation data. Choosing by training score would pick the wrong run. Try adding other values of `k` to the list and see whether the best run changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Run | One training execution with one set of choices | Record every run |
+| Parameters | The choices of the run | Log them at the start |
+| Metrics | The results of the run | Log them on validation data |
+| Artefacts | What the run produced | Save the model with the run |
+| Code and data versions | What ran, on what | Record the commit and the data version |
+| Comparison | Runs side by side | Sort by the metric that matters |
+| Tools | MLflow Tracking, SageMaker Experiments | Pick one and use it for every run |
+
+# Questions people ask
+
+**Is a spreadsheet enough?** For a few runs, yes. A tracker becomes useful when runs are many, come from different people, or must be linked to saved models.
+
+**Should I log every run, even the bad ones?** Yes. Failed and weak runs show what does not work, and they stop the same idea from being tried twice.
+
+**Which metric should I compare?** The one that matches the problem, measured on validation data. Accuracy is fine for balanced classes; other problems need other metrics, as on [Model evaluation](../evaluation/evaluation-index.qmd).
+
+**Does tracking make a run reproducible?** It helps, if the run records the code, data, settings and seed. Tracking stores the record; reproducibility depends on what is recorded.
+
+**What happens to the best run next?** Its model becomes a candidate in the model registry, as on [Model registry](model-registry.qmd).
 
 # See also
 
-- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd)
-- [Model registry](model-registry.qmd)
-- [Versioning data, code and models](versioning-data-code-models.qmd)
-- [MLOps](mlops-index.qmd)
+- [Reproducibility](reproducibility.qmd), recording what affects a result.
+- [Versioning data, code and models](versioning-data-code-models.qmd), the versions a run records.
+- [Model registry](model-registry.qmd), where the chosen candidate goes next.
+- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: the commit that each run records.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the cloud where SageMaker Experiments runs.
+
+**Elsewhere**
+
+- [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/){.external target="_blank"}, runs, parameters, metrics and artefacts.
+- [Amazon SageMaker Experiments](https://docs.aws.amazon.com/sagemaker/latest/dg/experiments.html){.external target="_blank"}.

@@ -1,28 +1,251 @@
 ---
 title: "Lab#OP02-1: Track and compare runs, promote and roll back a model version"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
+::: {.labs}
+📘 **Lab#OP02-1: Track and compare runs, promote and roll back a model version**
 
-::: {.callout-warning}
-# Draft
+A small model is trained several times, and one of the results is chosen to be served. Later, a newer model replaces it and turns out worse. This lab practises the core habit of MLOps: **knowing which run produced which model, and being able to go back**.
 
-This page is a placeholder: the planned outline, not the lab yet.
+We first think through the steps, then run them in the browser: a tracking log of seven runs, the best candidate, a tiny registry, a promotion and a rollback.
+
+The articles that go with this lab are [Experiment tracking](experiment-tracking.qmd), [Versioning data, code and models](versioning-data-code-models.qmd) and [Model registry](model-registry.qmd). MLflow does not run in the browser, so the cell imitates a tracking log and a registry with plain Python and a fixed random seed: results repeat, and there is nothing to install.
 :::
 
-# Goal
+# The thinking first
 
-Keep a log of training runs, compare them, and move a model version through a tiny registry.
+## What do we need to know about a model?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A model in production is not just a file. To trust it, and to replace it safely, we need to know:
 
-# Steps
+1. **Where it came from**: which run, with which settings.
+2. **How good it is**: its metrics on data it did not learn from.
+3. **Which version is served**: and which versions came before.
 
-1. Train a tiny model several times with different settings, and record parameters and metrics for each run.
-2. Compare the runs and choose the best candidate.
-3. Register the candidate, promote it to production, then roll back to the previous version.
+Tracking answers the first two questions. The registry answers the third.
+
+::: {.callout-tip}
+# Everyday example
+
+A library lends books and keeps a record of each loan: which book, to whom, and when. When a book comes back damaged, the record shows who had it. When a reader asks for a book that is out, the record shows when it returns. Without the record, the library only knows what is on the shelf today.
+:::
+
+## The four steps
+
+1. **Track.** Train the model several times with different settings, and record the settings and metrics of each run.
+2. **Compare.** Sort the runs by validation accuracy and choose the best candidate.
+3. **Register and promote.** Give the candidate a version number, and promote it to production.
+4. **Roll back.** If a newer version turns out worse, promote the earlier version again.
+
+Before you run anything, predict:
+
+1. With `k = 1`, a nearest neighbour classifier scores 100% on its training data. Will it be the best on validation data?
+2. After a rollback, is the newer version deleted?
+3. Does a rollback need to train the model again?
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    S["Seven runs, different k"] --> L["Tracking log"]
+    L --> C["Compare on validation"]
+    C --> B["Best candidate"]
+    B --> R["Register as version 1"]
+    R --> P["Promote to production"]
+    N["Newer version 2"] --> P
+    P --> X["Roll back to version 1"]
+```
+
+# The data and the model
+
+The data is 400 points on a plane. Points inside a circle belong to class 1, points outside to class 0, and 10% of the labels are flipped as noise. The data is split into training (240), validation (80) and test (80).
+
+The model is a **k nearest neighbours** classifier: to classify a point, it looks at the `k` closest training points and takes the majority label. The setting `k` is what changes from run to run.
+
+# Step 1: track every run
+
+For each value of `k`, the cell trains the model and adds a record to the tracking log: the run name, `k`, the training accuracy and the validation accuracy.
+
+# Step 2: compare and choose
+
+The runs are sorted by validation accuracy. If two runs tie, the smaller `k` comes first. The test data is not used here: it is kept for the end.
+
+# Step 3: register and promote
+
+The best candidate is registered as version 1 and promoted to production. The registry keeps the stage of each version.
+
+# Step 4: a newer model, and a rollback
+
+Later, someone promotes a newer model, version 2 with `k = 3`. The cell checks the model in production on the test data, rolls back to version 1, and checks again.
+
+::: {.code-unit #lab-op02-1 data-id="Lab#OP02-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Track and compare runs, promote and roll back a model version</div>
+<div class="code-unit-tags"><span class="code-unit-tag">experiment tracking</span> <span class="code-unit-tag">model registry</span> <span class="code-unit-tag">rollback</span></div>
+</div>
+
+[Lab#OP02-1](#lab-op02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+# ---------- data ----------
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+rows = make_points(2)
+random.Random(0).shuffle(rows)
+train, val, test = rows[:240], rows[240:320], rows[320:]
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+# ---------- step 1: track every run ----------
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({
+        "run": f"run-{len(tracking_log) + 1}",
+        "k": k,
+        "train_accuracy": accuracy(train, train, k),
+        "val_accuracy": accuracy(train, val, k),
+    })
+
+print("Step 1. Tracking log")
+print(f"  {'run':7}{'k':>4}{'train':>9}{'validation':>12}")
+for r in tracking_log:
+    print(f"  {r['run']:7}{r['k']:>4}{r['train_accuracy']:>9.1%}{r['val_accuracy']:>12.1%}")
+
+# ---------- step 2: compare and choose ----------
+ranked = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))
+best = ranked[0]
+print(f"\nStep 2. Best on validation: {best['run']} (k = {best['k']}), {best['val_accuracy']:.1%}")
+
+# ---------- step 3: register and promote ----------
+registry = []
+production_version = None
+
+def register(run):
+    registry.append({"version": len(registry) + 1, "run": run["run"], "k": run["k"],
+                     "val_accuracy": run["val_accuracy"], "stage": "candidate"})
+    return registry[-1]
+
+def promote(version):
+    global production_version
+    for m in registry:
+        if m["stage"] == "production":
+            m["stage"] = "archived"
+    registry[version - 1]["stage"] = "production"
+    production_version = version
+
+def show(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} val {m['val_accuracy']:.1%}  {m['stage']}")
+
+v1 = register(best)
+promote(v1["version"])
+print()
+show("Step 3. The candidate is registered and promoted:")
+
+# ---------- step 4: a new model, and a rollback ----------
+new_run = {"run": "run-8", "k": 3}
+new_run["val_accuracy"] = accuracy(train, val, 3)
+v2 = register(new_run)
+promote(v2["version"])
+print()
+show("Step 4. A newer model is registered and promoted:")
+
+def served_accuracy(data):
+    m = registry[production_version - 1]
+    return accuracy(train, data, m["k"])
+
+print(f"\n  Test accuracy of the model in production (v{production_version}): {served_accuracy(test):.1%}")
+promote(v1["version"])
+print(f"  Rollback: v{production_version} is in production again.")
+print(f"  Test accuracy of the model in production (v{production_version}): {served_accuracy(test):.1%}")
+print()
+show("Registry at the end:")
+```
+:::
+
+# Reading the results
+
+- **Step 1.** Run-1 with `k = 1` scores 100% on training data, but only 80.0% on validation data. A perfect training score does not mean a good model.
+- **Step 2.** The best run on validation data is run-5, with `k = 15` and 92.5%.
+- **Step 3.** Run-5 becomes version 1 and is promoted to production.
+- **Step 4.** Version 2, with `k = 3`, scores 85.0% on the test data. After the rollback, version 1 is in production again and scores 88.8%. Version 2 is not deleted: it is archived, and it could be promoted again.
+
+# Try it yourself
+
+- Add other values of `k` to the list in step 1, such as 7 or 11. Does the best run change?
+- Change the tie rule so that the larger `k` comes first. Does it matter here?
+- Promote version 2 again after the rollback, and print the registry.
+
+# What this toy leaves out
+
+- Real trackers store artefacts, code commits and data versions with each run, and show the runs in a web interface.
+- Real registries record approvals, and promotion is often part of an automated pipeline.
+- The decision to roll back usually comes from monitoring in production, as on [Monitoring and drift](monitoring-and-drift.qmd).
+
+# Summary
+
+| Step | What happens | What is recorded |
+|---|---|---|
+| Track | Seven runs with different `k` | Settings and metrics of each run |
+| Compare | Sort by validation accuracy | The best candidate, run-5 |
+| Register and promote | Run-5 becomes version 1, in production | Version and stage |
+| Newer model | Version 2 is promoted | Version 1 archived |
+| Roll back | Version 1 promoted again | Version 2 archived, nothing deleted |
+
+# Questions people ask
+
+**Why not choose by test accuracy?** The test data is kept for a final check. Choosing by it would make the check less honest.
+
+**Why is the rollback so quick?** Because the earlier version is still stored in the registry. Nothing needs to be retrained.
+
+**Could MLflow run here?** Not in the browser. The cell imitates its tracking log and registry, so the steps are the same as with the real tool.
 
 # See also
 
-- [Experiment tracking](experiment-tracking.qmd)
-- [Model registry](model-registry.qmd)
-- [MLOps: Labs](labs.qmd)
+- [Experiment tracking](experiment-tracking.qmd).
+- [Model registry](model-registry.qmd).
+- [Versioning data, code and models](versioning-data-code-models.qmd).
+- [MLOps: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: going back to an earlier version, for code.
+
+**Elsewhere**
+
+- [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/){.external target="_blank"}.
+- [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/){.external target="_blank"}.
