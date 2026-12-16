@@ -43,7 +43,7 @@ Count of 16 Dec 2026, 10:07, on branch `mlops/skeleton` (7f2d1ac), with `ml-stat
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **257** | **30** | **47** | **42** | **5** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4.
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. On branch `images/moved-pages` (not shipped yet), images are 843 (webp 419).
 
 # Ship log
 
