@@ -1,24 +1,197 @@
 ---
 title: "Model serving on AWS"
 subtitle: "Where a model runs on AWS, and when each option fits"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model has to run somewhere
 
-::: {.callout-warning}
-# Draft
+Once a model is packaged, it needs a place to run and answer requests. On AWS there are several options. Some are managed by AWS, some give more control, and they differ in latency, scaling and cost.
 
-This page is a placeholder: the planned outline, not the article yet.
+This page describes the main options for **serving a model on AWS**, and when each one fits. AWS itself is introduced on our sister wiki: [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}.
+
+::: {.callout-tip}
+# Everyday example
+
+A bakery can sell bread over the counter all day, bake only when an order comes in, or bake a large batch overnight for delivery in the morning. Each way suits a different kind of demand. Serving options on AWS are similar: always ready, started when needed, or computed ahead of time.
 :::
 
-# What this page will cover
+# Two kinds of prediction
 
-- SageMaker endpoints: real-time, serverless and asynchronous inference.
-- Batch transform for predictions computed ahead of time.
-- Lambda for small models, ECS or EKS for containers.
-- Cost awareness, and links to AWS on albertprofe.dev.
+- **Online inference**: a request arrives, and the answer is needed quickly, for example a recommendation on a web page.
+- **Batch inference**: predictions are computed ahead of time for many rows, for example a nightly score for every customer.
+
+The difference is covered on [Training versus serving](training-versus-serving.qmd).
+
+# SageMaker endpoints
+
+**Amazon SageMaker** is the AWS service for building, training and deploying models. For online inference it offers endpoints:
+
+| Endpoint | How it works | Fits |
+|---|---|---|
+| Real-time | Instances stay on and answer requests | Steady traffic, low and stable latency |
+| Serverless | AWS starts capacity when requests arrive, and scales to zero when idle | Traffic that comes and goes |
+| Asynchronous | Requests are queued, answers are written to storage | Large inputs or longer processing |
+
+A serverless endpoint can have a **cold start**: the first request after idle time waits while capacity starts.
+
+# Batch transform
+
+**SageMaker batch transform** reads input data from Amazon S3, computes predictions, and writes them back to S3. It runs only while the job runs, so it suits predictions computed ahead of time.
+
+# Lambda, ECS and EKS
+
+- **AWS Lambda** runs code when a request arrives, without managing servers. It fits small models and short requests, often together with API Gateway. Lambda has limits on memory, package size and running time.
+- **Amazon ECS** and **Amazon EKS** run containers. They fit custom serving code, larger models, or teams that want more control over scaling and networking. Containers are covered on [Packaging and containers for models](packaging-and-containers.qmd), and Kubernetes on our sister wiki: [Kubernetes](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    P["Model package or image"] --> Q["When is the answer needed"]
+    Q --> ON["At once"]
+    Q --> BT["Ahead of time: batch transform"]
+    ON --> RT["Steady traffic: real-time endpoint"]
+    ON --> SL["Traffic comes and goes: serverless or Lambda"]
+    ON --> CT["Custom container: ECS or EKS"]
+```
+
+# Choosing
+
+| Need | Option |
+|---|---|
+| Answers at once, steady traffic | SageMaker real-time endpoint |
+| Answers at once, traffic comes and goes | SageMaker serverless inference |
+| Large inputs or longer processing | SageMaker asynchronous inference |
+| Predictions for many rows, ahead of time | SageMaker batch transform |
+| Small model, short requests | Lambda |
+| Custom serving code, more control | ECS or EKS |
+
+Scaling and balancing requests across servers are covered on [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd).
+
+# Cost awareness
+
+Cost depends on how long resources run and how many requests arrive:
+
+- A **real-time endpoint** is paid for every hour it is on, even with no requests.
+- **Serverless** options and **Lambda** are paid mainly for requests and computing time.
+- **Batch transform** is paid for the time the job runs.
+
+For a small project or a course, an endpoint left running can cost more than expected. Stop or delete resources that are not used, and set budgets and alerts. Prices change, so check the AWS pricing pages before planning.
+
+# Try it: cost and fit of serving options
+
+The cell estimates the monthly cost of four options for three levels of traffic, using illustrative prices, and lists which option fits which need.
+
+::: {.code-unit #ex-op04-4 data-id="Ex#OP04-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Illustrative monthly cost of serving options on AWS</div>
+<div class="code-unit-tags"><span class="code-unit-tag">AWS</span> <span class="code-unit-tag">serving</span> <span class="code-unit-tag">cost</span></div>
+</div>
+
+[Ex#OP04-4](#ex-op04-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Illustrative prices, not current AWS prices. Check the AWS pricing pages before planning.
+options = {
+    "SageMaker real-time endpoint": {"per_hour": 0.115, "always_on": True},
+    "SageMaker serverless inference": {"per_request": 0.0000020, "per_second_compute": 0.0000200, "always_on": False},
+    "SageMaker batch transform": {"per_hour": 0.115, "always_on": False},
+    "Lambda": {"per_request": 0.0000002, "per_ms": 0.0000000033, "always_on": False},
+}
+
+def monthly_cost(name, requests_per_day, latency_ms=120, batch_hours_per_day=0.5):
+    o = options[name]
+    month = 30
+    if name == "SageMaker real-time endpoint":
+        return o["per_hour"] * 24 * month
+    if name == "SageMaker serverless inference":
+        n = requests_per_day * month
+        return n * o["per_request"] + n * (latency_ms / 1000) * o["per_second_compute"]
+    if name == "SageMaker batch transform":
+        return o["per_hour"] * batch_hours_per_day * month
+    if name == "Lambda":
+        n = requests_per_day * month
+        return n * o["per_request"] + n * latency_ms * o["per_ms"]
+
+print("Illustrative monthly cost in USD, for different numbers of requests per day\n")
+names = list(options)
+print(f"{'requests/day':>13} " + " ".join(f"{n[:16]:>17}" for n in names))
+for rpd in (100, 10000, 1000000):
+    costs = [monthly_cost(n, rpd) for n in names]
+    print(f"{rpd:>13} " + " ".join(f"{c:>17.2f}" for c in costs))
+
+print("\nWhich option fits")
+fit = [
+    ("Answers needed at once, steady traffic", "SageMaker real-time endpoint"),
+    ("Answers needed at once, traffic comes and goes", "SageMaker serverless inference"),
+    ("Predictions computed ahead of time for many rows", "SageMaker batch transform"),
+    ("Small model, short requests, linked to other AWS services", "Lambda"),
+    ("A container with custom serving code, more control", "Amazon ECS or EKS"),
+]
+for need, option in fit:
+    print(f"  {need:58} -> {option}")
+
+print("\nCold starts: serverless options can be slower on the first request after idle time.")
+print("A real-time endpoint stays on, so it answers with steady latency, and it is paid for every hour.")
+```
+:::
+
+With illustrative prices, the real-time endpoint costs the same at every traffic level, because it is paid by the hour. Serverless inference and Lambda cost very little at 100 requests a day and grow with traffic. Batch transform depends on how long the job runs. The numbers are only for comparison; real prices depend on instance types, memory and region.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Online inference | Answer each request quickly | Choose an endpoint, Lambda or containers |
+| Batch inference | Predictions ahead of time | Batch transform |
+| Real-time endpoint | Always on, steady latency | Steady traffic |
+| Serverless inference | Starts on demand, scales to zero | Traffic that comes and goes |
+| Lambda | Code on request, small models | Short requests, small models |
+| ECS or EKS | Containers with more control | Custom serving |
+| Cost | Depends on running time and requests | Stop unused resources, set budgets |
+
+# Questions people ask
+
+**Which option is cheapest?** It depends on traffic. Always-on endpoints cost the same whatever the traffic; serverless options grow with requests.
+
+**Can I serve a model without SageMaker?** Yes. A container on ECS or EKS, or a small model in Lambda, can serve a model too.
+
+**What is a cold start?** The delay on the first request after a serverless service has been idle, while it starts capacity.
+
+**Where is the model stored?** Often in Amazon S3, from where the endpoint or job loads it.
+
+**How are models updated?** By deploying a new version, with a strategy such as canary or blue-green, as on [Deployment strategies](deployment-strategies.qmd).
 
 # See also
 
-- [Training versus serving](training-versus-serving.qmd)
-- [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd)
-- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}
-- [MLOps](mlops-index.qmd)
+- [Training versus serving](training-versus-serving.qmd), online and batch predictions.
+- [Packaging and containers for models](packaging-and-containers.qmd), what is deployed.
+- [Deployment strategies](deployment-strategies.qmd), releasing a new version.
+- [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd), spreading requests.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: AWS services and the basics.
+- [Lab 6: Spring Boot AWS codecommit](https://albertprofe.dev/devops/devops-lab-springawsdeploy.html){.external target="_blank"}: a deployment on AWS.
+- [Kubernetes](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: running containers in a cluster.
+
+**Elsewhere**
+
+- [Amazon SageMaker: deploy models for inference](https://docs.aws.amazon.com/sagemaker/latest/dg/deploy-model.html){.external target="_blank"}.
+- [Amazon SageMaker serverless inference](https://docs.aws.amazon.com/sagemaker/latest/dg/serverless-endpoints.html){.external target="_blank"}.
+- [Amazon SageMaker batch transform](https://docs.aws.amazon.com/sagemaker/latest/dg/batch-transform.html){.external target="_blank"}.

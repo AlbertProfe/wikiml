@@ -1,23 +1,218 @@
 ---
 title: "Packaging and containers for models"
 subtitle: "One package that runs the same everywhere"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+![](../images/mlops/docker-creation-albertprofe.webp){fig-alt="Building a Spring Boot Docker image: the Dockerfile with the base image and the jar, the jar file, and the base image with Alpine and OpenJDK, with the docker build and run commands, and on the right the build step from jar to Docker image and the run step to a Docker container." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.shot-credit}
+A Dockerfile, the jar and the base image are built into a Docker image, which then runs as a container. Image: [Albert Profe, Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
+:::
 
-- Model formats and saving preprocessing together with the model.
-- Container images for models and serving code.
-- Model servers, and links to Docker on albertprofe.dev.
+# A model needs its surroundings
+
+A trained model is a file of learned values. To make a prediction, it also needs the code that prepares the input, the libraries it was trained with, and a program that receives requests and returns answers. If any of these is missing or different, the model may fail to load, or give different predictions.
+
+**Packaging** puts the model and everything it needs together, so it can be moved from the training environment to serving and run the same way. A **container** is one common way to package it.
+
+::: {.callout-tip}
+# Everyday example
+
+A piece of furniture bought flat packed comes with every screw, the right tool and the instructions. If the screws are missing, or the instructions are for another model, it cannot be assembled correctly. A model package is the same: the model, its preprocessing and its requirements, together.
+:::
+
+# What goes in the package
+
+| Part | Example | Why |
+|---|---|---|
+| Model | Learned weights or stored training data | Makes the predictions |
+| Preprocessing | Scaling, encoding, feature order | Must be the same as in training |
+| Libraries and versions | Python, scikit-learn, PyTorch versions | The model loads and behaves the same |
+| Serving code | A function or API that receives requests | Turns requests into predictions |
+| Metadata | Model version, training data version, metrics | Tells which model it is |
+
+Saving the preprocessing together with the model avoids **training-serving skew**, when serving prepares the input differently from training. This is covered on [Training versus serving](training-versus-serving.qmd).
+
+# Model formats
+
+A model is saved in a **format**, a way of writing it to a file:
+
+- **Library formats**, such as pickle or joblib for scikit-learn, or the formats of PyTorch and TensorFlow. Simple, but tied to the library and its version.
+- **Portable formats**, such as ONNX, which can be loaded by different tools and languages.
+
+Whatever the format, record the library versions used to save it. A model saved with one version may not load with another.
+
+# Containers
+
+A **container image** packages the model, the serving code, the libraries and the system libraries in one unit. The same image runs on a laptop, a server or a cloud service. Images are versioned, so a release can point to an exact image, and a rollback can return to the previous one.
+
+Docker is introduced on our sister wiki: [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}. Immutable images, which are not changed after they are built, are covered on [Immutable Infrastructure](https://albertprofe.dev/devops/devops-what-immutable.html){.external target="_blank"}.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    M["Trained model"] --> P["Model package"]
+    R["Preprocessing"] --> P
+    L["Libraries and versions"] --> P
+    P --> I["Container image"]
+    S["Serving code"] --> I
+    I --> T["Test environment"]
+    T --> D["Serving"]
+```
+
+# Model servers
+
+A **model server** loads the package and answers prediction requests, usually over HTTP. Some are general, such as TensorFlow Serving, TorchServe, Triton Inference Server or MLflow's serving tools. Others are small web services written for one model, for example with FastAPI.
+
+A model server usually:
+
+- loads the model once, when it starts;
+- checks each request before predicting;
+- returns the prediction, sometimes with the model version;
+- reports health, so the platform knows it is running.
+
+Where a model server runs on AWS is covered on [Model serving on AWS](model-serving-on-aws.qmd).
+
+# Try it: save a package and serve it
+
+The cell saves a package with the preprocessing settings and the model, loads it again, and checks that the predictions are the same. It then serves a few requests, rejects a request with a missing feature, and shows what happens if serving uses different preprocessing.
+
+::: {.code-unit #ex-op04-2 data-id="Ex#OP04-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A model package with preprocessing, saved, loaded and served</div>
+<div class="code-unit-tags"><span class="code-unit-tag">packaging</span> <span class="code-unit-tag">serving</span> <span class="code-unit-tag">preprocessing</span></div>
+</div>
+
+[Ex#OP04-2](#ex-op04-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random, json, pickle, hashlib
+
+def make_points(seed, n=400, noise=0.1):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if x1 * x1 + x2 * x2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+rows = make_points(2)
+random.Random(0).shuffle(rows)
+train, test = rows[:320], rows[320:]
+
+# The package: preprocessing settings and the trained model, saved together
+package = {
+    "format": "knn-package-v1",
+    "preprocessing": {"scale": [3.0, 3.0], "feature_order": ["x1", "x2"]},
+    "model": {"k": 15, "rows": train},
+}
+
+def preprocess(pkg, x):
+    s = pkg["preprocessing"]["scale"]
+    return (x[0] / s[0], x[1] / s[1])
+
+def predict(pkg, x):
+    p = preprocess(pkg, x)
+    model = [(r[0] / pkg["preprocessing"]["scale"][0], r[1] / pkg["preprocessing"]["scale"][1], r[2]) for r in pkg["model"]["rows"]]
+    k = pkg["model"]["k"]
+    near = sorted(model, key=lambda m: (m[0] - p[0]) ** 2 + (m[1] - p[1]) ** 2)[:k]
+    return 1 if sum(m[2] for m in near) * 2 > k else 0
+
+before = [predict(package, (a, b)) for a, b, _ in test]
+
+# Save the package as bytes, as a file would be saved, and load it again
+blob = pickle.dumps(package)
+loaded = pickle.loads(blob)
+after = [predict(loaded, (a, b)) for a, b, _ in test]
+
+print(f"Package saved: {len(blob)} bytes, fingerprint {hashlib.sha256(blob).hexdigest()[:10]}")
+print(f"Predictions on {len(test)} test points, before saving and after loading: "
+      f"{'identical' if before == after else 'DIFFERENT'}")
+acc = sum(p == y for p, (_, _, y) in zip(after, test)) / len(test)
+print(f"Test accuracy of the loaded package: {acc:.1%}")
+
+# A serving function that checks the input before predicting
+def serve(pkg, request):
+    if pkg["format"] != "knn-package-v1":
+        return "error: unknown package format"
+    if sorted(request.keys()) != sorted(pkg["preprocessing"]["feature_order"]):
+        return f"error: expected features {pkg['preprocessing']['feature_order']}"
+    return {"prediction": predict(pkg, (request["x1"], request["x2"]))}
+
+print("\nServing requests:")
+for req in [{"x1": 0.2, "x2": -0.4}, {"x1": 2.8, "x2": 2.5}, {"x1": 0.2}]:
+    print(f"  {json.dumps(req):28} -> {serve(loaded, req)}")
+
+# Preprocessing must be the same in training and serving
+wrong = json.loads(json.dumps(loaded))
+wrong["preprocessing"]["scale"] = [3.0, 0.5]
+changed = sum(predict(wrong, (a, b)) != p for p, (a, b, _) in zip(after, test))
+print(f"\nIf serving scaled the second feature differently, {changed} of {len(test)} predictions would change.")
+```
+:::
+
+The loaded package gives exactly the same predictions as before saving, with 90.0% test accuracy. The request without `x2` is rejected with a clear error. If serving scaled the second feature differently, 11 of the 80 predictions would change, without any error message. That is why the preprocessing belongs in the package.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Packaging | Model and everything it needs, together | Include preprocessing, libraries and serving code |
+| Model format | How the model is written to a file | Record the library versions |
+| Portable format | Loadable by different tools | Consider ONNX when needed |
+| Container image | Model, code and environment in one unit | Version images for release and rollback |
+| Model server | Loads the package and answers requests | Check inputs, report health |
+| Metadata | Which model it is | Store version, data version and metrics |
+
+# Questions people ask
+
+**Is a model file enough to deploy?** Rarely. The serving code and preprocessing are needed too, and the library versions must match.
+
+**Should preprocessing be code or settings?** Either works, as long as the same preprocessing is used in training and serving and is saved with the model.
+
+**Do I need containers?** Not always. A container helps when the model moves between machines or platforms, or when the environment must be fixed.
+
+**How big is a package?** From kilobytes for small models to gigabytes for large neural networks. Size affects start-up time and cost.
+
+**What comes after packaging?** Releasing the package safely, as on [Deployment strategies](deployment-strategies.qmd).
 
 # See also
 
-- [Training versus serving](training-versus-serving.qmd)
-- [Model serving on AWS](model-serving-on-aws.qmd)
-- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}
-- [MLOps](mlops-index.qmd)
+- [Training versus serving](training-versus-serving.qmd), the two jobs and training-serving skew.
+- [Deployment strategies](deployment-strategies.qmd), releasing a new version.
+- [Model serving on AWS](model-serving-on-aws.qmd), where the package runs.
+- [Reproducibility](reproducibility.qmd), recording the environment.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: images and containers.
+- [Immutable Infrastructure](https://albertprofe.dev/devops/devops-what-immutable.html){.external target="_blank"}: images that do not change after they are built.
+- [Lab 4: Spring Boot Docker/Jenkins](https://albertprofe.dev/devops/devops-lab-springbooksdocker.html){.external target="_blank"}: building and pushing a Docker image.
+
+**Elsewhere**
+
+- [Docker documentation](https://docs.docker.com/){.external target="_blank"}.
+- [ONNX](https://onnx.ai/){.external target="_blank"}, an open format for machine learning models.

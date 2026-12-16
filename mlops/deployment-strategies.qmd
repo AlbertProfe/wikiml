@@ -1,24 +1,192 @@
 ---
 title: "Deployment strategies"
 subtitle: "Blue-green, canary and shadow releases"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Replacing a model is a risk
 
-::: {.callout-warning}
-# Draft
+A new model version has passed offline tests, but offline tests do not show everything. Real traffic can differ from the test data, and a model can behave differently on some groups of requests. Replacing the current model with the new one all at once exposes every user to that risk.
 
-This page is a placeholder: the planned outline, not the article yet.
+**Deployment strategies** decide how a new version is introduced: all at once, gradually, or only observed. They also make it possible to go back quickly if something goes wrong.
+
+::: {.callout-tip}
+# Everyday example
+
+A restaurant trying a new recipe can replace the old dish on the menu overnight, offer the new dish to a few tables first, or cook it alongside and taste it without serving it. Each choice limits the risk in a different way.
 :::
 
-# What this page will cover
+# Blue-green
 
-- Blue-green: two environments, switch traffic at once.
-- Canary: a small share of traffic first, then more.
-- Shadow: the new model sees traffic but its answers are not used.
-- Rollback, and links to online evaluation for deciding whether a new model is better.
+**Blue-green deployment** keeps two identical environments: **blue**, the current version, and **green**, the new version. The new version is deployed to green and checked. Then all traffic is switched from blue to green at once.
+
+- **Advantage**: the switch is quick, and rollback is quick too, by switching back to blue.
+- **Cost**: two environments run at the same time during the release.
+- **Risk**: after the switch, every user gets the new version, so a problem affects everyone until the rollback.
+
+# Canary
+
+A **canary release** sends a small share of traffic, for example 5% or 10%, to the new version, and the rest to the current one. If the new version behaves well, its share is increased step by step until it serves all traffic.
+
+- **Advantage**: a problem affects only a small share of users.
+- **Cost**: traffic must be split, and both versions must be monitored separately.
+- **Care**: the small share must be large enough to measure a difference.
+
+# Shadow
+
+A **shadow deployment** sends a copy of the traffic to the new version, but its answers are not used. Users keep getting answers from the current version.
+
+- **Advantage**: the new version is tested on real traffic without affecting users.
+- **Cost**: the new version runs on all copied traffic, and its answers must be stored and compared.
+- **Limit**: it does not show effects that depend on the answer being used, such as users reacting to recommendations.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    U["Requests"] --> RT["Traffic routing"]
+    RT --> V1["Current version v1"]
+    RT --> V2["New version v2"]
+    V2 --> SH["Shadow: answers not used"]
+    V1 --> CMP["Compare and monitor"]
+    V2 --> CMP
+    CMP --> OK["Increase v2 or switch"]
+    CMP --> RB["Roll back to v1"]
+```
+
+# Comparing the strategies
+
+| Strategy | Who gets the new version | Rollback | Extra cost |
+|---|---|---|---|
+| All at once | Everyone | Redeploy the old version | Low |
+| Blue-green | Everyone after the switch | Switch back | Two environments |
+| Canary | A small share, then more | Send all traffic back | Traffic splitting, monitoring |
+| Shadow | Nobody, answers not used | Stop the shadow | Runs the new version on copied traffic |
+
+# Rollback and deciding
+
+Whatever the strategy, the previous version must stay available, as on [Model registry](model-registry.qmd). Whether the new version is better is decided with online evaluation, as on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), and by monitoring, as on [Monitoring and drift](monitoring-and-drift.qmd).
+
+# Try it: blue-green, canary and shadow
+
+The cell sends 2000 requests to two versions. The new version, v2, is better on common requests but worse on rare ones, which are 15% of the traffic. It runs each strategy and shows how many requests each version served and the accuracy of the answers users received.
+
+::: {.code-unit #ex-op04-3 data-id="Ex#OP04-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Blue-green, canary and shadow releases of a new model version</div>
+<div class="code-unit-tags"><span class="code-unit-tag">blue-green</span> <span class="code-unit-tag">canary</span> <span class="code-unit-tag">shadow</span></div>
+</div>
+
+[Ex#OP04-3](#ex-op04-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+
+rng = random.Random(7)
+N = 2000   # requests
+
+# Two model versions. The new one is a little better, except for one group of requests.
+def answer(version, group, r):
+    if version == "v1":
+        return r.random() < 0.86
+    if group == "rare":
+        return r.random() < 0.70      # v2 is worse on rare cases
+    return r.random() < 0.91
+
+requests = ["rare" if rng.random() < 0.15 else "common" for _ in range(N)]
+
+def run(strategy, share=0.1):
+    served_ok = 0
+    seen = {"v1": 0, "v2": 0}
+    shadow_v2_ok = 0
+    for i, g in enumerate(requests):
+        if strategy == "blue-green":
+            v = "v2"
+        elif strategy == "canary":
+            v = "v2" if rng.random() < share else "v1"
+        else:                           # shadow: v1 answers, v2 only watches
+            v = "v1"
+        served_ok += answer(v, g, rng)
+        seen[v] += 1
+        if strategy == "shadow":
+            shadow_v2_ok += answer("v2", g, rng)
+    return served_ok / N, seen, (shadow_v2_ok / N if strategy == "shadow" else None)
+
+print(f"{N} requests, 15% of them rare cases\n")
+acc, seen, _ = run("blue-green")
+print(f"Blue-green: all traffic switched to v2 at once")
+print(f"  served by v1 {seen['v1']}, by v2 {seen['v2']}; accuracy of served answers {acc:.1%}")
+
+acc, seen, _ = run("canary", 0.10)
+print(f"\nCanary: 10% of traffic to v2, the rest to v1")
+print(f"  served by v1 {seen['v1']}, by v2 {seen['v2']}; accuracy of served answers {acc:.1%}")
+
+acc, seen, shadow = run("shadow")
+print(f"\nShadow: v1 answers every request, v2 predicts the same requests without answering")
+print(f"  served by v1 {seen['v1']}, by v2 {seen['v2']}; accuracy of served answers {acc:.1%}")
+print(f"  accuracy v2 would have had: {shadow:.1%}")
+
+# Look closer: accuracy by group, measured on the requests each version saw
+print("\nAccuracy by group, if each version answered every request:")
+for v in ("v1", "v2"):
+    r = random.Random(11)
+    common = [answer(v, "common", r) for g in requests if g == "common"]
+    rare = [answer(v, "rare", r) for g in requests if g == "rare"]
+    print(f"  {v}: common {sum(common) / len(common):.1%}, rare {sum(rare) / len(rare):.1%}")
+```
+:::
+
+With blue-green, all 2000 requests go to v2, and the served accuracy is 88.5%. With a 10% canary, about 200 requests go to v2, so a problem would affect few users. With shadow, v1 answers every request, and v2 is measured without affecting users. Looking at groups, v2 is better on common requests, 91.1% against 86.2%, but worse on rare ones, 71.2% against 86.4%. A gradual or shadow release gives time to see this before all users are switched.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Blue-green | Two environments, switch at once | Keep the old one ready for rollback |
+| Canary | Small share first, then more | Monitor both versions separately |
+| Shadow | New version sees traffic, answers not used | Compare answers offline |
+| Rollback | Return to the previous version | Keep it available |
+| Groups | A model can be better overall and worse for some | Check groups, not only the average |
+
+# Questions people ask
+
+**Which strategy is best?** It depends on the risk and the cost. Canary and shadow limit the effect on users; blue-green gives a quick switch and a quick rollback.
+
+**How long should a canary run?** Long enough to see enough requests, including rare cases, and the usual daily patterns.
+
+**Can strategies be combined?** Yes. A shadow release can come first, then a canary, then a full switch.
+
+**Is A/B testing a deployment strategy?** A/B testing compares versions with users split between them, to measure an effect. A canary is mainly about limiting risk during a release.
+
+**What if the new version fails?** Roll back to the previous version, then investigate with the recorded inputs and predictions.
 
 # See also
 
-- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd)
-- [Model registry](model-registry.qmd)
-- [Training versus serving](training-versus-serving.qmd)
-- [MLOps](mlops-index.qmd)
+- [Model registry](model-registry.qmd), versions and rollback.
+- [Packaging and containers for models](packaging-and-containers.qmd), what is deployed.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), deciding whether the new model is better.
+- [Monitoring and drift](monitoring-and-drift.qmd), watching the released model.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [DevOps: Introduction](https://albertprofe.dev/devops/devops-what-intro.html){.external target="_blank"}: releasing software safely.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running versions side by side in containers.
+
+**Elsewhere**
+
+- [Martin Fowler: BlueGreenDeployment](https://martinfowler.com/bliki/BlueGreenDeployment.html){.external target="_blank"}.
+- [Martin Fowler: CanaryRelease](https://martinfowler.com/bliki/CanaryRelease.html){.external target="_blank"}.
