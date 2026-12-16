@@ -9,7 +9,7 @@ This is the backlog of the ML wiki. It records how the site grows over time, wha
 
 # Stats log
 
-Each row is one stats pages count: the pages of the site grouped by sidebar section, counted as done or pending by the Draft marker. The change column compares each count with the row above. Labs are counted inside the totals too.
+Each row is one stats pages count: the pages of the site grouped by sidebar section, counted as done or pending by the Draft marker. From 16 Dec 2026, 10:07, pages are every `.qmd` plus published `.md` pages such as this backlog, counted with `ml-stats.py`; earlier rows counted `.qmd` only. The change column compares each count with the row above. Labs are counted inside the totals too.
 
 | Date and time | Total | Done | Pending | Change | Labs (total / done / pending) | Note |
 |---|---|---|---|---|---|---|
@@ -20,10 +20,12 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 15 Dec 2026, 17:55 | 268 | 242 | 26 | total +2, done +2 | 44 / 42 / 2 | After Graph databases and Databases on AWS |
 | 15 Dec 2026, 22:57 | 269 | 250 | 19 | total +1, done +8, pending −7 | 44 / 42 / 2 | After System Design wave 5 and AWS Cognito |
 | 16 Dec 2026, 08:01 | 269 | 257 | 12 | done +7, pending −7 | 44 / 42 / 2 | After the 7 moved ML system design pages. Reminder: these 7 pages have no images yet |
+| 16 Dec 2026, 08:19 | 270 | 258 | 12 | total +1, done +1: this backlog page, now counted | 44 / 42 / 2 | After the backlog page. Counted with `ml-stats.py`, which counts published `.md` pages. Reminder: the 7 pages have no images yet |
+| 16 Dec 2026, 10:07 | 287 | 257 | 30 | total +17, pending +18, done −1: MLOps skeleton, 17 new Draft pages, and MLOps: Labs becomes a Draft index | 47 / 42 / 5 | Branch `mlops/skeleton`, not shipped yet. Reminder: the 7 pages have no images yet |
 
 ## Latest count by section
 
-Count of 16 Dec 2026, 08:01, on master 3cb936d.
+Count of 16 Dec 2026, 10:07, on branch `mlops/skeleton` (7f2d1ac), with `ml-stats.py`.
 
 | Section | Total | Done | Pending | Labs | Labs done | Labs pending |
 |---|---|---|---|---|---|---|
@@ -35,11 +37,13 @@ Count of 16 Dec 2026, 08:01, on master 3cb936d.
 | LLMs and Transformers | 38 | 32 | 6 | 2 | 2 | 0 |
 | RAG and agents | 15 | 15 | 0 | 0 | 0 | 0 |
 | AI for developers | 34 | 34 | 0 | 9 | 9 | 0 |
-| MLOps | 5 | 5 | 0 | 0 | 0 | 0 |
+| MLOps | 22 | 4 | 18 | 3 | 0 | 3 |
 | System Design | 56 | 52 | 4 | 11 | 9 | 2 |
 | Books | 3 | 3 | 0 | 0 | 0 | 0 |
-| Not in the sidebar (Home, 404, two LLM pointer pages) | 4 | 4 | 0 | 0 | 0 | 0 |
-| **All** | **269** | **257** | **12** | **44** | **42** | **2** |
+| Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
+| **All** | **287** | **257** | **30** | **47** | **42** | **5** |
+
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4.
 
 # Ship log
 
@@ -59,7 +63,21 @@ One row per ship to master, from the System Design skeleton to today. The time i
 
 # Pending
 
-## Drafts still pending (12)
+## MLOps plan and waves
+
+Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton is on branch `mlops/skeleton`, not shipped yet.
+
+| Step | Contents | Status |
+|---|---|---|
+| Skeleton | 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units | Built on `mlops/skeleton`, waiting for review |
+| Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd) | Planned |
+| Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Planned |
+| Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd) | Planned |
+| Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd) | Planned |
+| Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd), and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | Planned |
+| Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
+
+## Drafts still pending (30)
 
 | Section | Page | Status |
 |---|---|---|
@@ -75,6 +93,24 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | System Design | [System Design: Labs](sysdesign/labs.qmd) | Draft |
 | System Design | [Lab#SD06-1: Design an ML prediction service end to end](sysdesign/sd06-1.qmd) | Draft, whole-system lab |
 | System Design | [Lab#SD06-2: Design an LLM serving stack](sysdesign/sd06-2.qmd) | Draft, whole-system lab |
+| MLOps | [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd) | Draft, skeleton |
+| MLOps | [Structuring ML code](mlops/structuring-ml-code.qmd) | Draft, skeleton |
+| MLOps | [Reproducibility](mlops/reproducibility.qmd) | Draft, skeleton |
+| MLOps | [Experiment tracking](mlops/experiment-tracking.qmd) | Draft, skeleton |
+| MLOps | [Versioning data, code and models](mlops/versioning-data-code-models.qmd) | Draft, skeleton |
+| MLOps | [Model registry](mlops/model-registry.qmd) | Draft, skeleton |
+| MLOps | [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd) | Draft, skeleton |
+| MLOps | [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd) | Draft, skeleton |
+| MLOps | [Testing ML systems](mlops/testing-ml-systems.qmd) | Draft, skeleton |
+| MLOps | [Packaging and containers for models](mlops/packaging-and-containers.qmd) | Draft, skeleton |
+| MLOps | [Deployment strategies](mlops/deployment-strategies.qmd) | Draft, skeleton |
+| MLOps | [Model serving on AWS](mlops/model-serving-on-aws.qmd) | Draft, skeleton |
+| MLOps | [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd) | Draft, skeleton |
+| MLOps | [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd) | Draft, skeleton |
+| MLOps | [MLOps: Labs](mlops/labs.qmd) | Draft index, skeleton |
+| MLOps | [Lab#OP02-1: Track and compare runs, promote and roll back a model version](mlops/op02-1.qmd) | Draft, skeleton |
+| MLOps | [Lab#OP03-1: A pipeline as a DAG, with checks before release](mlops/op03-1.qmd) | Draft, skeleton |
+| MLOps | [Lab#OP05-1: A model life cycle end to end](mlops/op05-1.qmd) | Draft, skeleton |
 
 ## Pages with no images (7)
 
@@ -107,6 +143,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 | Idea | Status | Where |
 |---|---|---|
 | A cross-link pass over the wiki | Open, not decided | All sections |
+| Publish script: the sister wiki (albertprofe.dev) has `wiki.sh`, one deterministic render/publish workflow; the ML wiki has none and publishes with `quarto publish` directly | Open, not decided | Publishing |
 | Replace `.fig-on-white` in sections other than System Design | Open, not decided | Still used on 37 pages (108 uses): AI for developers: [The agentic loop](aidev/agentic-loop.qmd) (1), [Agentic Programming](aidev/agentic-programming.qmd) (1), [The evolution of agentic programming](aidev/evolution-of-agentic-programming.qmd) (1), [Spring AI](aidev/spring-ai.qmd) (2); Deep Learning: [Lab#DL01-4: From neuron to MLP and training](deep/dl01-4-from-neuron-to-mlp.qmd) (1), [Generative adversarial networks](deep/gans.qmd) (1), [Training vs Inference](deep/training-vs-inference.qmd) (5); Foundations: [Calculus essentials](foundations/maths/maths-calculus.qmd) (1), [Linear algebra essentials](foundations/maths/maths-linear-algebra.qmd) (1), [Optimization essentials](foundations/maths/maths-optimization.qmd) (1), [Self-attention: the maths, step by step](foundations/maths/maths-self-attention.qmd) (1), [ML math symbols, explained easy](foundations/maths/maths-symbols.qmd) (2); LLMs and Transformers: [Attention Is All You Need](generative/attention-is-all-you-need.qmd) (2), [Embeddings](generative/embeddings.qmd) (7), [The Transformer](generative/generative-transformer.qmd) (2), [Language model architecture](generative/language-model-architecture.qmd) (3), [Language model inference](generative/language-model-inference.qmd) (4), [Language model training](generative/language-model-training.qmd) (5), [LLMs: Inference](generative/llm-inference.qmd) (2), [Amazon Ergo (1.1T-A55B)](generative/model-amazon-ergo.qmd) (1), [DeepSeek-V3 (671B-A37B)](generative/model-deepseek-v3.qmd) (1), [Inkling 2 Mini (26.4B)](generative/model-inkling-2-mini.qmd) (1), [Qwen4 (35B-A3B)](generative/model-qwen4-35b-a3b.qmd) (4), [Tokenization](generative/tokenization-and-embeddings.qmd) (3), [Transformer by hand II](generative/transformer-by-hand-2.qmd) (2), [Transformer by hand](generative/transformer-by-hand.qmd) (2), [What is a language model?](generative/what-is-a-language-model.qmd) (4); RAG and agents: [Agent architectures](rag/agent-architectures.qmd) (7), [Key challenges in building agents](rag/agent-challenges.qmd) (6), [Agentic RAG](rag/agentic-rag.qmd) (3), [Compound AI systems](rag/compound-ai-systems.qmd) (4), [History of agents](rag/history-of-agents.qmd) (6), [LLMs for agents](rag/llms-for-agents.qmd) (5), [Failure modes of RAG](rag/rag-failure-modes.qmd) (1), [Indexing for RAG](rag/rag-indexing.qmd) (6), [Retrievers for RAG](rag/rag-retrieval.qmd) (5), [Why RAG](rag/why-rag.qmd) (4) |
 
 # Reminders
