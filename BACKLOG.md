@@ -82,7 +82,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 14:06 | [3f38ba6](https://github.com/AlbertProfe/wikiml/commit/3f38ba6){.external target="_blank"} | MLOps image fixes and wave 5: Albert's heroes on Reproducibility, What is MLOps and the ML life cycle, Monitoring and drift, Retraining and feedback loops, and Model governance, model cards and responsible operations; the life cycle and Model registry images cropped, with the originals kept; the Model serving on AWS hero with a title and the 5 steps; the 2 wave 5 articles, Retraining and feedback loops and Model governance, model cards and responsible operations | 273 | 14 |
 | 16 Dec 2026, 14:21 | [81dc8f6](https://github.com/AlbertProfe/wikiml/commit/81dc8f6){.external target="_blank"} | Model serving on AWS: new SageMaker deploy workflow hero; old image kept, unreferenced | 273 | 14 |
 | 16 Dec 2026, 18:51 | [e41b4d4](https://github.com/AlbertProfe/wikiml/commit/e41b4d4){.external target="_blank"} | Four new MLOps heroes by Albert: Training versus serving, Packaging and containers for models, Deployment strategies, and Experiment tracking; the old heroes moved into the body at 70% (Experiment tracking had no image before) | 273 | 14 |
-| 16 Dec 2026, 21:06 | this ship | New hero on Structuring ML code by Albert; the page had no hero, and its body image stays where it is | 273 | 14 |
+| 16 Dec 2026, 21:06 | [1079741](https://github.com/AlbertProfe/wikiml/commit/1079741){.external target="_blank"} | New hero on Structuring ML code by Albert; the page had no hero, and its body image stays where it is | 273 | 14 |
 
 # Pending
 
