@@ -1,23 +1,193 @@
 ---
 title: "Retraining and feedback loops"
 subtitle: "When to train again, and what the model learns from its own decisions"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+![](../images/mlops/retraining-and-feedback-loops-albertprofe.webp){fig-alt="Retraining and feedback loops: retrain on a schedule, on new data or on detected drift; the model makes predictions, its decisions are acted on in the real world, new data collects predictions and outcomes, and retraining produces a new version of the model; in a feedback loop, the model's decisions change the data it sees later." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.shot-credit}
+Retraining and feedback loops: a model makes predictions, its decisions are acted on, new data collects predictions and outcomes, and retraining produces a new version; retraining starts on a schedule, on new data or on detected drift, and in a feedback loop the model's decisions change the data it sees later. Image: Albert Profe
+:::
 
-- Retraining on a schedule, on new data, or when drift is detected.
-- Feedback from predictions and outcomes.
-- Feedback loops, where the model's decisions change the data it sees later.
+# A model is never finished
+
+A model is trained on data from the past. Once it is in production, the world keeps moving: customers change, prices change, new products appear. A model that was good on release day can slowly become less useful. **Retraining** means training a new version of the model on more recent data, so that it keeps up.
+
+The question is not only how to retrain, but **when**: on a schedule, when new data arrives, or when monitoring detects drift. And there is a second question: where does the new data come from? Often it comes from the model's own decisions, and that can create a **feedback loop**.
+
+::: {.callout-tip}
+# Everyday example
+
+A weather forecast for a town is updated every morning with the latest measurements. It can also be updated early when a storm arrives sooner than expected. The forecast itself does not change the weather. A model that decides which customers get a discount is different: its decisions change what those customers do, and so change the data it will learn from next time.
+:::
+
+# When to retrain
+
+| Trigger | How it works | Fits when |
+|---|---|---|
+| A schedule | Retrain at fixed times, for example every week or every month | The data changes steadily, and labels arrive regularly |
+| New data | Retrain when enough new examples have arrived | Data arrives in batches, or in large amounts at once |
+| Detected drift | Retrain when monitoring finds that the inputs or the quality changed | Changes are sudden or irregular |
+
+The three triggers can be combined. A model can be retrained every month, and earlier if drift is detected. How drift is measured is covered on [Monitoring and drift](monitoring-and-drift.qmd). Running retraining automatically is continuous training, covered on [CI/CD/CT for machine learning](ci-cd-ct.qmd).
+
+# The retraining loop
+
+Retraining is one step in a loop that keeps going while the model is in use:
+
+1. **Model.** The model in production makes predictions.
+2. **Decisions.** The predictions are acted on in the real world: an email is sent, a loan is approved, a product is recommended.
+3. **New data.** Predictions and outcomes are collected: what the model predicted, and what really happened.
+4. **Retrain.** A new version of the model is trained on the new data, evaluated, and registered.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    M["Model: makes predictions"] --> D["Decisions: acted on"]
+    D --> N["New data: predictions and outcomes"]
+    N --> R["Retrain: a new version"]
+    R --> M
+```
+
+A retrained model is not deployed just because it is newer. It is compared with the current model on recent data, as on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), and it goes through the checks on [Testing ML systems](testing-ml-systems.qmd). If it is good enough, it is registered and promoted in the [Model registry](model-registry.qmd).
+
+# Feedback from predictions and outcomes
+
+The new data has two parts: the **predictions** the model made, and the **outcomes**, the true answers. Outcomes often arrive late. Whether a customer repaid a loan is known months later; whether a user clicked a recommendation is known in seconds.
+
+When outcomes are late or missing, the inputs can still be watched for drift. When outcomes arrive, the quality of the model can be measured directly, and the predictions and outcomes become training examples for the next version.
+
+# Feedback loops
+
+A **feedback loop** happens when the model's decisions change the data it sees later. The model then learns partly from the consequences of its own decisions.
+
+- **Recommendations.** A shop recommends popular products, more people buy them, and they look even more popular to the next model.
+- **Lending.** A bank approves loans only for some applicants. It never sees whether the rejected applicants would have repaid, so the next model learns only from the approved ones.
+- **Moderation.** A filter removes posts it flags. If the flagged posts are not reviewed, the next version learns mostly from the posts the filter let through.
+
+Feedback loops can make a model narrower over time without any obvious error. Some ways to limit them:
+
+- keep a small share of decisions random, or made by the previous rule, so that outcomes are observed outside the model's choices;
+- review a sample of the decisions by hand;
+- record which model made each decision, so that later data can be traced back to it;
+- watch the distribution of decisions over time, not only the accuracy.
+
+# Try it: when to retrain
+
+The cell follows a model over 24 weeks. New data arrives every week, drift starts in week 13, and the quality of the model is measured each week. Three triggers are compared: a fixed schedule of every 8 weeks, new data every 6 weeks, and detected drift when the quality falls below a threshold.
+
+::: {.code-unit #ex-op05-2 data-id="Ex#OP05-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Retrain on a schedule, on new data or on detected drift</div>
+<div class="code-unit-tags"><span class="code-unit-tag">retraining</span> <span class="code-unit-tag">drift</span> <span class="code-unit-tag">triggers</span></div>
+</div>
+
+[Ex#OP05-2](#ex-op05-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+weeks = 24
+drift_start = 13        # from this week the data changes
+threshold = 0.86        # quality below this counts as detected drift
+
+def quality(age, drifted):
+    # A model loses a little quality every week it is not retrained,
+    # and more when the data has drifted.
+    loss = 0.004 * age + (0.02 * age if drifted else 0)
+    return max(0.5, 0.93 - loss)
+
+def simulate(trigger):
+    age = 0             # weeks since the last retrain
+    since_data = 0
+    retrains = []
+    scores = []
+    for w in range(1, weeks + 1):
+        age += 1
+        since_data += 1
+        drifted = w >= drift_start
+        q = quality(age, drifted)
+        scores.append(q)
+        retrain = False
+        if trigger == "schedule" and w % 8 == 0:
+            retrain = True
+        elif trigger == "new data" and since_data >= 6:
+            retrain = True
+        elif trigger == "drift" and q < threshold:
+            retrain = True
+        if retrain:
+            retrains.append(w)
+            age = 0
+            since_data = 0
+    return retrains, scores
+
+print(f"{'trigger':10} {'retrains':>8}  weeks of retraining        average quality  lowest")
+for trigger in ["schedule", "new data", "drift"]:
+    retrains, scores = simulate(trigger)
+    avg = sum(scores) / len(scores)
+    weeks_text = ", ".join(str(w) for w in retrains)
+    print(f"{trigger:10} {len(retrains):>8}  {weeks_text:26} {avg:>15.1%}  {min(scores):.1%}")
+```
+:::
+
+The schedule retrains at weeks 8, 16 and 24, even when nothing changed, and reacts late to the drift that starts in week 13. New data retrains at a steady pace. Detected drift retrains only when the quality falls below the threshold, so its retrains start with the drift, although the quality has already dropped when the first one happens. Change the threshold or the schedule and run the cell again to see how the number of retrains changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Retraining | Train a new version on more recent data | Compare it with the current model before release |
+| Schedule | Retrain at fixed times | Use it when data changes steadily |
+| New data | Retrain when enough new examples arrive | Use it when data arrives in batches |
+| Detected drift | Retrain when monitoring finds a change | Use it when changes are sudden |
+| Outcomes | The true answers, often late | Measure quality when they arrive |
+| Feedback loop | The model's decisions change the data it sees later | Keep some decisions outside the model's choices, and review samples |
+
+# Questions people ask
+
+**Should a model be retrained every time new data arrives?** Not always. Retraining costs time and compute, and a new model must be evaluated. Retrain when the new data can change the model in a useful way.
+
+**Is a retrained model always better?** No. It can be worse, for example if the new data has errors. That is why it is compared with the current model before it is promoted.
+
+**How is detected drift different from monitoring?** Monitoring measures drift and raises alerts. Detected drift as a trigger means that such an alert starts a retraining.
+
+**Are feedback loops always harmful?** No. Learning from outcomes is useful. A feedback loop becomes a problem when the model's own decisions hide part of the data.
+
+**Where does the retrained model go?** Into the [Model registry](model-registry.qmd), as a new version with its lineage, as on [Reproducibility](reproducibility.qmd).
 
 # See also
 
-- [Lab#OP05-1: A model life cycle end to end](op05-1.qmd)
-- [Monitoring and drift](monitoring-and-drift.qmd)
-- [CI/CD/CT for machine learning](ci-cd-ct.qmd)
-- [MLOps](mlops-index.qmd)
+- [Monitoring and drift](monitoring-and-drift.qmd), measuring drift and handling alerts.
+- [CI/CD/CT for machine learning](ci-cd-ct.qmd), continuous training.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), comparing a new model with the current one.
+- [Testing ML systems](testing-ml-systems.qmd), the checks before release.
+- [Model registry](model-registry.qmd), versions, promotion and rollback.
+- [Lab#OP05-1: A model life cycle end to end](op05-1.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: pipelines that can run retraining on every trigger.
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the cloud where scheduled and triggered training jobs can run.
+
+**Elsewhere**
+
+- [Google: Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}.
+- [Google: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}.
+- [Hidden Technical Debt in Machine Learning Systems](https://papers.nips.cc/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html){.external target="_blank"}.

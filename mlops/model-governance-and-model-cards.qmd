@@ -1,23 +1,207 @@
 ---
 title: "Model governance, model cards and responsible operations"
 subtitle: "Knowing what a model is, who approved it, and how it is used"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
+::: {.column-page-right}
+![](../images/mlops/model-governance-and-model-cards-albertprofe.webp){fig-alt="Model governance, model cards and responsible operations: a model card lists purpose, data, metrics, limits and intended use; approvals and an audit trail show a new version registered, reviewed against its card, approved by a named person and kept in the version history; responsible operations cover access (who can use or change the model), privacy (personal data stays protected) and responsible use (stay within the intended use)." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.shot-credit}
+Model governance, model cards and responsible operations: a model card with purpose, data, metrics, limits and intended use; approvals and an audit trail, from a registered version to the version history; and responsible operations for access, privacy and responsible use. Image: Albert Profe
+:::
 
-- Model cards: purpose, data, metrics, limits and intended use.
-- Approvals and an audit trail of versions.
-- Access, privacy and responsible use in operations.
+# Who answers for a model?
+
+A model in production makes decisions that affect people: which application is approved, which message is flagged, which patient is called first. Sooner or later someone asks: **what is this model for, who approved it, and is it being used as intended?**
+
+**Model governance** is the set of practices that answer these questions. It rests on three parts: a **model card** that describes the model, **approvals and an audit trail** that record who accepted each version, and **responsible operations** that control access, protect privacy and keep the model within its intended use.
+
+::: {.callout-tip}
+# Everyday example
+
+A medicine comes with a leaflet: what it is for, what it contains, how well it worked in trials, and when it should not be used. It is approved by a named authority, and each batch can be traced. A model card, an approval and an audit trail do the same for a model.
+:::
+
+# Model cards
+
+A **model card** is a short document that comes with a model version and describes it for the people who use, review or are affected by it. It usually covers:
+
+| Part | What it says |
+|---|---|
+| Purpose | What the model does, and the problem it helps with |
+| Data | Which data it was trained and evaluated on, and where the data comes from |
+| Metrics | How well it performs, overall and for the groups that matter |
+| Limits | Where it performs poorly, and what it should not be used for |
+| Intended use | Who should use it, for which decisions, and in which setting |
+
+A model card is written when the model is registered and updated for each new version. It links the version to its lineage, the code and data described on [Reproducibility](reproducibility.qmd) and [Versioning data, code and models](versioning-data-code-models.qmd).
+
+# Approvals and an audit trail
+
+Before a version reaches production, it goes through a few recorded steps:
+
+1. **New version registered.** The candidate is registered in the [Model registry](model-registry.qmd) with its run, code and data.
+2. **Reviewed against its card.** A reviewer checks the evaluation results against the model card: the metrics, the limits and the intended use.
+3. **Approved by a named person.** A person, not only a pipeline, accepts the version, and the approval is recorded with the date and the results behind it.
+4. **Kept in the version history.** The registration, the review and the approval stay in the history, so that later anyone can see which version was approved, by whom and why.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    R["New version registered"] --> V["Reviewed against its card"]
+    V --> A["Approved by a named person"]
+    A --> H["Kept in the version history"]
+```
+
+The checks that support the review, such as tests on data and on model quality, are described on [Testing ML systems](testing-ml-systems.qmd). How the version is then released is covered on [Deployment strategies](deployment-strategies.qmd).
+
+# Responsible operations
+
+Once a model is approved, governance continues while it runs:
+
+- **Access.** Only the people and services that need to use or change the model can do so. Changes to the model, its data or its settings are made by known accounts and recorded.
+- **Privacy.** Personal data stays protected. Training data, logs of predictions and stored features are kept only as long as needed, and access to them is limited.
+- **Responsible use.** The model stays within its intended use. If it starts to be used for other decisions, or for other groups of people, that use is reviewed again.
+
+Monitoring supports responsible operations: it shows whether the model still behaves as its card describes, as on [Monitoring and drift](monitoring-and-drift.qmd). When a new version is compared with the current one, the comparison can include the groups named in the card, as on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd).
+
+# Try it: a small audit trail
+
+The cell keeps a model registry with a model card and an audit trail for each version. It registers two versions, reviews them against their cards, approves one by a named person, refuses to promote a version that was not approved, and finally prints the audit trail.
+
+::: {.code-unit #ex-op05-3 data-id="Ex#OP05-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Register, review and approve model versions with an audit trail</div>
+<div class="code-unit-tags"><span class="code-unit-tag">model governance</span> <span class="code-unit-tag">model card</span> <span class="code-unit-tag">audit trail</span></div>
+</div>
+
+[Ex#OP05-3](#ex-op05-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+registry = {}
+audit = []
+
+def log(version, event, who):
+    audit.append((version, event, who))
+
+def register(version, card, who):
+    registry[version] = {"card": card, "reviewed": False, "approved_by": None, "stage": "candidate"}
+    log(version, "registered", who)
+
+def review(version, who, min_accuracy=0.85):
+    m = registry[version]
+    card = m["card"]
+    ok = card["accuracy"] >= min_accuracy and card["intended_use"] != ""
+    m["reviewed"] = ok
+    result = "passed" if ok else "not passed"
+    log(version, f"reviewed against its card: {result}", who)
+    return ok
+
+def approve(version, who):
+    m = registry[version]
+    if not m["reviewed"]:
+        log(version, "approval refused: not reviewed", who)
+        return False
+    m["approved_by"] = who
+    m["stage"] = "approved"
+    log(version, "approved", who)
+    return True
+
+def promote(version, who):
+    m = registry[version]
+    if m["approved_by"] is None:
+        log(version, "promotion refused: not approved", who)
+        return
+    for other in registry.values():
+        if other["stage"] == "production":
+            other["stage"] = "archived"
+    m["stage"] = "production"
+    log(version, "promoted to production", who)
+
+register("v1", {"purpose": "flag late deliveries", "accuracy": 0.89,
+                "intended_use": "planning support for the logistics team"}, "training pipeline")
+register("v2", {"purpose": "flag late deliveries", "accuracy": 0.82,
+                "intended_use": "planning support for the logistics team"}, "training pipeline")
+
+review("v1", "reviewer A")
+review("v2", "reviewer A")
+approve("v1", "Marta, model owner")
+approve("v2", "Marta, model owner")
+promote("v2", "release pipeline")
+promote("v1", "release pipeline")
+
+print("Registry:")
+for v, m in registry.items():
+    approved = m["approved_by"] or "no"
+    print(f"  {v}  accuracy {m['card']['accuracy']:.0%}  reviewed {m['reviewed']}  "
+          f"approved by {approved}  {m['stage']}")
+
+print("\nAudit trail:")
+for v, event, who in audit:
+    print(f"  {v}  {event:42} {who}")
+```
+:::
+
+Version 1 passes the review, is approved by Marta, and is promoted to production. Version 2 does not pass the review because its accuracy is below the minimum, so it cannot be approved, and its promotion is refused. The audit trail keeps every step, including the refusals. Change the minimum accuracy and run the cell again to see how the trail changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Model governance | Knowing what a model is, who approved it, and how it is used | Keep a card, approvals and records for each version |
+| Model card | Purpose, data, metrics, limits and intended use | Write it for each registered version |
+| Review | Check the results against the card | Record who reviewed and the outcome |
+| Approval | A named person accepts the version | Record the name, the date and the results |
+| Audit trail | The history of registration, review and approval | Keep it with the version history |
+| Access | Who can use or change the model | Limit it and record changes |
+| Privacy | Personal data stays protected | Limit access and how long data is kept |
+| Responsible use | Stay within the intended use | Review new uses before they start |
+
+# Questions people ask
+
+**Is a model card only for large companies?** No. Even a small team benefits from writing down what a model is for and where it fails.
+
+**Can a pipeline approve a model?** A pipeline can check thresholds, but an approval is recorded with a named person who is responsible for it.
+
+**Is governance the same as the model registry?** No. The registry stores versions and their stages. Governance adds the card, the review, the named approval and the rules for access and use.
+
+**When is a model card updated?** For each new version, and when the intended use or the data changes.
+
+**What happens if a model is used outside its intended use?** That use is reviewed again, with its own evaluation, before it continues.
 
 # See also
 
-- [Model registry](model-registry.qmd)
-- [Monitoring and drift](monitoring-and-drift.qmd)
-- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd)
-- [MLOps](mlops-index.qmd)
+- [Model registry](model-registry.qmd), versions, stages, promotion and rollback.
+- [Reproducibility](reproducibility.qmd), the code, data and settings behind a version.
+- [Testing ML systems](testing-ml-systems.qmd), the checks that support a review.
+- [Monitoring and drift](monitoring-and-drift.qmd), watching the model after release.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), comparing versions.
+- [Retraining and feedback loops](retraining-and-feedback-loops.qmd), when a new version is trained.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Amazon Web Services AWS](https://albertprofe.dev/devops/devops-tools-aws.html){.external target="_blank"}: the cloud where model registries and access control can run.
+- [Git and GitHub 2023 CLI](https://albertprofe.dev/devops/devops-vc-gitgh.html){.external target="_blank"}: history and named authors for code changes.
+
+**Elsewhere**
+
+- [Model Cards for Model Reporting (Mitchell et al., 2019)](https://arxiv.org/abs/1810.03993){.external target="_blank"}.
+- [Google: Model Cards](https://modelcards.withgoogle.com/about){.external target="_blank"}.
