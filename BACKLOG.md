@@ -78,7 +78,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 11:47 | [fbbd65e](https://github.com/AlbertProfe/wikiml/commit/fbbd65e){.external target="_blank"} | MLOps wave 3, Pipelines and automation: ML pipelines and orchestration, CI/CD/CT for machine learning, Testing ML systems, and Lab#OP03-1; images from albertprofe.dev on 3 of these pages | 268 | 19 |
 | 16 Dec 2026, 12:36 | [87d351a](https://github.com/AlbertProfe/wikiml/commit/87d351a){.external target="_blank"} | MLOps wave 4, Serving and deployment: Packaging and containers for models, Deployment strategies, Model serving on AWS; images on all three pages; also heroes from Albert on Testing ML systems, Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | 271 | 16 |
 | 16 Dec 2026, 14:06 | [3f38ba6](https://github.com/AlbertProfe/wikiml/commit/3f38ba6){.external target="_blank"} | MLOps image fixes and wave 5: Albert's heroes on Reproducibility, What is MLOps and the ML life cycle, Monitoring and drift, Retraining and feedback loops, and Model governance, model cards and responsible operations; the life cycle and Model registry images cropped, with the originals kept; the Model serving on AWS hero with a title and the 5 steps; the 2 wave 5 articles, Retraining and feedback loops and Model governance, model cards and responsible operations | 273 | 14 |
-| 16 Dec 2026, 14:21 | this ship | Model serving on AWS: new SageMaker deploy workflow hero; old image kept, unreferenced | 273 | 14 |
+| 16 Dec 2026, 14:21 | [81dc8f6](https://github.com/AlbertProfe/wikiml/commit/81dc8f6){.external target="_blank"} | Model serving on AWS: new SageMaker deploy workflow hero; old image kept, unreferenced | 273 | 14 |
 
 # Pending
 
