@@ -55,6 +55,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 15 Dec 2026, 17:53 | [10d4b69](https://github.com/AlbertProfe/wikiml/commit/10d4b69){.external target="_blank"} | System Design: Graph databases and Databases on AWS | 242 | 26 |
 | 15 Dec 2026, 22:53 | [c0bc985](https://github.com/AlbertProfe/wikiml/commit/c0bc985){.external target="_blank"} | System Design wave 5, Architecture and Security: 7 articles, plus the article AWS Cognito | 250 | 19 |
 | 16 Dec 2026, 08:01 | [3cb936d](https://github.com/AlbertProfe/wikiml/commit/3cb936d){.external target="_blank"} | The 7 moved ML system design pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift, Online and offline evaluation, LLM and RAG serving | 257 | 12 |
+| 16 Dec 2026, 08:19 | this ship | The backlog page `BACKLOG.md` at the root, with a small Backlog link in the Home footer; not in the sidebar | 257 | 12 |
 
 # Pending
 
