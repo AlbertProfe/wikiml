@@ -26,7 +26,8 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 10:46 | 287 | 260 | 27 | no change: ship of MLOps wave 1 and images for 5 moved pages | 47 / 42 / 5 | Ship of 16 Dec 2026, 10:44. Images 845. Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
 | 16 Dec 2026, 10:58 | 287 | 264 | 23 | done +4, pending −4: MLOps wave 2, the Experiments and versioning chapter and Lab#OP02-1; labs done +1 | 47 / 43 / 4 | MLOps wave 2, shipped 16 Dec 2026. Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
 | 16 Dec 2026, 11:21 | 287 | 264 | 23 | no change: ship of MLOps wave 2 | 47 / 43 / 4 | Ship of 16 Dec 2026, 11:20. Images 847 (unchanged by the recompression). Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
-| 16 Dec 2026, 11:32 | 287 | 268 | 19 | done +4, pending −4: MLOps wave 3, the Pipelines and automation chapter and Lab#OP03-1; labs done +1 | 47 / 44 / 3 | Branch `mlops/wave3-pipelines`, not shipped yet. Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
+| 16 Dec 2026, 11:32 | 287 | 268 | 19 | done +4, pending −4: MLOps wave 3, the Pipelines and automation chapter and Lab#OP03-1; labs done +1 | 47 / 44 / 3 | MLOps wave 3, shipped 16 Dec 2026. Reminder: 3 pages still have no images, Online and offline evaluation, LLM and RAG serving, and Testing ML systems |
+| 16 Dec 2026, 11:48 | 287 | 268 | 19 | no change: ship of MLOps wave 3 | 47 / 44 / 3 | Ship of 16 Dec 2026, 11:47. Images 851. Reminder: 3 pages still have no images, Online and offline evaluation, LLM and RAG serving, and Testing ML systems |
 
 ## Latest count by section
 
@@ -68,19 +69,20 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 10:15 | [4ef5d12](https://github.com/AlbertProfe/wikiml/commit/4ef5d12){.external target="_blank"} | MLOps skeleton: 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units (Ex#OP04-1, Ex#OP05-1); Home MLOps card "20 pages · skeleton" | 257 | 30 |
 | 16 Dec 2026, 10:44 | [32f32eb](https://github.com/AlbertProfe/wikiml/commit/32f32eb){.external target="_blank"} | MLOps wave 1, Foundations: What is MLOps and the ML life cycle (with Albert's life cycle image), Structuring ML code (with Brij Kishore Pandey's project structure image), Reproducibility; and images for 5 of the 7 moved pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift | 260 | 27 |
 | 16 Dec 2026, 11:20 | [a6aedbc](https://github.com/AlbertProfe/wikiml/commit/a6aedbc){.external target="_blank"} | MLOps wave 2, Experiments and versioning: Experiment tracking, Versioning data, code and models (with Albert's versioning image), Model registry (with Padicho's promotion flow image), and Lab#OP02-1; MLOps 101 feature engineering patterns image recompressed under 300 KB | 264 | 23 |
+| 16 Dec 2026, 11:47 | this ship | MLOps wave 3, Pipelines and automation: ML pipelines and orchestration, CI/CD/CT for machine learning, Testing ML systems, and Lab#OP03-1; images from albertprofe.dev on 3 of these pages | 268 | 19 |
 
 # Pending
 
 ## MLOps plan and waves
 
-Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 was shipped on 16 Dec 2026. Wave 2 was shipped on 16 Dec 2026. Wave 3 is on branch `mlops/wave3-pipelines`, not shipped yet.
+Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 was shipped on 16 Dec 2026. Wave 2 was shipped on 16 Dec 2026. Wave 3 was shipped on 16 Dec 2026.
 
 | Step | Contents | Status |
 |---|---|---|
 | Skeleton | 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units | Shipped 16 Dec 2026, 10:23, master 4ef5d12 |
 | Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd); landing note updated | Shipped 16 Dec 2026 |
 | Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Shipped 16 Dec 2026 |
-| Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd); images from albertprofe.dev on 3 pages: heroes on ML pipelines and orchestration, CI/CD/CT and Lab#OP03-1, and the Jenkinsfile in the margin of CI/CD/CT; Testing ML systems has no image yet | Written on `mlops/wave3-pipelines`, waiting for review |
+| Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd); images from albertprofe.dev on 3 pages: heroes on ML pipelines and orchestration, CI/CD/CT and Lab#OP03-1, and the Jenkinsfile in the margin of CI/CD/CT; Testing ML systems has no image yet | Shipped 16 Dec 2026 |
 | Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd) | Planned |
 | Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd), and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | Planned |
 | Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
@@ -109,7 +111,7 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | MLOps | [MLOps: Labs](mlops/labs.qmd) | Draft index, skeleton |
 | MLOps | [Lab#OP05-1: A model life cycle end to end](mlops/op05-1.qmd) | Draft, skeleton |
 
-## Pages with no images (2)
+## Pages with no images (3)
 
 These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (shipped on 16 Dec 2026); two still have none.
 
@@ -117,6 +119,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 |---|---|---|
 | Model evaluation | [Online and offline evaluation](evaluation/online-and-offline-evaluation.qmd) | Written, no images yet |
 | RAG and agents | [LLM and RAG serving](rag/llm-and-rag-serving.qmd) | Written, no images yet |
+| MLOps | [Testing ML systems](mlops/testing-ml-systems.qmd) | Written in wave 3, no fitting image on albertprofe.dev yet |
 
 ## Done: images added to moved pages (5)
 
@@ -152,7 +155,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 
 | Reminder | Since | Shown |
 |---|---|---|
-| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images, shipped 16 Dec 2026) | 16 Dec 2026, 07:57 | On every stats pages count |
+| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images, shipped 16 Dec 2026). Also Testing ML systems, written in MLOps wave 3 | 16 Dec 2026, 07:57 | On every stats pages count |
 
 # To archive
 
