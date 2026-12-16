@@ -34,6 +34,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 12:37 | 287 | 271 | 16 | no change: ship of MLOps wave 4 | 47 / 44 / 3 | Ship of 16 Dec 2026, 12:36. Images 858 (webp 434). Reminder: every moved page now has an image |
 | 16 Dec 2026, 14:08 | 287 | 273 | 14 | done +2, pending −2: MLOps wave 5, the 2 articles of Monitoring and operations; labs unchanged | 47 / 44 / 3 | Ship of 16 Dec 2026, 14:06: MLOps image fixes and wave 5. Images 865 (webp 441). Reminder: every moved page now has an image |
 | 16 Dec 2026, 14:22 | 287 | 273 | 14 | no change in pages: ship of the new Model serving on AWS hero | 47 / 44 / 3 | Ship of 16 Dec 2026, 14:21. Images 866 (webp 442). Reminder: every moved page now has an image |
+| 16 Dec 2026, 18:52 | 287 | 273 | 14 | no change in pages: ship of four new MLOps heroes by Albert | 47 / 44 / 3 | Ship of 16 Dec 2026, 18:51. Images 870 (webp 446). Reminder: every moved page now has an image |
 
 ## Latest count by section
 
@@ -79,6 +80,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 12:36 | [87d351a](https://github.com/AlbertProfe/wikiml/commit/87d351a){.external target="_blank"} | MLOps wave 4, Serving and deployment: Packaging and containers for models, Deployment strategies, Model serving on AWS; images on all three pages; also heroes from Albert on Testing ML systems, Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | 271 | 16 |
 | 16 Dec 2026, 14:06 | [3f38ba6](https://github.com/AlbertProfe/wikiml/commit/3f38ba6){.external target="_blank"} | MLOps image fixes and wave 5: Albert's heroes on Reproducibility, What is MLOps and the ML life cycle, Monitoring and drift, Retraining and feedback loops, and Model governance, model cards and responsible operations; the life cycle and Model registry images cropped, with the originals kept; the Model serving on AWS hero with a title and the 5 steps; the 2 wave 5 articles, Retraining and feedback loops and Model governance, model cards and responsible operations | 273 | 14 |
 | 16 Dec 2026, 14:21 | [81dc8f6](https://github.com/AlbertProfe/wikiml/commit/81dc8f6){.external target="_blank"} | Model serving on AWS: new SageMaker deploy workflow hero; old image kept, unreferenced | 273 | 14 |
+| 16 Dec 2026, 18:51 | this ship | Four new MLOps heroes by Albert: Training versus serving, Packaging and containers for models, Deployment strategies, and Experiment tracking; the old heroes moved into the body at 70% (Experiment tracking had no image before) | 273 | 14 |
 
 # Pending
 
