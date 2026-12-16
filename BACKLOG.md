@@ -53,7 +53,7 @@ Count of 16 Dec 2026, 12:03, on branch `mlops/wave4-serving` (185622a), with `ml
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **271** | **16** | **47** | **44** | **3** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432). With the heroes on Online and offline evaluation and LLM and RAG serving, images are 858 (webp 434).
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432). With the heroes on Online and offline evaluation and LLM and RAG serving, images are 858 (webp 434). With the image fixes of 16 Dec 2026, 13:29, on branch `mlops/image-fixes`, images are 861 (webp 437): the Reproducibility hero, plus the kept originals of the two cropped images.
 
 # Ship log
 
@@ -91,6 +91,8 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd); images on all three pages: a hero from albertprofe.dev on Packaging and containers, a ByteByteGo hero on Deployment strategies, and on Model serving on AWS a hero from AWS (the SageMaker inference workflow) with the Amazon Bedrock and Amazon SageMaker AI banner from AWS in the body; also a hero from Albert on Testing ML systems (wave 3), and heroes from Albert on Online and offline evaluation and LLM and RAG serving, so every moved page now has an image | Shipped 16 Dec 2026 |
 | Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd), and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | Planned |
 | Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
+
+**Image fixes, 16 Dec 2026, 13:29 (Albert):** on branch `mlops/image-fixes`, preview for review, not shipped. A hero from Albert Profe on [Reproducibility](mlops/reproducibility.qmd). The life cycle image on [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd) trimmed to the diagram. The promotion flow image on [Model registry](mlops/model-registry.qmd) with the baked-in credit cropped out and the white space trimmed; the originals are kept as `*_orig.webp`. On [Model serving on AWS](mlops/model-serving-on-aws.qmd), the hero gets the title "From model artifacts to a live endpoint" and a numbered list of the 5 steps in two columns.
 
 ## Drafts still pending (16)
 
