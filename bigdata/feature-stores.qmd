@@ -1,22 +1,150 @@
 ---
 title: "Feature stores"
 subtitle: "The same feature definition at training and at serving"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# One feature, two places
 
-::: {.callout-warning}
-# Draft
+A **feature** is an input computed from raw data for the model: "exercises done in the last 7 days", "average order value", "minutes since the last login". [Feature engineering & encoding](feature-engineering.qmd) explains how to build them. A system then faces a different problem: the same feature is needed in two places. **Training** needs it for millions of past rows, in bulk. **Serving** needs it for one user, now, in milliseconds.
 
-This page is a placeholder: the planned outline, not the article yet.
+When the two are computed by different code, they drift apart, and the model receives inputs unlike those it learned from. This is training-serving skew, described on [Data pipelines for ML](ml-data-pipelines.qmd). A **feature store** is the shared place that defines each feature once and serves it to both.
+
+::: {.callout-tip}
+# Everyday example
+
+A pharmacy keeps one master recipe for each preparation. The laboratory that makes large batches and the counter that prepares one dose both follow the same recipe. If each wrote its own version, two patients could receive slightly different medicine under the same name. A feature store is the master recipe.
 :::
 
-# What this page will cover
+# What a feature store keeps
 
-- A shared catalogue of features and the path that serves them.
-- Point-in-time correctness for training data.
-- Low-latency lookups for inference.
+- **Definitions.** Each feature has one name, one owner, one transformation, and a description. Teams reuse features instead of rewriting them.
+- **An offline store.** A table or data lake with the history of every feature value, used to build training sets.
+- **An online store.** A fast key-value store with the latest value of each feature per entity (a student, a user, a product), read at serving time in milliseconds.
+- **A pipeline** that computes features and writes them to both stores, so both hold values produced by the same logic.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    S["Source data"] --> J["Feature pipeline, one definition"]
+    J --> OFF["Offline store: history"]
+    J --> ON["Online store: latest values"]
+    OFF --> TR["Training set, point-in-time join"]
+    TR --> M["Model"]
+    ON --> SV["Serving"]
+    M --> SV
+```
+Tools include Feast, open source, and managed services such as Amazon SageMaker Feature Store. A small project can start with a shared feature library and two tables.
+
+# Point-in-time correctness
+
+Training data is built by joining features to labels. The join must respect time: for a label recorded on day 5, the features must be the values **known on day 5**, not the newest values in the table. Using a value written later leaks the future into training, and the model looks better offline than it is in production.
+
+A feature store keeps the history of each feature with timestamps, and offers a **point-in-time join**: for each training row, take the latest feature value at or before the label time. This is the same concern as leakage on [Splits & data leakage](splits-and-leakage.qmd), applied to feature lookups.
+
+# Serving features
+
+At serving time the model needs features quickly:
+
+- **Precomputed features** are written to the online store by a batch or streaming job and read by key. Fast, but as old as the last update.
+- **On-demand features** are computed at request time from the request itself, such as "distance between the two addresses". Always fresh, but they add latency.
+
+The serving path must use the same transformation as training. When the transformation depends only on stored values, the online store guarantees it; when it depends on the request, the same code must run in both places.
+
+# When a feature store helps
+
+A feature store pays off when several models or teams share features, when training and serving are written by different people, or when features must be reused and audited. For one model and one team, a shared library and careful logging are often enough. Like any shared service, it adds operations: keep it only while it removes more problems than it adds.
+
+# Try it: the latest value, or the value known then
+
+The cell keeps a small history of "exercises done so far" for three students, and labels on given days. It builds each training row twice: with the latest value in the table, and with the value as of the label day.
+
+::: {.code-unit #ex-da02-23 data-id="Ex#DA02-23"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Point-in-time joins for training rows</div>
+<div class="code-unit-tags"><span class="code-unit-tag">feature store</span> <span class="code-unit-tag">point-in-time</span> <span class="code-unit-tag">leakage</span></div>
+</div>
+
+[Ex#DA02-23](#ex-da02-23){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Point-in-time correctness: build training rows without looking into the future.
+events = [   # (student, day, exercises_done_so_far)
+    ("ana", 1, 3), ("ana", 4, 9), ("ana", 9, 20),
+    ("bob", 2, 1), ("bob", 7, 4),
+    ("carla", 3, 6), ("carla", 8, 7),
+]
+labels = [("ana", 5), ("ana", 10), ("bob", 6), ("carla", 4), ("carla", 9)]   # (student, label day)
+
+def latest(student):                       # wrong: the newest value, whenever it was written
+    vals = [e for e in events if e[0] == student]
+    return max(vals, key=lambda e: e[1])[2] if vals else None
+
+def as_of(student, day):                   # right: the newest value known on the label day
+    vals = [e for e in events if e[0] == student and e[1] <= day]
+    return max(vals, key=lambda e: e[1])[2] if vals else None
+
+print(f"{'student':<8}{'label day':>10}{'latest (leak)':>15}{'as of label day':>17}")
+leaks = 0
+for student, day in labels:
+    a, b = latest(student), as_of(student, day)
+    leaks += a != b
+    print(f"{student:<8}{day:>10}{str(a):>15}{str(b):>17}{'   <- future value' if a != b else ''}")
+print(f"\n{leaks} of {len(labels)} training rows would use a value from after the label day.")
+```
+:::
+
+Three of the five training rows would use a value written after the label day. The model would train on information it will not have when it predicts, and its offline score would be too optimistic. The point-in-time join avoids this by construction.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Feature store | One definition of each feature, for training and serving | Define features once, reuse them |
+| Offline store | History of feature values | Build training sets from it |
+| Online store | Latest value per entity, fast | Read it at serving time |
+| Point-in-time join | Features as known at the label time | Never use values written later |
+| Precomputed features | Updated by jobs | Watch their freshness |
+| On-demand features | Computed from the request | Run the same code in training and serving |
+| Shared library | The simple alternative | Enough for one model and one team |
+
+# Questions people ask
+
+**Is a feature store a database?** It uses databases: a warehouse or lake for history, a key-value store for serving. Its value is the shared definitions and the consistent path between them.
+
+**Does it replace feature engineering?** No. Feature engineering decides what to compute; the feature store stores and serves it the same way everywhere.
+
+**What is the relation to training-serving skew?** The feature store is one of the main ways to prevent skew caused by different code, because both paths use one definition.
+
+**Can features be streamed?** Yes. Streaming jobs can update the online store within seconds, for features that must be fresh.
+
+**When should I not use one?** When there is one model, few features, and one team. Start simple, and add a feature store when reuse or skew becomes a real problem.
 
 # See also
 
-- [Training versus serving](../mlops/training-versus-serving.qmd)
-- [Data pipelines for ML](ml-data-pipelines.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Feature engineering & encoding](feature-engineering.qmd), how features are built.
+- [Data pipelines for ML](ml-data-pipelines.qmd), labels, freshness and training-serving skew.
+- [Data pipelines & quality](data-pipelines.qmd), the pipelines that feed the stores.
+- [Splits & data leakage](splits-and-leakage.qmd), leakage in training data.
+- [Training versus serving](../mlops/training-versus-serving.qmd), the two jobs that share features.
+- [Batch and stream processing](../sysdesign/batch-and-stream-processing.qmd), offline and online features.
+
+# Resources
+
+**Elsewhere**
+
+- [Feast documentation](https://docs.feast.dev/){.external target="_blank"}: the open source feature store, definitions, offline and online stores.
+- [Amazon SageMaker Feature Store](https://docs.aws.amazon.com/sagemaker/latest/dg/feature-store.html){.external target="_blank"}: the managed feature store on AWS, offline and online stores.
+- [TensorFlow Data Validation](https://www.tensorflow.org/tfx/guide/tfdv){.external target="_blank"}: checking that serving data matches training data.

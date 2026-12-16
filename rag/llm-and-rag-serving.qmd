@@ -1,26 +1,207 @@
 ---
 title: "LLM and RAG serving"
 subtitle: "Deploying a stack whose model is a pipeline"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model that is a pipeline
 
-::: {.callout-warning}
-# Draft
+Serving a classifier usually means one model call. Serving a language model application is different: the answer is generated **token by token**, each request takes seconds rather than milliseconds, and a [RAG](why-rag.qmd) answer adds retrieval before generation. The "model" the user calls is really a pipeline: retrieve, build the prompt, generate, check, return.
 
-This page is a placeholder: the planned outline, not the article yet.
+This page is about that serving shape. How a language model generates tokens, the KV cache and scheduling inside the engine are on [LLMs: Inference](../generative/llm-inference.qmd); cost per task and routing across providers are on [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A library desk answers questions. For each one, the librarian first finds the right books, then reads the relevant pages, then writes the answer. Some questions are asked every day, and the librarian keeps those answers ready. If no book fits, the honest answer is "I could not find this", not an invented one. RAG serving is that desk.
 :::
 
-# What this page will cover
+# The path of a request
 
-- The serving shape of language models and retrieval pipelines: request queues, batching at the server edge, streaming.
-- Caching generations and keeping an index in sync.
-- Fallback when retrieval is empty, and what to measure.
+1. The request arrives and waits in a **queue** if the server is busy.
+2. **Retrieval** finds passages related to the question, from the index built on [Indexing for RAG](rag-indexing.qmd) with the methods on [Retrievers for RAG](rag-retrieval.qmd).
+3. The prompt is built from the question, the passages and the instructions.
+4. The model **generates** the answer, often streamed to the user as it is written.
+5. The answer is checked, logged with its sources, and returned.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    U["User question"] --> QU["Queue"]
+    QU --> CA{"In cache?"}
+    CA -->|"yes"| OUT["Answer"]
+    CA -->|"no"| RET["Retrieve passages"]
+    RET --> E{"Relevant passages?"}
+    E -->|"no"| NF["Say it is not in the sources"]
+    E -->|"yes"| GEN["Generate, stream tokens"]
+    GEN --> OUT
+```
+# Queues, batching and streaming
+
+Language model servers are limited by GPU memory and compute. When requests arrive faster than they are served, they queue, and latency grows quickly. Two techniques help:
+
+- **Dynamic batching.** The server groups requests that are waiting and processes them together on the GPU. Each request waits a little, and throughput rises.
+- **Continuous batching.** New requests join a running batch as others finish, so the GPU does not wait for the longest answer.
+
+**Streaming** sends tokens as they are generated. The total time stays the same, but the user sees the first words sooner, and the time to first token becomes the latency that matters.
+
+# Caching
+
+Many questions repeat, or are almost the same. A **cache** stores answers for identical requests, and a **semantic cache** returns a stored answer for a question close enough to an earlier one. Caching saves time and cost, but a cached answer can be stale if the documents changed, and a semantic cache can return an answer to a slightly different question. Include the document version or index version in the cache key, and set an expiry.
+
+# Keeping the index in sync
+
+The index is part of the serving system. When documents are added, changed or deleted, the index must follow, or retrieval returns old or missing passages. Track which version of the index answered each request, so problems can be traced.
+
+# When retrieval is empty
+
+Sometimes retrieval finds nothing relevant. The safe behaviour is to say that the answer is not in the sources, or to ask a clarifying question, rather than let the model answer from memory. Other failures, such as irrelevant passages or answers that ignore the sources, are on [Failure modes of RAG](rag-failure-modes.qmd).
+
+# What to measure
+
+| Metric | Meaning |
+|---|---|
+| Time to first token | How soon the user sees the answer start |
+| Tokens per second | How fast the answer is written |
+| End-to-end latency | Total time, including retrieval |
+| Queue time | Waiting before the server starts |
+| Cache hit rate | Share of requests answered from the cache |
+| Retrieval quality | Whether the right passages were found |
+| Cost per request | Tokens in and out, retrieval and infrastructure |
+
+# Try it: batching and caching
+
+The cell simulates 600 requests arriving at about 1.2 per second at one model server, with a quarter of them repeating earlier questions. It compares serving one request at a time, dynamic batching, and batching with an answer cache.
+
+::: {.code-unit #ex-ra01-1 data-id="Ex#RA01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Queue, dynamic batching and a cache</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LLM serving</span> <span class="code-unit-tag">batching</span> <span class="code-unit-tag">cache</span></div>
+</div>
+
+[Ex#RA01-1](#ex-ra01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# LLM and RAG serving: a queue, dynamic batching, and a cache for repeated questions.
+import random
+random.seed(9)
+
+N = 600
+RATE = 1.2                       # requests per second
+PREFILL_MS, PER_TOKEN_MS = 60, 8
+MAX_BATCH, MAX_WAIT_MS = 8, 20
+
+reqs = []
+t = 0.0
+for i in range(N):
+    t += random.expovariate(RATE) * 1000
+    repeated = random.random() < 0.25
+    key = random.randint(0, 30) if repeated else 1000 + i
+    reqs.append({"t": t, "tokens": random.randint(40, 300), "key": key})
+
+def simulate(batching, cache):
+    free_at = 0.0
+    cached = {}
+    lat, hits = [], 0
+    i = 0
+    while i < N:
+        first = reqs[i]
+        start = max(free_at, first["t"])
+        batch = [first]
+        if batching:                               # take what is already waiting, up to MAX_BATCH
+            j = i + 1
+            while j < N and len(batch) < MAX_BATCH and reqs[j]["t"] <= start:
+                batch.append(reqs[j]); j += 1
+            if len(batch) == 1 and i + 1 < N and reqs[i + 1]["t"] <= start + MAX_WAIT_MS:
+                batch.append(reqs[i + 1])          # or wait a few ms for one more
+        todo = []
+        for r in batch:
+            if cache and r["key"] in cached:
+                hits += 1
+                lat.append(2)                      # cache lookup, no model call
+            else:
+                todo.append(r)
+        if todo:
+            dur = PREFILL_MS + max(r["tokens"] for r in todo) * PER_TOKEN_MS
+            dur *= 1 + 0.15 * (len(todo) - 1)       # a batch costs a little more than one request
+            done = start + dur
+            for r in todo:
+                lat.append(done - r["t"])
+                if cache:
+                    cached[r["key"]] = True
+            free_at = done
+        else:
+            free_at = start
+        i += len(batch)
+    lat.sort()
+    return lat[len(lat) // 2], lat[int(0.99 * (len(lat) - 1))], hits
+
+print(f"{N} requests at about {RATE:.1f} per second, one model server\n")
+print(f"{'setup':<34}{'p50 latency':>13}{'p99 latency':>13}{'cache hits':>12}")
+for name, b, c in [("one request at a time", False, False), ("dynamic batching", True, False),
+                   ("batching + answer cache", True, True)]:
+    p50, p99, hits = simulate(b, c)
+    print(f"{name:<34}{p50:>10.0f} ms{p99:>10.0f} ms{hits:>12}")
+```
+:::
+
+One request at a time, the server cannot keep up: the queue grows and the median wait reaches minutes. Dynamic batching serves the waiting requests together, and latency falls sharply. Adding a cache answers repeated questions without calling the model, and latency falls further. Real servers add continuous batching and more replicas, but the idea is the same. Try changing RATE, and see when each setup starts to queue.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| RAG serving | A pipeline: retrieve, prompt, generate, return | Measure every step |
+| Queue | Requests wait when the server is busy | Watch queue time |
+| Dynamic batching | Waiting requests processed together | Raise throughput |
+| Streaming | Tokens sent as generated | Improves time to first token |
+| Cache | Reuse answers to repeated questions | Key by index version, set expiry |
+| Index sync | The index follows the documents | Track the index version |
+| Empty retrieval | Nothing relevant found | Say so, do not invent |
+| Scaling out | More replicas behind a balancer | See load balancing for model serving |
+
+# Questions people ask
+
+**Why is LLM serving slower than classifier serving?** Because the answer is generated token by token, and each token depends on the previous ones. A long answer takes many steps.
+
+**Does streaming make the model faster?** No. It reduces the time until the user sees the first words.
+
+**Is a semantic cache safe?** It is useful for frequent, stable questions. It can return an answer to a similar but different question, so use a strict similarity threshold and log cache hits.
+
+**How do I scale when traffic grows?** Add replicas behind a load balancer that understands model serving, as on [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd).
+
+**Should the model answer when retrieval finds nothing?** Usually no, unless the application is meant to answer general questions. Say that the sources do not contain the answer.
 
 # See also
 
-- [LLM inference](../generative/llm-inference.qmd)
-- [Why RAG](why-rag.qmd)
-- [RAG indexing](rag-indexing.qmd)
-- [RAG retrieval](rag-retrieval.qmd)
-- [RAG failure modes](rag-failure-modes.qmd)
-- [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Why RAG](why-rag.qmd), [Indexing for RAG](rag-indexing.qmd), [Retrievers for RAG](rag-retrieval.qmd) and [Failure modes of RAG](rag-failure-modes.qmd).
+- [LLMs: Inference](../generative/llm-inference.qmd), generation inside the engine.
+- [Inference economics and the AI gateway](../aidev/inference-economics-and-ai-gateway.qmd), cost and routing.
+- [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd), spreading requests.
+- [Training versus serving](../mlops/training-versus-serving.qmd), serving in general.
+- [RAG and agents](rag-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Network: WebSocket](https://albertprofe.dev/devops/devops-network-websocket.html){.external target="_blank"}: long-lived connections, like streamed answers.
+- [React: async apps](https://albertprofe.dev/reactjs/reactjs-app-async.html){.external target="_blank"}: a front end that consumes an answer as it arrives.
+
+**Elsewhere**
+
+- [vLLM: Production metrics](https://docs.vllm.ai/en/latest/usage/metrics.html){.external target="_blank"}: production metrics of a language model server.
+- [Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention (2023)](https://arxiv.org/abs/2309.06180){.external target="_blank"}: PagedAttention, memory management for LLM serving.
+- [Spring AI: Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html){.external target="_blank"}: calling models and streaming from Spring.

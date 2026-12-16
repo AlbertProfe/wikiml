@@ -1,23 +1,164 @@
 ---
 title: "Training versus serving"
 subtitle: "Two different jobs, often mistaken for one"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Two jobs, one model
 
-::: {.callout-warning}
-# Draft
+A trained model is a file of weights and the code that uses them. From there it takes part in two very different jobs. **Training** produces the model: it reads large amounts of historical data, runs for minutes, hours or days, and can be retried if it fails. **Serving** uses the model: it answers requests, one or many at a time, within a latency budget, and it has to stay up.
 
-This page is a placeholder: the planned outline, not the article yet.
+The word "training" here is about the system around the model, not the mathematics of learning. The phases inside a neural network, the forward and backward passes, are on [Training vs Inference](../deep/training-vs-inference.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A bakery trains its bakers at night, with time to try, fail and try again. In the morning the shop serves customers one by one, and each order must be ready in minutes. The same recipes are used in both, but the schedule, the equipment and the risks are different. Training and serving are the night and the morning of a model.
 :::
 
-# What this page will cover
+# How the two jobs differ
 
-- Training is slow, batchy and allowed to retry; serving is latency-bound and has to stay up.
-- One request followed through features, the model and a response.
-- Where the model lives: behind an API, in a batch job, on the device.
+| | Training | Serving |
+|---|---|---|
+| Goal | Produce a good model | Answer with the model |
+| Data | Historical, large, with labels | New, one request or a batch |
+| Time | Minutes to days, can retry | Milliseconds to seconds |
+| Hardware | Often many GPUs, for a while | Sized for traffic, always on |
+| Failure | Rerun the job | The user sees an error or waits |
+| Changes | New data, new code | New model version, rolled out carefully |
+| Measured by | Loss, accuracy, cost of the run | Latency, throughput, availability, quality over time |
+
+# One request, end to end
+
+A serving request usually goes through these steps:
+
+1. The application sends the input: a user id, a text, an image.
+2. The serving code collects the **features**: from the request, from a database, or from a [feature store](../bigdata/feature-stores.qmd).
+3. The features are transformed exactly as in training.
+4. The model computes a prediction.
+5. The prediction is turned into a response, logged, and returned.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    H["Historical data and labels"] --> TRN["Training job"]
+    TRN --> REG["Model version: weights, code, features"]
+    REG --> SV["Serving"]
+    Q["Request"] --> FE["Collect features"]
+    FE --> SV
+    SV --> A["Response, logged"]
+```
+Each step can fail or slow down, and step 3 is where training-serving skew appears, as described on [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+
+# Where the model lives
+
+- **Behind an API.** A service loads the model and answers requests. Good when predictions depend on fresh inputs and must be fast. Scaling and balancing such services is on [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd).
+- **In a batch job.** Predictions are computed ahead of time for many entities, stored, and read later. Cheap and simple, but predictions are as old as the last run.
+- **On the device.** The model runs in the browser, the phone or an edge device. No network delay and private data stays local, but the model must be small.
+
+Many systems combine them: a batch job precomputes slow features, and the API computes the final prediction.
+
+# Versions and rollouts
+
+Serving always runs a specific model version, with the code and feature definitions it was trained with. Keep them together as one deployable unit. Release a new version gradually, and keep the previous one ready to restore. How to decide that a new version is better is on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd); watching it afterwards is on [Monitoring and drift](monitoring-and-drift.qmd).
+
+# Try it: latency and freshness
+
+The cell compares online serving, where each request is answered by the model, with batch scoring, where predictions are computed nightly or hourly and read from storage.
+
+::: {.code-unit #ex-op01-1 data-id="Ex#OP01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Online serving and batch scoring: latency and age</div>
+<div class="code-unit-tags"><span class="code-unit-tag">serving</span> <span class="code-unit-tag">batch scoring</span> <span class="code-unit-tag">latency</span></div>
+</div>
+
+[Ex#OP01-1](#ex-op01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Online serving versus batch scoring: latency per prediction and freshness.
+import random
+random.seed(11)
+
+N = 5000
+times = sorted(random.uniform(0, 24 * 3600) for _ in range(N))   # spread over one day
+
+compute_ms = 12          # model time for one prediction
+feature_lookup_ms = 3
+
+online = [compute_ms + feature_lookup_ms + random.expovariate(1 / 4) for _ in times]   # queueing jitter
+online.sort()
+
+nightly_age_h = [(x / 3600) % 24 for x in times]         # hours since the nightly batch ran
+hourly_age_h = [(x / 3600) % 1 for x in times]
+
+def pct(v, p):
+    return v[int(p * (len(v) - 1))]
+
+print(f"{N} prediction requests over one day\n")
+print(f"{'mode':<26}{'p50 latency':>13}{'p99 latency':>13}{'prediction age':>18}")
+print(f"{'online, per request':<26}{pct(online, .5):>10.0f} ms{pct(online, .99):>10.0f} ms{'seconds':>18}")
+print(f"{'batch, nightly, precomputed':<26}{'1 ms':>13}{'2 ms':>13}{sum(nightly_age_h) / N:>14.1f} h")
+print(f"{'batch, hourly, precomputed':<26}{'1 ms':>13}{'2 ms':>13}{sum(hourly_age_h) * 60 / N:>13.0f} min")
+```
+:::
+
+Batch scoring answers in a millisecond or two, because the prediction is only read. But a nightly prediction is on average about half a day old, and an hourly one about half an hour. Online serving computes each answer from current data, at the price of tens of milliseconds. The right choice depends on how fast the inputs change and how quickly the answer is needed.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Training | Produces the model | Batch job, can retry, measured by quality and cost |
+| Serving | Uses the model | Low latency, always up, measured by latency and availability |
+| Serving path | Input, features, transform, model, response | Keep each step fast and logged |
+| Online serving | Predict per request | When inputs are fresh and answers are needed now |
+| Batch scoring | Predict ahead of time | When predictions can be a little old |
+| On device | Predict locally | Small models, privacy, no network |
+| Model version | Model, code and feature definitions together | Roll out gradually, keep the previous version |
+
+# Questions people ask
+
+**Is serving the same as inference?** Inference is the computation of a prediction by the model. Serving is the whole system that receives requests, gathers features, runs inference and returns answers.
+
+**Is batch scoring outdated?** No. For recommendations refreshed daily, risk scores or reports, it is simpler, cheaper and reliable.
+
+**Why can training fail and serving not?** A failed training job can be rerun later. A failed serving request is seen by a user, so serving needs redundancy, timeouts and fallbacks.
+
+**Should training and serving share code?** The feature transformations and the model loading, yes. The scheduling and infrastructure can differ.
+
+**Where do language models fit?** They are served online, often with streaming answers and batching, as on [LLM and RAG serving](../rag/llm-and-rag-serving.qmd).
 
 # See also
 
-- [MLOps](mlops-index.qmd)
-- [Training vs inference](../deep/training-vs-inference.qmd)
-- [Feature stores](../bigdata/feature-stores.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Training vs Inference](../deep/training-vs-inference.qmd), the two phases inside a network.
+- [Feature stores](../bigdata/feature-stores.qmd), features for both jobs.
+- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd), training-serving skew.
+- [Monitoring and drift](monitoring-and-drift.qmd), watching the served model.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), releasing a new version.
+- [Load balancing for model serving](../sysdesign/load-balancing-for-model-serving.qmd) and [Batch and stream processing](../sysdesign/batch-and-stream-processing.qmd).
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: pods, Services and replicas, the base of many model serving platforms.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: models and serving code ship as containers.
+
+**Elsewhere**
+
+- [Continuous Delivery for Machine Learning](https://martinfowler.com/articles/cd4ml.html){.external target="_blank"}: continuous delivery for machine learning, from training to deployment.
+- [MLflow documentation](https://mlflow.org/docs/latest/index.html){.external target="_blank"}: tracking training runs and packaging models.
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}: starting with a simple pipeline before a complex serving system.

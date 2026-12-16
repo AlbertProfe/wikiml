@@ -1,22 +1,171 @@
 ---
 title: "Monitoring and drift"
 subtitle: "When a model fails without crashing"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# A model that fails quietly
 
-::: {.callout-warning}
-# Draft
+A web service that crashes returns an error, and someone notices. A model rarely crashes. It keeps answering, with the same latency and no error message, while its answers slowly become less useful: the users changed, a form field was renamed, a sensor was replaced. **Monitoring** for ML is about noticing this kind of failure.
 
-This page is a placeholder: the planned outline, not the article yet.
+This page is about models in production. The general practice of metrics, logs, traces and alerts for any service is on [Observability](../sysdesign/observability.qmd); model monitoring builds on it.
+
+::: {.callout-tip}
+# Everyday example
+
+A bathroom scale with a weak battery still shows a number, just a wrong one. Nothing looks broken. Only comparing with another scale, or noticing that your clothes fit differently, reveals the problem. A drifting model is that scale: it still shows numbers.
 :::
 
-# What this page will cover
+# What can go wrong
 
-- Data drift, concept drift, a silent drop in precision, a feature that stopped arriving.
-- Watching inputs, outputs and business metrics, not only CPU.
-- Alerts and what to do when one fires.
+- **Data drift.** The inputs change: new kinds of students, a new region, a different device. The relation between inputs and outcome may stay the same.
+- **Concept drift.** The relation between inputs and outcome changes: after a new course format, the same absences mean something different.
+- **Broken pipeline.** A feature stops arriving, arrives as null, or changes units. This is often the most common and the easiest to fix.
+- **Skew.** Serving computes features differently from training, as on [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
+- **Feedback loops.** The model's own decisions change the data it sees later, for example when only flagged students get help.
+
+# What to watch
+
+| Layer | Examples | Needs labels? |
+|---|---|---|
+| Service health | Latency, errors, throughput, memory | No |
+| Inputs | Missing values, ranges, categories, distribution per feature | No |
+| Outputs | Share of positive predictions, score distribution | No |
+| Quality | Accuracy, precision, recall, error | Yes, often late |
+| Business | Dropouts, complaints, revenue, manual reviews | Depends |
+
+Inputs and outputs can be watched immediately. Quality needs the true outcomes, which may arrive weeks later. So drift in inputs is an early warning, not a proof that quality dropped.
+
+# Measuring drift
+
+To measure data drift, compare the distribution of a feature in production with its distribution in training. Common measures are the **Population Stability Index (PSI)**, the Kolmogorov-Smirnov test for numbers, and the chi-squared test for categories. As a common rule of thumb, a PSI under 0.1 suggests little change, 0.1 to 0.25 a moderate change, and over 0.25 a large change. These thresholds are conventions, not laws; calibrate them on your own data.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    TR["Training data distribution"] --> CMP["Compare"]
+    PR["Production inputs and outputs"] --> CMP
+    CMP --> PSI["Drift score, PSI"]
+    PSI --> AL{"Above threshold?"}
+    AL -->|"no"| OK["Keep watching"]
+    AL -->|"yes"| INV["Check pipeline, data, quality"]
+    INV --> ACT["Fix, retrain, adjust or roll back"]
+```
+# When an alert fires
+
+1. **Check the pipeline first.** Missing values, schema changes and unit changes explain many alerts.
+2. **Look at the data.** Which features changed, since when, and for which users?
+3. **Check quality** when labels are available, or with a sample reviewed by people.
+4. **Decide:** fix the pipeline, retrain on recent data, adjust the threshold, or roll back to the previous model.
+5. **Record** what happened, so the next alert is faster to handle.
+
+Shadow runs and experiments for a new model are on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd).
+
+# Try it: PSI over four weeks
+
+The cell compares the distribution of one input feature in production, week by week, with its distribution in the training data, using PSI.
+
+::: {.code-unit #ex-op01-2 data-id="Ex#OP01-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Data drift measured with PSI, week by week</div>
+<div class="code-unit-tags"><span class="code-unit-tag">drift</span> <span class="code-unit-tag">PSI</span> <span class="code-unit-tag">monitoring</span></div>
+</div>
+
+[Ex#OP01-2](#ex-op01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Data drift without labels: compare today's inputs with the training inputs (PSI).
+import math, random
+random.seed(5)
+
+def sample(n, mean, sd):
+    return [random.gauss(mean, sd) for _ in range(n)]
+
+train = sample(5000, 50, 10)
+
+def psi(expected, actual, bins=10):
+    s = sorted(expected)
+    edges = [s[int(i * len(s) / bins)] for i in range(1, bins)]
+    def dist(v):
+        counts = [0] * bins
+        for x in v:
+            k = 0
+            while k < len(edges) and x > edges[k]:
+                k += 1
+            counts[k] += 1
+        return [max(c / len(v), 1e-4) for c in counts]
+    e, a = dist(expected), dist(actual)
+    return sum((ai - ei) * math.log(ai / ei) for ei, ai in zip(e, a))
+
+weeks = [("week 1, same population", sample(2000, 50, 10)),
+         ("week 2, small change", sample(2000, 52, 10)),
+         ("week 3, new course intake", sample(2000, 58, 12)),
+         ("week 4, after the change", sample(2000, 65, 14))]
+
+print("PSI against the training data: under 0.1 stable, 0.1 to 0.25 watch, over 0.25 investigate\n")
+for name, w in weeks:
+    v = psi(train, w)
+    flag = "stable" if v < 0.1 else "watch" if v < 0.25 else "investigate"
+    print(f"{name:<28} mean {sum(w) / len(w):5.1f}   PSI {v:5.3f}   {flag}")
+```
+:::
+
+The first two weeks stay stable. In week 3, after a new course intake, PSI jumps above 0.25: the inputs no longer look like the training data. Week 4 is further away. The model did not crash in any week; only the comparison shows the change. Try moving the means closer or further, and watch when the flag changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Silent failure | The model answers, but worse | Monitor inputs, outputs and quality |
+| Data drift | Inputs change | Compare production with training distributions |
+| Concept drift | The relation changes | Check quality when labels arrive |
+| Broken pipeline | A feature missing or changed | Check the pipeline first |
+| PSI | A drift score | Under 0.1 stable, over 0.25 investigate, as a rule of thumb |
+| Labels arrive late | Quality is known later | Use drift as an early warning |
+| Response | Fix, retrain, adjust or roll back | Record each incident |
+
+# Questions people ask
+
+**Does data drift always mean lower quality?** No. Some changes do not affect the predictions the model gets right. Drift is a signal to investigate, not a verdict.
+
+**How often should I check?** Often enough to catch problems before they cost much: daily for inputs and outputs, and whenever labels arrive for quality.
+
+**What if there are no labels at all?** Watch inputs, outputs and business metrics, and review a sample of predictions by hand.
+
+**How is this different from observability?** Observability covers the health of any service. Model monitoring adds the data, the predictions and the quality of the model.
+
+**Should I retrain on every drift alert?** No. First find the cause. A broken pipeline should be fixed, not learned around.
 
 # See also
 
-- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd)
-- [Observability](../sysdesign/observability.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Observability](../sysdesign/observability.qmd), metrics, logs and alerts for any service.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), testing a new model.
+- [Training versus serving](training-versus-serving.qmd), the served model.
+- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd), skew and freshness.
+- [MLOps](mlops-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Nagios](https://albertprofe.dev/devops/devops-tools-nagios.html){.external target="_blank"}: classic infrastructure monitoring, the service health layer.
+- [Site Reliability Engineering](https://albertprofe.dev/books/sre.html){.external target="_blank"}: book notes on keeping services reliable.
+
+**Elsewhere**
+
+- [Amazon SageMaker Model Monitor](https://docs.aws.amazon.com/sagemaker/latest/dg/model-monitor.html){.external target="_blank"}: data and model quality monitoring on AWS.
+- [Evidently AI](https://www.evidentlyai.com/){.external target="_blank"}: open source checks for drift and model quality.
+- [TensorFlow Data Validation](https://www.tensorflow.org/tfx/guide/tfdv){.external target="_blank"}: statistics and drift between datasets.
+- [Google SRE workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/){.external target="_blank"}: alerting on service level objectives.

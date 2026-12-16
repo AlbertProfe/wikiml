@@ -1,22 +1,168 @@
 ---
 title: "Data pipelines for ML"
 subtitle: "From raw data to features a model can trust"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# The model learned from yesterday's data
 
-::: {.callout-warning}
-# Draft
+[Data pipelines & quality](data-pipelines.qmd) follows data from the source to clean, tested tables: ETL and ELT, the medallion layers, idempotent jobs, schema checks. A machine learning system adds questions that page does not answer. **Who decided what each row means?** **When was each value known?** And **will the data the model sees in production be computed the same way as the data it learned from?**
 
-This page is a placeholder: the planned outline, not the article yet.
+This page is about that ML side: labelling, versioning training sets, freshness, and training-serving skew.
+
+::: {.callout-tip}
+# Everyday example
+
+A recipe written from a kitchen where tomatoes are weighed without the stalk. In another kitchen, the same recipe is followed, but the tomatoes are weighed with the stalk. The recipe is right, the ingredients are right, and the dish is still slightly off. Training-serving skew is the stalk.
 :::
 
-# What this page will cover
+# Labels: where the target comes from
 
-- Collection, cleaning, labelling and versioning of training data.
-- Freshness: how old the data a model sees may be.
-- Training–serving skew: when serving data stops looking like training data.
+Supervised models learn from **labels**, the outcomes attached to past examples: passed or failed, clicked or not, dropped out or not. Labels are rarely clean facts:
+
+- **Labels come late.** Whether a student completes a course is known months after enrolment. Training data can only use examples whose outcome is already known.
+- **Labels are proxies.** "Clicked" stands for "interested"; "reported" stands for "broken". Know what the label really measures.
+- **Labels are made by people or rules.** Annotators disagree, and rules change. Record who labelled, with which instructions, and when.
+- **Labels can leak from the future.** A column filled in after the outcome, such as "exit interview done", gives the answer away. See [Splits and data leakage](splits-and-leakage.qmd).
+
+Keep the labelling instructions versioned like code, and measure agreement when several people label.
+
+# Versioning training data
+
+A model is the result of code, data and settings. To reproduce or explain a model, you need to know exactly which data trained it. Keep raw data immutable, and record for each training set the snapshot or time range, the transformations and the label definition. Dataset versioning tools (DVC, lakeFS) and table formats with time travel (Delta Lake, Iceberg) do this; the general idea of keeping raw data is on [Data pipelines & quality](data-pipelines.qmd).
+
+# Freshness
+
+A feature is only as useful as it is recent. "Purchases in the last 7 days" computed last night is fine for a weekly report and wrong for fraud detection. Decide for each feature how old it may be, measure its age, and alert when the pipeline that refreshes it stops. A model that silently receives stale features keeps answering, and the answers slowly get worse.
+
+# Training-serving skew
+
+**Training-serving skew** is when the data at prediction time differs from the data at training time. It has three common causes:
+
+1. **Different code.** The training features were computed in Python notebooks, the serving features in Java or SQL, and the two definitions drift apart: different rounding, different handling of missing values, different time zones.
+2. **Different data.** Training used a cleaned history; serving sees raw requests, with missing fields and new categories.
+3. **Time.** The world changed after training. That is drift, covered on [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    R["Raw data"] --> C["Clean and check"]
+    C --> LB["Label: attach outcomes"]
+    LB --> F["Compute features"]
+    F --> T["Training set, versioned"]
+    T --> M["Trained model"]
+    R2["Live request"] --> F2["Compute features, same definition"]
+    F2 --> M
+    M --> P["Prediction"]
+```
+The cure for the first cause is to **write the feature logic once** and use it in both places, or to generate both from one definition. A [feature store](feature-stores.qmd) is built for that. Also log the features as they were served, so you can compare them with the training data later.
+
+Batch and streaming pipelines, and the choice between them, are covered on [Batch and stream processing](../sysdesign/batch-and-stream-processing.qmd); training and serving have different needs, as on [Training versus serving](../mlops/training-versus-serving.qmd).
+
+# Try it: one feature, two definitions
+
+The training code computes the average time per exercise over the exercises a student finished. Later, the serving code computes it over a fixed five exercises, padding missing ones with zero. The cell compares the two definitions and the accuracy of the same model with each.
+
+::: {.code-unit #ex-da03-56 data-id="Ex#DA03-56"}
+<div class="code-unit-meta">
+<div class="code-unit-name">One feature computed two ways: training-serving skew</div>
+<div class="code-unit-tags"><span class="code-unit-tag">training-serving skew</span> <span class="code-unit-tag">feature definitions</span> <span class="code-unit-tag">accuracy</span></div>
+</div>
+
+[Ex#DA03-56](#ex-da03-56){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Training-serving skew: the same feature computed two different ways.
+import random
+random.seed(3)
+
+N = 3000
+rows = []
+for i in range(N):
+    minutes = [random.expovariate(1 / 12) for _ in range(random.randint(1, 8))]   # time per exercise
+    # Training code: average over exercises the student finished.
+    train_avg = sum(minutes) / len(minutes)
+    # Serving code, written later by someone else: average over a fixed 5 exercises,
+    # padding missing ones with 0.
+    serve_avg = sum(minutes[:5] + [0] * max(0, 5 - len(minutes))) / 5
+    passed = random.random() < 1 / (1 + 2.718281828 ** (0.12 * (train_avg - 15)))
+    rows.append((train_avg, serve_avg, passed))
+
+def score(avg):                       # a tiny model: lower average time, higher chance of passing
+    return 1 / (1 + 2.718281828 ** (0.12 * (avg - 15)))
+
+def accuracy(use_serve):
+    ok = 0
+    for tr, sv, passed in rows:
+        pred = score(sv if use_serve else tr) >= 0.5
+        ok += pred == passed
+    return ok / len(rows)
+
+diff = [abs(tr - sv) for tr, sv, _ in rows]
+skewed = sum(1 for d in diff if d > 1.0)
+print(f"{N} students")
+print(f"rows where the two definitions differ by more than 1 minute: {skewed} ({skewed / N:.0%})")
+print(f"mean absolute difference: {sum(diff) / N:.2f} minutes\n")
+print(f"accuracy when serving uses the training definition: {accuracy(False):.1%}")
+print(f"accuracy when serving uses its own definition:      {accuracy(True):.1%}")
+```
+:::
+
+Most rows differ between the two definitions, and the model's accuracy drops by several points, although nothing crashed and no input was missing. That is what skew looks like in production: a quiet loss of quality. Logging served features and comparing them with training features is how it is found. Try changing the padding value from 0 to the average, and see whether the gap shrinks.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Labels | The outcomes the model learns from | Record source, instructions and date; watch late and proxy labels |
+| Label leakage | A column that knows the answer | Remove anything filled after the outcome |
+| Data versioning | Which data trained which model | Snapshot and record the training set |
+| Freshness | How old a feature is | Set a limit per feature and alert |
+| Training-serving skew | Serving data differs from training data | One definition, used in both places |
+| Served features log | What the model actually saw | Log it and compare with training |
+
+# Questions people ask
+
+**How is this different from Data pipelines & quality?** That page covers moving and checking data in general: ETL, layers, idempotency, schema checks. This page covers what is special to ML: labels, training sets, freshness of features and skew between training and serving.
+
+**What if labels arrive months later?** Train on older examples whose outcomes are known, and evaluate on the most recent labelled period. Monitor predictions in the meantime, as on [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+
+**How do I detect skew?** Log the features computed at serving time, recompute them with the training code for the same entities, and compare.
+
+**Do I need a feature store?** Not at first. A shared feature library used by both training and serving already removes most skew.
+
+**Are labels from users reliable?** They are useful and biased: users who answer surveys differ from those who do not. Check them against another source when you can.
 
 # See also
 
-- [Data pipelines](data-pipelines.qmd)
-- [Training versus serving](../mlops/training-versus-serving.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Data pipelines & quality](data-pipelines.qmd), the general pipeline this page builds on.
+- [Feature stores](feature-stores.qmd), one feature definition for training and serving.
+- [Splits & data leakage](splits-and-leakage.qmd), leakage in evaluation.
+- [Training versus serving](../mlops/training-versus-serving.qmd) and [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+- [Problem framing](../foundations/problem-framing.qmd), deciding what to predict.
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: Spring Batch, a framework for ETL jobs and data migrations.
+
+**Elsewhere**
+
+- [TensorFlow Data Validation](https://www.tensorflow.org/tfx/guide/tfdv){.external target="_blank"}: comparing training and serving data and catching skew.
+- [Sculley et al., Hidden Technical Debt in Machine Learning Systems (2015)](https://research.google/pubs/hidden-technical-debt-in-machine-learning-systems/){.external target="_blank"}: the paper that named training-serving skew and data dependencies.
+- [DVC documentation](https://doc.dvc.org/){.external target="_blank"}: versioning datasets and pipelines.
+- [Amazon SageMaker Data Wrangler](https://docs.aws.amazon.com/sagemaker/latest/dg/data-wrangler.html){.external target="_blank"}: preparing and transforming data for ML on AWS.
+- [Great Expectations documentation](https://docs.greatexpectations.io/docs/home/){.external target="_blank"}: tests for data in a pipeline.

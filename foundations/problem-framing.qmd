@@ -1,22 +1,181 @@
 ---
 title: "Problem framing"
 subtitle: "Is machine learning the right tool?"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
 
-::: {.callout-warning}
-# Draft
+# The model is not the project
 
-This page is a placeholder: the planned outline, not the article yet.
+A school wants to know which students are at risk of dropping out, so tutors can talk to them early. Someone proposes a model. Before choosing an algorithm, the useful questions are different: **which decision** will the prediction change, **who acts** on it, and **what does it cost** when the prediction is wrong?
+
+**Problem framing** turns a wish ("use machine learning") into a decision problem: an input, an output, an action, and a way to measure success. Many projects that fail do so here, not in the model.
+
+::: {.callout-tip}
+# Everyday example
+
+A doctor does not start with "which test?". First: what decision depends on the result, and what happens if the test is wrong in each direction? A test that decides a treatment is judged differently from one that only decides whether to look closer. A model is a test for a decision.
 :::
 
-# What this page will cover
+# Start from the decision
 
-- The decision the system supports, and the cost of being wrong.
-- When a rule, a query or a simple baseline is enough, cheaper and easier to explain.
-- What success means for the business and for the model.
+Write down, in one sentence, the decision the system supports:
+
+- **Who decides?** A tutor, an admissions office, an automatic filter.
+- **What can they do?** Call the student, send a message, change a plan.
+- **How often, and how fast?** Once a term, or on every click.
+- **What happens after?** The action has a cost, and doing nothing has a cost too.
+
+If nobody acts on the prediction, the model has no value, however accurate it is.
+
+# Is machine learning the right tool?
+
+Machine learning is worth its cost when the pattern is real, the rules are hard to write, there is enough labelled history, and predictions lead to actions. Otherwise a rule, a query or a simple baseline is cheaper and easier to explain.
+
+| Option | Good when | Cost |
+|---|---|---|
+| Do nothing | The problem is small or rare | The losses continue |
+| A query or report | The answer is already in the data | Low |
+| A rule written by experts | The logic is known and stable | Low, easy to explain |
+| A simple baseline model | A pattern exists, little data | Medium |
+| A larger model | Many signals, lots of data, value per prediction | Higher: data, serving, monitoring |
+
+Always build the baseline first. A model that does not beat "flag students with more than 15% absences" is not worth running.
+
+# The cost of being wrong
+
+Errors are not equal. Missing a student who drops out may cost far more than inviting a student who would have stayed anyway. So the right measure is not accuracy alone but the **cost of each kind of error**, multiplied by how often it happens. That cost decides the threshold: lower it to catch more dropouts, and accept more unnecessary meetings.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    D["Decision to support"] --> A["Who acts, and how"]
+    A --> C["Cost of each kind of error"]
+    C --> B["Baseline: nothing, rule, simple model"]
+    B --> Q{"Does a model beat the baseline<br/>by enough to pay for itself?"}
+    Q -->|"no"| R["Keep the simpler option"]
+    Q -->|"yes"| M["Build, evaluate, serve, monitor"]
+```
+
+The same table of costs tells you whether the model is worth deploying at all. Compare the total cost of doing nothing, of the rule, and of the model.
+
+# What success means
+
+Success has two layers:
+
+- **Business success**: fewer dropouts, more completed courses, lower cost. This is what the project is for.
+- **Model success**: precision, recall, error. This is what the model is for.
+
+A better model metric does not always mean a better business result. If tutors cannot follow up on more than 50 students a week, a model that flags 300 is not better. Define the business metric first, then choose the model metric that moves it. How to measure both offline and with real users is on [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd).
+
+# From framing to data
+
+Once the decision is clear, the next questions are about data: is there history with outcomes, who labelled it, and will the same data be available when the prediction is made? That is the subject of [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd) and [Splits and data leakage](../bigdata/splits-and-leakage.qmd).
+
+# Try it: doing nothing, a rule, and a model, by cost
+
+The cell simulates 2,000 students with absences and late tasks, and compares four approaches by total cost: doing nothing, meeting every student, a simple rule, and a model with a threshold.
+
+::: {.code-unit #ex-fu-0012 data-id="Ex#FU-0012"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Doing nothing, a rule and a model, compared by cost</div>
+<div class="code-unit-tags"><span class="code-unit-tag">problem framing</span> <span class="code-unit-tag">baselines</span> <span class="code-unit-tag">cost of errors</span></div>
+</div>
+
+[Ex#FU-0012](#ex-fu-0012){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Problem framing: is a model worth it? Compare doing nothing, a simple rule and a model, by cost.
+import random
+random.seed(7)
+
+N = 2000
+COST_MISS = 50      # euros lost when a student drops out and nobody acted
+COST_CHECK = 12     # euros for a tutor meeting with a student flagged at risk
+
+students = []
+for _ in range(N):
+    absences = random.randint(0, 20)             # share of classes missed, in %
+    late_tasks = random.randint(0, 6)
+    risk = -4.0 + 0.18 * absences + 0.45 * late_tasks
+    p = 1 / (1 + 2.718281828 ** (-risk))
+    dropped = random.random() < p
+    students.append((absences, late_tasks, dropped))
+
+def cost(flag):
+    missed = sum(1 for s in students if s[2] and not flag(s))
+    checks = sum(1 for s in students if flag(s))
+    caught = sum(1 for s in students if s[2] and flag(s))
+    return missed * COST_MISS + checks * COST_CHECK, caught, checks
+
+nothing = cost(lambda s: False)
+everyone = cost(lambda s: True)
+rule = cost(lambda s: s[0] >= 15)                          # a rule anyone can read
+model = cost(lambda s: 1 / (1 + 2.718281828 ** (-(-4.0 + 0.18 * s[0] + 0.45 * s[1]))) >= 0.25)
+
+dropouts = sum(1 for s in students if s[2])
+print(f"{N} students, {dropouts} dropped out. Cost: {COST_MISS} per missed dropout, {COST_CHECK} per tutor meeting.\n")
+print(f"{'approach':<22}{'flagged':>8}{'dropouts caught':>17}{'total cost':>12}")
+for name, (c, caught, checks) in [("do nothing", nothing), ("call every student", everyone),
+                                  ("rule: absences >= 15%", rule), ("model, threshold 0.25", model)]:
+    print(f"{name:<22}{checks:>8}{caught:>17}{c:>12,}")
+```
+:::
+
+The model has the lowest total cost, well below meeting every student and below the rule. Notice that the rule is barely better than meeting everyone: it flags few students and misses more than half of the dropouts. The model flags more students, but catches most of the dropouts, and because a missed dropout costs much more than a meeting, that trade pays. If a meeting cost 40 euros instead of 12, the answer could change. Try changing COST_MISS and COST_CHECK, and the model threshold 0.25.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Decision first | A prediction matters only if someone acts | Write who decides, what they do, and when |
+| Right tool | ML is not always needed | Try nothing, a query, a rule, a baseline |
+| Baseline | The thing to beat | Build it before the model |
+| Cost of errors | Errors are not equal | Weigh each kind of error by its cost |
+| Threshold | Where to flag | Choose it from the costs and capacity |
+| Business success | The real goal | Define it before the model metric |
+| Model success | Precision, recall, error | Use it as a proxy, check it against the business |
+
+# Questions people ask
+
+**When is a rule better than a model?** When the logic is known, stable and easy to write, or when there is too little labelled history. A rule is also easier to explain and to audit.
+
+**What is a baseline?** The simplest reasonable approach: doing nothing, the current process, a rule, or a very simple model. A new model must beat it to be worth its cost.
+
+**Why not just maximise accuracy?** Because errors have different costs, and accuracy treats them as equal. A dataset with few dropouts can be 90% accurate by predicting that nobody drops out.
+
+**Who should define the business metric?** The people who own the decision and act on it, together with the people who build the model.
+
+**What if the labels do not exist?** Then framing includes deciding how outcomes will be recorded, which is part of [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd).
 
 # See also
 
-- [What is machine learning](../machine/machine-index.qmd)
-- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [The learning loop](ml-learning-loop.qmd), how a model learns from data.
+- [Data pipelines for ML](../bigdata/ml-data-pipelines.qmd), the data behind the decision.
+- [Online and offline evaluation](../evaluation/online-and-offline-evaluation.qmd), measuring success.
+- [Training versus serving](../mlops/training-versus-serving.qmd), what happens after the model exists.
+- [System Design](../sysdesign/sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [How to Measure Anything](https://albertprofe.dev/books/howToMeasureAnyThing.html){.external target="_blank"}: book notes on measuring what matters before deciding.
+
+**Elsewhere**
+
+- Google, [Introduction to Machine Learning Problem Framing](https://developers.google.com/machine-learning/problem-framing){.external target="_blank"}.
+- Chip Huyen, [Machine learning systems design](https://huyenchip.com/machine-learning-systems-design/design-a-machine-learning-system.html){.external target="_blank"}, framing and metrics.
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}, starting with a simple pipeline.

@@ -1,22 +1,156 @@
 ---
 title: "Online and offline evaluation"
 subtitle: "Better on the test set, and better for live users?"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
 ---
+# Two questions, two kinds of test
 
-::: {.callout-warning}
-# Draft
+A new model scores better on the test set. That answers one question: **does it predict held-out past data better?** The question that matters for the product is another: **does it lead to better outcomes for live users?** The first is **offline evaluation**, on stored data. The second is **online evaluation**, with real traffic.
 
-This page is a placeholder: the planned outline, not the article yet.
+The two can disagree. A model can be more accurate and still slower, or recommend items users do not want, or change behaviour in ways the test set cannot show. The metrics themselves, accuracy, precision, recall and the rest, belong to the other pages of [Model evaluation](evaluation-index.qmd); this page is about where and when to measure.
+
+::: {.callout-tip}
+# Everyday example
+
+A new recipe is tasted in the kitchen and judged better. That is the offline test. Whether customers order it again, and whether the kitchen can cook it fast enough at lunchtime, is only known in the restaurant. That is the online test.
 :::
 
-# What this page will cover
+# Offline evaluation
 
-- The offline test that says a new model is better.
-- Online tests: a canary, an A/B experiment, a shadow run.
-- How much traffic a new model gets, and when to roll it back.
+Offline evaluation uses data that was collected before, split so that the test part was not used for training. It is fast, cheap, repeatable, and safe: a bad model harms nobody. Its limits:
+
+- It measures predictions, not actions and their consequences.
+- The past may not look like the present, as on [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+- Leakage makes it too optimistic, as on [Splits & data leakage](../bigdata/splits-and-leakage.qmd).
+- It cannot measure latency under real load, or how users react.
+
+Use offline evaluation to reject weak models quickly, before any user sees them.
+
+# Online evaluation
+
+Online evaluation exposes the model to real users and measures what happens.
+
+| Method | How it works | Risk |
+|---|---|---|
+| Shadow run | The new model receives a copy of live traffic, but its answers are not used | Low: users see only the old model |
+| Canary | A small share of traffic goes to the new model | Limited to that share |
+| A/B test | Users are split at random between old and new, and a metric is compared | Moderate, controlled |
+| Interleaving | For ranking, results of both models are mixed in one list | Low, for rankings |
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    N["New model"] --> OFF["Offline test on held-out data"]
+    OFF --> SH["Shadow run"]
+    SH --> CA["Canary, small share"]
+    CA --> AB["A/B test"]
+    AB --> FULL["Full rollout"]
+    CA -->|"problem"| RB["Roll back"]
+    AB -->|"no gain"| RB
+```
+A shadow run checks that the new model runs, is fast enough, and gives sensible answers. A canary shows problems on a small share of users. An A/B test measures whether the business metric improves.
+
+# How much traffic is enough
+
+A small improvement needs many users to be seen above random noise. If each group is too small, a real gain may look insignificant, and a lucky result may look real. Decide before the test: the metric, the smallest improvement worth having, the number of users, and the duration, which should cover normal weekly patterns. Do not stop as soon as the result looks good.
+
+# Rollout and rollback
+
+Release gradually: offline test, shadow run, canary on a few percent, A/B test, then more traffic. At each step, watch quality, latency and errors, and keep the previous version ready. Define in advance what triggers a rollback, so the decision is not made under pressure.
+
+# Try it: can an A/B test see a 2-point gain?
+
+Offline, the new model improves the success rate from 30% to 32%. The cell simulates A/B tests with different numbers of users per group, and repeats the test with 2,000 users per group 200 times.
+
+::: {.code-unit #ex-ev01-1 data-id="Ex#EV01-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A/B tests and sample size</div>
+<div class="code-unit-tags"><span class="code-unit-tag">A/B test</span> <span class="code-unit-tag">sample size</span> <span class="code-unit-tag">online evaluation</span></div>
+</div>
+
+[Ex#EV01-1](#ex-ev01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Offline says the new model is better. Does an online A/B test have enough users to see it?
+import math, random
+random.seed(2)
+
+def ab(n_per_arm, p_old, p_new):
+    a = sum(random.random() < p_old for _ in range(n_per_arm))
+    b = sum(random.random() < p_new for _ in range(n_per_arm))
+    pa, pb = a / n_per_arm, b / n_per_arm
+    se = math.sqrt(pa * (1 - pa) / n_per_arm + pb * (1 - pb) / n_per_arm)
+    z = (pb - pa) / se if se else 0
+    return pa, pb, z
+
+p_old, p_new = 0.30, 0.32          # click or completion rate: +2 points, the offline gain
+print(f"old model {p_old:.0%}, new model {p_new:.0%}. An A/B test is called significant when |z| > 1.96.\n")
+print(f"{'users per arm':>14}{'old':>8}{'new':>8}{'z':>7}   result")
+for n in [500, 2000, 8000, 30000]:
+    pa, pb, z = ab(n, p_old, p_new)
+    print(f"{n:>14,}{pa:>8.1%}{pb:>8.1%}{z:>7.2f}   {'significant' if abs(z) > 1.96 else 'not significant'}")
+
+wins = sum(abs(ab(2000, p_old, p_new)[2]) > 1.96 for _ in range(200))
+print(f"\nWith 2,000 users per arm, 200 repeated experiments found a significant result {wins} times.")
+```
+:::
+
+With 500 users per group, the test does not see the difference. With more users it does, but with 2,000 users per group the result depends on chance: in this run it was significant, yet across 200 repeated experiments only about half found a significant result. A test that is too small can miss a real improvement. Change the rates, for example to 0.30 and 0.35, and see how the needed size changes.
+
+# Summary
+
+| Idea | In one line | What to do |
+|---|---|---|
+| Offline evaluation | On stored, held-out data | Reject weak models early |
+| Online evaluation | With real users | Measure outcomes and behaviour |
+| Shadow run | Copy of traffic, answers not used | Check speed and sanity safely |
+| Canary | Small share of live traffic | Limit the risk of a new version |
+| A/B test | Random split, compare a metric | Decide on the business metric |
+| Sample size | Small gains need many users | Plan it before the test |
+| Rollback | Return to the previous version | Define the trigger in advance |
+
+# Questions people ask
+
+**Why not trust the offline test?** Because it measures predictions on past data, not what users do, and because the present may differ from the past.
+
+**Is an A/B test always possible?** Not always. Little traffic, rare events or high risk make it hard. Shadow runs, canaries and manual review are then more suitable.
+
+**How long should an A/B test run?** Long enough to reach the planned number of users, and usually at least one or two full weeks, to cover weekday and weekend behaviour.
+
+**What is the difference with monitoring?** Evaluation decides whether a new model is better before and during release. Monitoring watches a model after release, as on [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+
+**Which metric should the A/B test use?** The business metric defined when framing the problem, as on [Problem framing](../foundations/problem-framing.qmd).
 
 # See also
 
-- [Model evaluation](evaluation-index.qmd)
-- [Monitoring and drift](../mlops/monitoring-and-drift.qmd)
-- [System Design](../sysdesign/sysdesign-index.qmd)
+- [Model evaluation](evaluation-index.qmd), the metrics used offline.
+- [Problem framing](../foundations/problem-framing.qmd), defining success.
+- [Monitoring and drift](../mlops/monitoring-and-drift.qmd), after release.
+- [Training versus serving](../mlops/training-versus-serving.qmd), model versions in production.
+- [Splits & data leakage](../bigdata/splits-and-leakage.qmd), honest offline tests.
+- [System Design](../sysdesign/sysdesign-index.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [How to Measure Anything](https://albertprofe.dev/books/howToMeasureAnyThing.html){.external target="_blank"}: book notes on measuring what matters before deciding.
+
+**Elsewhere**
+
+- [scikit-learn: model evaluation](https://scikit-learn.org/stable/modules/model_evaluation.html){.external target="_blank"}: model evaluation metrics in scikit-learn.
+- [Amazon SageMaker shadow tests](https://docs.aws.amazon.com/sagemaker/latest/dg/shadow-tests.html){.external target="_blank"}: shadow tests for comparing model variants on AWS.
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml){.external target="_blank"}: launching and iterating on models.
