@@ -22,10 +22,11 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 08:01 | 269 | 257 | 12 | done +7, pending −7 | 44 / 42 / 2 | After the 7 moved ML system design pages. Reminder: these 7 pages have no images yet |
 | 16 Dec 2026, 08:19 | 270 | 258 | 12 | total +1, done +1: this backlog page, now counted | 44 / 42 / 2 | After the backlog page. Counted with `ml-stats.py`, which counts published `.md` pages. Reminder: the 7 pages have no images yet |
 | 16 Dec 2026, 10:07 | 287 | 257 | 30 | total +17, pending +18, done −1: MLOps skeleton, 17 new Draft pages, and MLOps: Labs becomes a Draft index | 47 / 42 / 5 | MLOps skeleton, shipped 16 Dec 2026. Reminder: the 7 pages have no images yet |
+| 16 Dec 2026, 10:30 | 287 | 260 | 27 | done +3, pending −3: MLOps wave 1, the Foundations chapter | 47 / 42 / 5 | Branch `mlops/wave1-foundations`, not shipped yet. Reminder: the 7 pages have no images yet |
 
 ## Latest count by section
 
-Count of 16 Dec 2026, 10:07, on branch `mlops/skeleton` (7f2d1ac), with `ml-stats.py`.
+Count of 16 Dec 2026, 10:30, on branch `mlops/wave1-foundations` (fd9d0dc), with `ml-stats.py`.
 
 | Section | Total | Done | Pending | Labs | Labs done | Labs pending |
 |---|---|---|---|---|---|---|
@@ -37,11 +38,11 @@ Count of 16 Dec 2026, 10:07, on branch `mlops/skeleton` (7f2d1ac), with `ml-stat
 | LLMs and Transformers | 38 | 32 | 6 | 2 | 2 | 0 |
 | RAG and agents | 15 | 15 | 0 | 0 | 0 | 0 |
 | AI for developers | 34 | 34 | 0 | 9 | 9 | 0 |
-| MLOps | 22 | 4 | 18 | 3 | 0 | 3 |
+| MLOps | 22 | 7 | 15 | 3 | 0 | 3 |
 | System Design | 56 | 52 | 4 | 11 | 9 | 2 |
 | Books | 3 | 3 | 0 | 0 | 0 | 0 |
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
-| **All** | **287** | **257** | **30** | **47** | **42** | **5** |
+| **All** | **287** | **260** | **27** | **47** | **42** | **5** |
 
 Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4.
 
@@ -66,19 +67,19 @@ One row per ship to master, from the System Design skeleton to today. The time i
 
 ## MLOps plan and waves
 
-Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton is on branch `mlops/skeleton`, not shipped yet.
+Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 is on branch `mlops/wave1-foundations`, not shipped yet.
 
 | Step | Contents | Status |
 |---|---|---|
-| Skeleton | 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units | Built on `mlops/skeleton`, waiting for review |
-| Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd) | Planned |
+| Skeleton | 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units | Shipped 16 Dec 2026, 10:23, master 4ef5d12 |
+| Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd); landing note updated | Written on `mlops/wave1-foundations`, waiting for review |
 | Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Planned |
 | Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd) | Planned |
 | Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd) | Planned |
 | Wave 5 | Monitoring and operations: [Retraining and feedback loops](mlops/retraining-and-feedback-loops.qmd), [Model governance, model cards and responsible operations](mlops/model-governance-and-model-cards.qmd), and [Lab#OP05-1](mlops/op05-1.qmd); Resources completed; cross-link pass | Planned |
 | Later | The evolution of MLOps, story article | Later, Albert 16 Dec 2026, 10:05 |
 
-## Drafts still pending (30)
+## Drafts still pending (27)
 
 | Section | Page | Status |
 |---|---|---|
@@ -94,9 +95,6 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 | System Design | [System Design: Labs](sysdesign/labs.qmd) | Draft |
 | System Design | [Lab#SD06-1: Design an ML prediction service end to end](sysdesign/sd06-1.qmd) | Draft, whole-system lab |
 | System Design | [Lab#SD06-2: Design an LLM serving stack](sysdesign/sd06-2.qmd) | Draft, whole-system lab |
-| MLOps | [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd) | Draft, skeleton |
-| MLOps | [Structuring ML code](mlops/structuring-ml-code.qmd) | Draft, skeleton |
-| MLOps | [Reproducibility](mlops/reproducibility.qmd) | Draft, skeleton |
 | MLOps | [Experiment tracking](mlops/experiment-tracking.qmd) | Draft, skeleton |
 | MLOps | [Versioning data, code and models](mlops/versioning-data-code-models.qmd) | Draft, skeleton |
 | MLOps | [Model registry](mlops/model-registry.qmd) | Draft, skeleton |
