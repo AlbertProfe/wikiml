@@ -22,11 +22,12 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 08:01 | 269 | 257 | 12 | done +7, pending −7 | 44 / 42 / 2 | After the 7 moved ML system design pages. Reminder: these 7 pages have no images yet |
 | 16 Dec 2026, 08:19 | 270 | 258 | 12 | total +1, done +1: this backlog page, now counted | 44 / 42 / 2 | After the backlog page. Counted with `ml-stats.py`, which counts published `.md` pages. Reminder: the 7 pages have no images yet |
 | 16 Dec 2026, 10:07 | 287 | 257 | 30 | total +17, pending +18, done −1: MLOps skeleton, 17 new Draft pages, and MLOps: Labs becomes a Draft index | 47 / 42 / 5 | MLOps skeleton, shipped 16 Dec 2026. Reminder: the 7 pages have no images yet |
-| 16 Dec 2026, 10:30 | 287 | 260 | 27 | done +3, pending −3: MLOps wave 1, the Foundations chapter | 47 / 42 / 5 | Branch `mlops/wave1-foundations`, not shipped yet. Reminder: the 7 pages have no images yet |
+| 16 Dec 2026, 10:30 | 287 | 260 | 27 | done +3, pending −3: MLOps wave 1, the Foundations chapter | 47 / 42 / 5 | MLOps wave 1, shipped 16 Dec 2026 with the images for 5 moved pages. Reminder: 2 pages still have no images |
+| 16 Dec 2026, 10:46 | 287 | 260 | 27 | no change: ship of MLOps wave 1 and images for 5 moved pages | 47 / 42 / 5 | Ship of 16 Dec 2026, 10:44. Images 845. Reminder: 2 pages still have no images, Online and offline evaluation and LLM and RAG serving |
 
 ## Latest count by section
 
-Count of 16 Dec 2026, 10:30, on branch `mlops/wave1-foundations` (fd9d0dc), with `ml-stats.py`.
+Count of 16 Dec 2026, 10:30, on `master` after MLOps wave 1 and the images for 5 moved pages, with `ml-stats.py`.
 
 | Section | Total | Done | Pending | Labs | Labs done | Labs pending |
 |---|---|---|---|---|---|---|
@@ -44,7 +45,7 @@ Count of 16 Dec 2026, 10:30, on branch `mlops/wave1-foundations` (fd9d0dc), with
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **260** | **27** | **47** | **42** | **5** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. On branch `images/moved-pages` (not shipped yet), images are 843 (webp 419).
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421).
 
 # Ship log
 
@@ -62,17 +63,18 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 08:01 | [3cb936d](https://github.com/AlbertProfe/wikiml/commit/3cb936d){.external target="_blank"} | The 7 moved ML system design pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift, Online and offline evaluation, LLM and RAG serving | 257 | 12 |
 | 16 Dec 2026, 08:19 | [9e2871d](https://github.com/AlbertProfe/wikiml/commit/9e2871d){.external target="_blank"} | The backlog page `BACKLOG.md` at the root, with a small Backlog link in the Home footer; not in the sidebar | 257 | 12 |
 | 16 Dec 2026, 10:15 | [4ef5d12](https://github.com/AlbertProfe/wikiml/commit/4ef5d12){.external target="_blank"} | MLOps skeleton: 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units (Ex#OP04-1, Ex#OP05-1); Home MLOps card "20 pages · skeleton" | 257 | 30 |
+| 16 Dec 2026, 10:44 | this ship | MLOps wave 1, Foundations: What is MLOps and the ML life cycle (with Albert's life cycle image), Structuring ML code (with Brij Kishore Pandey's project structure image), Reproducibility; and images for 5 of the 7 moved pages: Problem framing, Data pipelines for ML, Feature stores, Training versus serving, Monitoring and drift | 260 | 27 |
 
 # Pending
 
 ## MLOps plan and waves
 
-Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 is on branch `mlops/wave1-foundations`, not shipped yet.
+Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:05. The skeleton was shipped on 16 Dec 2026, 10:23. Wave 1 was shipped on 16 Dec 2026.
 
 | Step | Contents | Status |
 |---|---|---|
 | Skeleton | 14 Draft articles and 3 Draft labs in five chapters; landing, Labs, Resources and sidebar regrouped; example ids renumbered to chapter units | Shipped 16 Dec 2026, 10:23, master 4ef5d12 |
-| Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd); landing note updated | Written on `mlops/wave1-foundations`, waiting for review |
+| Wave 1 | Foundations: [What is MLOps and the ML life cycle](mlops/what-is-mlops.qmd), [Structuring ML code](mlops/structuring-ml-code.qmd), [Reproducibility](mlops/reproducibility.qmd); landing note updated | Shipped 16 Dec 2026 |
 | Wave 2 | Experiments and versioning: [Experiment tracking](mlops/experiment-tracking.qmd), [Versioning data, code and models](mlops/versioning-data-code-models.qmd), [Model registry](mlops/model-registry.qmd), and [Lab#OP02-1](mlops/op02-1.qmd) | Planned |
 | Wave 3 | Pipelines and automation: [ML pipelines and orchestration](mlops/ml-pipelines-and-orchestration.qmd), [CI/CD/CT for machine learning](mlops/ci-cd-ct.qmd), [Testing ML systems](mlops/testing-ml-systems.qmd), and [Lab#OP03-1](mlops/op03-1.qmd) | Planned |
 | Wave 4 | Serving and deployment: [Packaging and containers for models](mlops/packaging-and-containers.qmd), [Deployment strategies](mlops/deployment-strategies.qmd), [Model serving on AWS](mlops/model-serving-on-aws.qmd) | Planned |
@@ -113,7 +115,7 @@ Plan: `MLOPS-PLAN.md` in the team notes, answered by Albert on 16 Dec 2026, 10:0
 
 ## Pages with no images (2)
 
-These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (branch `images/moved-pages`, not shipped yet); two still have none.
+These pages were shipped on 16 Dec 2026 without images. Albert asked to be reminded. On 16 Dec 2026, 10:25, Albert sent images for five of them (shipped on 16 Dec 2026); two still have none.
 
 | Section | Page | Status |
 |---|---|---|
@@ -154,7 +156,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 
 | Reminder | Since | Shown |
 |---|---|---|
-| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images on branch `images/moved-pages`) | 16 Dec 2026, 07:57 | On every stats pages count |
+| 2 of the 7 moved ML system design pages still have no images: Online and offline evaluation, LLM and RAG serving (the other 5 got images, shipped 16 Dec 2026) | 16 Dec 2026, 07:57 | On every stats pages count |
 
 # To archive
 
