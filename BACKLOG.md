@@ -53,7 +53,7 @@ Count of 16 Dec 2026, 12:03, on branch `mlops/wave4-serving` (185622a), with `ml
 | Not in the sidebar (Home, 404, this backlog, two LLM pointer pages) | 5 | 5 | 0 | 0 | 0 | 0 |
 | **All** | **287** | **271** | **16** | **47** | **44** | **3** |
 
-Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432). With the heroes on Online and offline evaluation and LLM and RAG serving, images are 858 (webp 434). With the image fixes of 16 Dec 2026, 13:29, on branch `mlops/image-fixes`, images are 861 (webp 437): the Reproducibility hero, plus the kept originals of the two cropped images. With the 2 hero cards from Albert for the wave 5 articles, images are 863 (webp 439).
+Other files, not pages: images 836, downloads 25 (html 11, pdf 5, mp4 5, ipynb 3, db 1), code 385 (py 204, txt 179, json 1, lua 1), site config 9, other 4. With MLOps wave 1 and the images for 5 moved pages, images are 845 (webp 421). With MLOps wave 2, images are 847 (webp 423). With the MLOps wave 3 images from albertprofe.dev, images are 851 (webp 427). With the MLOps wave 4 image from albertprofe.dev, images are 852 (webp 428). With the 4 images Albert sent for the wave 4 branch, images are 856 (webp 432). With the heroes on Online and offline evaluation and LLM and RAG serving, images are 858 (webp 434). With the image fixes of 16 Dec 2026, 13:29, on branch `mlops/image-fixes`, images are 861 (webp 437): the Reproducibility hero, plus the kept originals of the two cropped images. With the 2 hero cards from Albert for the wave 5 articles, images are 863 (webp 439). With Albert's Monitoring and drift card, images are 864 (webp 440).
 
 # Ship log
 
@@ -130,7 +130,7 @@ These pages were shipped on 16 Dec 2026 without images. Albert asked to be remin
 | Data | [Data pipelines for ML](bigdata/ml-data-pipelines.qmd) | Hero: production ML pipeline, from JFrog |
 | Data | [Feature stores](bigdata/feature-stores.qmd) | Hero: offline and online architecture; body: Feast streaming feature views, both from The Data Lakehouse Hub |
 | MLOps | [Training versus serving](mlops/training-versus-serving.qmd) | Hero: MLOps 101 key components; body: feature engineering patterns, both from AI in Practice |
-| MLOps | [Monitoring and drift](mlops/monitoring-and-drift.qmd) | Hero: MLOps 101 training-serving skew, from AI in Practice |
+| MLOps | [Monitoring and drift](mlops/monitoring-and-drift.qmd) | Hero: Albert Profe's Monitoring and drift card (branch `mlops/image-fixes`, preview, not shipped); the MLOps 101 training-serving skew infographic from AI in Practice moved into the body, after What can go wrong |
 
 ## Articles with no labs (7)
 
