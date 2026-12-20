@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Images — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Images Inventory</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+
+    <div class="filters-bar">
+      <input type="search" id="q" placeholder="Search path or referencing page…">
+      <select id="f-format"><option value="">All formats</option></select>
+      <select id="f-flag">
+        <option value="">All images</option>
+        <option value="orphan">Orphans only</option>
+        <option value="oversized">Oversized (&gt;400 KB)</option>
+        <option value="hero">Hero images</option>
+        <option value="non-webp">Non-WebP</option>
+      </select>
+      <span class="count-pill" id="count-pill">—</span>
+    </div>
+
+    <div id="err-slot"></div>
+    <div class="panel">
+      <div class="table-wrap">
+        <table id="images-table">
+          <thead>
+            <tr>
+              <th data-sort="path">Path</th>
+              <th data-sort="format">Format</th>
+              <th data-sort="kb" data-dir="desc" class="num">Size</th>
+              <th data-sort="width" data-dir="desc" class="num">Dimensions</th>
+              <th data-sort="used_by" data-dir="desc">Used by</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+  <script>
+    Audit.renderNav("images");
+    const params = new URLSearchParams(window.location.search);
+    const qEl = document.getElementById("q");
+    const fmtEl = document.getElementById("f-format");
+    const flagEl = document.getElementById("f-flag");
+    const tbody = document.getElementById("tbody");
+    const countPill = document.getElementById("count-pill");
+
+    let allImages = [];
+    let siteBase = "https://ml.albertprofe.dev";
+    let sortKey = "kb";
+    let sortDir = "desc";
+
+    function render() {
+      const q = qEl.value.trim().toLowerCase();
+      const fmt = fmtEl.value;
+      const fl = flagEl.value;
+
+      let rows = allImages.filter(im => {
+        if (fmt && im.format !== fmt) return false;
+        if (fl === "orphan" && !im.is_orphan) return false;
+        if (fl === "oversized" && !im.is_oversized) return false;
+        if (fl === "hero" && !im.is_hero) return false;
+        if (fl === "non-webp" && im.format === "webp") return false;
+        if (q) {
+          const hay = (im.path + " " + im.used_by.join(" ")).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      rows.sort((a, b) => {
+        let va = sortKey === "used_by" ? a.used_by.length : (a[sortKey] ?? -1);
+        let vb = sortKey === "used_by" ? b.used_by.length : (b[sortKey] ?? -1);
+        let cmp = (typeof va === "number" && typeof vb === "number")
+          ? va - vb
+          : String(va).localeCompare(String(vb));
+        return sortDir === "asc" ? cmp : -cmp;
+      });
+
+      const totalMB = (rows.reduce((acc, x) => acc + x.kb, 0) / 1024).toFixed(2);
+      countPill.textContent = rows.length + " images · " + totalMB + " MB";
+      const esc = Audit.esc;
+
+      tbody.innerHTML = rows.map(im => {
+        const dims = (im.width && im.height) ? im.width + "×" + im.height : "—";
+        const usedHtml = im.used_by.length
+          ? im.used_by.map(p => {
+              if (p.endsWith(".qmd") || p.endsWith(".md")) {
+                const href = siteBase + "/" + p.replace(/\.(qmd|md)$/, ".html");
+                return '<a class="mono" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(p) + '</a>';
+              }
+              return '<span class="mono muted">' + esc(p) + '</span>';
+            }).join("<br>")
+          : '<span class="badge badge-warn">orphan</span>';
+
+        const badges = [];
+        if (im.is_hero) badges.push('<span class="badge badge-ok">hero</span>');
+        if (im.is_oversized) badges.push('<span class="badge badge-err">&gt;400 KB</span>');
+        if (im.is_orphan) badges.push('<span class="badge badge-warn">orphan</span>');
+
+        return '<tr>' +
+          '<td class="mono"><a href="' + esc(siteBase + "/" + im.path) + '" target="_blank" rel="noopener">' + esc(im.path) + '</a></td>' +
+          '<td><span class="badge badge-neutral">' + esc(im.format) + '</span></td>' +
+          '<td class="num">' + Audit.fmtKB(im.kb) + '</td>' +
+          '<td class="num mono muted">' + dims + '</td>' +
+          '<td>' + usedHtml + '</td>' +
+          '<td>' + (badges.join(" ") || '<span class="muted">—</span>') + '</td>' +
+        '</tr>';
+      }).join("") || '<tr><td colspan="6" class="muted">No matching images.</td></tr>';
+    }
+
+    Audit.bindSortableTable(document.getElementById("images-table"), (k, d) => {
+      sortKey = k; sortDir = d; render();
+    });
+    [qEl, fmtEl, flagEl].forEach(el => el.addEventListener("input", render));
+
+    Audit.loadInventory().then(inv => {
+      allImages = inv.images;
+      siteBase = inv.site_base_url || siteBase;
+      const s = inv.summary;
+      document.getElementById("meta-line").textContent =
+        s.images_total + " images · " + s.images_total_mb + " MB · " + s.orphan_images_count + " orphan · " + s.oversized_images_count + " >400 KB";
+      const fmts = [...new Set(allImages.map(i => i.format))].sort();
+      fmts.forEach(f => {
+        const opt = document.createElement("option");
+        opt.value = f;
+        opt.textContent = f;
+        fmtEl.appendChild(opt);
+      });
+      if (params.get("flag")) flagEl.value = params.get("flag");
+      if (params.get("format")) fmtEl.value = params.get("format");
+      if (params.get("q")) qEl.value = params.get("q");
+      render();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>

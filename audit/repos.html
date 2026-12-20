@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>GitHub Repos — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header"><div><h1>GitHub Repos</h1><div class="page-meta" id="meta-line">Loading…</div></div></div>
+    <section class="kpi-grid" id="kpis"></section>
+    <div class="filters-bar">
+      <input type="search" id="q" placeholder="Search repo, owner, page…">
+      <select id="f-owner"><option value="">All repos</option><option value="ap">AlbertProfe/*</option><option value="ext">External</option></select>
+      <select id="f-domain"><option value="">All domains</option></select>
+      <select id="f-type"><option value="">Any page type</option><option value="lab">Referenced in labs</option><option value="article">Referenced in articles</option><option value="resources">Referenced in resources</option><option value="index">Referenced in indexes</option></select>
+      <span class="count-pill" id="count-pill">—</span>
+    </div>
+    <div id="err-slot"></div>
+    <div class="panel"><div class="table-wrap"><table id="repos-table">
+      <thead><tr>
+        <th data-sort="repo">Repo</th><th data-sort="owner_kind">Owner</th><th data-sort="domains">Domains</th>
+        <th data-sort="labs_count" data-dir="desc" class="num">Labs</th><th data-sort="articles_count" data-dir="desc" class="num">Articles</th>
+        <th data-sort="ref_count" data-dir="desc" class="num">Refs</th><th>Referencing pages</th>
+      </tr></thead><tbody id="tbody"></tbody></table></div></div>
+    <footer class="footer-note"><span id="self-note"></span><span>Repos are extracted from every github.com URL in page sources and _quarto.yml.</span></footer>
+  </main>
+  <script>
+    Audit.renderNav("repos");
+    const params = new URLSearchParams(window.location.search);
+    const qEl = document.getElementById("q"), ownEl = document.getElementById("f-owner"), domEl = document.getElementById("f-domain"), typeEl = document.getElementById("f-type");
+    let all = [], sortKey = "ref_count", sortDir = "desc";
+    function val(r, k) { if (k === "domains") return r.domains.join(", "); if (k === "owner_kind") return r.is_albertprofe ? "0" : "1"; return r[k]; }
+    function render() {
+      const esc = Audit.esc, q = qEl.value.trim().toLowerCase();
+      let rows = all.filter(r => {
+        if (ownEl.value === "ap" && !r.is_albertprofe) return false;
+        if (ownEl.value === "ext" && r.is_albertprofe) return false;
+        if (domEl.value && !r.domains.includes(domEl.value)) return false;
+        if (typeEl.value && !r.pages.some(p => p.type === typeEl.value)) return false;
+        if (q && !(r.repo + " " + r.pages.map(p => p.title + " " + p.path).join(" ")).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      rows.sort((a, b) => { const va = val(a, sortKey), vb = val(b, sortKey); const c = typeof va === "number" ? va - vb : String(va).localeCompare(String(vb)); return sortDir === "asc" ? c : -c; });
+      document.getElementById("count-pill").textContent = rows.length + " of " + all.length + " repos";
+      document.getElementById("tbody").innerHTML = rows.map(r => {
+        const pages = r.pages.map(p => '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.title) + '</a> <span class="badge badge-neutral">' + esc(p.type) + '</span>').join("<br>");
+        const cfg = r.config_files.length ? '<span class="sub-path">' + esc(r.config_files.join(", ")) + '</span>' : "";
+        return '<tr>' +
+          '<td><a class="mono" href="' + esc(r.url) + '" target="_blank" rel="noopener"><strong>' + esc(r.repo) + '</strong></a>' + (r.is_self ? ' <span class="badge badge-ok">this site</span>' : '') + '</td>' +
+          '<td>' + (r.is_albertprofe ? '<span class="badge badge-ok">AlbertProfe</span>' : '<span class="badge badge-neutral">External</span>') + '</td>' +
+          '<td>' + esc(r.domains.join(", ") || "—") + '</td>' +
+          '<td class="num">' + r.labs_count + '</td><td class="num">' + r.articles_count + '</td><td class="num">' + r.ref_count + '</td>' +
+          '<td>' + (r.pages.length > 2 ? '<details><summary>' + r.pages.length + ' pages</summary>' + pages + '</details>' : pages) + cfg + '</td>' +
+        '</tr>';
+      }).join("") || '<tr><td colspan="7" class="muted">No matching repos.</td></tr>';
+    }
+    Audit.bindSortableTable(document.getElementById("repos-table"), (k, d) => { sortKey = k; sortDir = d; render(); });
+    [qEl, ownEl, domEl, typeEl].forEach(el => el.addEventListener("input", render));
+    Audit.loadInventory().then(inv => {
+      all = inv.github_repos || [];
+      const s = inv.summary, esc = Audit.esc;
+      document.getElementById("meta-line").textContent = s.github_repos_total + " unique repos across " + s.pages_with_repos + " pages · generated " + inv.generated_at;
+      const k = [["Unique repos", s.github_repos_total], ["AlbertProfe/*", s.albertprofe_repos_total], ["External", s.external_repos_total], ["Domains with repos", s.domains_with_repos]];
+      document.getElementById("kpis").innerHTML = k.map(x => '<div class="kpi-card"><div class="kpi-label">' + esc(x[0]) + '</div><div class="kpi-value">' + x[1] + '</div></div>').join("");
+      document.getElementById("self-note").innerHTML = 'Site repo: <a href="' + esc(inv.site.url) + '" target="_blank" rel="noopener">' + esc(inv.site.repo) + '</a>';
+      [...new Set(all.flatMap(r => r.domains))].sort().forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; domEl.appendChild(o); });
+      if (params.get("domain")) domEl.value = params.get("domain");
+      if (params.get("owner")) ownEl.value = params.get("owner");
+      if (params.get("type")) typeEl.value = params.get("type");
+      render();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>

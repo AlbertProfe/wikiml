@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Articles — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Articles &amp; Pages</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+
+    <div class="filters-bar">
+      <input type="search" id="q" placeholder="Search title, path, section…">
+      <select id="f-domain"><option value="">All domains</option></select>
+      <select id="f-type">
+        <option value="">All types</option>
+        <option value="article">article</option>
+        <option value="lab">lab</option>
+        <option value="index">index</option>
+        <option value="resources">resources</option>
+        <option value="other">other</option>
+      </select>
+      <select id="f-status">
+        <option value="">All statuses</option>
+        <option value="done">done</option>
+        <option value="draft">draft</option>
+      </select>
+      <select id="f-flag">
+        <option value="">All health flags</option>
+        <option value="no-hero">Missing hero (done art/lab)</option>
+        <option value="no-cells">0 code cells (done art/lab)</option>
+        <option value="mermaid-warn">Mermaid warnings</option>
+        <option value="broken-links">Broken internal links</option>
+        <option value="has-mermaid">Has Mermaid</option>
+        <option value="has-html">Has HTML diagrams</option>
+        <option value="has-repo">Has GH repo</option>
+        <option value="has-ap-repo">Has AlbertProfe repo</option>
+      </select>
+      <span class="count-pill" id="count-pill">—</span>
+    </div>
+
+    <div id="err-slot"></div>
+    <div class="panel">
+      <div class="table-wrap">
+        <table id="articles-table">
+          <thead>
+            <tr>
+              <th data-sort="title">Title &amp; Path</th>
+              <th data-sort="domain">Domain</th>
+              <th data-sort="type">Type</th>
+              <th data-sort="status">Status</th>
+              <th data-sort="word_count" data-dir="desc" class="num">Words / KB</th>
+              <th data-sort="hero" data-dir="desc">Hero</th>
+              <th data-sort="images" data-dir="desc" class="num">Images</th>
+              <th data-sort="html" data-dir="desc" class="num">HTML</th>
+              <th data-sort="mermaids" data-dir="desc" class="num">Mermaids</th>
+              <th data-sort="cells" data-dir="desc" class="num">Cells</th>
+              <th data-sort="repos" data-dir="desc">GH Repos</th>
+              <th data-sort="last_modified" data-dir="desc">Updated</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+  <script>
+    Audit.renderNav("articles");
+    const params = new URLSearchParams(window.location.search);
+    const qEl = document.getElementById("q");
+    const domEl = document.getElementById("f-domain");
+    const typeEl = document.getElementById("f-type");
+    const statusEl = document.getElementById("f-status");
+    const flagEl = document.getElementById("f-flag");
+    const tbody = document.getElementById("tbody");
+    const countPill = document.getElementById("count-pill");
+
+    let allArticles = [];
+    let sortKey = "domain";
+    let sortDir = "asc";
+
+    function matchesFlag(a, flag) {
+      if (!flag) return true;
+      if (flag === "no-hero") return a.status === "done" && (a.type === "article" || a.type === "lab") && !a.hero;
+      if (flag === "no-cells") return a.status === "done" && (a.type === "article" || a.type === "lab") && a.code_cells.count === 0;
+      if (flag === "mermaid-warn") return a.mermaids.warnings_count > 0;
+      if (flag === "broken-links") return a.broken_links.length > 0;
+      if (flag === "has-mermaid") return a.mermaids.count > 0;
+      if (flag === "has-html") return a.html_diagrams.count > 0;
+      if (flag === "has-repo") return a.github_repo_count > 0;
+      if (flag === "has-ap-repo") return a.albertprofe_repos.length > 0;
+      return true;
+    }
+
+    function sortVal(a, key) {
+      if (key === "hero") return a.hero ? a.hero.kb : -1;
+      if (key === "images") return a.images.count;
+      if (key === "html") return a.html_diagrams.count;
+      if (key === "mermaids") return a.mermaids.count;
+      if (key === "cells") return a.code_cells.count;
+      if (key === "repos") return a.github_repo_count;
+      return a[key] ?? "";
+    }
+
+    function render() {
+      const q = qEl.value.trim().toLowerCase();
+      const dom = domEl.value;
+      const typ = typeEl.value;
+      const st = statusEl.value;
+      const fl = flagEl.value;
+
+      let rows = allArticles.filter(a => {
+        if (dom && a.domain !== dom) return false;
+        if (typ && a.type !== typ) return false;
+        if (st && a.status !== st) return false;
+        if (!matchesFlag(a, fl)) return false;
+        if (q) {
+          const hay = (a.title + " " + a.path + " " + a.section + " " + a.domain + " " + a.github_repos.join(" ") + " " + a.code_cells.ids.join(" ")).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      rows.sort((a, b) => {
+        const va = sortVal(a, sortKey);
+        const vb = sortVal(b, sortKey);
+        let cmp = (typeof va === "number" && typeof vb === "number")
+          ? va - vb
+          : String(va).localeCompare(String(vb));
+        return sortDir === "asc" ? cmp : -cmp;
+      });
+
+      countPill.textContent = rows.length + " of " + allArticles.length + " pages";
+      const esc = Audit.esc;
+
+      tbody.innerHTML = rows.map(a => {
+        const statusBadge = a.status === "done"
+          ? '<span class="badge badge-ok">done</span>'
+          : '<span class="badge badge-warn">draft</span>';
+        const heroHtml = a.hero
+          ? '<span class="badge badge-ok">yes</span> <span class="muted mono">' + a.hero.kb + ' KB</span>'
+          : '<span class="muted">—</span>';
+        const imgHtml = a.images.count
+          ? a.images.count + ' <span class="muted">(' + Audit.fmtKB(a.images.total_kb) + ')</span>'
+          : '<span class="muted">0</span>';
+        const mermHtml = a.mermaids.count
+          ? a.mermaids.count + (a.mermaids.warnings_count ? ' <span class="badge badge-warn">' + a.mermaids.warnings_count + 'w</span>' : '')
+          : '<span class="muted">0</span>';
+        const brokenHtml = a.broken_links.length
+          ? ' <span class="badge badge-err" title="' + esc(a.broken_links.join(", ")) + '">' + a.broken_links.length + ' broken</span>'
+          : '';
+        return '<tr>' +
+          '<td><a href="' + esc(a.url) + '" target="_blank" rel="noopener"><strong>' + esc(a.title) + '</strong></a>' + brokenHtml +
+            '<span class="sub-path">' + esc(a.path) + (a.section ? ' · ' + esc(a.section) : '') + '</span></td>' +
+          '<td>' + esc(a.domain) + '</td>' +
+          '<td><span class="badge badge-neutral">' + esc(a.type) + '</span></td>' +
+          '<td>' + statusBadge + '</td>' +
+          '<td class="num">' + Audit.fmtNum(a.word_count) + '<span class="sub-path">' + (a.size_bytes / 1024).toFixed(1) + ' KB</span></td>' +
+          '<td>' + heroHtml + '</td>' +
+          '<td class="num">' + imgHtml + '</td>' +
+          '<td class="num">' + (a.html_diagrams.count || '<span class="muted">0</span>') + '</td>' +
+          '<td class="num">' + mermHtml + '</td>' +
+          '<td class="num" title="' + esc(a.code_cells.ids.join(", ")) + '">' + (a.code_cells.count || '<span class="muted">0</span>') + (a.lab_id ? '<span class="sub-path">' + esc(a.lab_id) + '</span>' : '') + '</td>' +
+          '<td><div class="chips">' + (a.github_repos.map(r => '<a class="chip' + (r.toLowerCase().startsWith("albertprofe/") ? ' ap' : '') + '" href="https://github.com/' + esc(r) + '" target="_blank" rel="noopener">' + esc(r) + '</a>').join("") || '<span class="muted">—</span>') + '</div></td>' +
+          '<td class="mono muted" style="white-space:nowrap">' + esc(a.last_modified || "—") + '</td>' +
+        '</tr>';
+      }).join("") || '<tr><td colspan="12" class="muted">No matching pages.</td></tr>';
+    }
+
+    Audit.bindSortableTable(document.getElementById("articles-table"), (k, d) => {
+      sortKey = k; sortDir = d; render();
+    });
+    [qEl, domEl, typeEl, statusEl, flagEl].forEach(el => el.addEventListener("input", render));
+
+    Audit.loadInventory().then(inv => {
+      allArticles = inv.articles;
+      document.getElementById("meta-line").textContent =
+        inv.summary.pages_total + " pages · generated " + inv.generated_at;
+      inv.by_domain.forEach(d => {
+        const opt = document.createElement("option");
+        opt.value = d.domain;
+        opt.textContent = d.domain + " (" + d.total + ")";
+        domEl.appendChild(opt);
+      });
+      if (params.get("domain")) domEl.value = params.get("domain");
+      if (params.get("type")) typeEl.value = params.get("type");
+      if (params.get("status")) statusEl.value = params.get("status");
+      if (params.get("flag")) flagEl.value = params.get("flag");
+      if (params.get("q")) qEl.value = params.get("q");
+      render();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>
