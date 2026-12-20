@@ -36,7 +36,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 16 Dec 2026, 14:22 | 287 | 273 | 14 | no change in pages: ship of the new Model serving on AWS hero | 47 / 44 / 3 | Ship of 16 Dec 2026, 14:21. Images 866 (webp 442). Reminder: every moved page now has an image |
 | 16 Dec 2026, 18:52 | 287 | 273 | 14 | no change in pages: ship of four new MLOps heroes by Albert | 47 / 44 / 3 | Ship of 16 Dec 2026, 18:51. Images 870 (webp 446). Reminder: every moved page now has an image |
 | 16 Dec 2026, 21:07 | 287 | 273 | 14 | no change in pages: ship of the new Structuring ML code hero by Albert | 47 / 44 / 3 | Ship of 16 Dec 2026, 21:06. Images 871 (webp 447). Reminder: every moved page now has an image |
-| 20 Dec 2026, 10:20 | 287 | 273 | 14 | no change in pages: ship of five new MLOps heroes by Albert | 47 / 44 / 3 | Ship of 20 Dec 2026, 10:20. Images 876 (webp 452). Reminder: every moved page now has an image |
+| 20 Dec 2026, 10:21 | 287 | 273 | 14 | no change in pages: ship of five new MLOps heroes by Albert | 47 / 44 / 3 | Ship of 20 Dec 2026, 10:21. Images 876 (webp 452). Reminder: every moved page now has an image |
 
 ## Latest count by section
 
@@ -84,7 +84,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 16 Dec 2026, 14:21 | [81dc8f6](https://github.com/AlbertProfe/wikiml/commit/81dc8f6){.external target="_blank"} | Model serving on AWS: new SageMaker deploy workflow hero; old image kept, unreferenced | 273 | 14 |
 | 16 Dec 2026, 18:51 | [e41b4d4](https://github.com/AlbertProfe/wikiml/commit/e41b4d4){.external target="_blank"} | Four new MLOps heroes by Albert: Training versus serving, Packaging and containers for models, Deployment strategies, and Experiment tracking; the old heroes moved into the body at 70% (Experiment tracking had no image before) | 273 | 14 |
 | 16 Dec 2026, 21:06 | [1079741](https://github.com/AlbertProfe/wikiml/commit/1079741){.external target="_blank"} | New hero on Structuring ML code by Albert; the page had no hero, and its body image stays where it is | 273 | 14 |
-| 20 Dec 2026, 10:20 | this ship | Five new MLOps heroes by Albert: Training versus serving, Versioning data, code and models, Model registry, CI/CD/CT for machine learning, and ML pipelines and orchestration; the previous heroes moved into the body at 70% | 273 | 14 |
+| 20 Dec 2026, 10:21 | [2b2bd56](https://github.com/AlbertProfe/wikiml/commit/2b2bd56){.external target="_blank"} | Five new MLOps heroes by Albert: Training versus serving, Versioning data, code and models, Model registry, CI/CD/CT for machine learning, and ML pipelines and orchestration; the previous heroes moved into the body at 70% | 273 | 14 |
 
 # Pending
 
