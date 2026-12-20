@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Ships & Growth — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Ship History &amp; Site Growth</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+
+    <div id="err-slot"></div>
+
+    <h2 class="section-title">Site growth over time (Done vs. Total pages)</h2>
+    <div class="panel">
+      <div class="chart-wrap" id="growth-chart"></div>
+    </div>
+
+    <h2 class="section-title">Ship log</h2>
+    <div class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date (Europe/Madrid)</th>
+              <th>Commit</th>
+              <th>Summary</th>
+              <th class="num">Done</th>
+              <th class="num">Pending</th>
+            </tr>
+          </thead>
+          <tbody id="ships-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <footer class="footer-note">
+      <span>Pre-audit backlog archived intact at <a id="archive-link" href="https://github.com/AlbertProfe/wikiml/blob/master/_archive/BACKLOG-2026-12.md" target="_blank" rel="noopener"><code>_archive/BACKLOG-2026-12.md</code></a>.</span>
+      <span>Append new ships with <code>python3 tools/build-audit.py --append-ship</code>.</span>
+    </footer>
+  </main>
+  <script>
+    Audit.renderNav("ships");
+
+    function renderGrowthChart(stats) {
+      const wrap = document.getElementById("growth-chart");
+      if (!stats || stats.length < 2) {
+        wrap.innerHTML = '<div class="muted">Not enough stats points to draw chart.</div>';
+        return;
+      }
+      const W = 900, H = 260;
+      const pad = { top: 20, right: 24, bottom: 42, left: 48 };
+      const cw = W - pad.left - pad.right;
+      const ch = H - pad.top - pad.bottom;
+
+      const maxY = Math.ceil(Math.max(...stats.map(s => s.total)) / 20) * 20;
+      const minY = Math.floor(Math.min(...stats.map(s => s.done)) / 20) * 20;
+      const ySpan = Math.max(1, maxY - minY);
+
+      const x = i => pad.left + (i / (stats.length - 1)) * cw;
+      const y = v => pad.top + ch - ((v - minY) / ySpan) * ch;
+
+      const totalPts = stats.map((s, i) => x(i).toFixed(1) + "," + y(s.total).toFixed(1)).join(" ");
+      const donePts = stats.map((s, i) => x(i).toFixed(1) + "," + y(s.done).toFixed(1)).join(" ");
+      const areaPts = pad.left + "," + (pad.top + ch) + " " + donePts + " " + (pad.left + cw) + "," + (pad.top + ch);
+
+      const yTicks = [minY, Math.round(minY + ySpan / 2), maxY];
+      const gridLines = yTicks.map(v => {
+        const yy = y(v).toFixed(1);
+        return '<line x1="' + pad.left + '" y1="' + yy + '" x2="' + (W - pad.right) + '" y2="' + yy + '" stroke="var(--border)" stroke-dasharray="3 3" />' +
+               '<text x="' + (pad.left - 8) + '" y="' + (Number(yy) + 4) + '" text-anchor="end" fill="var(--muted)" font-size="11">' + v + '</text>';
+      }).join("");
+
+      const xIndices = [0, Math.floor(stats.length / 2), stats.length - 1];
+      const xLabels = xIndices.map(i => {
+        const label = (stats[i].date || "").split(",")[0];
+        return '<text x="' + x(i).toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" fill="var(--muted)" font-size="11">' + Audit.esc(label) + '</text>';
+      }).join("");
+
+      const last = stats[stats.length - 1];
+      wrap.innerHTML =
+        '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Site growth chart: total vs done pages">' +
+          gridLines +
+          '<polygon points="' + areaPts + '" fill="var(--ok-bg)" />' +
+          '<polyline points="' + totalPts + '" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-dasharray="5 3" />' +
+          '<polyline points="' + donePts + '" fill="none" stroke="var(--accent-2)" stroke-width="2.8" />' +
+          '<circle cx="' + x(stats.length - 1).toFixed(1) + '" cy="' + y(last.total).toFixed(1) + '" r="4" fill="var(--accent)" />' +
+          '<circle cx="' + x(stats.length - 1).toFixed(1) + '" cy="' + y(last.done).toFixed(1) + '" r="4.5" fill="var(--accent-2)" />' +
+          xLabels +
+          '<g transform="translate(' + (pad.left + 10) + ',' + (pad.top + 8) + ')" font-size="12">' +
+            '<line x1="0" y1="0" x2="18" y2="0" stroke="var(--accent-2)" stroke-width="2.8" />' +
+            '<text x="24" y="4" fill="var(--text)">Done (' + last.done + ')</text>' +
+            '<line x1="115" y1="0" x2="133" y2="0" stroke="var(--accent)" stroke-width="2.2" stroke-dasharray="5 3" />' +
+            '<text x="139" y="4" fill="var(--text)">Total (' + last.total + ')</text>' +
+          '</g>' +
+        '</svg>';
+    }
+
+    Audit.loadShipLog().then(data => {
+      const ships = (data.ships || []).slice().reverse();
+      const stats = data.stats_history || [];
+      document.getElementById("meta-line").textContent =
+        ships.length + " recorded ships · " + stats.length + " stats snapshots (seeded from _archive/BACKLOG-2026-12.md)";
+      if (data.archive_url) {
+        document.getElementById("archive-link").href = data.archive_url;
+      }
+      renderGrowthChart(stats);
+
+      const esc = Audit.esc;
+      document.getElementById("ships-tbody").innerHTML = ships.map(sh =>
+        '<tr>' +
+          '<td class="mono" style="white-space:nowrap">' + esc(sh.date) + '</td>' +
+          '<td class="mono">' + (sh.commit_url ? '<a href="' + esc(sh.commit_url) + '" target="_blank" rel="noopener">' + esc(sh.commit) + '</a>' : esc(sh.commit)) + '</td>' +
+          '<td>' + esc(sh.summary) + '</td>' +
+          '<td class="num">' + (sh.done ?? "—") + '</td>' +
+          '<td class="num">' + (sh.pending ?? "—") + '</td>' +
+        '</tr>'
+      ).join("") || '<tr><td colspan="5" class="muted">No ship entries yet.</td></tr>';
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>

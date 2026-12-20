@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Diagrams — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Mermaid &amp; HTML Diagrams</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="mermaid" id="tab-mermaid">Mermaid diagrams</button>
+      <button type="button" class="tab-btn" data-tab="html" id="tab-html">HTML diagrams &amp; embeds</button>
+    </div>
+
+    <div id="err-slot"></div>
+
+    <section id="pane-mermaid">
+      <div class="filters-bar">
+        <input type="search" id="mq" placeholder="Search page, domain, warning…">
+        <select id="m-domain"><option value="">All domains</option></select>
+        <select id="m-orient"><option value="">All orientations</option></select>
+        <select id="m-warn">
+          <option value="">All blocks</option>
+          <option value="1">Warnings only</option>
+          <option value="0">Clean only</option>
+        </select>
+        <span class="count-pill" id="m-count">—</span>
+      </div>
+      <div class="panel">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Page</th>
+                <th>Domain</th>
+                <th class="num">Block #</th>
+                <th>Orientation</th>
+                <th>Status / Warnings</th>
+              </tr>
+            </thead>
+            <tbody id="m-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-html" style="display:none">
+      <div class="filters-bar">
+        <input type="search" id="hq" placeholder="Search page, kind, source…">
+        <select id="h-kind"><option value="">All kinds</option></select>
+        <span class="count-pill" id="h-count">—</span>
+      </div>
+      <div class="panel">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Page</th>
+                <th>Domain</th>
+                <th>Kind</th>
+                <th>Source / Label</th>
+              </tr>
+            </thead>
+            <tbody id="h-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    Audit.renderNav("diagrams");
+    const params = new URLSearchParams(window.location.search);
+    const tabs = document.querySelectorAll(".tab-btn");
+    const paneM = document.getElementById("pane-mermaid");
+    const paneH = document.getElementById("pane-html");
+
+    function setTab(name) {
+      tabs.forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+      paneM.style.display = name === "mermaid" ? "" : "none";
+      paneH.style.display = name === "html" ? "" : "none";
+    }
+    tabs.forEach(t => t.addEventListener("click", () => setTab(t.dataset.tab)));
+
+    let mRows = [];
+    let hRows = [];
+
+    const mq = document.getElementById("mq");
+    const mDom = document.getElementById("m-domain");
+    const mOri = document.getElementById("m-orient");
+    const mWarn = document.getElementById("m-warn");
+    const mTbody = document.getElementById("m-tbody");
+    const mCount = document.getElementById("m-count");
+
+    const hq = document.getElementById("hq");
+    const hKind = document.getElementById("h-kind");
+    const hTbody = document.getElementById("h-tbody");
+    const hCount = document.getElementById("h-count");
+
+    function renderMermaid() {
+      const q = mq.value.trim().toLowerCase();
+      const dom = mDom.value;
+      const ori = mOri.value;
+      const wf = mWarn.value;
+      const esc = Audit.esc;
+
+      const filtered = mRows.filter(r => {
+        if (dom && r.domain !== dom) return false;
+        if (ori && r.orientation !== ori) return false;
+        if (wf === "1" && r.warnings.length === 0) return false;
+        if (wf === "0" && r.warnings.length > 0) return false;
+        if (q) {
+          const hay = (r.title + " " + r.path + " " + r.domain + " " + r.warnings.join(" ")).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      mCount.textContent = filtered.length + " of " + mRows.length + " blocks";
+      mTbody.innerHTML = filtered.map(r => {
+        const wHtml = r.warnings.length
+          ? '<ul class="warn-list">' + r.warnings.map(w => '<li><span class="badge badge-warn">warn</span> ' + esc(w) + '</li>').join("") + '</ul>'
+          : '<span class="badge badge-ok">clean</span>';
+        return '<tr>' +
+          '<td><a href="' + esc(r.url) + '" target="_blank" rel="noopener"><strong>' + esc(r.title) + '</strong></a><span class="sub-path">' + esc(r.path) + '</span></td>' +
+          '<td>' + esc(r.domain) + '</td>' +
+          '<td class="num">#' + r.index + '</td>' +
+          '<td><span class="badge badge-neutral">' + esc(r.orientation) + '</span></td>' +
+          '<td>' + wHtml + '</td>' +
+        '</tr>';
+      }).join("") || '<tr><td colspan="5" class="muted">No matching Mermaid blocks.</td></tr>';
+    }
+
+    function renderHtml() {
+      const q = hq.value.trim().toLowerCase();
+      const k = hKind.value;
+      const esc = Audit.esc;
+
+      const filtered = hRows.filter(r => {
+        if (k && r.kind !== k) return false;
+        if (q) {
+          const hay = (r.title + " " + r.path + " " + r.kind + " " + r.label).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      hCount.textContent = filtered.length + " of " + hRows.length + " items";
+      hTbody.innerHTML = filtered.map(r =>
+        '<tr>' +
+          '<td><a href="' + esc(r.url) + '" target="_blank" rel="noopener"><strong>' + esc(r.title) + '</strong></a><span class="sub-path">' + esc(r.path) + '</span></td>' +
+          '<td>' + esc(r.domain) + '</td>' +
+          '<td><span class="badge badge-neutral">' + esc(r.kind) + '</span></td>' +
+          '<td class="mono">' + esc(r.label) + '</td>' +
+        '</tr>'
+      ).join("") || '<tr><td colspan="4" class="muted">No matching HTML embeds.</td></tr>';
+    }
+
+    [mq, mDom, mOri, mWarn].forEach(el => el.addEventListener("input", renderMermaid));
+    [hq, hKind].forEach(el => el.addEventListener("input", renderHtml));
+
+    Audit.loadInventory().then(inv => {
+      inv.articles.forEach(a => {
+        a.mermaids.blocks.forEach(b => {
+          mRows.push({ title: a.title, path: a.path, url: a.url, domain: a.domain, index: b.index, orientation: b.orientation, warnings: b.warnings });
+        });
+        a.html_diagrams.items.forEach(it => {
+          hRows.push({ title: a.title, path: a.path, url: a.url, domain: a.domain, kind: it.kind, label: it.label });
+        });
+      });
+
+      document.getElementById("tab-mermaid").textContent = "Mermaid diagrams (" + mRows.length + ")";
+      document.getElementById("tab-html").textContent = "HTML diagrams & embeds (" + hRows.length + ")";
+      document.getElementById("meta-line").textContent =
+        mRows.length + " Mermaid blocks (" + inv.summary.mermaid_warnings_count + " warnings) · " + hRows.length + " HTML embeds";
+
+      [...new Set(mRows.map(r => r.domain))].sort().forEach(d => {
+        const o = document.createElement("option"); o.value = d; o.textContent = d; mDom.appendChild(o);
+      });
+      [...new Set(mRows.map(r => r.orientation))].sort().forEach(or => {
+        const o = document.createElement("option"); o.value = or; o.textContent = or; mOri.appendChild(o);
+      });
+      [...new Set(hRows.map(r => r.kind))].sort().forEach(k => {
+        const o = document.createElement("option"); o.value = k; o.textContent = k; hKind.appendChild(o);
+      });
+
+      if (params.get("warnings") === "1") mWarn.value = "1";
+      if (params.get("tab") === "html") setTab("html");
+      renderMermaid();
+      renderHtml();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>

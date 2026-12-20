@@ -1,0 +1,906 @@
+#!/usr/bin/env python3
+"""Generate standalone Site Audit JSON inventory for ml.albertprofe.dev.
+
+Writes:
+  - audit/data/site-inventory.json  (regenerated from repo on every run)
+  - audit/data/ship-log.json        (seeded from _archive/BACKLOG-2026-12.md if
+                                     missing; untouched on normal runs unless
+                                     --seed-ships or --append-ship is passed)
+
+Usage:
+  python3 tools/build-audit.py
+  python3 tools/build-audit.py --seed-ships
+  python3 tools/build-audit.py --append-ship --commit abc1234 --summary "Ship ..."
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import posixpath
+import re
+import struct
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+from zoneinfo import ZoneInfo
+
+try:
+    import yaml
+except ImportError:
+    yaml = None  # type: ignore
+
+try:
+    from PIL import Image as PILImage
+except ImportError:
+    PILImage = None  # type: ignore
+
+ROOT = Path(__file__).resolve().parents[1]
+AUDIT_DATA_DIR = ROOT / "audit" / "data"
+INVENTORY_PATH = AUDIT_DATA_DIR / "site-inventory.json"
+SHIP_LOG_PATH = AUDIT_DATA_DIR / "ship-log.json"
+ARCHIVE_BACKLOG = ROOT / "_archive" / "BACKLOG-2026-12.md"
+SITE_BASE_URL = "https://ml.albertprofe.dev"
+MADRID_TZ = ZoneInfo("Europe/Madrid")
+
+SKIP_PREFIXES = ("_archive/", "_extensions/", "_site/", "_freeze/", "_generated/", ".git/", ".quarto/", "audit/")
+IMAGE_EXTS = {"webp", "png", "jpg", "jpeg", "svg", "gif", "ico"}
+FILE_GROUPS = {
+    "images": IMAGE_EXTS,
+    "downloads": {"pdf", "sh", "html", "ipynb", "mp4", "zip", "csv", "db"},
+    "code": {"py", "txt", "js", "lua", "json"},
+    "site config": {"yml", "scss", "css", "theme", "gitignore"},
+}
+
+DOMAIN_LABELS = {
+    "foundations": "Foundations",
+    "data": "Data",
+    "classicml": "Classic ML",
+    "evaluation": "Model evaluation",
+    "deeplearning": "Deep Learning",
+    "llms": "LLMs and Transformers",
+    "rag": "RAG and agents",
+    "aidev": "AI for developers",
+    "mlops": "MLOps",
+    "sysdesign": "System Design",
+    "books": "Books",
+    "unlisted": "Root / Unlisted",
+}
+
+DRAFT_RE = re.compile(r"^# Draft\s*$", re.M)
+LAB_PATH_RE = re.compile(r"(^|/)(sd\d\d-\d|[a-z]+\d\d-\d[^/]*|labs?[-/])")
+PYODIDE_RE = re.compile(r"^`{3,}\{pyodide\}\s*$", re.M)
+EX_SHORTCODE_RE = re.compile(r"\{\{<\s*ex\s+([^>]+?)\s*>\}\}")
+CODE_UNIT_ID_RE = re.compile(r"(Ex|Lab)#[A-Z]{2}(?:-\d{4}|\d{2}-\d+[A-Za-z]?)")
+DATA_ID_RE = re.compile(r'data-id=["\']([^"\']+)["\']')
+MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
+HTML_IMG_RE = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', re.I)
+MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
+HTML_HREF_RE = re.compile(r'<a\b[^>]*\bhref=["\']([^"\']+)["\']', re.I)
+MERMAID_BLOCK_RE = re.compile(r"^`{3,}(?:\{mermaid\}|mermaid)\s*\n(.*?)^`{3,}\s*$", re.M | re.S)
+IFRAME_RE = re.compile(r"<iframe\b[^>]*>", re.I)
+SRC_ATTR_RE = re.compile(r'src=["\']([^"\']+)["\']', re.I)
+VIDEO_SHORTCODE_RE = re.compile(r"\{\{<\s*video\s+([^>]+?)\s*>\}\}")
+SVG_RE = re.compile(r"<svg\b[^>]*>", re.I)
+CANVAS_RE = re.compile(r"<canvas\b[^>]*>", re.I)
+HTML_DIAGRAM_DIV_RE = re.compile(r'<div\b[^>]*class=["\'][^"\']*(?:diagram|interactive|widget|chart|playground)[^"\']*["\']', re.I)
+FENCE_STRIP_RE = re.compile(r"^`{3,}.*?^`{3,}\s*$", re.M | re.S)
+INCLUDE_HTML_RE = re.compile(r"\{\{<\s*include\s+([^>]+?\.html)\s*>\}\}", re.I)
+
+
+def extract_md_images(text: str) -> list[str]:
+    """Extract markdown image targets even when captions contain nested [links](url)."""
+    targets: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n - 1:
+        if text[i] == "!" and text[i + 1] == "[":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                ch = text[j]
+                if ch == "\\":
+                    j += 2
+                    continue
+                if ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                j += 1
+            if depth == 0 and j < n and text[j] == "(":
+                k = j + 1
+                pdepth = 1
+                while k < n and pdepth > 0:
+                    ch = text[k]
+                    if ch == "\\":
+                        k += 2
+                        continue
+                    if ch == "(":
+                        pdepth += 1
+                    elif ch == ")":
+                        pdepth -= 1
+                    k += 1
+                if pdepth == 0:
+                    inner = text[j + 1 : k - 1].strip()
+                    if inner:
+                        target = inner.split()[0].strip("<>")
+                        targets.append(target)
+                    i = k
+                    continue
+        i += 1
+    return targets
+
+
+
+def git_output(args: list[str]) -> str:
+    try:
+        return subprocess.check_output(["git", *args], cwd=ROOT, stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def get_repo_files() -> list[str]:
+    """Return tracked + untracked non-ignored files currently on disk, excluding SKIP_PREFIXES."""
+    raw = git_output(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in raw.split("\0"):
+        if not p or p in seen:
+            continue
+        seen.add(p)
+        if p.startswith(SKIP_PREFIXES):
+            continue
+        if (ROOT / p).is_file():
+            out.append(p)
+    return sorted(out)
+
+
+def get_published_gh_pages() -> set[str]:
+    raw = git_output(["ls-tree", "-r", "--name-only", "origin/gh-pages"])
+    return set(raw.splitlines()) if raw else set()
+
+
+def get_last_modified_map() -> dict[str, str]:
+    """Collect last commit date (YYYY-MM-DD) for every file in one git log pass."""
+    raw = git_output(["log", "--format=COMMIT %cs", "--name-only", "HEAD"])
+    dates: dict[str, str] = {}
+    cur_date = ""
+    for line in raw.splitlines():
+        if line.startswith("COMMIT "):
+            cur_date = line[7:].strip()
+        elif line and cur_date and line not in dates:
+            dates[line] = cur_date
+    return dates
+
+
+def parse_quarto_sidebar() -> tuple[dict[str, dict[str, str]], list[str], set[str]]:
+    """Parse _quarto.yml sidebar mappings, ordered domain IDs, and referenced site assets."""
+    qpath = ROOT / "_quarto.yml"
+    text = qpath.read_text(encoding="utf-8")
+    data = yaml.safe_load(text) if yaml else {}
+    sb = data.get("website", {}).get("sidebar", []) if isinstance(data, dict) else []
+
+    page_meta: dict[str, dict[str, str]] = {}
+    domain_order: list[str] = []
+
+    def walk(contents: list[Any], domain_id: str, domain_title: str, cur_section: str) -> None:
+        for entry in contents:
+            if isinstance(entry, str):
+                if entry.endswith(".qmd"):
+                    page_meta[entry] = {
+                        "domain_id": domain_id,
+                        "domain": DOMAIN_LABELS.get(domain_id, domain_title or domain_id),
+                        "section": cur_section,
+                    }
+            elif isinstance(entry, dict):
+                sec = entry.get("section") or cur_section
+                href = entry.get("href") or entry.get("file")
+                if isinstance(href, str) and href.endswith(".qmd"):
+                    page_meta[href] = {
+                        "domain_id": domain_id,
+                        "domain": DOMAIN_LABELS.get(domain_id, domain_title or domain_id),
+                        "section": sec,
+                    }
+                if isinstance(entry.get("contents"), list):
+                    walk(entry["contents"], domain_id, domain_title, sec)
+
+    for s in sb:
+        did = s.get("id", "unlisted")
+        dtitle = s.get("title", did)
+        if did not in domain_order:
+            domain_order.append(did)
+        walk(s.get("contents", []), did, dtitle, "")
+
+    site_assets: set[str] = set()
+    favicon = data.get("website", {}).get("favicon")
+    if isinstance(favicon, str):
+        site_assets.add(favicon.lstrip("/"))
+    return page_meta, domain_order, site_assets
+
+
+def parse_front_matter(text: str) -> tuple[dict[str, Any], str]:
+    """Return (frontmatter dict, body text)."""
+    if not text.startswith("---"):
+        return {}, text
+    lines = text.splitlines()
+    end = None
+    for i, line in enumerate(lines[1:], start=2):
+        if line.strip() == "---":
+            end = i
+            break
+    if end is None:
+        return {}, text
+    raw_fm = "\n".join(lines[1 : end - 1])
+    body = "\n".join(lines[end:])
+    fm: dict[str, Any] = {}
+    if yaml is not None:
+        try:
+            loaded = yaml.safe_load(raw_fm)
+            if isinstance(loaded, dict):
+                fm = loaded
+        except Exception:
+            pass
+    if not fm:
+        m = re.search(r'^title:\s*["\']?(.+?)["\']?\s*$', raw_fm, re.M)
+        if m:
+            fm["title"] = m.group(1)
+        m2 = re.search(r'^subtitle:\s*["\']?(.+?)["\']?\s*$', raw_fm, re.M)
+        if m2:
+            fm["subtitle"] = m2.group(1)
+    return fm, body
+
+
+def resolve_local_ref(page_path: str, ref: str) -> str | None:
+    """Resolve a markdown/HTML relative or root-relative reference to a repo-relative path."""
+    ref = ref.strip().strip("<>")
+    if not ref or ref.startswith(("#", "http://", "https://", "mailto:", "tel:", "javascript:", "data:")):
+        return None
+    ref = ref.split("#", 1)[0].split("?", 1)[0]
+    if not ref:
+        return None
+    ref = unquote(ref)
+    if ref.startswith("/"):
+        return posixpath.normpath(ref.lstrip("/"))
+    base = posixpath.dirname(page_path)
+    joined = posixpath.join(base, ref) if base else ref
+    norm = posixpath.normpath(joined)
+    if norm.startswith("../"):
+        return None
+    return norm
+
+
+def get_image_dimensions(path: Path, ext: str) -> tuple[int | None, int | None]:
+    """Read (width, height) quickly using Pillow or lightweight header/SVG parsing."""
+    if ext == "svg":
+        try:
+            head = path.read_text(encoding="utf-8", errors="ignore")[:4000]
+            vb = re.search(r'viewBox\s*=\s*["\']\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)', head)
+            if vb:
+                return int(round(float(vb.group(1)))), int(round(float(vb.group(2))))
+            wm = re.search(r'\bwidth\s*=\s*["\']([\d.]+)', head)
+            hm = re.search(r'\bheight\s*=\s*["\']([\d.]+)', head)
+            if wm and hm:
+                return int(round(float(wm.group(1)))), int(round(float(hm.group(1))))
+        except Exception:
+            pass
+        return None, None
+
+    if PILImage is not None:
+        try:
+            with PILImage.open(path) as im:
+                return int(im.width), int(im.height)
+        except Exception:
+            pass
+
+    # Stdlib fallback for PNG / GIF / WebP
+    try:
+        data = path.read_bytes()[:64]
+        if ext == "png" and len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = struct.unpack(">II", data[16:24])
+            return w, h
+        if ext == "gif" and len(data) >= 10 and data[:6] in (b"GIF87a", b"GIF89a"):
+            w, h = struct.unpack("<HH", data[6:10])
+            return w, h
+    except Exception:
+        pass
+    return None, None
+
+
+def inspect_mermaid_blocks(body: str) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    for idx, match in enumerate(MERMAID_BLOCK_RE.finditer(body), start=1):
+        code = match.group(1)
+        warnings: list[str] = []
+
+        # Detect orientation / diagram type
+        orientation = "other"
+        for line in code.splitlines():
+            s = line.strip()
+            if not s or s.startswith("%%"):
+                continue
+            m = re.match(r"^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)\b", s, re.I)
+            if m:
+                orientation = m.group(1).upper()
+                break
+            for kind in ("sequenceDiagram", "stateDiagram", "classDiagram", "erDiagram", "gantt", "mindmap", "timeline", "pie", "quadrantChart", "gitGraph"):
+                if s.startswith(kind):
+                    orientation = kind
+                    break
+            if orientation != "other":
+                break
+
+        if re.search(r"htmlLabels\s*:\s*false", code, re.I):
+            warnings.append("htmlLabels: false (breaks labels & causes overlap)")
+
+        # Numbered label at start of quoted/bracketed node text e.g. ["1. Retrieve"] or [1. Foo]
+        if re.search(r'[\[(]"?\s*\d+\.\s+[A-Za-z]', code):
+            warnings.append("numbered label (can render as unsupported Markdown list)")
+
+        # Literal & inside node/edge labels (excluding &amp; or HTML entities)
+        if re.search(r"&(?!amp;|lt;|gt;|quot;|#\d+;)", code):
+            warnings.append("literal & in diagram text")
+
+        # Wide LR / RL chain heuristic
+        if orientation in ("LR", "RL"):
+            edge_count = len(re.findall(r"-->|---|==>|-.->", code))
+            has_edge_labels = bool(re.search(r"-->\s*\|[^|]+\||--\s+[^-\n]+\s+-->", code))
+            if edge_count >= 5:
+                warnings.append(f"wide {orientation} layout ({edge_count} edges; may squeeze on mobile)")
+            if has_edge_labels:
+                warnings.append(f"edge labels on {orientation} arrows")
+
+        blocks.append({
+            "index": idx,
+            "orientation": orientation,
+            "warnings": warnings,
+        })
+    return blocks
+
+
+def inspect_html_diagrams(body: str) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    # Strip fenced code blocks so examples inside code blocks aren't counted
+    clean = FENCE_STRIP_RE.sub("", body)
+
+    for m in IFRAME_RE.finditer(clean):
+        tag = m.group(0)
+        src_m = SRC_ATTR_RE.search(tag)
+        src = src_m.group(1) if src_m else ""
+        kind = "youtube" if ("youtube.com" in src or "youtu.be" in src) else "iframe"
+        items.append({"kind": kind, "label": src or "iframe"})
+
+    for m in VIDEO_SHORTCODE_RE.finditer(clean):
+        target = m.group(1).strip().split()[0]
+        kind = "youtube" if ("youtube.com" in target or "youtu.be" in target) else "video"
+        items.append({"kind": kind, "label": target})
+
+    for _ in SVG_RE.finditer(clean):
+        items.append({"kind": "svg", "label": "inline <svg>"})
+
+    for _ in CANVAS_RE.finditer(clean):
+        items.append({"kind": "canvas", "label": "inline <canvas>"})
+
+    for m in HTML_DIAGRAM_DIV_RE.finditer(clean):
+        cls_m = re.search(r'class=["\']([^"\']+)["\']', m.group(0), re.I)
+        items.append({"kind": "html-widget", "label": cls_m.group(1) if cls_m else "html-diagram"})
+
+    for m in INCLUDE_HTML_RE.finditer(clean):
+        items.append({"kind": "html-include", "label": m.group(1).strip()})
+
+    return items
+
+
+def detect_page_type(path: str, is_lab: bool) -> str:
+    if is_lab:
+        return "lab"
+    name = posixpath.basename(path)
+    if name == "404.qmd":
+        return "other"
+    if name in ("index.qmd", "labs.qmd") or name.endswith("-index.qmd"):
+        return "index"
+    if name in ("resources.qmd", "resources-index.qmd"):
+        return "resources"
+    return "article"
+
+
+def parse_backlog_to_ship_log() -> dict[str, Any]:
+    """Seed ship-log.json from _archive/BACKLOG-2026-12.md (both Ship log and Stats log)."""
+    ships: list[dict[str, Any]] = []
+    stats_history: list[dict[str, Any]] = []
+    if not ARCHIVE_BACKLOG.is_file():
+        return {"source": "_archive/BACKLOG-2026-12.md", "ships": ships, "stats_history": stats_history}
+
+    lines = ARCHIVE_BACKLOG.read_text(encoding="utf-8").splitlines()
+    section = ""
+    for line in lines:
+        if line.startswith("# "):
+            section = line[2:].strip().lower()
+            continue
+        if line.startswith("## "):
+            section = ""
+            continue
+        if not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not cells or all(set(c) <= {"-", ":"} for c in cells):
+            continue
+
+        if section == "ship log" and len(cells) >= 5:
+            if cells[0].lower().startswith("date"):
+                continue
+            commit_cell = cells[1]
+            cm = re.search(r"\[([^\]]+)\]\(([^)]+)\)", commit_cell)
+            commit_hash = cm.group(1) if cm else commit_cell
+            commit_url = cm.group(2) if cm else ""
+            # Strip markdown links from summary for clean text display
+            summary = re.sub(r"\[([^\]]+)\]\([^)]+\)(?:\{[^}]*\})?", r"\1", cells[2])
+            try:
+                done = int(cells[3])
+            except ValueError:
+                done = None
+            try:
+                pending = int(cells[4])
+            except ValueError:
+                pending = None
+            ships.append({
+                "date": cells[0],
+                "commit": commit_hash,
+                "commit_url": commit_url,
+                "summary": summary,
+                "done": done,
+                "pending": pending,
+                "total": (done + pending) if (done is not None and pending is not None) else None,
+            })
+
+        elif section == "stats log" and len(cells) >= 7:
+            if cells[0].lower().startswith("date"):
+                continue
+            try:
+                total = int(cells[1])
+                done = int(cells[2])
+                pending = int(cells[3])
+            except ValueError:
+                continue
+            labs_parts = [p.strip() for p in cells[5].split("/")]
+            labs_total = int(labs_parts[0]) if len(labs_parts) == 3 and labs_parts[0].isdigit() else None
+            labs_done = int(labs_parts[1]) if len(labs_parts) == 3 and labs_parts[1].isdigit() else None
+            labs_pending = int(labs_parts[2]) if len(labs_parts) == 3 and labs_parts[2].isdigit() else None
+            img_m = re.search(r"Images\s+(\d+)", cells[6])
+            images_total = int(img_m.group(1)) if img_m else None
+            stats_history.append({
+                "date": cells[0],
+                "total": total,
+                "done": done,
+                "pending": pending,
+                "change": cells[4],
+                "labs_total": labs_total,
+                "labs_done": labs_done,
+                "labs_pending": labs_pending,
+                "images_total": images_total,
+                "note": cells[6],
+            })
+
+    return {
+        "source": "_archive/BACKLOG-2026-12.md",
+        "archive_url": "https://github.com/AlbertProfe/wikiml/blob/master/_archive/BACKLOG-2026-12.md",
+        "ships": ships,
+        "stats_history": stats_history,
+    }
+
+
+def build_inventory() -> dict[str, Any]:
+    all_files = get_repo_files()
+    all_files_set = set(all_files)
+    pub_gh = get_published_gh_pages()
+    last_mod_map = get_last_modified_map()
+    sidebar_meta, domain_order, site_assets = parse_quarto_sidebar()
+
+    # Exact ml-stats.py page rule: every .qmd + any .md published as .html on origin/gh-pages
+    pages = [f for f in all_files if f.endswith(".qmd") or (f.endswith(".md") and f[:-3] + ".html" in pub_gh)]
+    pages_set = set(pages)
+
+    # Also check CSS/HTML files for image references so background/logo images aren't flagged orphan
+    extra_asset_refs = set(site_assets)
+    for cfg in ("styles.css", "tools/dark-rosepine.scss"):
+        cfg_path = ROOT / cfg
+        if cfg_path.is_file():
+            txt = cfg_path.read_text(encoding="utf-8", errors="ignore")
+            for m in re.finditer(r'url\(["\']?([^)"\']+)["\']?\)', txt):
+                r = resolve_local_ref(cfg, m.group(1))
+                if r:
+                    extra_asset_refs.add(r)
+
+    # Pre-scan all image files in repo
+    image_files = [
+        f for f in all_files
+        if "." in posixpath.basename(f) and f.rsplit(".", 1)[1].lower() in IMAGE_EXTS
+    ]
+    image_meta: dict[str, dict[str, Any]] = {}
+    for img_rel in image_files:
+        p = ROOT / img_rel
+        ext = img_rel.rsplit(".", 1)[1].lower()
+        kb = round(p.stat().st_size / 1024.0, 1)
+        w, h = get_image_dimensions(p, ext)
+        image_meta[img_rel] = {
+            "path": img_rel,
+            "format": ext,
+            "kb": kb,
+            "width": w,
+            "height": h,
+            "used_by": [],
+            "is_hero": False,
+            "is_orphan": True,
+            "is_oversized": kb > 400.0,
+        }
+
+    # Build a set of valid internal HTML targets (every page's .html output)
+    valid_html_targets: set[str] = set()
+    for p in pages:
+        stem = p.rsplit(".", 1)[0]
+        valid_html_targets.add(stem + ".html")
+        valid_html_targets.add(p)
+
+    articles: list[dict[str, Any]] = []
+    by_domain: dict[str, dict[str, int]] = defaultdict(lambda: {
+        "total": 0, "done": 0, "pending": 0,
+        "labs_total": 0, "labs_done": 0, "labs_pending": 0,
+        "mermaids": 0, "mermaid_warnings": 0, "code_cells": 0,
+    })
+
+    for page_rel in pages:
+        p = ROOT / page_rel
+        text = p.read_text(encoding="utf-8", errors="replace")
+        fm, body = parse_front_matter(text)
+
+        is_draft = bool(DRAFT_RE.search(text))
+        is_lab = bool(LAB_PATH_RE.search(page_rel)) or ("subtitle: Lab" in text[:600])
+        page_type = detect_page_type(page_rel, is_lab)
+        status = "draft" if is_draft else "done"
+
+        meta = sidebar_meta.get(page_rel, {
+            "domain_id": "unlisted",
+            "domain": DOMAIN_LABELS["unlisted"],
+            "section": "",
+        })
+        domain_id = meta["domain_id"]
+        domain_name = meta["domain"]
+        section = meta["section"]
+
+        title = str(fm.get("title") or "").strip()
+        if not title:
+            hm = re.search(r"^#\s+(.+)$", body, re.M)
+            title = hm.group(1).strip() if hm else posixpath.basename(page_rel)
+
+        size_bytes = p.stat().st_size
+        # Word count excluding fenced code blocks and HTML tags
+        body_no_code = FENCE_STRIP_RE.sub(" ", body)
+        body_plain = re.sub(r"<[^>]+>", " ", body_no_code)
+        word_count = len(re.findall(r"\b\w+\b", body_plain))
+
+        # Images referenced in page
+        ref_images: list[str] = []
+        seen_img: set[str] = set()
+        broken_links: list[str] = []
+        seen_broken: set[str] = set()
+
+        # Check frontmatter image if present
+        fm_img = fm.get("image")
+        if isinstance(fm_img, str):
+            r = resolve_local_ref(page_rel, fm_img)
+            if r and r in image_meta and r not in seen_img:
+                seen_img.add(r)
+                ref_images.append(r)
+
+        for raw_ref in [*extract_md_images(body_no_code), *HTML_IMG_RE.findall(body_no_code)]:
+            r = resolve_local_ref(page_rel, raw_ref)
+            if not r:
+                continue
+            if r in image_meta:
+                if r not in seen_img:
+                    seen_img.add(r)
+                    ref_images.append(r)
+            elif r not in all_files_set:
+                if raw_ref not in seen_broken:
+                    seen_broken.add(raw_ref)
+                    broken_links.append(raw_ref)
+
+        # Hero detection: first local image before first H1/H2 heading, or YAML image
+        hero_obj = None
+        first_h = re.search(r"^#{1,2}\s+", body, re.M)
+        pre_heading = body[: first_h.start()] if first_h else body[:1500]
+        pre_imgs = [*extract_md_images(pre_heading), *HTML_IMG_RE.findall(pre_heading)]
+        if isinstance(fm_img, str):
+            pre_imgs.insert(0, fm_img)
+        for raw_ref in pre_imgs:
+            r = resolve_local_ref(page_rel, raw_ref)
+            if r and r in image_meta:
+                hero_obj = {
+                    "path": r,
+                    "kb": image_meta[r]["kb"],
+                    "format": image_meta[r]["format"],
+                }
+                image_meta[r]["is_hero"] = True
+                break
+
+        # Link image usage back to image_meta
+        img_kbs = []
+        for r in ref_images:
+            image_meta[r]["used_by"].append(page_rel)
+            image_meta[r]["is_orphan"] = False
+            img_kbs.append(image_meta[r]["kb"])
+
+        # Internal link checking (markdown links & <a href="...">)
+        for raw_ref in [*MD_LINK_RE.findall(body_no_code), *HTML_HREF_RE.findall(body_no_code)]:
+            r = resolve_local_ref(page_rel, raw_ref)
+            if not r:
+                continue
+            # Ignore directory links like audit/ or external-like
+            if r in image_meta:
+                if page_rel not in image_meta[r]["used_by"]:
+                    image_meta[r]["used_by"].append(page_rel)
+                image_meta[r]["is_orphan"] = False
+                continue
+            if r in all_files_set or r in valid_html_targets:
+                continue
+            # Check if directory index exists (e.g. foo/ -> foo/index.qmd)
+            if (r.rstrip("/") + "/index.qmd") in all_files_set:
+                continue
+            if raw_ref not in seen_broken:
+                seen_broken.add(raw_ref)
+                broken_links.append(raw_ref)
+
+        # Mermaid blocks
+        mermaid_blocks = inspect_mermaid_blocks(body)
+        mermaid_warn_count = sum(1 for b in mermaid_blocks if b["warnings"])
+
+        # HTML diagrams / embeds
+        html_diagrams = inspect_html_diagrams(body)
+
+        # Code cells (pyodide chunks + {{< ex ... >}} shortcodes)
+        pyodide_count = len(PYODIDE_RE.findall(body))
+        ex_shortcodes = EX_SHORTCODE_RE.findall(body)
+        cell_count = pyodide_count + len(ex_shortcodes)
+        cell_ids: list[str] = []
+        for m in CODE_UNIT_ID_RE.finditer(body):
+            cid = m.group(0)
+            if cid not in cell_ids:
+                cell_ids.append(cid)
+        for sc in ex_shortcodes:
+            tok = sc.strip().split()[0].strip('"\'')
+            if tok and tok not in cell_ids:
+                cell_ids.append(tok)
+
+        html_rel = page_rel.rsplit(".", 1)[0] + ".html"
+        article = {
+            "path": page_rel,
+            "url": f"{SITE_BASE_URL}/{html_rel}",
+            "rel_url": f"../{html_rel}",
+            "domain_id": domain_id,
+            "domain": domain_name,
+            "section": section,
+            "title": title,
+            "type": page_type,
+            "is_lab": is_lab,
+            "status": status,
+            "size_bytes": size_bytes,
+            "word_count": word_count,
+            "hero": hero_obj,
+            "images": {
+                "count": len(ref_images),
+                "total_kb": round(sum(img_kbs), 1),
+                "max_kb": round(max(img_kbs), 1) if img_kbs else 0.0,
+                "files": ref_images,
+            },
+            "html_diagrams": {
+                "count": len(html_diagrams),
+                "items": html_diagrams,
+            },
+            "mermaids": {
+                "count": len(mermaid_blocks),
+                "warnings_count": mermaid_warn_count,
+                "blocks": mermaid_blocks,
+            },
+            "code_cells": {
+                "count": cell_count,
+                "ids": cell_ids,
+            },
+            "broken_links": broken_links,
+            "last_modified": last_mod_map.get(page_rel, ""),
+        }
+        articles.append(article)
+
+        # Aggregate domain stats
+        d = by_domain[domain_id]
+        d["total"] += 1
+        if is_draft:
+            d["pending"] += 1
+        else:
+            d["done"] += 1
+        if is_lab:
+            d["labs_total"] += 1
+            if is_draft:
+                d["labs_pending"] += 1
+            else:
+                d["labs_done"] += 1
+        d["mermaids"] += len(mermaid_blocks)
+        d["mermaid_warnings"] += mermaid_warn_count
+        d["code_cells"] += cell_count
+
+    # Mark site-level asset refs (favicon, CSS urls) as non-orphan
+    for ref in extra_asset_refs:
+        if ref in image_meta:
+            image_meta[ref]["is_orphan"] = False
+            if "_quarto.yml" not in image_meta[ref]["used_by"]:
+                image_meta[ref]["used_by"].append("_quarto.yml")
+
+    images_list = sorted(image_meta.values(), key=lambda x: (-x["kb"], x["path"]))
+
+    # Other files grouping (exact ml-stats.py logic)
+    ext_counter = Counter(
+        (f.rsplit(".", 1)[1].lower() if "." in posixpath.basename(f) else "(none)")
+        for f in all_files
+        if f not in pages_set and not f.endswith(".qmd")
+    )
+    other_files: dict[str, Any] = {}
+    seen_exts: set[str] = set()
+    for group_name, exts in FILE_GROUPS.items():
+        by_ext = {e: ext_counter[e] for e in sorted(exts) if ext_counter[e]}
+        seen_exts |= exts
+        other_files[group_name] = {
+            "total": sum(by_ext.values()),
+            "by_ext": by_ext,
+        }
+    rest_ext = {e: n for e, n in sorted(ext_counter.items()) if e not in seen_exts}
+    if rest_ext:
+        other_files["other"] = {
+            "total": sum(rest_ext.values()),
+            "by_ext": rest_ext,
+        }
+
+    # Ordered domain breakdown list
+    ordered_ids = [did for did in domain_order if did in by_domain]
+    if "unlisted" in by_domain:
+        ordered_ids.append("unlisted")
+    by_domain_list = [
+        {"domain_id": did, "domain": DOMAIN_LABELS.get(did, did), **by_domain[did]}
+        for did in ordered_ids
+    ]
+
+    # Health flags & overall summary
+    pages_done = sum(1 for a in articles if a["status"] == "done")
+    pages_pending = sum(1 for a in articles if a["status"] == "draft")
+    labs_total = sum(1 for a in articles if a["is_lab"])
+    labs_done = sum(1 for a in articles if a["is_lab"] and a["status"] == "done")
+    labs_pending = sum(1 for a in articles if a["is_lab"] and a["status"] == "draft")
+
+    images_webp = sum(1 for i in images_list if i["format"] == "webp")
+    images_total_kb = sum(i["kb"] for i in images_list)
+
+    missing_hero_count = sum(
+        1 for a in articles
+        if a["status"] == "done" and a["type"] in ("article", "lab") and a["hero"] is None
+    )
+    zero_cell_articles_count = sum(
+        1 for a in articles
+        if a["status"] == "done" and a["type"] in ("article", "lab") and a["code_cells"]["count"] == 0
+    )
+
+    summary = {
+        "pages_total": len(articles),
+        "pages_done": pages_done,
+        "pages_pending": pages_pending,
+        "labs_total": labs_total,
+        "labs_done": labs_done,
+        "labs_pending": labs_pending,
+        "images_total": len(images_list),
+        "images_webp": images_webp,
+        "images_non_webp": len(images_list) - images_webp,
+        "images_total_mb": round(images_total_kb / 1024.0, 2),
+        "orphan_images_count": sum(1 for i in images_list if i["is_orphan"]),
+        "oversized_images_count": sum(1 for i in images_list if i["is_oversized"]),
+        "missing_hero_count": missing_hero_count,
+        "zero_cell_articles_count": zero_cell_articles_count,
+        "mermaid_total": sum(a["mermaids"]["count"] for a in articles),
+        "mermaid_warnings_count": sum(a["mermaids"]["warnings_count"] for a in articles),
+        "html_diagrams_total": sum(a["html_diagrams"]["count"] for a in articles),
+        "code_cells_total": sum(a["code_cells"]["count"] for a in articles),
+        "broken_links_count": sum(len(a["broken_links"]) for a in articles),
+        "pages_with_broken_links_count": sum(1 for a in articles if a["broken_links"]),
+    }
+
+    now_madrid = dt.datetime.now(MADRID_TZ).isoformat(timespec="seconds")
+    git_commit = git_output(["rev-parse", "--short", "HEAD"]).strip()
+    git_branch = git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+
+    return {
+        "schema_version": 1,
+        "generated_at": now_madrid,
+        "git_commit": git_commit,
+        "git_branch": git_branch,
+        "site_base_url": SITE_BASE_URL,
+        "summary": summary,
+        "by_domain": by_domain_list,
+        "other_files": other_files,
+        "articles": articles,
+        "images": images_list,
+    }
+
+
+def append_ship(inventory: dict[str, Any], commit: str, summary_text: str, note: str = "") -> None:
+    if SHIP_LOG_PATH.is_file():
+        data = json.loads(SHIP_LOG_PATH.read_text(encoding="utf-8"))
+    else:
+        data = parse_backlog_to_ship_log()
+
+    now_str = dt.datetime.now(MADRID_TZ).strftime("%d %b %Y, %H:%M").lstrip("0")
+    s = inventory["summary"]
+    data.setdefault("ships", []).append({
+        "date": now_str,
+        "commit": commit,
+        "commit_url": f"https://github.com/AlbertProfe/wikiml/commit/{commit}" if commit else "",
+        "summary": summary_text,
+        "done": s["pages_done"],
+        "pending": s["pages_pending"],
+        "total": s["pages_total"],
+    })
+    data.setdefault("stats_history", []).append({
+        "date": now_str,
+        "total": s["pages_total"],
+        "done": s["pages_done"],
+        "pending": s["pages_pending"],
+        "change": summary_text,
+        "labs_total": s["labs_total"],
+        "labs_done": s["labs_done"],
+        "labs_pending": s["labs_pending"],
+        "images_total": s["images_total"],
+        "note": note or summary_text,
+    })
+    SHIP_LOG_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build ml.albertprofe.dev Site Audit JSON")
+    parser.add_argument("--seed-ships", action="store_true", help="Re-seed audit/data/ship-log.json from _archive/BACKLOG-2026-12.md")
+    parser.add_argument("--append-ship", action="store_true", help="Append a new ship row to audit/data/ship-log.json")
+    parser.add_argument("--commit", default="", help="Short commit hash for --append-ship")
+    parser.add_argument("--summary", default="", help="Ship summary text for --append-ship")
+    parser.add_argument("--note", default="", help="Optional note for --append-ship")
+    args = parser.parse_args()
+
+    t0 = time.perf_counter()
+    AUDIT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    inventory = build_inventory()
+    INVENTORY_PATH.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if args.seed_ships or not SHIP_LOG_PATH.is_file():
+        ship_data = parse_backlog_to_ship_log()
+        SHIP_LOG_PATH.write_text(json.dumps(ship_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if args.append_ship:
+        if not args.summary:
+            print("error: --append-ship requires --summary", file=sys.stderr)
+            return 2
+        commit = args.commit or inventory["git_commit"]
+        append_ship(inventory, commit, args.summary, args.note)
+
+    elapsed = time.perf_counter() - t0
+    s = inventory["summary"]
+    print(
+        f"Built {INVENTORY_PATH.relative_to(ROOT)} in {elapsed:.2f}s | "
+        f"pages {s['pages_total']} ({s['pages_done']} done, {s['pages_pending']} pending) | "
+        f"labs {s['labs_total']} ({s['labs_done']} done, {s['labs_pending']} pending) | "
+        f"images {s['images_total']} ({s['images_total_mb']} MB, {s['orphan_images_count']} orphan, {s['oversized_images_count']} >400KB) | "
+        f"mermaids {s['mermaid_total']} ({s['mermaid_warnings_count']} warnings) | "
+        f"broken_links {s['broken_links_count']}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
