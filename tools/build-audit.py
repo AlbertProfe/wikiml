@@ -939,6 +939,39 @@ def enrich_github(inv: dict[str, Any]) -> None:
     inv["totals"] = s
 
 
+
+SHORT_DOMAIN = {"foundations": "Foundations", "data": "Data", "classicml": "Classic ML", "evaluation": "Evaluation",
+    "deeplearning": "Deep Learning", "llms": "LLMs", "rag": "RAG", "aidev": "AI for devs", "mlops": "MLOps",
+    "sysdesign": "System Design", "books": "Books"}
+
+
+def enrich_home_numbers(inv: dict[str, Any]) -> None:
+    """Numbers for the home page section 'The wiki, in numbers' (index.qmd reads them live)."""
+    s = inv["summary"]
+    try:
+        s["git_commits"] = int(git_output(["rev-list", "--count", "HEAD"]).strip() or 0)
+    except ValueError:
+        s["git_commits"] = 0
+    first = git_output(["log", "--reverse", "--format=%cs", "HEAD"]).splitlines()
+    s["first_commit_date"] = first[0] if first else ""
+    s["pages_with_cells"] = sum(1 for a in inv["articles"] if a["code_cells"]["count"] > 0)
+    s["runnable_cells_total"] = s["code_cells_total"]
+    live = []
+    for d in inv["by_domain"]:
+        if d["labs_done"]:
+            live.append({"domain_id": d["domain_id"], "domain": d["domain"], "short": SHORT_DOMAIN.get(d["domain_id"], d["domain"]), "labs_done": d["labs_done"]})
+    inv["live_labs_by_domain"] = live
+    s["live_labs_total"] = sum(x["labs_done"] for x in live)
+    inter = []
+    for f in get_repo_files():
+        if f.endswith(".html") and not f.startswith(("tools/", "audit/")):
+            inter.append(f)
+    inv["interactive_diagrams"] = inter
+    s["interactive_diagrams"] = len(inter)
+    now = dt.datetime.now(MADRID_TZ)
+    inv["generated_date_human"] = f"{now.day} {now.strftime('%B %Y')}"
+
+
 def append_ship(inventory: dict[str, Any], commit: str, summary_text: str, note: str = "") -> None:
     if SHIP_LOG_PATH.is_file():
         data = json.loads(SHIP_LOG_PATH.read_text(encoding="utf-8"))
@@ -985,6 +1018,7 @@ def main() -> int:
 
     inventory = build_inventory()
     enrich_github(inventory)
+    enrich_home_numbers(inventory)
     INVENTORY_PATH.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if args.seed_ships or not SHIP_LOG_PATH.is_file():
