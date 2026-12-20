@@ -98,7 +98,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 20 Dec 2026, 11:27 | [29096db](https://github.com/AlbertProfe/wikiml/commit/29096db){.external target="_blank"} | Model evaluation wave 2: Benchmarks and leaderboards (Ex#EV06-1), Text metrics (Ex#EV07-1), LLM-as-a-judge and human evaluation (Ex#EV08-1), RAG evaluation (Ex#EV09-1), and Lab#EV02-1 A tiny eval set for two prompts (Lab#EV02-1, Ex#EV02-2, Ex#EV02-3); labs page complete and index updated | 283 | 16 |
 | 20 Dec 2026, 11:54 | [14d40be](https://github.com/AlbertProfe/wikiml/commit/14d40be){.external target="_blank"} | Model evaluation wave 3: [The evolution of ML evaluation](evaluation/evolution-of-ml-evaluation.qmd) (Ex#EV10-1), curated Resources, index polish, and clearer vertical Mermaid diagrams on four evaluation pages; Model evaluation complete | 285 | 14 |
 | 20 Dec 2026, 12:33 | [28dd918](https://github.com/AlbertProfe/wikiml/commit/28dd918){.external target="_blank"} | Clearer Mermaid diagrams on 39 pages in RAG and agents (5), AI for developers (1), MLOps (3) and System Design (30): vertical layouts, arrow labels moved into boxes, no numbered labels, no htmlLabels false | 285 | 14 |
-| 20 Dec 2026, 12:54 | this ship | Clearer Mermaid diagrams on 13 more pages in Foundations (1), Data (9), Classic ML (1) and LLMs (2): vertical layouts, arrow labels moved into boxes, no numbered labels, no htmlLabels false | 285 | 14 |
+| 20 Dec 2026, 12:54 | [46695b2](https://github.com/AlbertProfe/wikiml/commit/46695b2){.external target="_blank"} | Clearer Mermaid diagrams on 13 more pages in Foundations (1), Data (9), Classic ML (1) and LLMs (2): vertical layouts, arrow labels moved into boxes, no numbered labels, no htmlLabels false | 285 | 14 |
 
 # Pending
 
