@@ -39,7 +39,7 @@ Each row is one stats pages count: the pages of the site grouped by sidebar sect
 | 20 Dec 2026, 10:21 | 287 | 273 | 14 | no change in pages: ship of five new MLOps heroes by Albert | 47 / 44 / 3 | Ship of 20 Dec 2026, 10:21. Images 876 (webp 452). Reminder: every moved page now has an image |
 | 20 Dec 2026, 10:50 | 288 | 274 | 14 | +1 page, done +1: new Transformer playground article | 47 / 44 / 3 | Ship of 20 Dec 2026, 10:50. Images 883 (webp 459). Reminder: every moved page now has an image |
 | 20 Dec 2026, 11:03 | 299 | 272 | 27 | +11 pages, pending +13, done −2: Model evaluation skeleton (labs and resources now Draft); labs +2 pending | 49 / 44 / 5 | Ship of 20 Dec 2026, 11:03. Images 883 (webp 459). Reminder: every moved page now has an image |
-| 20 Dec 2026, 11:14 | 299 | 277 | 22 | done +5, pending −5: Model evaluation wave 1; labs done +1 | 49 / 45 / 4 | Ship of 20 Dec 2026, 11:14. Images 883 (webp 459). Reminder: every moved page now has an image |
+| 20 Dec 2026, 11:15 | 299 | 277 | 22 | done +5, pending −5: Model evaluation wave 1; labs done +1 | 49 / 45 / 4 | Ship of 20 Dec 2026, 11:15. Images 883 (webp 459). Reminder: every moved page now has an image |
 
 ## Latest count by section
 
@@ -90,7 +90,7 @@ One row per ship to master, from the System Design skeleton to today. The time i
 | 20 Dec 2026, 10:21 | [2b2bd56](https://github.com/AlbertProfe/wikiml/commit/2b2bd56){.external target="_blank"} | Five new MLOps heroes by Albert: Training versus serving, Versioning data, code and models, Model registry, CI/CD/CT for machine learning, and ML pipelines and orchestration; the previous heroes moved into the body at 70% | 273 | 14 |
 | 20 Dec 2026, 10:50 | [db558a6](https://github.com/AlbertProfe/wikiml/commit/db558a6){.external target="_blank"} | New article [Transformer playground](generative/transformer-playground.qmd), after Transformer by hand II: Polo Club Transformer Explainer (GPT-2 small live in the browser) with 7 screenshots, 2 runnable cells Ex#LL09-1 and Ex#LL09-2, the YouTube demo video, the CHI 2026 ACM paper, and links to the original repo and our fork AlbertProfe/transformer-explainer; Transformer by hand II links forward to it | 274 | 14 |
 | 20 Dec 2026, 11:03 | [df203e4](https://github.com/AlbertProfe/wikiml/commit/df203e4){.external target="_blank"} | Model evaluation skeleton: chapters Classic metrics and validation (4 Draft placeholders plus Online and offline evaluation) and Evaluating LLMs and generative models (5 Draft placeholders, including The evolution of ML evaluation), Lab#EV01-1 and Lab#EV02-1 placeholders, new index, labs and resources pages | 272 | 27 |
-| 20 Dec 2026, 11:14 | this ship | Model evaluation wave 1: Classification metrics and the confusion matrix (Ex#EV02-1), ROC, PR curves and choosing a threshold (Ex#EV03-1), Regression metrics (Ex#EV04-1), Cross-validation and hyperparameter tuning (Ex#EV05-1), and Lab#EV01-1 Evaluate an imbalanced classifier (Lab#EV01-1, Ex#EV01-2, Ex#EV01-3); labs and index updated | 277 | 22 |
+| 20 Dec 2026, 11:15 | [26bf43b](https://github.com/AlbertProfe/wikiml/commit/26bf43b){.external target="_blank"} | Model evaluation wave 1: Classification metrics and the confusion matrix (Ex#EV02-1), ROC, PR curves and choosing a threshold (Ex#EV03-1), Regression metrics (Ex#EV04-1), Cross-validation and hyperparameter tuning (Ex#EV05-1), and Lab#EV01-1 Evaluate an imbalanced classifier (Lab#EV01-1, Ex#EV01-2, Ex#EV01-3); labs and index updated | 277 | 22 |
 
 # Pending
 
