@@ -1,23 +1,194 @@
 ---
 title: "Classification metrics and the confusion matrix"
 subtitle: "Accuracy, precision, recall and F1, from one table"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Why accuracy fails when one class is rare
 
-This page is a placeholder: the planned outline, not the article yet.
+A classifier assigns each example to a class: spam or not spam, fraud or normal, sick or healthy. The first number everyone reaches for is **accuracy**: the share of predictions that are right.
+
+$$\text{Accuracy} = \frac{\text{correct predictions}}{\text{all predictions}}$$
+
+When the two classes appear in roughly equal numbers, accuracy is a fair summary. When one class is rare, it misleads. Suppose 2 out of every 100 card payments are fraudulent. A model that ignores the data and predicts *normal* for every payment is right 98 times out of 100. Its accuracy is **98%**, and it has caught **zero** frauds.
+
+To see what a classifier actually does, we need to separate the two kinds of mistake.
+
+::: {.callout-tip}
+# Everyday example
+
+A smoke alarm that never rings is "right" on 99.9% of days, because most days have no fire. Nobody would buy it. A smoke alarm that rings every time you make toast catches every fire, and gets unplugged after a week. Both failures are hidden by a single accuracy number; we need to know how many fires were missed and how many alarms were false.
 :::
 
-# What this page will cover
+# The confusion matrix
 
-- The confusion matrix: true and false positives, true and false negatives.
-- Accuracy, and why it misleads when one class is rare.
-- Precision, recall and F1, and which mistake costs more.
-- An everyday example and a runnable cell that builds the matrix from a few predictions.
+For a binary classifier, every prediction falls into one of four boxes. That 2×2 table is the **confusion matrix**.
+
+| | Predicted positive | Predicted negative |
+|---|---|---|
+| **Actual positive** | **TP** (true positive): caught it | **FN** (false negative): missed it |
+| **Actual negative** | **FP** (false positive): false alarm | **TN** (true negative): quiet and right |
+
+Every standard classification metric is a ratio built from these four counts:
+
+- **True positive (TP):** a fraud that the model flagged.
+- **False negative (FN):** a fraud that slipped through.
+- **False positive (FP):** a normal payment that the model blocked by mistake.
+- **True negative (TN):** a normal payment that went through smoothly.
+
+Accuracy adds the diagonal and divides by everything: $(TP + TN) / (TP + FP + FN + TN)$. When $TN$ is huge, $TP$, $FP$ and $FN$ barely move the ratio.
+
+# Precision and recall
+
+Precision and recall ignore $TN$ and focus on the positive class, asking two different questions.
+
+**Precision** asks: *of the examples the model flagged as positive, how many really were positive?*
+
+$$\text{Precision} = \frac{TP}{TP + FP}$$
+
+High precision means few false alarms. It matters when a false positive is costly — blocking a legitimate customer's card, or sending a real invoice to the spam folder.
+
+**Recall** (also called **sensitivity** or **true positive rate**) asks: *of all the actual positives, how many did the model catch?*
+
+$$\text{Recall} = \frac{TP}{TP + FN}$$
+
+High recall means few misses. It matters when a false negative is costly — missing a cancer screening, a serious fraud, or a critical system failure.
+
+## The trade-off
+
+You can push recall to 100% by flagging every example as positive, which wrecks precision. You can push precision close to 100% by flagging only the single most obvious case, which wrecks recall. Improving one usually lowers the other unless the model itself gets better at separating the two classes. How the decision threshold controls that trade-off is the subject of [ROC, PR curves and choosing a threshold](roc-pr-and-thresholds.qmd).
+
+# The F1 score
+
+When you need one number that balances precision and recall, you use **$F_1$**, their **harmonic mean**:
+
+$$F_1 = \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}} = \frac{2\,TP}{2\,TP + FP + FN}$$
+
+Why the harmonic mean instead of the plain average? Consider a model that flags everything as positive on a 2% fraud dataset: recall is $1.00$ and precision is $0.02$.
+
+- The arithmetic mean is $(1.00 + 0.02)/2 = 0.51$, which looks passable.
+- The harmonic mean is $2 \cdot 0.02 / 1.02 \approx 0.039$, which exposes the collapse.
+
+The harmonic mean is pulled towards the smaller of the two numbers. A model earns a high $F_1$ only when *both* precision and recall are high. When one mistake matters more than the other, the general $F_\beta$ score weights recall $\beta$ times as heavily as precision (for example $F_2$ favours recall; $F_{0.5}$ favours precision).
+
+# Multi-class averaging: macro, micro and weighted
+
+With three or more classes (for example routing support tickets into *billing*, *shipping*, *bug*, *security*), we compute precision, recall and $F_1$ for each class against the rest, then combine them in one of three ways:
+
+| Average | How it combines classes | What it emphasises |
+|---|---|---|
+| **Macro** | Plain mean of the per-class scores | Every class counts equally, even rare ones |
+| **Micro** | Pool all $TP$, $FP$, $FN$ across classes first, then compute the ratio | Every example counts equally; for single-label tasks, micro-$F_1$ equals accuracy |
+| **Weighted** | Mean weighted by each class's support (number of actual examples) | Reflects class frequencies, so rare classes have little effect |
+
+If a rare class matters — *security* tickets in a support queue — report **macro** $F_1$ alongside the per-class table.
+
+# Choosing the right metric
+
+| Situation | Start with | Why |
+|---|---|---|
+| Balanced classes, equal error costs | Accuracy | Simple and direct |
+| Rare positive class, misses are expensive | Recall (with a precision floor) or $F_2$ | Keeps misses low while bounding false alarms |
+| False alarms are expensive | Precision (with a recall floor) or $F_{0.5}$ | Protects user trust |
+| Rare positive class, both errors matter | $F_1$ and the confusion matrix | One balanced summary plus the exact counts |
+| Multi-class with rare important classes | Macro $F_1$ + per-class table | Prevents large classes from hiding small ones |
+
+In scikit-learn, `confusion_matrix`, `precision_recall_fscore_support` and `classification_report` print all of these from two arrays, `y_true` and `y_pred`.
+
+# Try it: accuracy versus precision, recall and F1
+
+Before writing code, think about what we want to see. We have 500 transactions where only 20 (4%) are fraudulent. We will compare three classifiers on the same data:
+
+1. A **majority baseline** that predicts *normal* for every transaction.
+2. A **cautious model** that flags only very clear frauds (high precision, lower recall).
+3. A **sensitive model** that flags more transactions (higher recall, more false alarms).
+
+Watch how accuracy barely separates them, while the confusion matrix and $F_1$ tell the real story.
+
+::: {.code-unit #ex-ev02-1 data-id="Ex#EV02-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Confusion matrix and metrics on imbalanced data</div>
+<div class="code-unit-tags"><span class="code-unit-tag">confusion matrix</span> <span class="code-unit-tag">precision</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">F1</span></div>
+</div>
+
+[Ex#EV02-1](#ex-ev02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(42)
+n = 500
+# 4% positive class (20 frauds, 480 normal)
+y_true = np.zeros(n, dtype=int)
+y_true[:20] = 1
+
+# Synthetic risk score: frauds tend to score higher, with some overlap
+scores = np.where(y_true == 1, rng.normal(1.6, 0.9, n), rng.normal(0.0, 1.0, n))
+
+def evaluate(name, y_true, y_pred):
+    tp = int(np.sum((y_true == 1) & (y_pred == 1)))
+    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
+    tn = int(np.sum((y_true == 0) & (y_pred == 0)))
+    acc = (tp + tn) / len(y_true)
+    prec = tp / (tp + fp) if (tp + fp) else 0.0
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+    print(f"{name:18s} | TP={tp:2d} FP={fp:2d} FN={fn:2d} TN={tn:3d} | "
+          f"acc={acc:.3f}  prec={prec:.3f}  rec={rec:.3f}  F1={f1:.3f}")
+
+evaluate("Always normal",    y_true, np.zeros(n, dtype=int))
+evaluate("Cautious (t=2.0)", y_true, (scores >= 2.0).astype(int))
+evaluate("Balanced (t=1.2)", y_true, (scores >= 1.2).astype(int))
+evaluate("Sensitive (t=0.5)",y_true, (scores >= 0.5).astype(int))
+```
+
+:::
+
+Try lowering the positive rate from 20 to 5 in the cell above and running again. Notice how *Always normal* climbs to 99% accuracy while its $F_1$ stays at 0.000.
+
+# Summary
+
+- Accuracy hides failure on imbalanced datasets because true negatives dominate the count.
+- The confusion matrix splits predictions into $TP$, $FP$, $FN$ and $TN$.
+- Precision measures how trustworthy positive flags are; recall measures how many real positives you caught.
+- $F_1$ is the harmonic mean of precision and recall, so both must be high for $F_1$ to be high.
+- For multi-class problems with rare classes, check macro $F_1$ and the per-class breakdown.
+
+# Questions people ask
+
+## Is accuracy ever the right metric?
+
+Yes, when classes are roughly balanced and false positives and false negatives carry similar cost. Even then, printing the confusion matrix takes one line and catches surprises.
+
+## Why is $F_1$ zero when precision or recall is zero?
+
+If a model predicts no positives at all, $TP = 0$, so both precision (by convention 0) and recall are 0, and $F_1 = 0$. That is the behaviour we want: a silent detector should score zero, not 0.5.
+
+## Should I optimise $F_1$ directly in production?
+
+Often a business constraint is clearer: "recall at least 90% with the highest precision we can get", or "precision at least 80% so customers are not annoyed". Use $F_1$ to compare models quickly, then pick the operating threshold from the real error costs.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [ROC, PR curves and choosing a threshold](roc-pr-and-thresholds.qmd)
-- [Model evaluation: Labs](labs.qmd)
+- [Lab#EV01-1: Evaluate an imbalanced classifier](ev01-1.qmd)
+- [Online and offline evaluation](online-and-offline-evaluation.qmd)

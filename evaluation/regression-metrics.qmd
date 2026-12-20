@@ -1,22 +1,173 @@
 ---
 title: "Regression metrics"
 subtitle: "MAE, RMSE and R², and what each one forgives"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Evaluating continuous predictions
 
-This page is a placeholder: the planned outline, not the article yet.
+In regression, the target $y_i$ is a number — a house price, a delivery time, a power demand — and the model outputs a prediction $\hat{y}_i$. A prediction is rarely exact, so evaluation begins with the **residual** (the error on example $i$):
+
+$$e_i = y_i - \hat{y}_i$$
+
+A single number cannot capture every nuance of a list of residuals. Each regression metric answers a different question about how much big mistakes hurt compared with small ones.
+
+::: {.callout-tip}
+# Everyday example
+
+Two couriers deliver 10 parcels. Courier A is 5 minutes late on every parcel. Courier B is on time for 9 parcels and 50 minutes late on one. Both have the same **average** lateness (5 minutes). If a 50-minute miss ruins a dinner order, Courier B is much worse; if every minute of delay costs the same, they are tied. MAE treats them as tied; RMSE punishes Courier B.
 :::
 
-# What this page will cover
+# MAE: Mean Absolute Error
 
-- Errors as distances: MAE and RMSE, and why RMSE punishes large misses.
-- R²: how much better than predicting the mean.
-- Residual plots before single numbers.
-- A runnable cell comparing the three metrics on the same predictions.
+**MAE** averages the size of each error, ignoring its sign:
+
+$$\text{MAE} = \frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|$$
+
+- **Units:** same as $y$ (euros, minutes, kWh), so it reads directly.
+- **Behaviour:** every extra unit of error adds the same penalty (an $L_1$ loss). A single large outlier pulls MAE gently, which makes it **robust**.
+- **Optimal constant prediction:** if you had to predict one number for the whole dataset, the **median** minimises MAE.
+
+# MSE and RMSE: Mean Squared Error and its root
+
+**MSE** squares each error before averaging, and **RMSE** takes the square root to return to the original units:
+
+$$\text{MSE} = \frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2, \qquad \text{RMSE} = \sqrt{\text{MSE}}$$
+
+- **Units:** RMSE has the same units as $y$ (MSE has squared units, which is convenient for optimisation but awkward to explain to stakeholders).
+- **Behaviour:** squaring makes large errors hurt much more than small ones ($L_2$ loss). One error of 20 contributes $400$, the same as a hundred errors of 2.
+- **Optimal constant prediction:** the **mean** minimises MSE and RMSE.
+- **Relationship to MAE:** $\text{RMSE} \ge \text{MAE}$ always. A big gap between RMSE and MAE is an immediate signal that a few large errors dominate your residuals.
+
+# $R^2$: Coefficient of determination
+
+MAE and RMSE depend on the scale of $y$: an RMSE of 50 is tiny for house prices and terrible for room temperature. **$R^2$** compares your model's squared error against a dumb baseline that always predicts the average target $\bar{y}$:
+
+$$R^2 = 1 - \frac{\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{n} (y_i - \bar{y})^2}$$
+
+- **$R^2 = 1$:** perfect predictions.
+- **$R^2 = 0$:** no better than predicting $\bar{y}$ every time.
+- **$R^2 < 0$:** **worse than predicting the mean.** On held-out test data, $R^2$ can easily be negative if the model overfit or the test distribution shifted.
+
+Be cautious with $R^2$ alone:
+
+- A high $R^2$ does not guarantee unbiased predictions or small errors in every range — you can get $R^2 = 0.95$ on data spanning four orders of magnitude while still being 30% off on small values.
+- On noisy problems (like predicting individual human behaviour), a genuinely useful model may have $R^2 = 0.15$.
+
+# Percentage errors: MAPE and sMAPE
+
+When relative error matters more than absolute error (forecasting demand across products that sell 10 units and products that sell 10,000 units), people reach for **MAPE** (Mean Absolute Percentage Error):
+
+$$\text{MAPE} = \frac{100\%}{n} \sum_{i=1}^{n} \left|\frac{y_i - \hat{y}_i}{y_i}\right|$$
+
+MAPE has two well-known traps:
+
+1. **Zero targets break it:** if any $y_i = 0$, you divide by zero; if $y_i$ is close to zero, one example blows up the average.
+2. **Asymmetry:** predicting 50 when the truth is 100 is a 50% error, but predicting 150 when the truth is 100 is also 50%, while predicting 200 is 100% — MAPE penalises over-prediction more heavily than under-prediction.
+
+**sMAPE** (symmetric MAPE) divides by $(|y_i| + |\hat{y}_i|)/2$ instead of $|y_i|$, and **WAPE** (weighted APE, $\sum |e_i| / \sum |y_i|$) avoids division by tiny individual targets altogether.
+
+# Summary of metrics
+
+| Metric | Units | Sensitive to outliers? | Watch out for |
+|---|---|---|---|
+| **MAE** | Same as $y$ | Low (robust) | Hides rare catastrophic misses |
+| **RMSE** | Same as $y$ | High | One bad data point can dominate |
+| **$R^2$** | Dimensionless | High (uses squared error) | Can be negative on test data; scale-dependent variance |
+| **MAPE** | Percent | High near zero | Undefined when $y_i = 0$; asymmetric |
+
+# Always inspect the residuals
+
+Before trusting any single number, look at the **residuals** $e_i = y_i - \hat{y}_i$ plotted against the predicted values $\hat{y}_i$ (or against time):
+
+- **A curved pattern** means the model missed a non-linear relationship.
+- **A funnel shape** (errors growing with $\hat{y}$) means variance is not constant; a log transform of $y$ or relative metrics may fit better.
+- **A few isolated spikes** point to outliers, data-entry errors, or a subgroup the model fails on.
+
+A good residual distribution is centred near zero with no obvious structure left behind.
+
+# Try it: one outlier changes the story
+
+Think about what we want to verify before running the cell. We take 20 clean house-price predictions (in thousands of euros) with small, uniform errors around 5–10k, and compute MAE, RMSE, $R^2$ and MAPE. Then we inject **one** bad prediction (off by 120k) and recompute all four metrics.
+
+Watch how MAE moves slightly while RMSE jumps sharply and $R^2$ drops.
+
+::: {.code-unit #ex-ev04-1 data-id="Ex#EV04-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">MAE, RMSE, R² and MAPE: clean predictions versus one outlier</div>
+<div class="code-unit-tags"><span class="code-unit-tag">MAE</span> <span class="code-unit-tag">RMSE</span> <span class="code-unit-tag">R2</span> <span class="code-unit-tag">regression</span></div>
+</div>
+
+[Ex#EV04-1](#ex-ev04-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(12)
+y_true = np.linspace(150.0, 340.0, 20)
+y_clean = y_true + rng.normal(0.0, 7.0, size=len(y_true))
+
+# Same predictions, except one single outlier off by +120k
+y_outlier = y_clean.copy()
+y_outlier[10] += 120.0
+
+def report(label, yt, yp):
+    err = yt - yp
+    mae = float(np.mean(np.abs(err)))
+    rmse = float(np.sqrt(np.mean(err ** 2)))
+    ss_res = float(np.sum(err ** 2))
+    ss_tot = float(np.sum((yt - np.mean(yt)) ** 2))
+    r2 = 1.0 - ss_res / ss_tot
+    mape = float(np.mean(np.abs(err / yt)) * 100.0)
+    print(f"{label:18s} | MAE={mae:6.2f}  RMSE={rmse:6.2f}  R2={r2:6.3f}  MAPE={mape:5.2f}%")
+
+report("Clean (20 pts)",    y_true, y_clean)
+report("With 1 outlier",    y_true, y_outlier)
+report("Always mean",       y_true, np.full_like(y_true, np.mean(y_true)))
+```
+
+:::
+
+Try increasing the single outlier from `+120.0` to `+280.0` and notice when $R^2$ turns **negative**, even though 19 of the 20 predictions are still accurate.
+
+# Summary
+
+- Start from the residuals $e_i = y_i - \hat{y}_i$.
+- Use **MAE** when every unit of error has equal cost and outliers should not dominate; use **RMSE** when large misses are disproportionately expensive.
+- Read **$R^2$** as improvement over predicting the mean — remember it can be negative on held-out data.
+- Avoid **MAPE** whenever targets can be zero or close to zero.
+- Always check the residual distribution before trusting a summary metric.
+
+# Questions people ask
+
+## Should I report MAE or RMSE?
+
+Report both. They take one line, and their ratio tells you immediately whether errors are uniform ($\text{RMSE} \approx \text{MAE}$) or driven by a handful of big misses ($\text{RMSE} \gg \text{MAE}$).
+
+## Can $R^2$ really be negative?
+
+Yes. On training data, ordinary least squares with an intercept cannot score below $0$, because predicting the mean is a valid linear model. On a held-out test set, any model that predicts worse than the test mean gets $R^2 < 0$.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [Cross-validation and hyperparameter tuning](cross-validation-and-tuning.qmd)
+- [Lab#ML01-1: Linear regression, solved, diagnosed and tamed](../algorithms/ml01-1.qmd)
+- [Online and offline evaluation](online-and-offline-evaluation.qmd)

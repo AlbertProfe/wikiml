@@ -1,22 +1,183 @@
 ---
 title: "ROC, PR curves and choosing a threshold"
 subtitle: "One model, many cut-offs"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Scores come before labels
 
-This page is a placeholder: the planned outline, not the article yet.
+Most classifiers do not directly output *yes* or *no*. Logistic regression, random forests, gradient-boosted trees and neural networks output a **score** or estimated probability $p \in [0, 1]$. Turning that score into a class label requires a **decision threshold** $t$:
+
+- if $p \ge t$, predict positive;
+- if $p < t$, predict negative.
+
+Libraries default to $t = 0.5$, which is only a convention. Changing $t$ does not retrain the model; it simply moves the line between positive and negative predictions.
+
+::: {.callout-tip}
+# Everyday example
+
+An airport metal detector produces a continuous reading, not a yes/no answer. Lowering the alarm threshold catches more metal objects (higher recall) and also triggers on more belt buckles and coins (more false positives). Raising the threshold keeps the queue moving (higher precision) and risks missing smaller items. The machine is the same; only the cut-off moved.
 :::
 
-# What this page will cover
+# What moving the threshold does
 
-- Scores and probabilities: a classifier ranks before it decides.
-- The ROC curve and AUC; the precision–recall curve and when to prefer it.
-- Choosing a threshold from the cost of each mistake.
-- A runnable cell that moves the threshold and redraws both curves.
+As you lower $t$ from $1$ towards $0$, more examples are predicted positive:
+
+- **$TP$** goes up (or stays flat), so **recall** goes up.
+- **$FP$** goes up (or stays flat), so the **false positive rate** goes up and **precision** usually drops.
+- **$FN$** goes down, and **$TN$** goes down.
+
+Because one model can operate at any threshold, evaluating it at $t = 0.5$ alone only inspects one point. Curves let us inspect *every* threshold at once.
+
+# The ROC curve and ROC-AUC
+
+The **ROC curve** (Receiver Operating Characteristic) plots two rates as the threshold sweeps from $1$ down to $0$:
+
+- vertical axis: **True Positive Rate (TPR)** $= \text{Recall} = \dfrac{TP}{TP + FN}$;
+- horizontal axis: **False Positive Rate (FPR)** $= \dfrac{FP}{FP + TN}$, the share of actual negatives wrongly flagged.
+
+A random guesser traces the diagonal line from $(0, 0)$ to $(1, 1)$. A perfect model shoots straight up to $(0, 1)$ and across to $(1, 1)$.
+
+**ROC-AUC** is the area under that curve, between $0$ and $1$:
+
+- $0.5$ is random guessing;
+- $1.0$ is perfect separation.
+
+There is a clean plain-English meaning for ROC-AUC: **pick one actual positive and one actual negative at random; ROC-AUC is the probability that the model gave the positive a higher score than the negative.** That makes ROC-AUC a pure ranking metric — it does not depend on any single threshold.
+
+# The Precision–Recall curve and PR-AUC
+
+The **Precision–Recall (PR) curve** sweeps the same thresholds, but plots:
+
+- vertical axis: **Precision** $= \dfrac{TP}{TP + FP}$;
+- horizontal axis: **Recall** $= \dfrac{TP}{TP + FN}$.
+
+Its summary number is **PR-AUC** (commonly computed as **Average Precision**, `average_precision_score` in scikit-learn). Unlike ROC-AUC, the baseline for a random guesser is not $0.5$: it equals the **positive class rate** (for example $0.03$ on a 3% fraud dataset).
+
+# Why PR beats ROC on heavily imbalanced data
+
+Look at the denominator of FPR: $FP + TN$. When negatives outnumber positives 50 to 1, $TN$ is huge. A model can produce hundreds of false alarms and still keep FPR tiny, so the ROC curve hugs the top-left corner and ROC-AUC looks comfortably above $0.95$.
+
+Precision has no $TN$ in its formula. Those same hundreds of false alarms immediately crush precision, and the PR curve shows the problem plainly.
+
+| Curve | Axes | Random baseline | Best suited for |
+|---|---|---|---|
+| **ROC** | TPR vs. FPR | $0.50$ | Balanced classes, or comparing pure ranking quality across datasets |
+| **PR** | Precision vs. Recall | Positive rate | Imbalanced classes where the positive class is what you care about |
+
+When the positive class is rare, always check PR-AUC alongside ROC-AUC.
+
+# Choosing an operating threshold
+
+Curves compare models across all thresholds, but in production you must pick **one** threshold $t^*$. Never leave it at $0.5$ by habit. Two practical ways to choose it:
+
+1. **Constraint first:** fix the minimum acceptable precision (or recall) from the product requirement — for example "precision at least 0.75 so reviewers are not flooded" — and pick the threshold that maximises recall subject to that constraint.
+2. **Expected cost:** assign a cost $c_{FP}$ to a false alarm and $c_{FN}$ to a missed positive, then pick the threshold on the **validation** set that minimises $c_{FP} \cdot FP + c_{FN} \cdot FN$.
+
+Always choose the threshold on validation data (or out-of-fold cross-validation predictions), never on the final test set, otherwise the test score becomes optimistic.
+
+# Try it: ROC-AUC versus PR-AUC and a threshold sweep
+
+Think through what we want to test. We generate 2,000 examples with only **3% positives** (60 positives, 1,940 negatives) and a model whose scores separate the two classes moderately well. We will:
+
+1. Compute **ROC-AUC** and **PR-AUC (Average Precision)** on the same scores.
+2. Sweep several thresholds and print $TP$, $FP$, precision, recall, $F_1$, and a simple business cost where missing a positive costs 10× a false alarm.
+
+Notice how high ROC-AUC looks compared with PR-AUC, and how the cost-optimal threshold differs from $0.5$.
+
+::: {.code-unit #ex-ev03-1 data-id="Ex#EV03-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">ROC-AUC, PR-AUC and threshold sweep on imbalanced data</div>
+<div class="code-unit-tags"><span class="code-unit-tag">ROC</span> <span class="code-unit-tag">PR curve</span> <span class="code-unit-tag">threshold</span> <span class="code-unit-tag">imbalanced</span></div>
+</div>
+
+[Ex#EV03-1](#ex-ev03-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(7)
+n_pos, n_neg = 60, 1940
+y_true = np.concatenate([np.ones(n_pos, dtype=int), np.zeros(n_neg, dtype=int)])
+
+# Model probabilities via sigmoid of overlapping scores
+raw = np.concatenate([rng.normal(1.2, 1.0, n_pos), rng.normal(-1.4, 1.0, n_neg)])
+probs = 1.0 / (1.0 + np.exp(-raw))
+
+# Sort by predicted probability descending
+order = np.argsort(-probs)
+y_sorted = y_true[order]
+tp_cum = np.cumsum(y_sorted == 1)
+fp_cum = np.cumsum(y_sorted == 0)
+
+tpr = tp_cum / n_pos
+fpr = fp_cum / n_neg
+prec_curve = tp_cum / (tp_cum + fp_cum)
+
+# ROC-AUC via trapezoid rule; Average Precision via recall steps
+fpr_full = np.concatenate([[0.0], fpr])
+tpr_full = np.concatenate([[0.0], tpr])
+roc_auc = float(np.sum(np.diff(fpr_full) * (tpr_full[:-1] + tpr_full[1:]) * 0.5))
+rec_steps = np.diff(np.concatenate([[0.0], tpr]))
+ap = float(np.sum(rec_steps * prec_curve))
+
+print(f"Positive rate: {n_pos / len(y_true):.3f}  |  ROC-AUC: {roc_auc:.3f}  |  PR-AUC (AP): {ap:.3f}")
+print()
+print(f"{'thresh':>6} | {'TP':>3} {'FP':>4} {'FN':>3} | {'prec':>6} {'rec':>6} {'F1':>6} | {'cost (10*FN+FP)':>15}")
+print("-" * 62)
+for t in [0.10, 0.25, 0.40, 0.50, 0.65, 0.80]:
+    pred = (probs >= t).astype(int)
+    tp = int(np.sum((y_true == 1) & (pred == 1)))
+    fp = int(np.sum((y_true == 0) & (pred == 1)))
+    fn = int(np.sum((y_true == 1) & (pred == 0)))
+    prec = tp / (tp + fp) if (tp + fp) else 0.0
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+    cost = 10 * fn + fp
+    print(f"{t:6.2f} | {tp:3d} {fp:4d} {fn:3d} | {prec:6.3f} {rec:6.3f} {f1:6.3f} | {cost:15d}")
+```
+
+:::
+
+Try changing the cost ratio from `10 * fn + fp` to `fn + 5 * fp` (when false alarms are expensive) and watch which threshold wins.
+
+# Summary
+
+- Classifiers output scores; a threshold turns scores into labels.
+- ROC-AUC measures ranking across all thresholds and equals the probability that a random positive outranks a random negative.
+- PR-AUC focuses on the positive class and exposes false-positive floods that ROC-AUC hides on imbalanced datasets.
+- Choose the operating threshold on validation data using a product constraint or explicit error costs, not the default $0.5$.
+
+# Questions people ask
+
+## Does ROC-AUC tell me whether probabilities are well calibrated?
+
+No. Multiplying every probability by $0.1$ leaves the ranking — and therefore ROC-AUC and PR-AUC — completely unchanged, even though the probabilities are now wrong. Calibration requires its own check (such as a reliability curve or Brier score).
+
+## When can a model have a higher ROC-AUC than another, yet a lower PR-AUC?
+
+When it ranks the middle and bottom of the list well, but mixes false positives into the very top scores. On an imbalanced task, those top scores are where your operating threshold lives, so PR-AUC catches the weakness.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [Classification metrics and the confusion matrix](classification-metrics.qmd)
+- [Lab#EV01-1: Evaluate an imbalanced classifier](ev01-1.qmd)
+- [Online and offline evaluation](online-and-offline-evaluation.qmd)

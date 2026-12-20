@@ -1,24 +1,200 @@
 ---
 title: "Cross-validation and hyperparameter tuning"
 subtitle: "Using a small dataset honestly"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Why a single split can be noisy
 
-This page is a placeholder: the planned outline, not the article yet.
+Holding out a validation split keeps the test set clean, as covered on [Splits & data leakage](../bigdata/splits-and-leakage.qmd). On a small or medium dataset — a few hundred or a few thousand rows — one random 80/20 split has an obvious weakness: **the score depends on which examples happened to land in the 20%.**
+
+A lucky split makes a weak model look strong; an unlucky split makes a good model look weak. Worse, you have no idea how much the score varies from split to split.
+
+::: {.callout-tip}
+# Everyday example
+
+If a teacher judges a student from a single 5-question quiz, luck plays a big role. Giving five short quizzes across the term and averaging the grades — while noting how steady the grades are — gives a much fairer picture without needing five times as many students.
 :::
 
-# What this page will cover
+# k-fold cross-validation
 
-- k-fold and stratified cross-validation, and what the spread of scores tells us.
-- Grid and random search, and nested validation so the test set stays clean.
-- Why the test set is touched once, at the end.
-- Links to the splits and to overfitting, so the ideas are not repeated here.
+**$k$-fold cross-validation** divides the training data into $k$ equal parts (folds), commonly $k = 5$ or $k = 10$:
+
+1. Hold out fold 1 as validation, train on the other $k - 1$ folds, and record the score.
+2. Repeat with fold 2 held out, then fold 3, up to fold $k$.
+3. Report the **mean** and **standard deviation** of the $k$ validation scores.
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    D["Full dataset"] --> TR["Training set (80%)"]
+    D --> TE["Held-out test set (20%, touched once)"]
+    TR --> CV["k-fold CV on training set"]
+    CV --> SEL["Pick best hyperparameters"]
+    SEL --> FIT["Refit on full training set"]
+    FIT --> TE
+```
+
+Every training example is used for validation once and for training $k - 1$ times. The spread across folds tells you whether a 0.5-point gain is real or just noise.
+
+# Choosing the right fold strategy
+
+Random $k$-fold assumes rows are independent and identically distributed. When that assumption breaks, random folds **leak** information from validation into training.
+
+| Data structure | Fold strategy | Why random $k$-fold fails |
+|---|---|---|
+| Standard tabular regression | Plain $k$-fold | — |
+| Imbalanced classification | **Stratified $k$-fold** | Random folds can end up with too few (or zero) positives |
+| Repeated users, patients or documents | **Group $k$-fold** | The same user appears in train and validation, inflating the score |
+| Time-ordered data (sales, sensors, prices) | **Time-series split** (expanding window) | Random folds train on the future to predict the past |
+
+For how leakage happens in splits and preprocessing, see [Splits & data leakage](../bigdata/splits-and-leakage.qmd).
+
+# Preprocessing belongs inside every fold
+
+A classic mistake is scaling features (or imputing missing values, or selecting features) on the full training set *before* running cross-validation. The validation fold's mean and standard deviation then leak into the training folds.
+
+The fix is simple: **wrap preprocessing and the model in a pipeline** (such as scikit-learn's `Pipeline`), so the scaler fits only on the $k - 1$ training folds and transforms the held-out fold with those parameters.
+
+# Hyperparameter tuning and nested CV
+
+Hyperparameters — regularisation strength $\lambda$, tree depth, learning rate, number of neighbours — are not learned by gradient descent; we choose them by comparing validation scores. Two standard search strategies:
+
+- **Grid search:** tries every combination on a fixed grid. Simple when you have 1–2 hyperparameters, slow when dimensions grow.
+- **Random search:** samples combinations at random. Usually finds good settings faster when only a few hyperparameters actually matter.
+
+Remember the golden rule: **never tune hyperparameters on the test set.** If you pick the best setting out of 50 candidates using the test set, the test set has become part of training, and its score is optimistically biased — a subtle form of overfitting (see [Overfitting and regularization](../deep/overfitting-and-regularization.qmd)).
+
+When the dataset is very small and you cannot spare a separate test set, use **nested cross-validation**:
+
+- An **inner CV loop** chooses the best hyperparameters.
+- An **outer CV loop** evaluates the whole tuning procedure on folds the inner loop never saw.
+
+Nested CV is slower ($k_{\text{outer}} \times k_{\text{inner}}$ fits), so use it when datasets are small and you need an honest estimate of how well your *tuned* pipeline generalises.
+
+# Practical rules of thumb
+
+- **$k = 5$** is a solid default: fast enough for most workflows and low variance. Use **$k = 10$** on small datasets.
+- Always **stratify** for classification, especially when classes are imbalanced.
+- Always put scaling, encoding and feature selection **inside** the fold loop (a `Pipeline`).
+- Keep one untouched **test set** for the final check, or use nested CV if the dataset is too small.
+
+# Try it: stratified 5-fold CV inside a pipeline
+
+Before running the code, trace the steps carefully. We create a small imbalanced binary dataset (300 rows, 10% positives) with noisy features on different scales. We compare two regularisation strengths ($\lambda = 0.01$, weak regularisation, versus $\lambda = 2.0$, stronger regularisation) for logistic regression using **stratified 5-fold cross-validation**.
+
+Inside every fold, we standardise the features using **only** that fold's training mean and standard deviation — the exact job of a `Pipeline` — and score the held-out fold with $F_1$.
+
+::: {.code-unit #ex-ev05-1 data-id="Ex#EV05-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Stratified 5-fold CV with in-fold scaling to compare two hyperparameters</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cross-validation</span> <span class="code-unit-tag">stratified</span> <span class="code-unit-tag">pipeline</span> <span class="code-unit-tag">tuning</span></div>
+</div>
+
+[Ex#EV05-1](#ex-ev05-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(101)
+n = 300
+y = np.zeros(n, dtype=int)
+y[:30] = 1  # 10% positives
+
+# 8 features on very different scales; only the first 2 carry real signal
+X = rng.normal(0.0, 1.0, size=(n, 8))
+X[y == 1, 0] += 1.8
+X[y == 1, 1] -= 1.5
+X *= np.array([1.0, 50.0, 0.01, 100.0, 5.0, 20.0, 0.5, 10.0])
+
+def stratified_k_folds(y, k=5, seed=42):
+    r = np.random.default_rng(seed)
+    pos = r.permutation(np.where(y == 1)[0])
+    neg = r.permutation(np.where(y == 0)[0])
+    folds = []
+    for i in range(k):
+        val = np.concatenate([pos[i::k], neg[i::k]])
+        trn = np.setdiff1d(np.arange(len(y)), val)
+        folds.append((trn, val))
+    return folds
+
+def fit_logreg(X_tr, y_tr, lam, lr=0.2, steps=250):
+    w = np.zeros(X_tr.shape[1])
+    b = 0.0
+    # Class weighting so the 10% positive class is not ignored
+    weights = np.where(y_tr == 1, 5.0, 1.0)
+    for _ in range(steps):
+        p = 1.0 / (1.0 + np.exp(-np.clip(X_tr @ w + b, -30, 30)))
+        diff = weights * (p - y_tr)
+        w -= lr * ((X_tr.T @ diff) / len(y_tr) + lam * w / len(y_tr))
+        b -= lr * np.mean(diff)
+    return w, b
+
+def f1_score(yt, yp):
+    tp = np.sum((yt == 1) & (yp == 1))
+    fp = np.sum((yt == 0) & (yp == 1))
+    fn = np.sum((yt == 1) & (yp == 0))
+    return float(2 * tp / (2 * tp + fp + fn)) if (2 * tp + fp + fn) else 0.0
+
+folds = stratified_k_folds(y, k=5)
+for lam in [0.01, 2.0, 20.0]:
+    scores = []
+    for trn, val in folds:
+        # Pipeline step: fit scaler ONLY on training fold
+        mu = X[trn].mean(axis=0)
+        sd = X[trn].std(axis=0) + 1e-8
+        X_tr = (X[trn] - mu) / sd
+        X_va = (X[val] - mu) / sd
+
+        w, b = fit_logreg(X_tr, y[trn], lam=lam)
+        probs = 1.0 / (1.0 + np.exp(-(X_va @ w + b)))
+        scores.append(f1_score(y[val], (probs >= 0.5).astype(int)))
+    arr = np.array(scores)
+    print(f"lambda={lam:5.2f} | fold F1s: {np.round(arr, 3)} | mean={arr.mean():.3f} ± {arr.std():.3f}")
+```
+
+:::
+
+Try changing `k=5` to `k=10` or adding `lam=5.0` to the list. Notice both the mean $F_1$ and the standard deviation across folds.
+
+# Summary
+
+- A single validation split can be noisy; $k$-fold cross-validation averages over $k$ splits and shows the variance.
+- Match the fold strategy to the data: stratified for imbalanced classes, grouped for repeated entities, time-series split for ordered data.
+- Always fit scalers, imputers and encoders inside each fold (using a `Pipeline`).
+- Tune hyperparameters on CV folds, never on the final test set; use nested CV when the dataset is too small for a separate test set.
+
+# Questions people ask
+
+## Does cross-validation give me $k$ models or one model?
+
+Cross-validation evaluates a *recipe* (model family + preprocessing + hyperparameters). Once you pick the best recipe, you refit **one** final model on the full training set, then score it once on the held-out test set.
+
+## Why not use leave-one-out ($k = n$) every time?
+
+Leave-one-out requires $n$ model fits (slow) and its folds overlap almost completely, which can actually increase variance of the estimate compared with $k = 5$ or $k = 10$.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
-- [Splits and leakage](../bigdata/splits-and-leakage.qmd)
+- [Splits & data leakage](../bigdata/splits-and-leakage.qmd)
 - [Overfitting and regularization](../deep/overfitting-and-regularization.qmd)
+- [Lab#EV01-1: Evaluate an imbalanced classifier](ev01-1.qmd)
 - [Online and offline evaluation](online-and-offline-evaluation.qmd)

@@ -1,26 +1,276 @@
 ---
 title: "Lab#EV01-1: Evaluate an imbalanced classifier"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#EV01-1: Evaluate an imbalanced classifier**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will evaluate a fraud detector where only **4% of transactions are fraudulent**:
+
+1. Build a self-contained imbalanced dataset, compare a majority baseline with logistic regression, and see why accuracy misleads via the confusion matrix.
+2. Compute ROC-AUC versus PR-AUC and sweep decision thresholds to choose one that meets a target precision or recall.
+3. Validate the whole recipe honestly with **stratified 5-fold cross-validation**, fitting feature scaling inside every fold so no validation statistics leak into training.
 :::
 
-# Goal
+The articles that go with this lab are [Classification metrics and the confusion matrix](classification-metrics.qmd), [ROC, PR curves and choosing a threshold](roc-pr-and-thresholds.qmd) and [Cross-validation and hyperparameter tuning](cross-validation-and-tuning.qmd). Everything runs live in your browser with NumPy and a fixed random seed, so results repeat and nothing needs to be installed.
 
-Evaluate a spam or fraud classifier where the positive class is rare: the confusion matrix, a threshold chosen from the precision–recall curve, and k-fold cross-validation.
+# The thinking first
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+Before writing a single line of code, pause and ask the three questions every evaluation needs:
 
-# Steps
+1. **What is the base rate?** If only 4% of transactions are fraud, predicting "normal" every time is 96% accurate and completely useless. Our evaluation must look past accuracy.
+2. **Which mistake hurts more?** Missing a fraud ($FN$) loses money; blocking a good card ($FP$) annoys a customer. A model outputs probabilities, so we do not have to accept the default $0.5$ threshold — we can inspect the precision–recall curve and pick a cut-off that fits our constraint.
+3. **Can we trust a single split?** With only ~40 frauds in a 1,000-row dataset, one random 80/20 split puts about 8 frauds in validation. Moving two of those across the threshold swings recall by 25 percentage points. We need **stratified $k$-fold cross-validation** — with scaling fitted inside each fold — to know whether our choice is steady.
 
-1. Build a small imbalanced dataset and train a simple classifier.
-2. Compare accuracy with precision, recall and F1 from the confusion matrix.
-3. Draw the precision–recall curve and choose a threshold.
-4. Repeat with stratified k-fold cross-validation and read the spread of scores.
+::: {.callout-tip}
+# Everyday example
+
+Suppose you are testing a smoke detector in a building where smoke happens rarely. First you check whether it actually rings when there is smoke, not just whether it stays quiet on normal days (Step 1). Next you turn the sensitivity dial until it catches enough smoke without ringing on burnt toast (Step 2). Finally you test that dial setting across five different rooms so you know it was not luck in the first room (Step 3).
+:::
+
+# Step 1: Why accuracy misleads on rare fraud
+
+We start general: generate 1,000 synthetic card transactions with 6 features on different scales (amount, distance from home, night indicator, velocity, plus two noisy features) where 40 transactions (4%) are fraud. We hold out 20% as a stratified validation set, fit a simple logistic regression (standardising features using *only* the training split), and compare it against a baseline that always predicts normal.
+
+Watch the accuracy column versus $TP$, precision, recall and $F_1$.
+
+::: {.code-unit #lab-ev01-1 data-id="Lab#EV01-1" data-fold="off"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 1: Imbalanced fraud dataset, baseline vs. logistic regression</div>
+<div class="code-unit-tags"><span class="code-unit-tag">imbalanced</span> <span class="code-unit-tag">confusion matrix</span> <span class="code-unit-tag">F1</span></div>
+</div>
+
+[Lab#EV01-1](#lab-ev01-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+def make_fraud_data(n=1000, pos_rate=0.04, seed=42):
+    rng = np.random.default_rng(seed)
+    n_pos = int(n * pos_rate)
+    y = np.zeros(n, dtype=int)
+    y[:n_pos] = 1
+    X = rng.normal(0.0, 1.0, size=(n, 6))
+    # Fraud has higher amount, larger distance, higher velocity
+    X[y == 1, 0] += 1.7
+    X[y == 1, 1] += 1.4
+    X[y == 1, 2] -= 1.1
+    # Give features realistic, very different scales
+    X *= np.array([250.0, 40.0, 1.0, 15.0, 0.05, 500.0])
+    perm = rng.permutation(n)
+    return X[perm], y[perm]
+
+def fit_logreg(X_tr, y_tr, pos_weight=4.0, lam=1.0, lr=0.15, steps=300):
+    w = np.zeros(X_tr.shape[1])
+    b = 0.0
+    sw = np.where(y_tr == 1, pos_weight, 1.0)
+    for _ in range(steps):
+        p = 1.0 / (1.0 + np.exp(-np.clip(X_tr @ w + b, -30, 30)))
+        diff = sw * (p - y_tr)
+        w -= lr * ((X_tr.T @ diff) / len(y_tr) + lam * w / len(y_tr))
+        b -= lr * np.mean(diff)
+    return w, b
+
+def confusion_report(name, yt, yp):
+    tp = int(np.sum((yt == 1) & (yp == 1)))
+    fp = int(np.sum((yt == 0) & (yp == 1)))
+    fn = int(np.sum((yt == 1) & (yp == 0)))
+    tn = int(np.sum((yt == 0) & (yp == 0)))
+    acc = (tp + tn) / len(yt)
+    prec = tp / (tp + fp) if (tp + fp) else 0.0
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+    print(f"{name:22s} | TP={tp:2d} FP={fp:2d} FN={fn:2d} TN={tn:3d} | "
+          f"acc={acc:.3f} prec={prec:.3f} rec={rec:.3f} F1={f1:.3f}")
+
+X, y = make_fraud_data()
+# Stratified 80/20 split
+pos = np.where(y == 1)[0]
+neg = np.where(y == 0)[0]
+val_idx = np.concatenate([pos[:8], neg[:192]])
+trn_idx = np.setdiff1d(np.arange(len(y)), val_idx)
+
+mu = X[trn_idx].mean(axis=0)
+sd = X[trn_idx].std(axis=0) + 1e-8
+X_tr, X_va = (X[trn_idx] - mu) / sd, (X[val_idx] - mu) / sd
+y_tr, y_va = y[trn_idx], y[val_idx]
+
+w, b = fit_logreg(X_tr, y_tr)
+val_probs = 1.0 / (1.0 + np.exp(-(X_va @ w + b)))
+
+confusion_report("Majority baseline",      y_va, np.zeros_like(y_va))
+confusion_report("LogReg (t = 0.50)",      y_va, (val_probs >= 0.50).astype(int))
+```
+
+:::
+
+Notice how the majority baseline scores **0.960 accuracy** while catching **zero** frauds ($F_1 = 0$). Logistic regression catches most frauds, though at $t = 0.50$ it also raises false alarms. Next we ask: is $0.50$ the right cut-off?
+
+# Step 2: ROC-AUC versus PR-AUC, and choosing a threshold
+
+Before sweeping thresholds, think about what we want from the fraud team. Suppose the review team says: *"We can handle false alarms only if at least **60%** of flagged transactions are real fraud (precision $\ge 0.60$). Subject to that, catch as many frauds as possible."*
+
+In the cell below we compute both **ROC-AUC** and **PR-AUC (Average Precision)** on the validation probabilities, then sweep thresholds from $0.20$ to $0.90$ and pick the threshold that maximises recall while keeping precision $\ge 0.60$.
+
+::: {.code-unit #ex-ev01-2 data-id="Ex#EV01-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 2: ROC-AUC vs. PR-AUC and threshold selection under a precision floor</div>
+<div class="code-unit-tags"><span class="code-unit-tag">ROC-AUC</span> <span class="code-unit-tag">PR-AUC</span> <span class="code-unit-tag">threshold</span></div>
+</div>
+
+[Ex#EV01-2](#ex-ev01-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+def roc_and_pr_auc(yt, probs):
+    order = np.argsort(-probs)
+    ys = yt[order]
+    n_pos = int(np.sum(yt == 1))
+    n_neg = int(np.sum(yt == 0))
+    tp = np.cumsum(ys == 1)
+    fp = np.cumsum(ys == 0)
+    tpr = tp / n_pos
+    fpr = fp / n_neg
+    prec = tp / (tp + fp)
+    fpr_f = np.concatenate([[0.0], fpr])
+    tpr_f = np.concatenate([[0.0], tpr])
+    roc = float(np.sum(np.diff(fpr_f) * (tpr_f[:-1] + tpr_f[1:]) * 0.5))
+    ap = float(np.sum(np.diff(tpr_f) * prec))
+    return roc, ap
+
+roc, ap = roc_and_pr_auc(y_va, val_probs)
+print(f"Validation ROC-AUC = {roc:.3f}  |  PR-AUC (AP) = {ap:.3f}  (random PR baseline = {y_va.mean():.3f})")
+print()
+print(f"{'thresh':>6} | {'TP':>2} {'FP':>2} {'FN':>2} | {'prec':>6} {'rec':>6} {'F1':>6}")
+print("-" * 44)
+
+best_t, best_rec = None, -1.0
+for t in np.linspace(0.20, 0.95, 9):
+    pred = (val_probs >= t).astype(int)
+    tp = int(np.sum((y_va == 1) & (pred == 1)))
+    fp = int(np.sum((y_va == 0) & (pred == 1)))
+    fn = int(np.sum((y_va == 1) & (pred == 0)))
+    prec = tp / (tp + fp) if (tp + fp) else 0.0
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+    print(f"{t:6.2f} | {tp:2d} {fp:2d} {fn:2d} | {prec:6.3f} {rec:6.3f} {f1:6.3f}")
+    if prec >= 0.60 and rec > best_rec:
+        best_rec, best_t = rec, float(t)
+
+print()
+if best_t is not None:
+    print(f"Chosen threshold for precision >= 0.60: t = {best_t:.2f} (recall = {best_rec:.3f})")
+else:
+    print("No threshold in this grid reached precision >= 0.60")
+```
+
+:::
+
+Look at the gap between ROC-AUC (close to 0.95+) and PR-AUC: ROC-AUC makes the model look nearly solved, while PR-AUC shows how much room remains at the top of the ranking.
+
+# Step 3: Validate with stratified 5-fold cross-validation
+
+Remember our third question: *was that validation split just lucky?* With only 8 frauds in a single 20% split, one example moving across the boundary shifts recall by 12.5 percentage points.
+
+Now we run **stratified 5-fold cross-validation** across all 1,000 rows. Inside every fold — never outside — we fit the feature mean and standard deviation on the 4 training folds, train logistic regression, and evaluate the held-out fold at our chosen threshold (`t = 0.70` by default, or whatever you picked in Step 2). That is the exact discipline a scikit-learn `Pipeline` enforces.
+
+::: {.code-unit #ex-ev01-3 data-id="Ex#EV01-3"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 3: Stratified 5-fold CV with in-fold scaling (no leakage)</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cross-validation</span> <span class="code-unit-tag">stratified</span> <span class="code-unit-tag">pipeline</span></div>
+</div>
+
+[Ex#EV01-3](#ex-ev01-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+def stratified_folds(y, k=5, seed=7):
+    r = np.random.default_rng(seed)
+    pos = r.permutation(np.where(y == 1)[0])
+    neg = r.permutation(np.where(y == 0)[0])
+    out = []
+    for i in range(k):
+        va = np.concatenate([pos[i::k], neg[i::k]])
+        tr = np.setdiff1d(np.arange(len(y)), va)
+        out.append((tr, va))
+    return out
+
+chosen_t = 0.70  # try changing to 0.50 or 0.80
+rocs, aps, precs, recs, f1s = [], [], [], [], []
+
+for fold_i, (tr, va) in enumerate(stratified_folds(y, k=5), start=1):
+    # Fit scaler strictly inside the training fold
+    mu = X[tr].mean(axis=0)
+    sd = X[tr].std(axis=0) + 1e-8
+    X_tr, X_va = (X[tr] - mu) / sd, (X[va] - mu) / sd
+
+    w, b = fit_logreg(X_tr, y[tr])
+    p = 1.0 / (1.0 + np.exp(-(X_va @ w + b)))
+    roc, ap = roc_and_pr_auc(y[va], p)
+
+    pred = (p >= chosen_t).astype(int)
+    tp = int(np.sum((y[va] == 1) & (pred == 1)))
+    fp = int(np.sum((y[va] == 0) & (pred == 1)))
+    fn = int(np.sum((y[va] == 1) & (pred == 0)))
+    prec = tp / (tp + fp) if (tp + fp) else 0.0
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+
+    rocs.append(roc); aps.append(ap); precs.append(prec); recs.append(rec); f1s.append(f1)
+    print(f"Fold {fold_i} | ROC-AUC={roc:.3f}  PR-AUC={ap:.3f} | prec={prec:.3f}  rec={rec:.3f}  F1={f1:.3f}")
+
+print("-" * 68)
+print(f"Mean   | ROC-AUC={np.mean(rocs):.3f} ± {np.std(rocs):.3f}  "
+      f"PR-AUC={np.mean(aps):.3f} ± {np.std(aps):.3f} | "
+      f"prec={np.mean(precs):.3f}  rec={np.mean(recs):.3f}  F1={np.mean(f1s):.3f} ± {np.std(f1s):.3f}")
+```
+
+:::
+
+# Try it yourself
+
+1. **Lower the positive rate** in Step 1 from `pos_rate=0.04` to `pos_rate=0.01` (10 frauds in 1,000 rows) and re-run all three steps. Watch how ROC-AUC barely budges while PR-AUC drops and the fold-to-fold variance grows.
+2. **Change the threshold** `chosen_t` in Step 3 to `0.50` and `0.85`. Which threshold gives the steadiest $F_1$ across folds?
+3. **Simulate leakage on purpose:** in Step 3, compute `mu` and `sd` on the whole `X` *before* the loop and compare the numbers. On a clean synthetic dataset the shift is tiny; on real skewed data with outliers or missing-value imputation, it can be substantial.
+
+# Summary
+
+- On a 4% positive dataset, a majority baseline gets 96% accuracy and 0.000 $F_1$.
+- PR-AUC reflects performance on the rare positive class far more honestly than ROC-AUC.
+- Choosing a threshold from a clear precision or recall constraint beats accepting $0.50$ by default.
+- Stratified 5-fold cross-validation with in-fold scaling gives both a reliable mean and a honest measure of fold-to-fold spread.
+
+# Questions people ask
+
+## Why did we write logistic regression in NumPy instead of calling scikit-learn?
+
+Two reasons: every step (class weighting, regularisation, in-fold scaling, PR-AUC) is visible in 15 lines of Python, and it runs in seconds in the browser without downloading large wheels. In production Python you would write `make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced"))` inside `StratifiedKFold(n_splits=5)`.
 
 # See also
 
