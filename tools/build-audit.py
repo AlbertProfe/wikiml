@@ -831,6 +831,114 @@ def build_inventory() -> dict[str, Any]:
     }
 
 
+GH_URL_RE = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)[^\s)\]\"'<>}]*", re.I)
+GH_SKIP_OWNERS = {"orgs", "features", "topics", "sponsors", "settings", "marketplace", "about", "login", "collections", "explore"}
+SITE_REPO = "AlbertProfe/wikiml"
+DOMAIN_FOLDERS = {
+    "foundations": "foundations", "data": "bigdata", "classicml": "algorithms", "evaluation": "evaluation",
+    "deeplearning": "deep", "llms": "generative", "rag": "rag", "aidev": "aidev", "mlops": "mlops",
+    "sysdesign": "sysdesign", "books": "books",
+}
+
+
+def extract_github_repos(text: str) -> tuple[list[str], list[str]]:
+    repos: list[str] = []
+    links: list[str] = []
+    for m in GH_URL_RE.finditer(text):
+        owner, name = m.group(1), m.group(2)
+        if owner.lower() in GH_SKIP_OWNERS:
+            continue
+        name = re.sub(r"\.git$", "", name).rstrip(".")
+        if not name:
+            continue
+        repo = f"{owner}/{name}"
+        if repo.lower() not in [r.lower() for r in repos]:
+            repos.append(repo)
+        full = m.group(0).rstrip(".,;")
+        if full not in links:
+            links.append(full)
+    return repos, links
+
+
+def enrich_github(inv: dict[str, Any]) -> None:
+    is_ap = lambda r: r.split("/")[0].lower() == "albertprofe"
+    registry: dict[str, dict[str, Any]] = {}
+    canon: dict[str, str] = {}
+
+    def reg(repo: str) -> dict[str, Any]:
+        key = repo.lower()
+        if key not in canon:
+            canon[key] = repo
+            owner, name = repo.split("/", 1)
+            registry[key] = {
+                "repo": repo, "owner": owner, "name": name, "url": f"https://github.com/{repo}",
+                "is_albertprofe": is_ap(repo), "is_self": key == SITE_REPO.lower(),
+                "domains": [], "pages": [], "config_files": [],
+                "labs_count": 0, "articles_count": 0, "ref_count": 0,
+            }
+        return registry[key]
+
+    for a in inv["articles"]:
+        text = (ROOT / a["path"]).read_text(encoding="utf-8", errors="replace")
+        repos, links = extract_github_repos(text)
+        a["github_repos"] = [canon.get(r.lower(), r) for r in repos]
+        a["github_repo_count"] = len(repos)
+        a["albertprofe_repos"] = [r for r in repos if is_ap(r)]
+        a["github_links"] = links
+        lab_id = None
+        if a["is_lab"]:
+            m = re.search(r"Lab#[A-Z]{2}\d{2}-\d+[A-Za-z]?", a["title"]) or next(
+                (re.match(r"Lab#.*", i) for i in a["code_cells"]["ids"] if i.startswith("Lab#")), None)
+            lab_id = m.group(0) if m else None
+        a["lab_id"] = lab_id
+        for r in repos:
+            e = reg(r)
+            e["ref_count"] += text.lower().count("github.com/" + r.lower())
+            e["pages"].append({"path": a["path"], "title": a["title"], "domain": a["domain"], "domain_id": a["domain_id"], "type": a["type"], "url": a["url"]})
+            if a["domain"] not in e["domains"]:
+                e["domains"].append(a["domain"])
+            if a["type"] == "lab":
+                e["labs_count"] += 1
+            elif a["type"] == "article":
+                e["articles_count"] += 1
+
+    for cfg in ("_quarto.yml",):
+        p = ROOT / cfg
+        if p.is_file():
+            for r in extract_github_repos(p.read_text(encoding="utf-8"))[0]:
+                e = reg(r)
+                e["config_files"].append(cfg)
+                e["ref_count"] += 1
+
+    repos_list = sorted(registry.values(), key=lambda e: (not e["is_self"], not e["is_albertprofe"], -len(e["pages"]), e["repo"].lower()))
+    inv["github_repos"] = repos_list
+    inv["site"] = {"repo": SITE_REPO, "url": f"https://github.com/{SITE_REPO}", "base_url": SITE_BASE_URL}
+
+    for d in inv["by_domain"]:
+        did = d["domain_id"]
+        arts = [a for a in inv["articles"] if a["domain_id"] == did]
+        reps: list[str] = []
+        for a in arts:
+            for r in a["github_repos"]:
+                if r not in reps:
+                    reps.append(r)
+        d["github_repos"] = reps
+        d["albertprofe_repos"] = [r for r in reps if is_ap(r)]
+        d["github_repo_count"] = len(reps)
+        d["html_diagrams"] = sum(a["html_diagrams"]["count"] for a in arts)
+        d["images_count"] = len({f for a in arts for f in a["images"]["files"]})
+        folder = DOMAIN_FOLDERS.get(did)
+        d["github_folder_url"] = f"https://github.com/{SITE_REPO}/tree/master/{folder}" if folder else f"https://github.com/{SITE_REPO}"
+
+    s = inv["summary"]
+    s["github_repos_total"] = len(repos_list)
+    s["albertprofe_repos_total"] = sum(1 for e in repos_list if e["is_albertprofe"])
+    s["external_repos_total"] = sum(1 for e in repos_list if not e["is_albertprofe"])
+    s["domains_with_repos"] = sum(1 for d in inv["by_domain"] if d["github_repo_count"])
+    s["pages_with_repos"] = sum(1 for a in inv["articles"] if a["github_repo_count"])
+    inv["totals"] = s
+
+
 def append_ship(inventory: dict[str, Any], commit: str, summary_text: str, note: str = "") -> None:
     if SHIP_LOG_PATH.is_file():
         data = json.loads(SHIP_LOG_PATH.read_text(encoding="utf-8"))
@@ -876,6 +984,7 @@ def main() -> int:
     AUDIT_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     inventory = build_inventory()
+    enrich_github(inventory)
     INVENTORY_PATH.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if args.seed_ships or not SHIP_LOG_PATH.is_file():

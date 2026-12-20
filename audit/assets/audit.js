@@ -45,10 +45,11 @@
 
   function renderNav(activePage) {
     const items = [
-      { id: "index", href: "index.html", label: "Summary" },
+      { id: "index", href: "index.html", label: "Overview" },
       { id: "articles", href: "articles.html", label: "Articles" },
       { id: "images", href: "images.html", label: "Images" },
       { id: "diagrams", href: "diagrams.html", label: "Diagrams" },
+      { id: "repos", href: "repos.html", label: "Repos" },
       { id: "ships", href: "ships.html", label: "Ships" }
     ];
     const header = document.getElementById("audit-topbar");
