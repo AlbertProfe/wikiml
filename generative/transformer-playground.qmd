@@ -1,0 +1,338 @@
+---
+title: "Transformer playground"
+subtitle: "GPT-2 small, live in the browser: play with each part and watch it work"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+::: {.column-page-right}
+![](/images/transformer-explainer/transformer-explainer-hero.webp){fig-alt="Transformer Explainer in the browser: a prompt bar with Examples, Generate, a Temperature slider and Top-k or Top-p sampling; below, the Embedding column, Transformer Block 1 with multi-head self-attention (Query, Key and Value lines into an attention matrix, Head 1 of 12), the MLP with its residual path, a marker for 11 more identical Transformer blocks, and the Probabilities column with visualize at 54.67%." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.shot-credit}
+Transformer Explainer running GPT-2 small on the prompt "Data visualization empowers users to". Image: [Polo Club of Data Science, Georgia Tech, Transformer Explainer](https://poloclub.github.io/transformer-explainer/){.external target="_blank"}
+:::
+
+# Why a playground?
+
+This page closes the hands-on part of the Transformer series. [Transformer by hand](transformer-by-hand.qmd) (part I) computes one small block with a pencil. [Transformer by hand II](transformer-by-hand-2.qmd) opens the classic encoder–decoder as a zoomable map with the real shapes. Here the model is real and it runs: **GPT-2 small**, 124 million parameters, 12 blocks, 12 attention heads and vectors of 768 numbers, live in your browser.
+
+You type a sentence, and the playground shows every step that turns it into a guess for the next word. Each panel can be opened, and each number changes when the prompt or the settings change. The aim is not to read about attention or temperature, but to move them and see what happens.
+
+# Credit and how to open it
+
+::: {.callout-note}
+# Credit
+
+**Transformer Explainer** is by Aeree Cho, Grace C. Kim, Alexander Karpekov, Alec Helbling, Jay Wang, Seongmin Lee, Benjamin Hoover, Minsuk Kahng and Polo Chau, at the [Polo Club of Data Science](https://poloclub.github.io/){.external target="_blank"}, Georgia Tech. It is open source under the MIT licence and was presented at CHI 2026.
+:::
+
+- **Live playground:** [poloclub.github.io/transformer-explainer](https://poloclub.github.io/transformer-explainer/){.external target="_blank"}
+- **Original repository:** [poloclub/transformer-explainer](https://github.com/poloclub/transformer-explainer){.external target="_blank"} (MIT)
+- **Our fork:** [AlbertProfe/transformer-explainer](https://github.com/AlbertProfe/transformer-explainer){.external target="_blank"}, to run it locally with `npm install` and `npm run dev`
+- **Paper (PDF):** [Transformer Explainer: Learning LLM Transformers with Interactive Visual Explanation and Experimentation](https://dl.acm.org/doi/pdf/10.1145/3772318.3791725){.external target="_blank"}, CHI 2026; preprint [arXiv:2408.04619](https://arxiv.org/abs/2408.04619){.external target="_blank"}
+
+Open the page on a laptop or desktop. The built-in examples work at once. The GPT-2 small weights, about 600 MB, download in the background, and only then can you type your own prompt. The model runs on your machine with ONNX Runtime Web; nothing is sent to a server.
+
+## Watch the walkthrough
+
+The authors' demo video shows the whole tour in a few minutes.
+
+{{< video https://youtu.be/TFUc41G2ikY >}}
+
+::: {.callout-tip}
+# Everyday example
+
+Think of a train of six carriages, one word in each: *Data visualization empowers users to …*. At the first station (embedding) each passenger gets a ticket with a seat number. In the next carriages (attention) passengers look back along the train, never forward, to see who matters to them. In the dining car (MLP) each one thinks alone for a moment. The train passes twelve such stations. At the last stop (probabilities) the conductor announces the most likely next passenger: *visualize*, *create*, *see*, …
+:::
+
+# The six panels
+
+The screen reads from left to right, the same way the data flows. Each section below shows one panel, says what it does, and gives you one thing to try.
+
+## 1. Prompt, Examples and Generate
+
+![](/images/transformer-explainer/te-01-prompt-and-controls.webp){fig-alt="The top bar of Transformer Explainer: the Examples menu, the prompt box reading Data visualization empowers users to visualize, the Generate button, a Temperature slider at 0.8, and Sampling with Top-k selected and k equal to 5." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+The top bar: Examples, the prompt, Generate, Temperature and Sampling.
+:::
+
+The **Examples** menu loads ready prompts. The text box holds the prompt; the purple word at the end is the token the model just chose. **Generate** adds one more token, then you can press it again: a language model writes one token at a time. **Temperature** and **Sampling** are explained in panels 5 and 6.
+
+::: {.callout-note}
+# Try this
+
+Pick an example and press Generate five times. Read the sentence grow one token at a time, and notice that a token is sometimes only part of a word.
+:::
+
+## 2. Embedding
+
+![](/images/transformer-explainer/te-02-embedding.webp){fig-alt="The Embedding panel expanded: the tokens Data, visualization, em, powers, users and to; each has a token id (6601, 32704, 795, 30132, 2985, 284), a token embedding shown as a striped bar, plus a positional encoding for positions 0 to 5, equal to the final embedding." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+Embedding: tokenization, token embedding, positional encoding, and their sum.
+:::
+
+Click **Embedding** to open it. The prompt is cut into **tokens**; *empowers* becomes *em* and *powers*. Each token has an **id** in a vocabulary of 50,257 entries, and the id selects a row of 768 numbers: the **token embedding**. A second vector of 768 numbers, the **positional encoding**, says where the token sits. The two are added, and the sum is what enters the first block. The idea is explained on [Tokenization and embeddings](tokenization-and-embeddings.qmd).
+
+::: {.callout-note}
+# Try this
+
+Type a word you invent, such as *glorbification*. How many tokens does it become? Then write the same word twice in one prompt: the token ids are equal, but the positional encodings are not.
+:::
+
+## 3. Multi-head self-attention
+
+![](/images/transformer-explainer/te-03-attention.webp){fig-alt="The Multi-head Self Attention panel: each token sends a Query, Key and Value line; the Key and Query lines meet in a 6 by 6 attention matrix of purple dots, the upper triangle empty because of the mask; a tooltip reads Q times K transposed, Dot product, from minus 25.3 to 7.4; the Value lines feed Out; the label reads Head 1 of 12." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+Attention: Query, Key and Value, the masked attention matrix, and the head selector.
+:::
+
+Each token makes three vectors: a **Query** (what am I looking for?), a **Key** (what do I offer?) and a **Value** (what do I pass on?). Query times Key gives a score for every pair of tokens. The scores are scaled, the **mask** removes the future (the empty upper triangle), and softmax turns each row into shares that add up to 1. The output mixes the Values with those shares.
+
+GPT-2 small does this 12 times in parallel, with 12 **heads** of 64 numbers each. Use the arrows next to **Head 1 of 12** to move between heads, and click **Attention** to zoom into the matrix. Part I computes the same mixing with small integers: [Transformer by hand](transformer-by-hand.qmd).
+
+::: {.callout-note}
+# Try this
+
+Hover over one dot of the matrix and read its score. Then change heads: does head 5 look at the same tokens as head 1? Use the arrows next to **Transformer Block 1** to compare a late block with the first.
+:::
+
+## 4. MLP, residual connections and the 12 blocks
+
+![](/images/transformer-explainer/te-04-mlp-and-blocks.webp){fig-alt="The right half of the screen: the MLP column with a Residual bracket that carries each token past it, a marker reading 11 more identical Transformer Blocks, and the Probabilities column with visualize at 54.67%, create 20.87%, see 12.09%, make 6.26% and easily 6.11%." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+The MLP, the residual path, and the 11 more identical blocks.
+:::
+
+After attention, each token goes through the **MLP** alone: 768 numbers grow to 3,072, pass a non-linear function, and shrink back to 768. Attention mixes *across tokens*; the MLP rewrites *each token*. The **Residual** brackets add the input of each part to its output, so the original signal is never lost. Layer normalisation and dropout sit around them too.
+
+This attention-plus-MLP pair is one **Transformer block**. GPT-2 small stacks 12 identical blocks; the playground draws the first and folds the other 11.
+
+::: {.callout-note}
+# Try this
+
+Hover over **MLP** and **Residual** to read their tooltips. Ask yourself: why would adding the input back help a stack of 12 blocks learn?
+:::
+
+## 5. Output probabilities
+
+![](/images/transformer-explainer/te-05-probabilities.webp){fig-alt="The Probabilities panel expanded into columns: Tokens, Logits, Scaled logits, Top-k and Softmax; visualize has logit minus 135.91, scaled minus 169.89 and 54.67%; tokens outside the top 5 show minus infinity and 0%. A card explains the probability of create: logit minus 136.68 divided by temperature 0.8, kept because it is in the top 5, and softmax gives 20.87%." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+Probabilities: logits, scaled logits, the top-k filter and softmax, with the worked card for one token.
+:::
+
+The last vector is compared with every token in the vocabulary, giving one score each: the **logits**. Click **Probabilities** to see the columns: logits, logits divided by the temperature, the top-k filter, and softmax. Hover over a token to see its full calculation on a card. What [a language model](what-is-a-language-model.qmd) produces is this list of probabilities, not a word.
+
+::: {.callout-note}
+# Try this
+
+Hover over the second and third tokens and check that the softmax percentages of the kept tokens add up to 100%.
+:::
+
+## 6. Temperature, Top-k and Top-p
+
+![](/images/transformer-explainer/te-06-sampling.webp){fig-alt="The whole screen after changing the settings: Temperature at 7 and Sampling set to Top-p with p equal to 0.5; the Probabilities column is now almost flat, from visualize at 6.03% down through about 4%, and the chosen token is take at 4.06%." .lightbox width="100%" fig-align="center"}
+
+::: {.shot-credit}
+Temperature 7 and top-p 0.5: the probabilities flatten and an unlikely token, take, is chosen.
+:::
+
+**Temperature** divides the logits before softmax. Below 1 it sharpens the list, so the top token wins more often; above 1 it flattens it, so rare tokens get a chance. **Top-k** keeps only the k most likely tokens. **Top-p** keeps the smallest group whose probabilities add up to p. The next token is then drawn at random from what is left. More on this on [LLM inference](llm-inference.qmd).
+
+::: {.callout-note}
+# Try this
+
+Set the temperature to 0.2 and press Generate a few times, then set it near the maximum and do the same. Switch between Top-k and Top-p and watch which rows turn to 0%.
+:::
+
+# Try the maths yourself
+
+Two panels hide most of the arithmetic: attention and sampling. The cells below redo both with small numbers, in Python in the browser, with no install.
+
+**Masked attention.** We start with the question the panel answers: for each token, how much should it look at each earlier token? We need three things: a score for every pair (Query times Key), a rule that forbids the future (the mask), and a way to turn scores into shares (softmax). Four tokens and four features are enough to see the triangle appear. Change the seed or the inputs and press Run.
+
+::: {.code-unit #ex-ll09-1 data-id="Ex#LL09-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Masked self-attention on a toy prompt</div>
+<div class="code-unit-tags"><span class="code-unit-tag">attention</span> <span class="code-unit-tag">mask</span> <span class="code-unit-tag">softmax</span></div>
+</div>
+
+[Ex#LL09-1](#ex-ll09-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# A toy prompt of four tokens, each with 4 features (GPT-2 small uses 768)
+tokens = ["Data", "helps", "users", "see"]
+X = np.array([
+    [1.0, 0.0, 1.0, 0.0],
+    [0.0, 1.0, 0.0, 1.0],
+    [1.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 1.0],
+])
+
+rng = np.random.default_rng(0)
+d_k = 4
+W_q = rng.normal(size=(4, d_k))
+W_k = rng.normal(size=(4, d_k))
+W_v = rng.normal(size=(4, d_k))
+
+Q, K, V = X @ W_q, X @ W_k, X @ W_v
+
+scores = Q @ K.T / np.sqrt(d_k)                  # scaled dot products
+mask = np.triu(np.ones_like(scores), k=1) == 1   # True above the diagonal: the future
+scores[mask] = -np.inf                           # a token cannot look ahead
+
+weights = np.exp(scores - scores.max(axis=1, keepdims=True))
+weights = weights / weights.sum(axis=1, keepdims=True)   # softmax, row by row
+
+out = weights @ V
+
+np.set_printoptions(precision=2, suppress=True)
+print("Attention weights (row = token that looks, column = token it looks at):")
+for t, row in zip(tokens, weights):
+    print(f"{t:>6}", row)
+print()
+print("Each row sums to", weights.sum(axis=1))
+print("Output for 'see':", out[-1])
+```
+
+:::
+
+**Sampling.** The second panel starts from logits and ends with one word. The logits below are the top eight from the screenshot. First we scale them by the temperature, then we either keep the top k or the top p, and only then apply softmax. Change `temperature`, `k` and `p` and compare the three columns.
+
+::: {.code-unit #ex-ll09-2 data-id="Ex#LL09-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Temperature, top-k and top-p on real logits</div>
+<div class="code-unit-tags"><span class="code-unit-tag">sampling</span> <span class="code-unit-tag">temperature</span> <span class="code-unit-tag">softmax</span></div>
+</div>
+
+[Ex#LL09-2](#ex-ll09-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+words  = ["visualize", "create", "see", "make", "easily", "quickly", "explore", "find"]
+logits = np.array([-135.9, -136.7, -137.1, -137.7, -137.7, -137.7, -137.8, -138.1])
+
+temperature = 0.8   # try 0.2, 1.0, 2.0
+k = 5               # top-k: keep the k largest
+p = 0.9             # top-p: keep the smallest set whose probability reaches p
+
+def softmax(z):
+    z = z - z.max()
+    e = np.exp(z)
+    return e / e.sum()
+
+scaled = logits / temperature
+probs = softmax(scaled)
+
+# Top-k: everything outside the k largest becomes -inf before softmax
+top_k = scaled.copy()
+top_k[np.argsort(scaled)[:-k]] = -np.inf
+probs_k = softmax(top_k)
+
+# Top-p: sort, accumulate, cut once the running total reaches p
+order = np.argsort(probs)[::-1]
+cum = np.cumsum(probs[order])
+keep = order[: np.searchsorted(cum, p) + 1]
+probs_p = np.zeros_like(probs)
+probs_p[keep] = probs[keep] / probs[keep].sum()
+
+print(f"temperature={temperature}, k={k}, p={p}")
+print(f"{'token':>10} {'softmax':>8} {'top-k':>7} {'top-p':>7}")
+for w, a, b, c in zip(words, probs, probs_k, probs_p):
+    print(f"{w:>10} {a:8.1%} {b:7.1%} {c:7.1%}")
+
+rng = np.random.default_rng()
+print()
+print("One sampled next word with top-k:", rng.choice(words, p=probs_k))
+```
+
+:::
+
+# Where the playground stops
+
+- **Decoder only.** GPT-2 is a stack of decoder blocks with a causal mask. It has no encoder and no cross-attention, unlike the 2017 encoder–decoder in [Transformer by hand II](transformer-by-hand-2.qmd).
+- **Inference only.** The weights are fixed. You see the model predict, not learn; training is covered on [Language model training](language-model-training.qmd).
+- **Small and older.** GPT-2 small (2019) is tiny next to current models, which add ideas such as grouped-query attention, rotary positions and mixture of experts: see [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+- **One block drawn.** Only the first block is fully drawn; the other 11 work the same way with their own weights.
+
+# In one table
+
+| Panel in the playground | What it shows | Where it is explained in the series |
+| --- | --- | --- |
+| Prompt, Examples, Generate | One token at a time | [What is a language model?](what-is-a-language-model.qmd) |
+| Embedding | Tokens, 768-number embeddings, positions | [Tokenization and embeddings](tokenization-and-embeddings.qmd) |
+| Multi-head self-attention | Q, K, V, 12 heads, causal mask | [Transformer by hand](transformer-by-hand.qmd), [The evolution of attention](evolution-of-attention.qmd) |
+| MLP, residual, 12 blocks | Per-token rewrite, the skip path, the stack | [Transformer by hand II](transformer-by-hand-2.qmd) |
+| Probabilities | Logits and softmax | [The Transformer](generative-transformer.qmd) |
+| Temperature, Top-k, Top-p | How one token is chosen | [LLM inference](llm-inference.qmd) |
+
+# FAQ
+
+## Do I need a GPU or an account?
+
+No. The model runs in the browser on the CPU or GPU you have. The first load downloads about 600 MB, so use a good connection.
+
+## Why does "empowers" become two tokens?
+
+GPT-2 uses byte-pair encoding: frequent words are one token, rarer words are split into frequent pieces.
+
+## Why are the logits all negative?
+
+Only their differences matter. Softmax gives the same result if every logit moves by the same amount.
+
+## What happens near temperature 0?
+
+The top token takes almost all the probability, which is the same as always choosing the most likely token. The output becomes repeatable, and often dull.
+
+## What is our fork for?
+
+It keeps a copy under our account, so we can run it locally, read the code in class, and try changes without touching the original.
+
+# Credit
+
+The playground, its panels and its explanations are by the Polo Club of Data Science, Georgia Tech, published as [Transformer Explainer](https://poloclub.github.io/transformer-explainer/){.external target="_blank"} under the MIT licence. The screenshots on this page were captured from the live site in December 2026.
+
+[Screenshots: Polo Club of Data Science, Georgia Tech, Transformer Explainer](https://poloclub.github.io/transformer-explainer/){.shot-credit .external target="_blank"}
+
+# See also
+
+- [Transformer by hand](transformer-by-hand.qmd): one block, computed with small integers.
+- [Transformer by hand II](transformer-by-hand-2.qmd): the classic encoder–decoder as a zoomable map.
+- [Attention Is All You Need](attention-is-all-you-need.qmd): a reader's guide to the 2017 paper.
+- [The evolution of attention](evolution-of-attention.qmd): where the attention idea came from.
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd): from GPT-2 to current models.
+- [LLM inference](llm-inference.qmd): how a model writes, token by token.
+
+# References
+
+- [1] Aeree Cho, Grace C. Kim, Alexander Karpekov, Seongmin Lee, Alec Helbling, Benjamin Hoover, Zijie J. Wang, Minsuk Kahng and Duen Horng Chau, *Transformer Explainer: Learning LLM Transformers with Interactive Visual Explanation and Experimentation*, Proceedings of the 2026 CHI Conference on Human Factors in Computing Systems. PDF: [https://dl.acm.org/doi/pdf/10.1145/3772318.3791725](https://dl.acm.org/doi/pdf/10.1145/3772318.3791725){.external target="_blank"}. Preprint: [arXiv:2408.04619](https://arxiv.org/abs/2408.04619){.external target="_blank"}.
+- [2] Transformer Explainer, live demo: [https://poloclub.github.io/transformer-explainer/](https://poloclub.github.io/transformer-explainer/){.external target="_blank"}
+- [3] Demo video: [https://youtu.be/TFUc41G2ikY](https://youtu.be/TFUc41G2ikY){.external target="_blank"}
+- [4] Original repository: [https://github.com/poloclub/transformer-explainer](https://github.com/poloclub/transformer-explainer){.external target="_blank"} (MIT)
+- [5] Our fork: [https://github.com/AlbertProfe/transformer-explainer](https://github.com/AlbertProfe/transformer-explainer){.external target="_blank"}
+- [6] Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei and Ilya Sutskever, *Language Models are Unsupervised Multitask Learners*, OpenAI, 2019 (GPT-2).
