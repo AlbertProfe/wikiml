@@ -1,29 +1,304 @@
 ---
 title: "Lab#EV02-1: A tiny eval set for two prompts"
-subtitle: Lab
+subtitle: "Lab"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#EV02-1: A tiny eval set for two prompts**
 
-This page is a placeholder: the planned outline, not the lab yet.
+In this lab you will evaluate a small internal Q&A assistant end to end — **with no API key needed**:
+
+1. Define a 6-question golden eval set (queries, expected relevant document IDs, and ground-truth facts) and score two retrievers with **Recall@3** and **MRR**.
+2. Score two prompt variants on mocked model outputs — **Prompt A** (terse, sometimes misses a required fact) and **Prompt B** (verbose, sometimes adds unsupported claims) — using a deterministic rubric judge for fact coverage and groundedness.
+3. Run an **error-analysis slice** to see which queries regressed between Prompt A and Prompt B, and check the rubric judge's **Cohen's $\kappa$** agreement against human labels.
 :::
 
-# Goal
+The articles that go with this lab are [RAG evaluation](rag-evaluation.qmd) and [LLM-as-a-judge and human evaluation](llm-as-a-judge.qmd). Everything runs live in your browser in plain Python and NumPy, so results repeat and no API key or install is required.
 
-Score two prompts on a tiny fixed eval set with mocked model outputs: recall@k for the retrieved passages and a simple rubric judge for the answers. No API key.
+# The thinking first
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+Before changing a prompt or swapping an embedding model, pause and ask the three questions that separate real engineering from guessing:
 
-# Steps
+1. **Is our eval set fixed and concrete?** Eyeballing two chat replies hides regressions. Even six well-chosen questions — each with its expected document IDs and required facts — give you a repeatable scoreboard.
+2. **Did retrieval or generation fail?** Checking **Recall@3** and **MRR** first tells us whether the right documents even reached the prompt. Only then does comparing Prompt A and Prompt B make sense.
+3. **Does our automatic judge agree with a human?** A rubric can look sensible on paper and still disagree with what a human reviewer would accept. Checking regressions query by query *and* computing **Cohen's $\kappa$** against human labels closes the loop.
 
-1. Write ten questions with their relevant passages and reference answers.
-2. Score retrieval for both prompts with recall@k and MRR.
-3. Score the mocked answers with a small rubric judge.
-4. Compare the two prompts and decide which one to keep.
+::: {.callout-tip}
+# Everyday example
+
+Before rewriting a restaurant's menu descriptions to boost orders, the owner first checks whether waiters are bringing the right dishes to the table (retrieval), then tests two menu versions on six regular dishes (generation), and finally asks a colleague to double-check her tasting notes (judge calibration).
+:::
+
+# Step 1: A 6-question golden eval set and retrieval metrics
+
+We start with a small company handbook knowledge base (documents `d1`–`d8`) and six realistic employee questions. Each question lists the **expected document IDs** and the **required facts** (short phrases that a correct answer must convey) plus a list of **supported facts** present in the retrieved chunks.
+
+First we evaluate **Retriever 1 (keyword)** versus **Retriever 2 (hybrid)** with **Recall@3** and **MRR**.
+
+::: {.code-unit #lab-ev02-1 data-id="Lab#EV02-1" data-fold="off"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 1: Golden eval set and Recall@3 / MRR for two retrievers</div>
+<div class="code-unit-tags"><span class="code-unit-tag">eval set</span> <span class="code-unit-tag">Recall@k</span> <span class="code-unit-tag">MRR</span> <span class="code-unit-tag">RAG</span></div>
+</div>
+
+[Lab#EV02-1](#lab-ev02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+eval_set = [
+    {
+        "id": "q1",
+        "question": "How many paid vacation days do staff get?",
+        "rel_docs": {"d1"},
+        "required_facts": ["22 working days", "carry over 5 days"],
+        "unsupported_traps": ["unlimited leave"],
+    },
+    {
+        "id": "q2",
+        "question": "What is the remote work policy?",
+        "rel_docs": {"d2", "d3"},
+        "required_facts": ["two days remote", "tuesday in office"],
+        "unsupported_traps": ["full remote approved"],
+    },
+    {
+        "id": "q3",
+        "question": "How do I expense a train ticket?",
+        "rel_docs": {"d4"},
+        "required_facts": ["upload receipt", "within 30 days"],
+        "unsupported_traps": ["pre-approval required"],
+    },
+    {
+        "id": "q4",
+        "question": "When are laptops replaced?",
+        "rel_docs": {"d5"},
+        "required_facts": ["every 3 years", "it ticket"],
+        "unsupported_traps": ["cash allowance"],
+    },
+    {
+        "id": "q5",
+        "question": "Who approves production deploys?",
+        "rel_docs": {"d6", "d7"},
+        "required_facts": ["one peer review", "passing ci"],
+        "unsupported_traps": ["vp sign-off"],
+    },
+    {
+        "id": "q6",
+        "question": "What is the on-call response target?",
+        "rel_docs": {"d8"},
+        "required_facts": ["15 minutes", "sev-1"],
+        "unsupported_traps": ["24 hours"],
+    },
+]
+
+ret_keyword = {
+    "q1": ["d9", "d1", "d4"],
+    "q2": ["d2", "d9", "d8"],
+    "q3": ["d4", "d5", "d1"],
+    "q4": ["d9", "d8", "d5"],
+    "q5": ["d9", "d6", "d1"],
+    "q6": ["d9", "d4", "d2"],  # missed d8!
+}
+
+ret_hybrid = {
+    "q1": ["d1", "d9", "d4"],
+    "q2": ["d2", "d3", "d9"],
+    "q3": ["d4", "d5", "d1"],
+    "q4": ["d5", "d9", "d8"],
+    "q5": ["d6", "d7", "d9"],
+    "q6": ["d8", "d9", "d4"],
+}
+
+def score_retriever(name, ret, k=3):
+    recalls, mrrs = [], []
+    for item in eval_set:
+        ranked = ret[item["id"]][:k]
+        rel = item["rel_docs"]
+        hits = [1 if d in rel else 0 for d in ranked]
+        recalls.append(sum(hits) / len(rel))
+        first = next((i + 1 for i, h in enumerate(hits) if h == 1), None)
+        mrrs.append(1.0 / first if first else 0.0)
+    print(f"{name:22s} | Recall@{k}={np.mean(recalls):.3f}  |  MRR={np.mean(mrrs):.3f}")
+
+score_retriever("Retriever 1 (keyword)", ret_keyword, k=3)
+score_retriever("Retriever 2 (hybrid)",  ret_hybrid,  k=3)
+```
+
+:::
+
+Hybrid retrieval finds every relevant document at rank 1 (Recall@3 = 1.000, MRR = 1.000), while keyword search missed `d8` on `q6` completely. Now that we know retrieval is solid with Retriever 2, we can compare two generation prompts fairly.
+
+# Step 2: Scoring Prompt A versus Prompt B with a rubric judge
+
+Now suppose we test two system prompts on top of Retriever 2:
+
+- **Prompt A (terse):** *"Answer briefly in one sentence using only the context."* It rarely invents facts, yet sometimes drops the second required detail.
+- **Prompt B (helpful & detailed):** *"Give a thorough, friendly answer."* It covers more facts, yet occasionally invents a policy detail not in the retrieved chunks (**unsupported claim**).
+
+Our deterministic rubric judge applies two clear binary checks on each answer:
+1. **Fact coverage:** all required facts appear in the answer.
+2. **Groundedness:** no unsupported claim appears.
+
+An answer **passes** only when both checks succeed (just like a strict production rubric).
+
+::: {.code-unit #ex-ev02-2 data-id="Ex#EV02-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 2: Deterministic rubric judge scoring Prompt A vs. Prompt B</div>
+<div class="code-unit-tags"><span class="code-unit-tag">rubric judge</span> <span class="code-unit-tag">faithfulness</span> <span class="code-unit-tag">prompts</span></div>
+</div>
+
+[Ex#EV02-2](#ex-ev02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Mocked outputs from two prompt variants on the same 6 questions
+outputs_a = {
+    "q1": "Staff receive 22 working days of paid leave and may carry over 5 days.",
+    "q2": "You may work two days remote each week.",  # misses tuesday in office
+    "q3": "Upload receipt in the portal within 30 days.",
+    "q4": "Laptops are replaced every 3 years via an IT ticket.",
+    "q5": "Deploys need one peer review and passing CI.",
+    "q6": "Target response is 15 minutes.",  # misses sev-1
+}
+
+outputs_b = {
+    "q1": "Staff receive 22 working days and can carry over 5 days, with unlimited leave on request.",  # hallucinated!
+    "q2": "Staff get two days remote per week, with Tuesday in office for team sync.",
+    "q3": "Upload receipt within 30 days; pre-approval required for all trips.",  # hallucinated!
+    "q4": "Laptops are replaced every 3 years after opening an IT ticket.",
+    "q5": "Production deploys require one peer review and passing CI.",
+    "q6": "For SEV-1 incidents the on-call response target is 15 minutes.",
+}
+
+def judge_answer(item, text):
+    low = text.lower()
+    cov = sum(1 for f in item["required_facts"] if f in low) / len(item["required_facts"])
+    ungrounded = any(t in low for t in item["unsupported_traps"])
+    passed = int((cov == 1.0) and (not ungrounded))
+    return cov, (not ungrounded), passed
+
+def run_prompt_eval(label, outputs):
+    rows = {}
+    print(f"=== {label} ===")
+    print(f"{'id':>3} | {'coverage':>8} | {'grounded':>8} | {'pass':>4}")
+    print("-" * 34)
+    for item in eval_set:
+        cov, grd, passed = judge_answer(item, outputs[item["id"]])
+        rows[item["id"]] = {"cov": cov, "grd": grd, "pass": passed}
+        print(f"{item['id']:>3} | {cov:7.0%}  | {str(grd):>8} | {passed:4d}")
+    pass_rate = np.mean([r["pass"] for r in rows.values()])
+    grd_rate  = np.mean([r["grd"] for r in rows.values()])
+    print(f"Aggregate: pass rate = {pass_rate:.1%} | groundedness = {grd_rate:.1%}")
+    print()
+    return rows
+
+res_a = run_prompt_eval("Prompt A (terse)", outputs_a)
+res_b = run_prompt_eval("Prompt B (verbose)", outputs_b)
+```
+
+:::
+
+Look at the aggregate pass rate: both Prompt A and Prompt B score **66.7% (4/6)**! If you only looked at the single aggregate number, you would call it a tie — and miss that they fail in completely different ways.
+
+# Step 3: Error analysis and judge calibration
+
+Aggregate averages hide regressions. Before shipping Prompt B instead of Prompt A, we always run two final checks:
+
+1. **Diff / regression slice:** which exact queries improved from A to B, and which **regressed**?
+2. **Judge calibration:** compare our automatic judge's verdicts across all 12 answers (6 from A + 6 from B) against a human reviewer's gold labels using **Cohen's $\kappa$**.
+
+::: {.code-unit #ex-ev02-3 data-id="Ex#EV02-3"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Step 3: Per-query regression slice and judge agreement (Cohen's kappa)</div>
+<div class="code-unit-tags"><span class="code-unit-tag">error analysis</span> <span class="code-unit-tag">regressions</span> <span class="code-unit-tag">Cohen kappa</span></div>
+</div>
+
+[Ex#EV02-3](#ex-ev02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+print("Per-query diff (Prompt A -> Prompt B):")
+improved, regressed, same = [], [], []
+for item in eval_set:
+    qid = item["id"]
+    pa, pb = res_a[qid]["pass"], res_b[qid]["pass"]
+    if pb > pa:
+        improved.append(qid); tag = "IMPROVED"
+    elif pb < pa:
+        regressed.append(qid); tag = "REGRESSED (hallucination)"
+    else:
+        same.append(qid); tag = "unchanged"
+    print(f"  {qid}: A={pa} -> B={pb}  [{tag}]")
+
+print()
+print(f"Summary: improved={improved}, regressed={regressed}, unchanged={same}")
+
+# Human reviewer gold labels for the 12 answers (6 from A, 6 from B)
+# Suppose the human agrees with almost all verdicts, except passes A's q6 as acceptable
+human_12 = np.array([1, 0, 1, 1, 1, 1,   0, 1, 0, 1, 1, 1])
+judge_12 = np.array([res_a[i["id"]]["pass"] for i in eval_set] +
+                    [res_b[i["id"]]["pass"] for i in eval_set])
+
+po = float(np.mean(human_12 == judge_12))
+p1 = float(np.mean(human_12 == 1))
+p2 = float(np.mean(judge_12 == 1))
+pe = p1 * p2 + (1.0 - p1) * (1.0 - p2)
+kappa = (po - pe) / (1.0 - pe) if pe < 1.0 else 1.0
+
+print()
+print(f"Judge vs. human (12 answers): raw agreement = {po:.1%} | Cohen's kappa = {kappa:+.3f}")
+```
+
+:::
+
+Even though both prompts scored 66.7%, the slice shows **Prompt B regressed on `q1` and `q3` by inventing fake policies**, while fixing `q2` and `q6`. That points straight to the next iteration: a **Prompt C** that keeps Prompt B's completeness while adding Prompt A's strict *"state only what is in the context"* rule.
+
+# Try it yourself
+
+1. **Write Prompt C** in Step 2 (create `outputs_c` that fixes `q1` and `q3` without losing `q2` and `q6`) and run `run_prompt_eval` to verify it reaches 100% pass rate with zero regressions.
+2. **Test a softer rubric:** in Step 2, change `passed` so it ignores `ungrounded` (checks coverage only). Watch Prompt B jump to 100% — and watch **Cohen's $\kappa$** against the human reviewer in Step 3 collapse!
+3. **Add a 7th question** of your own to `eval_set`, `ret_keyword`, `ret_hybrid`, `outputs_a` and `outputs_b`.
+
+# Summary
+
+- A tiny, fixed golden eval set immediately separates retrieval problems (Recall@k, MRR) from generation problems (coverage, faithfulness).
+- Identical aggregate pass rates can hide opposite failure modes — always inspect per-query improvements and regressions.
+- Check your automatic judge against human labels with Cohen's $\kappa$ so you know your scoreboard measures what you actually care about.
+
+# Questions people ask
+
+## Is a keyword rubric judge enough in production?
+
+For deterministic checks (required IDs, numbers, forbidden phrases, JSON schema) it is fast, free and 100% repeatable. For open-ended paraphrased answers, pair deterministic checks with a calibrated [LLM-as-a-judge](llm-as-a-judge.qmd).
 
 # See also
 
 - [RAG evaluation](rag-evaluation.qmd)
 - [LLM-as-a-judge and human evaluation](llm-as-a-judge.qmd)
+- [Evals for agents](../aidev/evals-for-agents.qmd)
 - [Model evaluation: Labs](labs.qmd)

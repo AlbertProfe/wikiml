@@ -1,23 +1,149 @@
 ---
 title: "Benchmarks and leaderboards"
 subtitle: "MMLU and friends, and why a score can mislead"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# What a public benchmark measures
 
-This page is a placeholder: the planned outline, not the article yet.
+A **benchmark** is a fixed set of tasks paired with a scoring rule. When a new language model is released, its announcement table usually lists scores across several public benchmarks so teams can compare models on the same questions.
+
+Common families of public LLM benchmarks cover different capabilities:
+
+| Family | Well-known examples | What it tests |
+|---|---|---|
+| **General knowledge** | MMLU, MMLU-Pro | Multiple-choice questions across school and university subjects |
+| **Coding** | HumanEval, MBPP, SWE-bench | Writing functions or fixing real GitHub issues that pass unit tests |
+| **Reasoning and maths** | GSM8K, MATH, GPQA | Multi-step problem solving (covered in detail on [Evaluating reasoning](../generative/evaluating-reasoning.qmd)) |
+| **Human preference arenas** | Chatbot Arena (Elo ratings) | Blind side-by-side votes from real users on open-ended prompts |
+
+A **leaderboard** sorts models by those scores. Leaderboards are useful for narrowing a list of fifty models down to three or four candidates — and unreliable for choosing the final winner for your own product.
+
+::: {.callout-tip}
+# Everyday example
+
+A driving licence exam checks that a driver knows road signs and can park in a bay. Passing with 98% instead of 94% does not tell you who will handle icy mountain roads better, especially if one candidate practised on the exact test routes beforehand.
 :::
 
-# What this page will cover
+# Why leaderboards mislead
 
-- What a benchmark is: a fixed set of questions and a scoring rule.
-- MMLU and other common benchmarks, and how leaderboards rank models.
-- Contamination, saturation and prompt sensitivity: why scores mislead.
-- How to read a model card's benchmark table.
+Four recurring problems separate a public leaderboard rank from real-world usefulness.
+
+## 1. Data contamination and memorisation
+
+Language models are trained on huge web crawls. Public benchmark questions — and their answers, explanations and discussions — live on the public web. If even a small fraction of a test set leaks into training data (**contamination**), a model can recall the answer instead of solving the problem. The score jumps, while performance on fresh user questions stays flat.
+
+## 2. Benchmark saturation
+
+When top models all cluster between 88% and 91% on a benchmark, the remaining errors are often ambiguous questions or label mistakes in the benchmark itself. At that point, a 1-point difference on the leaderboard is mostly noise, not a meaningful capability gap.
+
+## 3. Prompt and formatting sensitivity
+
+Changing small details — whether choices are labelled `A/B/C/D` or `(1)/(2)/(3)/(4)`, whether you include five examples or zero, or how the final answer is extracted — can shift a model's score by several points. Two papers reporting the "same" benchmark with slightly different evaluation harnesses are often not directly comparable.
+
+## 4. Goodhart's law
+
+*"When a measure becomes a target, it ceases to be a good measure."* Once teams optimise post-training specifically to climb a public leaderboard, models get better at looking good on that benchmark (for example, writing long, confident, neatly formatted answers that voters favour in preference arenas) without necessarily becoming more accurate on your task.
+
+# Static benchmarks versus living and private eval sets
+
+To resist contamination and saturation, evaluation has moved in two directions:
+
+- **Living benchmarks** refresh their questions continuously from recent contests, newly filed software issues, or fresh news, so models trained before a cut-off date cannot have seen them.
+- **Private eval sets** stay inside your team, built from real (anonymised) user requests and edge cases from your own domain.
+
+Public benchmarks are a **starting filter** (is this model roughly in the right tier for its cost and latency?). Your **own task-specific eval set** is the decision-maker: 50 to 200 real examples from your product will tell you more than ten public leaderboard rows.
+
+# Try it: how contamination shifts a leaderboard
+
+Think through the experiment before running the cell. We simulate a 400-question benchmark comparing four models whose true accuracies are close (76% to 81%). Then we give the weakest model (**Model D**, true accuracy 76%) a **12% contamination leak** — 12% of the test questions appeared in its training data, so it gets those right automatically.
+
+We compute each model's score, a 95% confidence interval, and its rank before and after contamination. Watch how a modest leak pushes the weakest model to first place, and notice how wide the confidence intervals are on 400 questions.
+
+::: {.code-unit #ex-ev06-1 data-id="Ex#EV06-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Benchmark confidence intervals and rank shift under contamination</div>
+<div class="code-unit-tags"><span class="code-unit-tag">benchmarks</span> <span class="code-unit-tag">contamination</span> <span class="code-unit-tag">leaderboard</span></div>
+</div>
+
+[Ex#EV06-1](#ex-ev06-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+rng = np.random.default_rng(21)
+n_questions = 400
+
+true_acc = {
+    "Model A": 0.81,
+    "Model B": 0.79,
+    "Model C": 0.78,
+    "Model D": 0.76,
+}
+
+def eval_table(title, contamination):
+    rows = []
+    for name, acc in true_acc.items():
+        leak = contamination.get(name, 0.0)
+        is_leaked = rng.random(n_questions) < leak
+        solved = np.where(is_leaked, 1, (rng.random(n_questions) < acc).astype(int))
+        p = float(solved.mean())
+        se = float(np.sqrt(p * (1.0 - p) / n_questions))
+        rows.append((p, 1.96 * se, name, acc, leak))
+    rows.sort(reverse=True)
+    print(title)
+    print(f"{'rank':>4} | {'model':8s} | {'score':>7} | {'±95% CI':>7} | {'true':>6} | {'leaked':>6}")
+    print("-" * 54)
+    for rank, (p, ci, name, acc, leak) in enumerate(rows, start=1):
+        print(f"{rank:4d} | {name:8s} | {p:6.1%} | {ci:6.1%} | {acc:5.1%} | {leak:5.0%}")
+    print()
+
+eval_table("Clean benchmark (no contamination):", {})
+eval_table("Same benchmark, Model D has 12% leaked questions:", {"Model D": 0.12})
+```
+
+:::
+
+Try changing `n_questions = 400` to `100` and running again: on a 100-question benchmark, the 95% confidence interval is roughly ±8 percentage points, which is wider than the entire gap between the four models.
+
+# Summary
+
+- Public benchmarks test specific slices (knowledge, coding, reasoning, user preference) and are great for shortlisting models.
+- Contamination, saturation, prompt sensitivity and Goodhart's law make small leaderboard differences unreliable.
+- Confidence intervals matter: on a few hundred questions, a 1–2 point lead is often statistical noise.
+- Always make final model and prompt decisions on a private, task-specific eval set built from your own data.
+
+# Questions people ask
+
+## How do Chatbot Arena Elo ratings work?
+
+Users see two anonymous answers to the same prompt and vote for the better one. An Elo (or Bradley–Terry) model converts thousands of pairwise win/loss outcomes into a single rating per model. It avoids static contamination, though votes still favour fluent, polite, longer answers over terse factual ones.
+
+## Should I ignore public benchmarks completely?
+
+No. Use them to eliminate models that are clearly too weak, too slow, or too expensive for your tier, then run your own evaluation on the top two or three candidates.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [Evaluating reasoning](../generative/evaluating-reasoning.qmd)
 - [Text metrics](text-metrics.qmd)
+- [LLM-as-a-judge and human evaluation](llm-as-a-judge.qmd)
+- [The evolution of ML evaluation](evolution-of-ml-evaluation.qmd)

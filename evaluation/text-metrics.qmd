@@ -1,23 +1,175 @@
 ---
 title: "Text metrics"
 subtitle: "Perplexity, BLEU, ROUGE and their limits"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Why open-ended text is harder to score
 
-This page is a placeholder: the planned outline, not the article yet.
+In classification there is one right label; in regression there is one right number. In text generation — summarisation, translation, question answering — **dozens of different sentences can be equally good**, and two sentences that share almost every word can mean the opposite thing (*"The test did not find cancer"* versus *"The test did find cancer"*).
+
+Before LLM judges existed, NLP relied on three families of automatic text metrics: **perplexity**, **n-gram overlap (BLEU and ROUGE)**, and **embedding similarity**. Every ML engineer still meets them in papers and logs, so it pays to know what each one actually measures — and where it breaks.
+
+::: {.callout-tip}
+# Everyday example
+
+Grading an essay by counting how many words it shares with a teacher's model answer catches students who copied the right keywords, punishes a student who explained the same idea in fresh words, and gives high marks to a student who wrote the right words in the wrong order.
 :::
 
-# What this page will cover
+# Perplexity
 
-- Perplexity: how surprised a language model is by real text.
-- BLEU and ROUGE: counting shared words with a reference.
-- Their limits: many good answers, and fluent but wrong ones.
-- A runnable cell computing perplexity and a simple overlap score.
+**Perplexity** measures how surprised a language model is by a piece of real text. Given a sequence of $N$ tokens $t_1, t_2, \dots, t_N$, the model assigns a probability $p(t_i \mid t_{<i})$ to each next token. Perplexity is the exponentiated average negative log-probability (the exponential of cross-entropy):
+
+$$\text{PPL} = \exp\!\left(-\frac{1}{N} \sum_{i=1}^{N} \log p(t_i \mid t_{<i})\right)$$
+
+- **Lower is better:** if the model assigns probability $1.0$ to every token, $\text{PPL} = 1$. If it guesses uniformly among 10 equally likely tokens at every step, $\text{PPL} = 10$.
+- **Intuition:** you can read perplexity as the model's *effective branching factor* — how many choices it feels torn between at each token.
+- **Two strict limits:**
+  1. **Tokenizer-dependent:** you cannot directly compare perplexity between two models that use different tokenizers (a tokenizer that splits words into shorter pieces often gets lower per-token perplexity).
+  2. **Fluency is not usefulness:** a model can have low perplexity on Wikipedia prose and still hallucinate facts or fail to follow instructions.
+
+# N-gram overlap: BLEU and ROUGE
+
+When you have a human **reference** text and a model **candidate** text, n-gram metrics count shared words (1-grams) and short word sequences (2-grams, 3-grams, 4-grams).
+
+## BLEU (precision-focused, built for translation)
+
+**BLEU** asks: *what fraction of the candidate's n-grams appear in the reference?* (clipped so repeating one word ten times cannot game the score), multiplied by a **brevity penalty** so a two-word candidate cannot score 100% precision.
+
+- Good at catching coarse regressions in machine translation across thousands of sentences.
+- Weak on single sentences and penalises valid paraphrases.
+
+## ROUGE (recall-focused, built for summarisation)
+
+**ROUGE** asks the opposite question: *what fraction of the reference's n-grams were covered by the candidate?*
+
+- **ROUGE-1 / ROUGE-2:** recall of 1-grams and 2-grams.
+- **ROUGE-L:** based on the **longest common subsequence (LCS)** of words in order (not necessarily contiguous).
+
+| Metric | Main focus | Typical home | Blind spot |
+|---|---|---|---|
+| **Perplexity** | Next-token probability | Pre-training loss tracking | Tokenizer-specific; ignores truthfulness |
+| **BLEU** | N-gram precision + brevity penalty | Machine translation | Punishes valid paraphrases |
+| **ROUGE** | N-gram recall / LCS | Summarisation | Ignores factual contradictions |
+| **BERTScore / cosine** | Embedding similarity | Semantic paraphrase checks | Still misses subtle factual flips and numbers |
+
+# Semantic similarity (BERTScore and embeddings)
+
+To forgive paraphrasing (*"automobile"* vs. *"car"*), **embedding similarity** embeds both the candidate and the reference with an encoder model and computes their cosine similarity. **BERTScore** matches each candidate token's contextual embedding to its closest reference token.
+
+This solves synonyms, yet still struggles with **negations, wrong numbers and subtle hallucinations**: *"Revenue grew 12% in 2024"* and *"Revenue fell 12% in 2024"* sit very close together in embedding space.
+
+# Try it: perplexity, BLEU and ROUGE on a trap example
+
+Before running the cell, look at the reference answer: *"The patient does not have pneumonia and needs rest."* We score two candidates against it:
+
+1. **Candidate A (wrong, high overlap):** *"The patient does have pneumonia and needs rest."* — drops one word (*not*) and reverses the medical meaning.
+2. **Candidate B (right, paraphrased):** *"No lung infection was found; advise recovery at home."* — completely correct, almost zero shared words.
+
+We also compute perplexity for a confident prediction versus an uncertain one. Watch which candidate wins under n-gram metrics.
+
+::: {.code-unit #ex-ev07-1 data-id="Ex#EV07-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Perplexity, BLEU-1/2 and ROUGE-1/L on a factual-flip trap</div>
+<div class="code-unit-tags"><span class="code-unit-tag">perplexity</span> <span class="code-unit-tag">BLEU</span> <span class="code-unit-tag">ROUGE</span> <span class="code-unit-tag">text metrics</span></div>
+</div>
+
+[Ex#EV07-1](#ex-ev07-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from collections import Counter
+
+# Part 1: Perplexity from next-token probabilities
+confident_probs = np.array([0.85, 0.90, 0.75, 0.80, 0.92])
+uncertain_probs = np.array([0.15, 0.20, 0.10, 0.25, 0.12])
+ppl_conf = float(np.exp(-np.mean(np.log(confident_probs))))
+ppl_unc  = float(np.exp(-np.mean(np.log(uncertain_probs))))
+print(f"Perplexity (confident model): {ppl_conf:.2f}  |  (uncertain model): {ppl_unc:.2f}")
+print()
+
+# Part 2: Simplified BLEU-1, BLEU-2, ROUGE-1 (recall) and ROUGE-L
+def ngrams(tokens, n):
+    return [tuple(tokens[i:i+n]) for i in range(len(tokens) - n + 1)]
+
+def clipped_precision(cand, ref, n):
+    c_counts = Counter(ngrams(cand, n))
+    r_counts = Counter(ngrams(ref, n))
+    if not c_counts:
+        return 0.0
+    overlap = sum(min(cnt, r_counts[g]) for g, cnt in c_counts.items())
+    return overlap / sum(c_counts.values())
+
+def lcs_len(a, b):
+    dp = np.zeros((len(a) + 1, len(b) + 1), dtype=int)
+    for i, x in enumerate(a, 1):
+        for j, y in enumerate(b, 1):
+            dp[i, j] = dp[i-1, j-1] + 1 if x == y else max(dp[i-1, j], dp[i, j-1])
+    return int(dp[len(a), len(b)])
+
+def score_candidate(name, cand_text, ref_text):
+    c = cand_text.lower().replace(".", "").replace(";", "").split()
+    r = ref_text.lower().replace(".", "").replace(";", "").split()
+    bp = 1.0 if len(c) >= len(r) else float(np.exp(1.0 - len(r) / max(len(c), 1)))
+    p1 = clipped_precision(c, r, 1)
+    p2 = clipped_precision(c, r, 2)
+    bleu1 = bp * p1
+    bleu2 = bp * float(np.sqrt(p1 * p2)) if (p1 > 0 and p2 > 0) else 0.0
+    r_counts = Counter(r)
+    c_counts = Counter(c)
+    rouge1 = sum(min(cnt, c_counts[w]) for w, cnt in r_counts.items()) / len(r)
+    rouge_l = lcs_len(c, r) / len(r)
+    print(f"{name:30s} | BLEU-1={bleu1:.2f}  BLEU-2={bleu2:.2f}  ROUGE-1={rouge1:.2f}  ROUGE-L={rouge_l:.2f}")
+
+ref = "The patient does not have pneumonia and needs rest."
+cand_wrong = "The patient does have pneumonia and needs rest."
+cand_right = "No lung infection was found; advise recovery at home."
+
+score_candidate("A: Factually wrong (high overlap)", cand_wrong, ref)
+score_candidate("B: Correct paraphrase",             cand_right, ref)
+```
+
+:::
+
+Candidate A gets nearly 0.80 on BLEU and ROUGE despite giving the opposite medical diagnosis, while Candidate B scores near 0.00. That single table explains why modern LLM evaluation moved towards rubric-based human and LLM judges.
+
+# Summary
+
+- **Perplexity** tracks next-token confidence during pre-training, but depends on the tokenizer and does not measure truthfulness.
+- **BLEU** (precision + brevity penalty) and **ROUGE** (recall / LCS) count n-gram overlap with a reference text.
+- **Embedding similarity** handles synonyms, yet still misses negations and factual flips.
+- Use automatic text metrics for fast regression checks when you have tight references — and pair them with rubric-based evaluation for open-ended answers.
+
+# Questions people ask
+
+## Is BLEU still used today?
+
+Yes, in machine translation pipelines and as a cheap sanity check when comparing versions of the same model family on fixed references. It is rarely the sole decision metric for chatbots or RAG answers.
+
+## Why does perplexity use $\exp$ of the cross-entropy?
+
+Cross-entropy is measured in nats (or bits), which is hard to picture intuitively. Taking $\exp$ puts it back on a human-readable scale: a perplexity of 12 means the model is roughly as uncertain as picking among 12 equally likely tokens.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [Benchmarks and leaderboards](benchmarks-and-leaderboards.qmd)
 - [LLM-as-a-judge and human evaluation](llm-as-a-judge.qmd)
+- [RAG evaluation](rag-evaluation.qmd)

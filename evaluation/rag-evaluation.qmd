@@ -1,24 +1,174 @@
 ---
 title: "RAG evaluation"
 subtitle: "Retrieval and answers, measured separately"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Why RAG needs two-stage evaluation
 
-This page is a placeholder: the planned outline, not the article yet.
+A Retrieval-Augmented Generation (RAG) system has two distinct jobs: first **retrieve** the right chunks from your knowledge base (covered on [RAG retrieval](../rag/rag-retrieval.qmd)), and then **generate** an answer from those chunks.
+
+If you only grade the final answer, you cannot tell *why* it failed:
+
+- Did the retriever miss the relevant document? (No amount of prompt engineering will fix missing context.)
+- Or did the retriever find the right document, and the model ignored it or hallucinated extra claims?
+
+```{mermaid}
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+    Q["User question"] --> RET["1. Retrieval"]
+    RET -->|"Evaluate: Recall@k, MRR, NDCG@k"| CH["Top-k chunks"]
+    CH --> GEN["2. Generation"]
+    GEN -->|"Evaluate: Faithfulness, Relevance"| ANS["Final answer"]
+```
+
+Evaluating the two stages separately turns guesswork into clear engineering decisions.
+
+::: {.callout-tip}
+# Everyday example
+
+An open-book exam has two steps: finding the right page in the textbook, and writing the answer from what is on that page. If a student fails a question, a teacher wants to know whether they opened the wrong chapter (retrieval) or misread the paragraph in front of them (generation).
 :::
 
-# What this page will cover
+# Stage 1: Retrieval metrics
 
-- Retrieval metrics: recall@k and MRR on a small labelled set.
-- Answer metrics: faithfulness to the retrieved text and relevance to the question.
-- Building a tiny eval set, and keeping it fixed between changes.
-- Links to retrieval and to agent evals, so the ideas are not repeated here.
+Given a query and a list of known relevant chunk IDs, a retriever returns a ranked list of $k$ chunks. Four standard metrics measure how well it did:
+
+| Metric | Question it answers | Sensitive to rank order? |
+|---|---|---|
+| **Hit Rate@k** | Did *at least one* relevant chunk appear in the top $k$? | No |
+| **Recall@k** | What share of *all* relevant chunks appeared in the top $k$? | No |
+| **Precision@k** | What share of the top $k$ chunks were actually relevant? | No |
+| **MRR** (Mean Reciprocal Rank) | How high was the *first* relevant chunk? ($1/\text{rank}$, averaged over queries) | Yes (first hit) |
+| **NDCG@k** | Are relevant chunks placed near the top, with graded relevance? | Yes (all positions) |
+
+**Recall@k** is usually the primary retrieval health check: if the right chunk is not in the top $k$, the generator never sees it. **MRR** and **NDCG@k** matter when you add a reranker or when models attend most strongly to the earliest chunks.
+
+# Stage 2: Generation metrics and the RAG triad
+
+Once the chunks are in the prompt, generation is usually judged along three axes — often called the **RAG triad**:
+
+1. **Context relevance (or context precision/recall):** did the retrieved chunks actually contain what is needed, without drowning the prompt in noise?
+2. **Faithfulness (groundedness):** is every claim in the answer supported by the retrieved chunks, with no invented facts?
+3. **Answer relevance:** does the answer actually address the user's question (rather than quoting a true but off-topic paragraph)?
+
+Because these are open-ended text properties, teams typically score faithfulness and answer relevance with a calibrated [LLM-as-a-judge](llm-as-a-judge.qmd) (breaking the answer into atomic claims and checking each claim against the retrieved chunks).
+
+# Build a small golden dataset first
+
+Before tuning chunk sizes, embedding models, hybrid search or rerankers, build a **golden eval set** of 30–50 entries. Each entry needs only three fields:
+
+- the **question** (drawn from real users, not just easy textbook phrasings);
+- the **expected relevant chunk IDs** (for retrieval metrics);
+- the **key facts** or reference answer (for generation checks).
+
+Keep that dataset fixed as you iterate. For multi-step tool use and agent trajectories beyond single-turn RAG, see [Evals for agents](../aidev/evals-for-agents.qmd).
+
+# Try it: comparing two retrievers with Recall@3, MRR and NDCG@3
+
+Before running the code, inspect the setup. We have **5 queries**, each with 1 or 2 relevant document IDs, and the top-3 ranked results from two retrievers:
+
+- **Retriever A (keyword search):** finds relevant docs on some queries, misses synonyms on others.
+- **Retriever B (hybrid + reranker):** surfaces relevant docs higher up the top-3 list.
+
+Watch how **Recall@3**, **MRR** and **NDCG@3** separate the two retrievers — and notice why MRR and NDCG@3 reward putting the right document at rank 1 instead of rank 3.
+
+::: {.code-unit #ex-ev09-1 data-id="Ex#EV09-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Comparing two retrievers with Recall@k, MRR and NDCG@k</div>
+<div class="code-unit-tags"><span class="code-unit-tag">RAG</span> <span class="code-unit-tag">Recall@k</span> <span class="code-unit-tag">MRR</span> <span class="code-unit-tag">NDCG</span></div>
+</div>
+
+[Ex#EV09-1](#ex-ev09-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Ground-truth relevant document IDs per query
+relevant = {
+    "q1": {"d10", "d11"},
+    "q2": {"d22"},
+    "q3": {"d35", "d36"},
+    "q4": {"d41"},
+    "q5": {"d50"},
+}
+
+retriever_a = {
+    "q1": ["d99", "d10", "d88"],  # 1/2 found, first hit at rank 2
+    "q2": ["d77", "d78", "d22"],  # 1/1 found, first hit at rank 3
+    "q3": ["d01", "d02", "d03"],  # 0/2 found
+    "q4": ["d41", "d04", "d05"],  # 1/1 found, rank 1
+    "q5": ["d60", "d50", "d61"],  # 1/1 found, rank 2
+}
+
+retriever_b = {
+    "q1": ["d10", "d11", "d88"],  # 2/2 found, ranks 1 and 2
+    "q2": ["d22", "d77", "d78"],  # 1/1 found, rank 1
+    "q3": ["d01", "d35", "d03"],  # 1/2 found, rank 2
+    "q4": ["d41", "d04", "d05"],  # 1/1 found, rank 1
+    "q5": ["d50", "d60", "d61"],  # 1/1 found, rank 1
+}
+
+def eval_retriever(name, results, k=3):
+    recalls, mrrs, ndcgs = [], [], []
+    for q, rel in relevant.items():
+        ranked = results[q][:k]
+        hits = [1 if d in rel else 0 for d in ranked]
+        recalls.append(sum(hits) / len(rel))
+        first_rank = next((i + 1 for i, h in enumerate(hits) if h == 1), None)
+        mrrs.append(1.0 / first_rank if first_rank else 0.0)
+        dcg = sum(h / np.log2(i + 2) for i, h in enumerate(hits))
+        ideal = [1] * min(len(rel), k)
+        idcg = sum(h / np.log2(i + 2) for i, h in enumerate(ideal))
+        ndcgs.append(dcg / idcg if idcg else 0.0)
+    print(f"{name:24s} | Recall@{k}={np.mean(recalls):.3f}  MRR={np.mean(mrrs):.3f}  NDCG@{k}={np.mean(ndcgs):.3f}")
+
+eval_retriever("Retriever A (keyword)", retriever_a, k=3)
+eval_retriever("Retriever B (hybrid)",  retriever_b, k=3)
+```
+
+:::
+
+Try changing `k=3` to `k=1` in the cell above and notice how sharply Retriever A drops when only the top chunk is kept.
+
+# Summary
+
+- Always evaluate RAG in two stages: **retrieval** and **generation**.
+- Measure retrieval with **Recall@k** (coverage) and **MRR / NDCG@k** (ranking order).
+- Measure generation with the **RAG triad**: context relevance, **faithfulness** (no unsupported claims), and **answer relevance**.
+- Build a fixed golden dataset of 30–50 real questions before tuning chunking, embeddings or prompts.
+
+# Questions people ask
+
+## If Recall@5 is already 0.98, why would answers still be wrong?
+
+Because of Stage 2: the generator may ignore a fact buried in the middle of five long chunks, misinterpret a table, or hallucinate extra details. Measuring retrieval and faithfulness separately tells you immediately that the retriever is fine and the prompt or model needs work.
+
+## Do I need an LLM to evaluate retrieval?
+
+No. Once you have labelled relevant chunk IDs for your golden queries, Recall@k, MRR and NDCG@k are fast, deterministic arithmetic — zero API cost and completely repeatable.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [RAG retrieval](../rag/rag-retrieval.qmd)
-- [Evals for agents](../aidev/evals-for-agents.qmd)
 - [LLM-as-a-judge and human evaluation](llm-as-a-judge.qmd)
+- [Evals for agents](../aidev/evals-for-agents.qmd)
+- [Lab#EV02-1: A tiny eval set for two prompts](ev02-1.qmd)

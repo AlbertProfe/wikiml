@@ -1,23 +1,156 @@
 ---
 title: "LLM-as-a-judge and human evaluation"
 subtitle: "When the answer has no single reference"
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
-::: {.callout-warning}
-# Draft
+# Human evaluation: the gold standard and its cost
 
-This page is a placeholder: the planned outline, not the article yet.
+When an answer is open-ended — a support reply, a code review, a summary — a domain expert reading the output and checking it against clear criteria is still the **gold standard**.
+
+Human evaluation has three practical limits:
+
+- **Speed and cost:** you cannot wait for five annotators every time you tweak a prompt or swap a model.
+- **Disagreement:** two smart reviewers often disagree unless the grading rubric is concrete.
+- **Chance agreement:** if 85% of answers are acceptable, two raters who rubber-stamp "pass" agree 72% of the time by chance alone.
+
+That is why human labelling uses **inter-annotator agreement**, most commonly **Cohen's kappa ($\kappa$)**:
+
+$$\kappa = \frac{p_o - p_e}{1 - p_e}$$
+
+where $p_o$ is the observed agreement and $p_e$ is the agreement expected by chance. A $\kappa$ near $0$ means no better than chance; above $0.6$–$0.8$ means the rubric is clear enough that raters agree reliably. If humans cannot agree on a rubric, no automated judge will rescue it.
+
+::: {.callout-tip}
+# Everyday example
+
+Before hiring a teaching assistant to grade 300 exams, a professor grades 20 exams herself and asks the assistant to grade the same 20 using the rubric. Only after their grades agree closely does the assistant grade the remaining 280. **LLM-as-a-judge** follows the exact same workflow.
 :::
 
-# What this page will cover
+# LLM-as-a-judge patterns
 
-- Human evaluation: rubrics, pairwise preferences and agreement between raters.
-- LLM-as-a-judge: a model scores answers with a rubric.
-- Known biases: position, length and self-preference, and how to check them.
-- A small worked rubric on mocked answers.
+**LLM-as-a-judge** uses a strong language model to score another model's outputs automatically, guided by an explicit prompt and rubric. Three patterns cover almost every use case:
+
+| Pattern | How it works | Best for |
+|---|---|---|
+| **Pointwise rubric** | Judge grades one answer against explicit pass/fail checks or a short scale (e.g. 1–3) | Tracking absolute quality over time and catching regressions |
+| **Pairwise comparison** | Judge sees Answer A and Answer B side by side and picks the better one (or tie) | Comparing two prompts or models when absolute scores are noisy |
+| **Reference-guided** | Judge receives the question, the candidate answer, *and* a gold reference or key facts | Factual Q&A and RAG, where a ground-truth answer exists |
+
+In practice, **binary pass/fail criteria** (or a 1–3 rubric with concrete examples) are far more consistent than asking a judge for a score out of 100. Asking the judge to write a one-sentence reason *before* outputting its verdict also reduces erratic scores.
+
+# Known biases — and how to mitigate them
+
+LLM judges are fast and cheap, not neutral. Three systematic biases show up again and again:
+
+1. **Position bias:** in pairwise comparisons, judges often favour whichever answer appears first (Answer A) — or occasionally second — even when both are equal.
+   - *Fix:* run every pair twice, **(A, B)** and **(B, A)**, and count a win only when the same answer wins in both orders; otherwise record a tie.
+2. **Verbosity bias:** judges tend to reward longer, more structured answers with bullet points, even when they repeat themselves or add fluff.
+   - *Fix:* state explicitly in the rubric that conciseness is preferred and unsupported claims fail.
+3. **Self-preference bias:** a model family often rates its own outputs slightly higher than equally good outputs from another family.
+   - *Fix:* use a different model family as the judge when comparing models, and always calibrate against human labels.
+
+# Calibrating the judge against a human gold set
+
+Never trust an uncalibrated LLM judge. The standard loop is short and repeatable:
+
+1. Label **30 to 100 real examples** yourself with a tight pass/fail rubric.
+2. Run your judge prompt on those same examples and measure **Cohen's $\kappa$** (plus false-pass and false-fail rates) against your labels.
+3. Read the disagreements, sharpen the rubric, and repeat until $\kappa$ is high enough to trust.
+4. Only then run the judge at scale on hundreds of examples or in CI.
+
+# Try it: calibrating two judges and checking position-bias swaps
+
+Think through what we want to measure. We have **20 examples** with human pass/fail labels (`1` = good answer, `0` = bad answer) and answer lengths (short vs. long). We test two simulated judges:
+
+1. **Verbose-biased judge:** tends to pass long answers even when they are wrong, and fail short answers even when they are right.
+2. **Calibrated rubric judge:** follows the factual rubric closely and only disagrees on two borderline cases.
+
+We compute raw agreement and **Cohen's $\kappa$** for both judges, then run a **position-bias swap check** on 10 pairwise comparisons to see how often an unswapped judge flips its verdict when A and B are swapped.
+
+::: {.code-unit #ex-ev08-1 data-id="Ex#EV08-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Cohen's kappa for judge calibration and position-bias swap check</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LLM-as-a-judge</span> <span class="code-unit-tag">Cohen kappa</span> <span class="code-unit-tag">bias</span></div>
+</div>
+
+[Ex#EV08-1](#ex-ev08-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# 20 human gold labels (1 = pass, 0 = fail) and whether the answer was verbose
+human   = np.array([1,1,1,1,1,1,1,1,1,1, 0,0,0,0,0,0,0,0,0,0])
+verbose = np.array([1,1,1,1,0,0,0,0,1,0, 1,1,1,1,1,0,0,0,1,0])
+
+# Judge 1 rewards verbosity; Judge 2 follows the rubric closely
+judge_verbose    = verbose.copy()
+judge_calibrated = np.array([1,1,1,1,1,1,1,1,1,0, 0,0,0,0,0,0,0,0,1,0])
+
+def cohen_kappa(y1, y2):
+    po = float(np.mean(y1 == y2))
+    p1_pos = float(np.mean(y1 == 1))
+    p2_pos = float(np.mean(y2 == 1))
+    pe = p1_pos * p2_pos + (1.0 - p1_pos) * (1.0 - p2_pos)
+    kappa = (po - pe) / (1.0 - pe) if pe < 1.0 else 1.0
+    return po, kappa
+
+for name, j in [("Verbose-biased judge", judge_verbose), ("Calibrated judge", judge_calibrated)]:
+    po, k = cohen_kappa(human, j)
+    print(f"{name:22s} | raw agreement={po:5.1%}  |  Cohen's kappa={k:+.3f}")
+
+# Position-bias check: compare verdicts for (A, B) vs swapped (B, A)
+# 'A' means model A won, 'B' means model B won
+order_ab = ["A", "A", "A", "B", "A", "A", "B", "A", "A", "A"]
+order_ba = ["B", "A", "B", "B", "B", "A", "A", "B", "A", "B"]  # after un-swapping labels
+
+consistent = sum(1 for a, b in zip(order_ab, order_ba) if a == b)
+flips = len(order_ab) - consistent
+print()
+print(f"Pairwise swap check (10 pairs): consistent={consistent}, flipped={flips} (position bias rate={flips/len(order_ab):.0%})")
+```
+
+:::
+
+Notice how the verbose-biased judge still gets 45%–50% raw agreement while its Cohen's $\kappa$ drops near zero (or negative), exposing that it is not following the human standard at all.
+
+# Summary
+
+- Human evaluation is the anchor; measure inter-annotator agreement with Cohen's $\kappa$ to make sure the rubric itself is clear.
+- LLM-as-a-judge scales pointwise, pairwise and reference-guided grading — prefer binary pass/fail or short rubrics over 0–100 scales.
+- Guard against position bias (swap A/B order), verbosity bias (explicit rubric) and self-preference (cross-family judge).
+- Always calibrate your judge against a small human-labelled gold set before trusting its scores.
+
+# Questions people ask
+
+## Can a smaller model judge a larger model?
+
+Sometimes, if the task is **verification** with a reference or clear rubric (checking whether an answer cites the right clause is easier than writing the answer from scratch). Even then, always verify agreement against human labels.
+
+## How many human-labelled examples do I need to calibrate a judge?
+
+Start with 30 to 50 diverse examples (including failures!). That is small enough to label in an afternoon and large enough to spot rubric ambiguities and judge bias quickly.
 
 # See also
 
 - [Model evaluation](evaluation-index.qmd)
 - [Text metrics](text-metrics.qmd)
+- [RAG evaluation](rag-evaluation.qmd)
 - [Evals for agents](../aidev/evals-for-agents.qmd)
+- [Lab#EV02-1: A tiny eval set for two prompts](ev02-1.qmd)
