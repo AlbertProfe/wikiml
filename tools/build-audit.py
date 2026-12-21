@@ -334,25 +334,20 @@ def inspect_mermaid_blocks(body: str) -> list[dict[str, Any]]:
             if orientation != "other":
                 break
 
-        if re.search(r"htmlLabels\s*:\s*false", code, re.I):
-            warnings.append("htmlLabels: false (breaks labels & causes overlap)")
-
-        # Numbered label at start of quoted/bracketed node text e.g. ["1. Retrieve"] or [1. Foo]
-        if re.search(r'[\[(]"?\s*\d+\.\s+[A-Za-z]', code):
-            warnings.append("numbered label (can render as unsupported Markdown list)")
-
-        # Literal & inside node/edge labels (excluding &amp; or HTML entities)
-        if re.search(r"&(?!amp;|lt;|gt;|quot;|#\d+;)", code):
-            warnings.append("literal & in diagram text")
-
-        # Wide LR / RL chain heuristic
-        if orientation in ("LR", "RL"):
-            edge_count = len(re.findall(r"-->|---|==>|-.->", code))
-            has_edge_labels = bool(re.search(r"-->\s*\|[^|]+\||--\s+[^-\n]+\s+-->", code))
-            if edge_count >= 5:
-                warnings.append(f"wide {orientation} layout ({edge_count} edges; may squeeze on mobile)")
-            if has_edge_labels:
-                warnings.append(f"edge labels on {orientation} arrows")
+        # Only rules that broke real pages on ml.albertprofe.dev (Albert, 21 Dec 2026).
+        is_flow = orientation in ("TD", "TB", "LR", "RL", "BT")
+        html_off = bool(re.search(r"htmlLabels[\"']?\s*:\s*false", code, re.I))
+        if html_off:
+            warnings.append("htmlLabels: false (labels parse as Markdown and arrow text overlaps)")
+        # Node labels Mermaid parses as a Markdown list: "1. X", "- X", "* X", "+ X", or a bare + - *
+        if re.search(r'[\[\(\{>]+"?\s*(?:\d+\.\s|[-+*]\s|[-+*]"?\s*[\]\)\}])', code):
+            warnings.append("list-like node label (renders as Unsupported markdown: list)")
+        # Arrow labels: unreadable light pills in dark mode
+        if is_flow and re.search(r'(?:-->|---|==>|-\.->)\s*\|[^|\n]+\||--\s+[^-\n>|][^\n>]*?\s+-->|==\s+[^=\n]+\s+==>|-\.\s+[^.\n]+\s+\.->', code):
+            warnings.append("arrow label (light pill, unreadable in dark mode)")
+        # & only breaks together with htmlLabels: false (shows as &amp;)
+        if html_off and re.search(r"&(?!amp;|lt;|gt;|quot;|#\d+;)", code):
+            warnings.append("literal & with htmlLabels: false (shows as &amp;)")
 
         blocks.append({
             "index": idx,
