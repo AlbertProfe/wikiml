@@ -217,6 +217,10 @@ def parse_quarto_sidebar() -> tuple[dict[str, dict[str, str]], list[str], set[st
         walk(s.get("contents", []), did, dtitle, "")
 
     site_assets: set[str] = set()
+    proj_res = data.get("project", {}).get("resources", []) if isinstance(data, dict) else []
+    for x in (proj_res if isinstance(proj_res, list) else [proj_res]):
+        if isinstance(x, str) and not any(c in x for c in "*?["):
+            site_assets.add(x.lstrip("/"))
     favicon = data.get("website", {}).get("favicon")
     if isinstance(favicon, str):
         site_assets.add(favicon.lstrip("/"))
@@ -603,6 +607,20 @@ def build_inventory() -> dict[str, Any]:
                 if raw_ref not in seen_broken:
                     seen_broken.add(raw_ref)
                     broken_links.append(raw_ref)
+
+        # Also count CSS url(...), poster="..." and front-matter resources: (Albert, 21 Dec 2026)
+        extra_refs = re.findall(r"url\(\s*[\"']?([^)\"'\s]+)[\"']?\s*\)", text)
+        extra_refs += re.findall(r"\bposter\s*=\s*[\"']([^\"']+)[\"']", text)
+        res = fm.get("resources")
+        if isinstance(res, str):
+            res = [res]
+        if isinstance(res, list):
+            extra_refs += [x for x in res if isinstance(x, str)]
+        for raw_ref in extra_refs:
+            r = resolve_local_ref(page_rel, raw_ref)
+            if r and r in image_meta and r not in seen_img:
+                seen_img.add(r)
+                ref_images.append(r)
 
         # Hero detection: first local image before first H1/H2 heading, or YAML image
         hero_obj = None
