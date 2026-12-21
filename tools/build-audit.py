@@ -3,6 +3,7 @@
 
 Writes:
   - audit/data/site-inventory.json  (regenerated from repo on every run)
+  - audit/data/project-tree.json    (repo folder/file tree with roles, every run)
   - audit/data/ship-log.json        (seeded from _archive/BACKLOG-2026-12.md if
                                      missing; untouched on normal runs unless
                                      --seed-ships or --append-ship is passed)
@@ -1192,6 +1193,139 @@ def merge_external_summary(inv: dict) -> None:
     s["external_links_blocked_count"] = t.get("blocked")
 
 
+# ---------------------------------------------------------------- project structure tree
+PROJECT_TREE_PATH = AUDIT_DATA_DIR / "project-tree.json"
+TREE_SKIP_PARTS = {".git", "_site", "node_modules", "__pycache__", ".quarto", ".jupyter_cache", "_freeze", ".DS_Store", ".ipynb_checkpoints"}
+MEDIA_EXTS = {"webp", "png", "jpg", "jpeg", "svg", "gif", "pdf", "mp4", "ico", "webm", "mov"}
+PY_EXTS = {"py", "ipynb", "sh"}
+MEDIA_TOPS = {"images", "videos", "files"}
+CONFIG_TOPS = {"audit", "_extensions", "data", "labs"}
+
+
+def _file_category(rel: str, top: str) -> str:
+    ext = rel.rsplit(".", 1)[-1].lower() if "." in rel.rsplit("/", 1)[-1] else ""
+    if top == "_archive":
+        return "archive"
+    if rel in ("index.qmd", "404.qmd") or top == "audit":
+        return "config"
+    if ext == "qmd":
+        return "domain"
+    if ext in PY_EXTS:
+        return "python"
+    if ext in MEDIA_EXTS:
+        return "media"
+    if ext == "html" and top not in CONFIG_TOPS:
+        return "diagram"
+    return "config"
+
+
+def build_project_tree(inv: dict) -> dict:
+    t0 = time.perf_counter()
+    arts = {a["path"]: a for a in inv.get("articles", [])}
+    files = [f for f in git_output(["ls-files"]).splitlines()
+             if not any(p in TREE_SKIP_PARTS or p.startswith(".venv") for p in f.split("/"))
+             and (ROOT / f).is_file()]
+    root: dict = {"name": "wikiml", "path": "", "type": "dir", "children": {}}
+    for rel in sorted(files):
+        parts = rel.split("/")
+        node = root
+        for i, part in enumerate(parts[:-1]):
+            node = node["children"].setdefault(part, {"name": part, "path": "/".join(parts[: i + 1]), "type": "dir", "children": {}})
+        top = parts[0] if len(parts) > 1 else ""
+        size = (ROOT / rel).stat().st_size
+        cat = _file_category(rel, top)
+        ext = rel.rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
+        f: dict = {"name": parts[-1], "path": rel, "type": "file", "category": cat, "ext": ext, "bytes": size}
+        a = arts.get(rel)
+        if a:
+            f["page"] = {
+                "title": a.get("title", ""), "status": a.get("status"), "is_lab": a.get("is_lab", False),
+                "code_cells": a.get("code_cells", {}).get("count", 0),
+                "html_diagrams": a.get("html_diagrams", {}).get("count", 0),
+                "mermaids": a.get("mermaids", {}).get("count", 0),
+                "word_count": a.get("word_count", 0), "live_url": a.get("url", ""),
+            }
+        node["children"][parts[-1]] = f
+
+    def finish(node: dict) -> dict:
+        kids = [finish(c) if c["type"] == "dir" else c for c in node["children"].values()]
+        kids.sort(key=lambda c: (c["type"] != "dir", c["name"].lower()))
+        st = {"files": 0, "folders": 0, "bytes": 0, "pages": 0, "done": 0, "pending": 0, "labs": 0,
+              "code_cells": 0, "html_diagrams": 0, "mermaids": 0, "pages_with_html_diagrams": 0, "media_files": 0, "media_bytes": 0}
+        cats: Counter = Counter()
+        exts: Counter = Counter()
+        for c in kids:
+            if c["type"] == "dir":
+                st["folders"] += 1 + c["stats"]["folders"]
+                for k in st:
+                    if k != "folders":
+                        st[k] += c["stats"][k]
+                cats.update(c["cat_counts"])
+                exts.update(c["ext_counts"])
+            else:
+                st["files"] += 1
+                st["bytes"] += c["bytes"]
+                cats[c["category"]] += 1
+                exts[c["ext"] or "(none)"] += 1
+                if c["category"] == "media":
+                    st["media_files"] += 1
+                    st["media_bytes"] += c["bytes"]
+                pg = c.get("page")
+                if pg:
+                    st["pages"] += 1
+                    st["done" if pg["status"] == "done" else "pending"] += 1
+                    st["labs"] += 1 if pg["is_lab"] else 0
+                    st["code_cells"] += pg["code_cells"]
+                    st["html_diagrams"] += pg["html_diagrams"]
+                    st["mermaids"] += pg["mermaids"]
+                    st["pages_with_html_diagrams"] += 1 if pg["html_diagrams"] else 0
+        top = node["path"].split("/")[0] if node["path"] else ""
+        if top == "_archive":
+            cat = "archive"
+        elif top == "audit" or top in CONFIG_TOPS:
+            cat = "config"
+        elif top in MEDIA_TOPS:
+            cat = "media"
+        elif top == "tools":
+            cat = "python"
+        elif not node["path"]:
+            cat = "root"
+        elif st["pages"]:
+            cat = "domain"
+        else:
+            cat = cats.most_common(1)[0][0] if cats else "config"
+        node.update({"category": cat, "stats": st, "cat_counts": dict(cats), "ext_counts": dict(exts.most_common()), "children": kids})
+        return node
+
+    tree = finish(root)
+    summary: dict = {}
+    for f in files:
+        top = f.split("/")[0] if "/" in f else ""
+        c = _file_category(f, top)
+        s = summary.setdefault(c, {"files": 0, "bytes": 0, "folders": set()})
+        s["files"] += 1
+        s["bytes"] += (ROOT / f).stat().st_size
+        if "/" in f:
+            s["folders"].add(f.rsplit("/", 1)[0])
+    for c, s in summary.items():
+        s["folders"] = len(s["folders"])
+        s["mb"] = round(s["bytes"] / 1048576, 2)
+    out = {
+        "generated_at": inv.get("generated_at"),
+        "git_commit": inv.get("git_commit"),
+        "github_base_url": "https://github.com/AlbertProfe/wikiml/blob/master/",
+        "github_tree_url": "https://github.com/AlbertProfe/wikiml/tree/master/",
+        "site_base_url": "https://ml.albertprofe.dev/",
+        "totals": {"files": len(files), "folders": tree["stats"]["folders"], "bytes": tree["stats"]["bytes"],
+                   "mb": round(tree["stats"]["bytes"] / 1048576, 2)},
+        "categories": summary,
+        "tree": tree,
+        "build_seconds": round(time.perf_counter() - t0, 3),
+    }
+    PROJECT_TREE_PATH.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build ml.albertprofe.dev Site Audit JSON")
     parser.add_argument("--seed-ships", action="store_true", help="Re-seed audit/data/ship-log.json from _archive/BACKLOG-2026-12.md")
@@ -1212,6 +1346,7 @@ def main() -> int:
         ext = check_external_links()
         print("external links:", ext["totals"])
     merge_external_summary(inventory)
+    tree = build_project_tree(inventory)
     INVENTORY_PATH.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if args.seed_ships or not SHIP_LOG_PATH.is_file():

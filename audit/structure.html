@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Project structure — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+  <style>
+    :root { --c-domain:#c4a7e7; --c-diagram:#eb6f92; --c-python:#7aa2f7; --c-media:#9ccfd8; --c-config:#f6c177; --c-archive:#6e6a86; --c-root:#e0def4; }
+    [data-theme="light"] { --c-domain:#7c3aed; --c-diagram:#c2255c; --c-python:#1d4ed8; --c-media:#0f766e; --c-config:#a16207; --c-archive:#8b949e; --c-root:#1f2328; }
+    .st-pills { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+    .st-pill { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); font:inherit; font-size:.82rem; cursor:pointer; }
+    .st-pill .dot { width:10px; height:10px; border-radius:50%; background:var(--c); flex:none; }
+    .st-pill .n { color:var(--muted); font-size:.75rem; }
+    .st-pill.active { border-color:var(--c); box-shadow:inset 0 0 0 1px var(--c); background:var(--surface-2); }
+    .st-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+    .st-tools input { flex:1 1 220px; min-width:0; }
+    .st-tree { font-size:.86rem; padding:10px 12px; overflow-x:auto; }
+    .st-tree ul { list-style:none; margin:0; padding-left:18px; border-left:1px dashed var(--border); }
+    .st-tree > ul { padding-left:0; border-left:0; }
+    .st-tree li { margin:1px 0; }
+    .st-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:3px 6px; border-radius:6px; line-height:1.5; }
+    .st-row:hover { background:var(--surface-2); }
+    .st-tog { background:none; border:0; color:var(--muted); cursor:pointer; width:18px; padding:0; font-size:.75rem; flex:none; }
+    .st-ico { width:16px; height:16px; flex:none; color:var(--c); }
+    .st-name { color:var(--text); text-decoration:none; font-family:var(--font-mono); font-size:.82rem; word-break:break-all; }
+    a.st-name:hover { color:var(--c); text-decoration:underline; }
+    .st-dir > .st-row .st-name { font-weight:600; }
+    .st-chip { font-size:.7rem; padding:1px 7px; border-radius:999px; background:var(--surface-2); color:var(--muted); border:1px solid var(--border); white-space:nowrap; }
+    .st-chip.c { color:var(--c); border-color:var(--c); background:transparent; }
+    .st-chip.warn { color:var(--warn); border-color:var(--warn); background:var(--warn-bg); }
+    .st-gh { color:var(--muted); font-size:.72rem; text-decoration:none; }
+    .st-gh:hover { color:var(--accent-2); }
+    .st-title { color:var(--muted); font-size:.76rem; }
+    .st-muted { opacity:.55; }
+    .st-collapsed > ul { display:none; }
+    .st-hidden { display:none !important; }
+    .st-mark { background:var(--warn-bg); color:inherit; border-radius:3px; }
+    @media (max-width:640px) { .st-tree ul { padding-left:10px; } .st-title, .st-gh-wrap { display:none; } }
+  </style>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>Project structure</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+    <div class="st-pills" id="pills"></div>
+    <div class="filters-bar st-tools">
+      <input type="search" id="q" placeholder="Search files and folders…">
+      <button type="button" class="btn" id="expand">Expand all</button>
+      <button type="button" class="btn" id="collapse">Collapse all</button>
+      <span class="count-pill" id="count-pill">—</span>
+    </div>
+    <div id="err-slot"></div>
+    <div class="panel st-tree" id="tree"></div>
+  </main>
+  <script>
+    Audit.renderNav("structure");
+    const esc = Audit.esc;
+    const CATS = [
+      { id: "", label: "All" },
+      { id: "domain", label: "Article domains" },
+      { id: "diagram", label: "HTML diagrams" },
+      { id: "python", label: "Python & scripts" },
+      { id: "media", label: "Images & media" },
+      { id: "config", label: "Config & audit" },
+      { id: "archive", label: "Archive" }
+    ];
+    const ICON = {
+      dir: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" fill="currentColor" opacity=".85"/>',
+      domain: '<path d="M4 2h6l3 3v9H4z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h5M6 10.5h5" stroke="currentColor" stroke-width="1.2"/>',
+      diagram: '<rect x="2" y="2.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 6.5v5H9" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+      python: '<path d="M5 4 2 8l3 4M11 4l3 4-3 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+      media: '<rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="6.5" r="1.2" fill="currentColor"/><path d="m3 12 4-4 3 3 2-2 2 2" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+      archive: '<rect x="2" y="3" width="12" height="3" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 6v7h10V6M6.5 8.5h3" fill="none" stroke="currentColor" stroke-width="1.3"/>'
+    };
+    ICON.config = '<circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>';
+    function icon(kind, cat) { return '<svg class="st-ico" viewBox="0 0 16 16" style="--c:var(--c-' + cat + ')" aria-hidden="true">' + (ICON[kind] || ICON.config) + '</svg>'; }
+    function mb(b) { return b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : (b / 1024).toFixed(1) + " KB"; }
+    let data, activeCat = "", query = "";
+
+    function dirChips(n) {
+      const s = n.stats, c = [];
+      if (n.category === "domain" && s.pages) {
+        c.push('<span class="st-chip c">' + s.done + '/' + s.pages + ' done</span>');
+        if (s.pending) c.push('<span class="st-chip warn">' + s.pending + ' draft</span>');
+        if (s.labs) c.push('<span class="st-chip">' + s.labs + ' labs</span>');
+        if (s.code_cells) c.push('<span class="st-chip">' + s.code_cells + ' cells</span>');
+        if (s.html_diagrams) c.push('<span class="st-chip">' + s.html_diagrams + ' HTML diagrams</span>');
+        if (s.mermaids) c.push('<span class="st-chip">' + s.mermaids + ' Mermaid</span>');
+        if (s.media_files) c.push('<span class="st-chip">' + s.media_files + ' media · ' + mb(s.media_bytes) + '</span>');
+      } else if (n.category === "media") {
+        c.push('<span class="st-chip c">' + s.files + ' files</span><span class="st-chip">' + mb(s.bytes) + '</span>');
+      } else {
+        c.push('<span class="st-chip c">' + s.files + ' files</span>');
+        Object.entries(n.ext_counts).slice(0, 4).forEach(([e, k]) => c.push('<span class="st-chip">.' + esc(e) + ' ' + k + '</span>'));
+        if (n.category === "archive") c.push('<span class="st-chip">' + mb(s.bytes) + '</span>');
+      }
+      return c.join("");
+    }
+
+    function fileRow(f) {
+      const gh = data.github_base_url + f.path;
+      let link = gh, extra = "";
+      if (f.page && f.page.live_url) {
+        link = f.page.live_url;
+        const p = f.page;
+        extra = (p.status === "draft" ? '<span class="st-chip warn">draft</span>' : '') +
+          (p.is_lab ? '<span class="st-chip c">lab</span>' : '') +
+          (p.code_cells ? '<span class="st-chip">' + p.code_cells + ' cells</span>' : '') +
+          (p.html_diagrams ? '<span class="st-chip">' + p.html_diagrams + ' HTML</span>' : '') +
+          (p.mermaids ? '<span class="st-chip">' + p.mermaids + ' Mermaid</span>' : '') +
+          '<span class="st-title">' + esc(p.title || "") + '</span>' +
+          '<span class="st-gh-wrap"><a class="st-gh" href="' + esc(gh) + '" target="_blank" rel="noopener" title="Source on GitHub">GH ↗</a></span>';
+      } else if (f.category === "media") {
+        extra = '<span class="st-chip">' + mb(f.bytes) + '</span>';
+      }
+      return '<li class="st-file" data-cat="' + f.category + '" data-path="' + esc(f.path.toLowerCase()) + '">' +
+        '<div class="st-row' + (f.category === "archive" ? ' st-muted' : '') + '" style="--c:var(--c-' + f.category + ')"><span class="st-tog"></span>' +
+        icon(f.category, f.category) +
+        '<a class="st-name" href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' + extra + '</div></li>';
+    }
+
+    function dirNode(n, depth) {
+      const kids = n.children.map(c => c.type === "dir" ? dirNode(c, depth + 1) : fileRow(c)).join("");
+      if (!n.path) return '<ul>' + kids + '</ul>';
+      const collapsed = depth >= 1 || n.category === "archive";
+      return '<li class="st-dir' + (collapsed ? ' st-collapsed' : '') + '" data-cat="' + n.category + '" data-cats="' + Object.keys(n.cat_counts).join(" ") + '" data-path="' + esc(n.path.toLowerCase()) + '">' +
+        '<div class="st-row' + (n.category === "archive" ? ' st-muted' : '') + '" style="--c:var(--c-' + n.category + ')">' +
+        '<button type="button" class="st-tog" aria-label="Toggle folder">' + (collapsed ? '▸' : '▾') + '</button>' +
+        icon("dir", n.category) +
+        '<a class="st-name" href="' + esc(data.github_tree_url + n.path) + '" target="_blank" rel="noopener">' + esc(n.name) + '/</a>' + dirChips(n) + '</div>' +
+        '<ul>' + kids + '</ul></li>';
+    }
+
+    function setCollapsed(li, c) {
+      li.classList.toggle("st-collapsed", c);
+      const t = li.querySelector(":scope > .st-row > .st-tog");
+      if (t) t.textContent = c ? "▸" : "▾";
+    }
+
+    function applyFilter() {
+      const root = document.getElementById("tree");
+      const q = query.trim().toLowerCase();
+      let shown = 0;
+      root.querySelectorAll(".st-mark").forEach(m => m.replaceWith(m.textContent));
+      root.querySelectorAll("li.st-file").forEach(li => {
+        const ok = (!activeCat || li.dataset.cat === activeCat) && (!q || li.dataset.path.includes(q));
+        li.classList.toggle("st-hidden", !ok);
+        if (ok) shown++;
+      });
+      root.querySelectorAll("li.st-dir").forEach(li => {
+        const has = li.querySelector("li.st-file:not(.st-hidden)");
+        const selfMatch = q && li.dataset.path.split("/").pop().includes(q) && (!activeCat || li.dataset.cats.split(" ").includes(activeCat));
+        li.classList.toggle("st-hidden", !has && !selfMatch);
+        if (q && has) setCollapsed(li, false);
+      });
+      document.getElementById("count-pill").textContent = shown + " / " + data.totals.files + " files";
+    }
+
+    function renderPills() {
+      const cats = data.categories;
+      document.getElementById("pills").innerHTML = CATS.map(c => {
+        const s = c.id ? (cats[c.id] || { files: 0, mb: 0 }) : { files: data.totals.files, mb: data.totals.mb };
+        return '<button type="button" class="st-pill' + (c.id === activeCat ? ' active' : '') + '" data-cat="' + c.id + '" style="--c:var(--c-' + (c.id || 'root') + ')">' +
+          '<span class="dot"></span>' + c.label + ' <span class="n">' + Audit.fmtNum(s.files) + ' · ' + s.mb + ' MB</span></button>';
+      }).join("");
+    }
+
+    fetch("./data/project-tree.json", { cache: "no-store" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status + " loading data/project-tree.json");
+      return r.json();
+    }).then(d => {
+      data = d;
+      document.getElementById("meta-line").textContent =
+        "Generated " + d.generated_at + " · " + d.git_commit + " · " + Audit.fmtNum(d.totals.files) + " tracked files in " + d.totals.folders + " folders · " + d.totals.mb + " MB";
+      renderPills();
+      const tree = document.getElementById("tree");
+      tree.innerHTML = dirNode(d.tree, 0);
+      tree.addEventListener("click", e => {
+        const t = e.target.closest("button.st-tog");
+        if (!t) return;
+        const li = t.closest("li.st-dir");
+        setCollapsed(li, !li.classList.contains("st-collapsed"));
+      });
+      document.getElementById("pills").addEventListener("click", e => {
+        const b = e.target.closest(".st-pill");
+        if (!b) return;
+        activeCat = b.dataset.cat;
+        renderPills();
+        if (activeCat) tree.querySelectorAll("li.st-dir").forEach(li => { if (li.dataset.cats.split(" ").includes(activeCat) && !li.parentElement.closest("li.st-dir")) setCollapsed(li, false); });
+        applyFilter();
+        const u = new URL(window.location); if (activeCat) u.searchParams.set("cat", activeCat); else u.searchParams.delete("cat"); history.replaceState(null, "", u);
+      });
+      document.getElementById("q").addEventListener("input", e => { query = e.target.value; applyFilter(); });
+      document.getElementById("expand").addEventListener("click", () => tree.querySelectorAll("li.st-dir").forEach(li => setCollapsed(li, false)));
+      document.getElementById("collapse").addEventListener("click", () => tree.querySelectorAll("li.st-dir").forEach(li => setCollapsed(li, true)));
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("cat")) { const b = document.querySelector('.st-pill[data-cat="' + params.get("cat") + '"]'); if (b) b.click(); }
+      if (params.get("q")) { document.getElementById("q").value = params.get("q"); query = params.get("q"); }
+      applyFilter();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>
