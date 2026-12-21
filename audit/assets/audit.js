@@ -51,6 +51,7 @@
       { id: "diagrams", href: "diagrams.html", label: "Diagrams" },
       { id: "repos", href: "repos.html", label: "Repos" },
       { id: "links", href: "links.html", label: "Links" },
+      { id: "structure", href: "structure.html", label: "Structure" },
       { id: "ships", href: "ships.html", label: "Ships" }
     ];
     const header = document.getElementById("audit-topbar");
