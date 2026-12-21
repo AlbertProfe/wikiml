@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>External links — Wiki-ML Audit</title>
+  <link rel="icon" href="../images/home/favicon.ico">
+  <link rel="stylesheet" href="./assets/audit.css">
+  <script src="./assets/audit.js"></script>
+</head>
+<body>
+  <header id="audit-topbar"></header>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1>External links</h1>
+        <div class="page-meta" id="meta-line">Loading…</div>
+      </div>
+    </div>
+
+    <div class="filters-bar">
+      <input type="search" id="q" placeholder="Search URL or page…">
+      <select id="f-cat">
+        <option value="dead">Dead (404/410/DNS)</option>
+        <option value="redirect">Redirects (301/308)</option>
+        <option value="blocked">Blocked / paywalled (ignored)</option>
+        <option value="">All problems</option>
+      </select>
+      <span class="count-pill" id="count-pill">—</span>
+    </div>
+
+    <div id="err-slot"></div>
+    <div class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Type</th><th>URL</th><th class="num">Status</th><th>Referenced by</th></tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+  <script>
+    Audit.renderNav("links");
+    const params = new URLSearchParams(window.location.search);
+    const qEl = document.getElementById("q");
+    const catEl = document.getElementById("f-cat");
+    const tbody = document.getElementById("tbody");
+    const countPill = document.getElementById("count-pill");
+    const esc = Audit.esc;
+    let rows = [];
+
+    function pageLink(p) {
+      const html = p.replace(/\.qmd$/, ".html");
+      return '<a href="../' + esc(html) + '" target="_blank" rel="noopener">' + esc(p) + '</a>';
+    }
+
+    function render() {
+      const q = qEl.value.trim().toLowerCase();
+      const cat = catEl.value;
+      const list = rows.filter(r => (!cat || r.cat === cat) &&
+        (!q || r.url.toLowerCase().includes(q) || (r.final_url || "").toLowerCase().includes(q) || r.pages.join(" ").toLowerCase().includes(q)));
+      countPill.textContent = list.length + " / " + rows.length;
+      const badge = { dead: "badge-err", redirect: "badge-warn", blocked: "badge-neutral" };
+      tbody.innerHTML = list.length ? list.map(r =>
+        '<tr>' +
+          '<td><span class="badge ' + badge[r.cat] + '">' + r.cat + '</span></td>' +
+          '<td><a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + esc(r.url) + '</a>' +
+            (r.cat === "redirect" ? '<span class="sub-path">→ ' + esc(r.final_url) + '</span>' : '') + '</td>' +
+          '<td class="num">' + esc(r.status === null || r.status === undefined ? (r.error || "—") : r.status) + (r.error && r.status ? '<span class="sub-path">' + esc(r.error) + '</span>' : '') + '</td>' +
+          '<td>' + r.pages.map(pageLink).join("<br>") + '</td>' +
+        '</tr>'
+      ).join("") : '<tr><td colspan="4" class="muted">No links match.</td></tr>';
+    }
+
+    fetch("./data/external-links.json", { cache: "no-store" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status + " loading data/external-links.json — run tools/build-audit.py --check-external-links");
+      return r.json();
+    }).then(d => {
+      const t = d.totals || {};
+      document.getElementById("meta-line").textContent =
+        "Checked " + d.checked_at + " · " + Audit.fmtNum(t.checked) + " unique URLs · " + t.ok + " ok · " + t.dead + " dead · " + t.redirects + " redirects · " + t.blocked + " blocked (ignored)";
+      rows = [].concat(
+        (d.dead || []).map(x => Object.assign({ cat: "dead" }, x)),
+        (d.redirects || []).map(x => Object.assign({ cat: "redirect" }, x)),
+        (d.blocked || []).map(x => Object.assign({ cat: "blocked" }, x))
+      );
+      if (params.has("cat")) catEl.value = params.get("cat");
+      if (params.get("q")) qEl.value = params.get("q");
+      qEl.addEventListener("input", render);
+      catEl.addEventListener("change", render);
+      render();
+    }).catch(err => Audit.showError("err-slot", err));
+  </script>
+</body>
+</html>
