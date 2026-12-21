@@ -9,6 +9,7 @@ Writes:
 
 Usage:
   python3 tools/build-audit.py
+  python3 tools/build-audit.py --check-external-links
   python3 tools/build-audit.py --seed-ships
   python3 tools/build-audit.py --append-ship --commit abc1234 --summary "Ship ..."
 """
@@ -724,6 +725,8 @@ def build_inventory() -> dict[str, Any]:
             },
             "broken_links": broken_links,
             "last_modified": last_mod_map.get(page_rel, ""),
+            "has_description": has_description(fm),
+            "empty_alt_count": count_empty_alts(body),
         }
         articles.append(article)
 
@@ -823,6 +826,9 @@ def build_inventory() -> dict[str, Any]:
         "html_diagrams_total": sum(a["html_diagrams"]["count"] for a in articles),
         "code_cells_total": sum(a["code_cells"]["count"] for a in articles),
         "broken_links_count": sum(len(a["broken_links"]) for a in articles),
+        "missing_description_count": sum(1 for a in articles if not a["has_description"]),
+        "empty_alt_images_count": sum(a["empty_alt_count"] for a in articles),
+        "pages_with_empty_alt_count": sum(1 for a in articles if a["empty_alt_count"] > 0),
         "pages_with_broken_links_count": sum(1 for a in articles if a["broken_links"]),
     }
 
@@ -1017,6 +1023,175 @@ def append_ship(inventory: dict[str, Any], commit: str, summary_text: str, note:
     SHIP_LOG_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+# ---------------------------------------------------------------- SEO / a11y / external links
+EXTERNAL_LINKS_PATH = AUDIT_DATA_DIR / "external-links.json"
+EMPTY_MD_ALT_RE = re.compile(r"!\[\s*\]\([^)]+\)(\{[^}]*\})?")
+FIG_ALT_RE = re.compile(r"""fig-alt\s*=\s*(["'])\s*\S.*?\1""", re.S)
+IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.I)
+ALT_ATTR_RE = re.compile(r"""\balt\s*=\s*(["'])(.*?)\1""", re.I | re.S)
+EXT_URL_RE = re.compile(r"""https?://[^\s)\]>"'\x60|\\]+""")
+EXT_SKIP_HOSTS = ("localhost", "127.0.0.1", "example.com", "ml.albertprofe.dev", "0.0.0.0", "fonts.googleapis.com", "fonts.gstatic.com")
+
+
+def has_description(fm: dict) -> bool:
+    for key in ("description", "subtitle"):
+        v = fm.get(key) if isinstance(fm, dict) else None
+        if v is not None and str(v).strip():
+            return True
+    return False
+
+
+def count_empty_alts(body: str) -> int:
+    clean = FENCE_STRIP_RE.sub(" ", body)
+    n = sum(1 for m in EMPTY_MD_ALT_RE.finditer(clean) if not (m.group(1) and FIG_ALT_RE.search(m.group(1))))
+    for tag in IMG_TAG_RE.findall(clean):
+        m = ALT_ATTR_RE.search(tag)
+        if not m or not m.group(2).strip():
+            n += 1
+    return n
+
+
+def extract_external_urls() -> dict:
+    from urllib.parse import urlsplit
+    refs: dict = {}
+    for rel in get_repo_files():
+        if not rel.endswith(".qmd") or rel.startswith(SKIP_PREFIXES):
+            continue
+        text = FENCE_STRIP_RE.sub(" ", (ROOT / rel).read_text(encoding="utf-8", errors="replace"))
+        for raw in EXT_URL_RE.findall(text):
+            url = raw.rstrip(".,;:!?*_")
+            while url.endswith(")") and url.count("(") < url.count(")"):
+                url = url[:-1]
+            if any(c in url for c in "{}<>$"):
+                continue
+            try:
+                host = (urlsplit(url).hostname or "").lower()
+            except ValueError:
+                continue
+            if not host or "." not in host or any(host == h or host.endswith("." + h) for h in EXT_SKIP_HOSTS):
+                continue
+            refs.setdefault(url, set()).add(rel)
+    return {u: sorted(p) for u, p in refs.items()}
+
+
+def _norm(u: str) -> str:
+    from urllib.parse import urlsplit
+    sp = urlsplit(u)
+    host = (sp.hostname or "").lower().removeprefix("www.")
+    return host + sp.path.rstrip("/") + ("?" + sp.query if sp.query else "")
+
+
+def check_external_links(workers: int = 20) -> dict:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import urlsplit
+    import socket
+    import urllib.error
+    import urllib.request
+
+    ua = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+    headers = {"User-Agent": ua, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en"}
+    refs = extract_external_urls()
+    host_lock = threading.Lock()
+    host_next: dict = {}
+
+    def wait_host(host: str) -> None:
+        with host_lock:
+            now = time.monotonic()
+            t = max(now, host_next.get(host, 0.0))
+            host_next[host] = t + 0.25
+        if t > now:
+            time.sleep(t - now)
+
+    class _Rec(urllib.request.HTTPRedirectHandler):
+        def __init__(self, codes):
+            self.codes = codes
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            self.codes.append(code)
+            return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+    def fetch(url: str, method: str):
+        codes: list = []
+        opener = urllib.request.build_opener(_Rec(codes))
+        req = urllib.request.Request(url, headers=headers, method=method)
+        try:
+            with opener.open(req, timeout=10) as resp:
+                return resp.status, resp.geturl(), codes
+        except urllib.error.HTTPError as e:
+            return e.code, e.geturl() or url, codes
+
+    def one(url: str) -> dict:
+        host = (urlsplit(url).hostname or "").lower()
+        res = {"url": url, "status": None, "final_url": url, "first_status": None, "error": ""}
+        try:
+            wait_host(host)
+            st, final, codes = fetch(url, "HEAD")
+            if st in (400, 403, 404, 405, 501):
+                wait_host(host)
+                st, final, codes = fetch(url, "GET")
+            res["status"], res["final_url"] = st, final
+            res["first_status"] = codes[0] if codes else st
+        except urllib.error.URLError as e:
+            reason = str(getattr(e, "reason", e))
+            if isinstance(getattr(e, "reason", None), socket.gaierror) or "Name or service not known" in reason or "No address associated" in reason:
+                res["error"] = "DNS failure"
+            elif "timed out" in reason:
+                res["error"] = "timeout"
+            else:
+                res["error"] = "SSL error" if "SSL" in reason or "CERTIFICATE" in reason else "connection error"
+        except (TimeoutError, socket.timeout):
+            res["error"] = "timeout"
+        except Exception as e:  # noqa: BLE001
+            res["error"] = type(e).__name__
+        st = res["status"]
+        if res["error"] == "DNS failure" or st in (404, 410):
+            res["category"] = "dead"
+        elif res["error"] or st is None or st >= 400:
+            res["category"] = "blocked"
+        elif res["first_status"] in (301, 308) and _norm(res["final_url"]) != _norm(url):
+            res["category"] = "redirect"
+        else:
+            res["category"] = "ok"
+        return res
+
+    urls = sorted(refs)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        results = list(ex.map(one, urls))
+    totals = Counter(r["category"] for r in results)
+    out = {
+        "checked_at": dt.datetime.now(MADRID_TZ).isoformat(timespec="seconds"),
+        "totals": {"checked": len(results), "ok": totals["ok"], "dead": totals["dead"],
+                   "redirects": totals["redirect"], "blocked": totals["blocked"]},
+        "dead": [{"url": r["url"], "status": r["status"], "error": r["error"], "pages": refs[r["url"]]}
+                 for r in results if r["category"] == "dead"],
+        "redirects": [{"url": r["url"], "final_url": r["final_url"], "status": r["first_status"], "pages": refs[r["url"]]}
+                      for r in results if r["category"] == "redirect"],
+        "blocked": [{"url": r["url"], "status": r["status"], "error": r["error"], "pages": refs[r["url"]]}
+                    for r in results if r["category"] == "blocked"],
+    }
+    EXTERNAL_LINKS_PATH.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return out
+
+
+def merge_external_summary(inv: dict) -> None:
+    s = inv["summary"]
+    s.update({"external_links_checked_at": None, "external_links_total": None, "external_links_dead_count": None,
+              "external_links_redirects_count": None, "external_links_blocked_count": None})
+    if not EXTERNAL_LINKS_PATH.is_file():
+        return
+    try:
+        d = json.loads(EXTERNAL_LINKS_PATH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return
+    t = d.get("totals", {})
+    s["external_links_checked_at"] = d.get("checked_at")
+    s["external_links_total"] = t.get("checked")
+    s["external_links_dead_count"] = t.get("dead")
+    s["external_links_redirects_count"] = t.get("redirects")
+    s["external_links_blocked_count"] = t.get("blocked")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build ml.albertprofe.dev Site Audit JSON")
     parser.add_argument("--seed-ships", action="store_true", help="Re-seed audit/data/ship-log.json from _archive/BACKLOG-2026-12.md")
@@ -1024,6 +1199,7 @@ def main() -> int:
     parser.add_argument("--commit", default="", help="Short commit hash for --append-ship")
     parser.add_argument("--summary", default="", help="Ship summary text for --append-ship")
     parser.add_argument("--note", default="", help="Optional note for --append-ship")
+    parser.add_argument("--check-external-links", action="store_true", help="Fetch every external URL and write audit/data/external-links.json (slow, network)")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -1032,6 +1208,10 @@ def main() -> int:
     inventory = build_inventory()
     enrich_github(inventory)
     enrich_home_numbers(inventory)
+    if args.check_external_links:
+        ext = check_external_links()
+        print("external links:", ext["totals"])
+    merge_external_summary(inventory)
     INVENTORY_PATH.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if args.seed_ships or not SHIP_LOG_PATH.is_file():
