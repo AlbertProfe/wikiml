@@ -663,7 +663,7 @@ def build_inventory() -> dict[str, Any]:
             if r in all_files_set or r in valid_html_targets:
                 continue
             # Check if directory index exists (e.g. foo/ -> foo/index.qmd)
-            if (r.rstrip("/") + "/index.qmd") in all_files_set:
+            if (r.rstrip("/") + "/index.qmd") in all_files_set or (r.rstrip("/") + "/index.html") in all_files_set:
                 continue
             if raw_ref not in seen_broken:
                 seen_broken.add(raw_ref)
