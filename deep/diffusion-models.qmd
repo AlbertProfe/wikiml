@@ -1,6 +1,7 @@
 ---
 title: "Diffusion models"
-subtitle: "Draft"
+subtitle: "Add noise, then learn to take it away"
+description: "Diffusion models: the intuition of sculpting a signal out of static, the forward process that adds Gaussian noise along a schedule, the reverse process learned by a U-Net or a Diffusion Transformer, the DDPM noise-prediction loss, DDIM and fast samplers, classifier-free guidance, latent diffusion, Diffusion Transformers and flow matching."
 format:
   html:
     fontsize: "1.0em"
@@ -12,49 +13,185 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
-
 # Add noise, then learn to take it away
 
-A **diffusion model** learns to reverse a gradual noising process. You start from a clean sample, add a little noise, then more, until almost nothing is left; the model is trained to step back, a little at a time, toward a new clean sample. This page will tell that idea in plain language, and explain why, after 2021, this family became the default for still-image generation, sitting next to [Generative adversarial networks](gans.qmd) and [Variational autoencoders](variational-autoencoders.qmd).
+A **diffusion model** learns to reverse a gradual noising process. You start from a clean sample, add a little noise, then more, until almost nothing is left; the model is trained to step back, a little at a time, toward a new clean sample. Once trained, it can start from pure noise and walk back to an image, or another kind of sample, that never existed.
 
-# The idea
+This page tells that idea in plain language, and explains why, after 2021, this family became the default for still-image generation, sitting next to [Generative adversarial networks](gans.qmd) and [Variational autoencoders](variational-autoencoders.qmd).
 
-- A forward process destroys the data, slowly and with a known schedule.
-- A reverse process, learned, tries to undo one step of that damage.
-- At the end you can start from pure noise and walk back to an image (or another kind of sample).
-- Planned: a short analogy (a photograph that is slowly fogged, and a restorer who has practised removing one layer of fog at a time).
+# The idea, before the maths
 
-# Why this overtook GANs for still pictures
+::: {.callout-tip}
+# Everyday example
 
-- [Denoising Diffusion Probabilistic Models](https://arxiv.org/abs/2006.11239){.external target="_blank"} (Ho, Jain and Abbeel, 2020) set out the modern training recipe.
-- [Diffusion Models Beat GANs on Image Synthesis](https://arxiv.org/abs/2105.05233){.external target="_blank"} (Dhariwal and Nichol, 2021) is the landmark that changed the default. The GAN page already notes this turn; this article will tell it from the diffusion side.
-- The usual trade-off to mention, briefly: many steps at sampling time, versus a GAN that is fast once trained. Later work shortened the walk; this page need not catalogue every sampler.
+Drop a spot of ink into a glass of water. At first you see the drop. Then it spreads, thins and swirls, and after a while the glass is just evenly tinted water. Nothing in the tinted glass tells you where the drop started. Now imagine filming the glass and playing the film backwards: the tint gathers, swirls back together and becomes a drop again. Nature does not run that way, but a film can.
 
-# What this page will not do
+A diffusion model is trained on many such films. It never sees the whole way back at once. It learns one small skill: given the glass at one moment, say what it looked like a moment earlier. Repeat that small step many times, starting from tinted water, and a drop appears.
+:::
 
-- It will not become a survey of every latent-diffusion or video model, or a Stable Diffusion tutorial. One clear picture of the process, the 2020–2021 turn, and pointers, is the first pass.
-- Language-model architecture stays in [LLMs and Transformers](../generative/generative-index.qmd).
+A second picture is a sculptor. A block of marble is not a statue, but a sculptor removes a little stone at a time, and the statue appears. Pure noise is the block; each denoising step removes a little of the "static", guided by what the model has learned about real images.
 
-# Planned diagrams
+The key is that each step is small. Turning pure noise into a photo in one jump is very hard. Removing a little noise from an almost-clean image is much easier, and a network can learn it well. Diffusion turns one hard problem into many easy ones.
 
-- Light and dark: a left-to-right strip from a clean sample through noisier frames, then the reverse arrows the model learns.
-- Optional: a small "GAN samples in one shot, diffusion walks back in steps" comparison, pointing at [Generative adversarial networks](gans.qmd).
+# The forward process: a known way to destroy
 
-# Planned references
+The **forward process** takes a clean sample $x_0$ and slowly adds Gaussian noise over $T$ steps, producing $x_1, x_2, \dots, x_T$. It is a *Markov chain*: each step depends only on the step before. One step is
 
-- Ho, Jain and Abbeel, 2020; Dhariwal and Nichol, 2021; Sohl-Dickstein et al., 2015, as the earlier diffusion idea if the story needs an origin.
-- [Generative adversarial networks](gans.qmd), which already covers the "then diffusion" beat from the GAN side.
-- [Variational autoencoders](variational-autoencoders.qmd).
+$$
+q(x_t \mid x_{t-1}) = \mathcal{N}\bigl(x_t;\, \sqrt{1 - \beta_t}\, x_{t-1},\, \beta_t I\bigr).
+$$
+
+The numbers $\beta_1, \dots, \beta_T$ form the **noise schedule**: how much noise is added at each step. Each is small, and they usually grow over time. The factor $\sqrt{1 - \beta_t}$ slightly shrinks the signal, so the values do not grow without bound.
+
+A very useful property follows from this choice: we can jump straight to any step $t$ from the clean sample, without simulating all the steps in between. With $\alpha_t = 1 - \beta_t$ and $\bar\alpha_t = \prod_{s=1}^{t} \alpha_s$,
+
+$$
+x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \varepsilon, \qquad \varepsilon \sim \mathcal{N}(0, I).
+$$
+
+As $t$ grows, $\bar\alpha_t$ goes towards zero: the image fades and the noise takes over, until $x_T$ is almost pure Gaussian noise. Nothing is learned here. The forward process is fixed by the schedule; it is only a recipe for making training examples.
+
+::: {.light-only}
+![Diffusion: a fixed forward chain adds noise step by step until the image is pure noise, and a learned reverse chain removes the predicted noise step by step to recover an image. Image: Albert Profe](/images/deep/diffusion-forward-reverse-light.webp){#fig-diff-fr fig-alt="Two rows of five small pictures of a landscape with a sun and hills. Top row, forward and fixed: x0 clean image, x1, xt, xT-1, xT pure noise, with arrows to the right labelled add noise; the picture gets noisier from left to right. Bottom row, reverse and learned: the same five pictures, with arrows to the left labelled remove predicted noise, going from pure noise back to the clean image. A footer gives the forward step q(xt given xt-1), which adds Gaussian noise set by the schedule beta t, and the reverse network epsilon theta of xt and t, which predicts the noise." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Diffusion: a fixed forward chain adds noise step by step until the image is pure noise, and a learned reverse chain removes the predicted noise step by step to recover an image. Image: Albert Profe](/images/deep/diffusion-forward-reverse-dark.webp){#fig-diff-fr-dark fig-alt="The same two-row diffusion diagram on a dark background: the forward row adds noise from the clean image to pure noise, and the reverse row removes predicted noise from pure noise back to the clean image." .lightbox width="100%" fig-align="center"}
+:::
+
+# The reverse process: a learned way to restore
+
+The **reverse process** goes the other way, from $x_T$ back to $x_0$. If each step added only a little noise, then each reverse step is also close to a Gaussian, and a neural network can learn its mean:
+
+$$
+p_\theta(x_{t-1} \mid x_t) = \mathcal{N}\bigl(x_{t-1};\, \mu_\theta(x_t, t),\, \Sigma_\theta(x_t, t)\bigr).
+$$
+
+The network takes the noisy sample $x_t$ and the step number $t$, because the right amount of cleaning depends on how noisy the sample is. Early in the reverse walk, at high $t$, it decides the large shapes; late in the walk, at low $t$, it fills in fine detail.
+
+The classic network for images is a **U-Net**: a convolutional network that shrinks the image down through several levels, then expands it back to full size, with skip connections carrying detail across. It keeps the size of its input, which suits a job that returns an image of noise the same size as the image. Newer models often use a **Diffusion Transformer** (DiT) instead, described later on this page.
+
+# Training: predict the noise
+
+The diffusion idea comes from [Deep Unsupervised Learning using Nonequilibrium Thermodynamics](https://arxiv.org/abs/1503.03585){.external target="_blank"} (Sohl-Dickstein and colleagues, 2015). The modern recipe is from [Denoising Diffusion Probabilistic Models](https://arxiv.org/abs/2006.11239){.external target="_blank"} (Ho, Jain and Abbeel, 2020), usually called **DDPM**.
+
+Ho and colleagues showed that the variational objective can be simplified to a very plain one: ask the network to predict the noise $\varepsilon$ that was added. Training repeats four small steps:
+
+1. Take a clean training image $x_0$.
+2. Pick a random step $t$, and draw random noise $\varepsilon$.
+3. Make the noisy image $x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \varepsilon$, in one jump.
+4. Ask the network for $\varepsilon_\theta(x_t, t)$, and update it to reduce the squared error:
+
+$$
+L_{\text{simple}} = \mathbb{E}_{t,\, x_0,\, \varepsilon}\Bigl[\, \bigl\| \varepsilon - \varepsilon_\theta(x_t, t) \bigr\|^2 \,\Bigr].
+$$
+
+That is all: a regression problem with a mean squared error. There is no adversary and no game, which is one reason diffusion training is stable compared with the GAN game on [Generative adversarial networks](gans.qmd).
+
+# Sampling: many small steps
+
+To generate, start from $x_T \sim \mathcal{N}(0, I)$ and go backwards. At each step, the network predicts the noise, a part of it is subtracted, and a little fresh random noise is added again (except at the last step). The fresh noise may look odd, but it keeps the samples varied and matches the probabilistic reverse step.
+
+DDPM used $T = 1000$ steps, so one image costs a thousand passes through the network. A GAN needs one. This is the main price of diffusion.
+
+Several ideas lower that price:
+
+- **DDIM** ([Denoising Diffusion Implicit Models](https://arxiv.org/abs/2010.02502){.external target="_blank"}, Song, Meng and Ermon, 2020) keeps the same trained network but uses a different, non-Markovian reverse step that can be made deterministic. It can skip steps, for example using 50 instead of 1000, with a modest loss of quality. Because it is deterministic, the same starting noise gives the same image, and moving the starting noise smoothly moves the image smoothly.
+- **Fast ODE solvers** treat the reverse process as following a smooth curve, a differential equation, from noise to data, and use numerical solvers that take larger, better-chosen steps.
+- **Distillation** trains a smaller or faster student to copy the many-step model in a few steps. See [What is distillation?](../generative/what-is-distillation.qmd) for the general idea.
+
+# Asking for something: conditioning and guidance
+
+On its own, a diffusion model draws "an image like the training data". To draw *what we ask for*, such as a text prompt or a class label, the condition $c$ is given to the network as an extra input, $\varepsilon_\theta(x_t, t, c)$. For text, the prompt is first turned into vectors by a text encoder, and the denoiser reads those vectors through **cross-attention**, the same attention mechanism described in [Attention Is All You Need](../generative/attention-is-all-you-need.qmd).
+
+Conditioning alone often gives images that follow the prompt only loosely. **Classifier-free guidance** (CFG), from [Classifier-Free Diffusion Guidance](https://arxiv.org/abs/2207.12598){.external target="_blank"} (Ho and Salimans, 2022), sharpens it. During training, the condition is sometimes dropped, so one network learns both a conditional and an unconditional prediction. At sampling time, both are computed and combined:
+
+$$
+\begin{aligned}
+\tilde\varepsilon_\theta(x_t, t, c) ={} &\ \varepsilon_\theta(x_t, t, \varnothing) \\
+&+ w \bigl(\varepsilon_\theta(x_t, t, c) - \varepsilon_\theta(x_t, t, \varnothing)\bigr).
+\end{aligned}
+$$
+
+Here $\varnothing$ is the empty condition, and $w$ is the **guidance scale**. With $w = 1$ we get the plain conditional prediction. With $w > 1$ the step is pushed further in the direction that the prompt adds, so the image follows the prompt more closely. The cost is diversity: a very large $w$ gives images that match the text well but look more alike, and can look over-saturated. Each guided step also runs the network twice, once with the prompt and once without.
+
+::: {.callout-tip}
+# Everyday example
+
+Think of a guide describing a route. The unconditional prediction is the guide saying "walk somewhere". The conditional prediction is "walk to the old lighthouse". The difference between the two is exactly what the lighthouse adds. Guidance says: take that difference, and go a bit further in that direction than the guide said. You arrive more surely at the lighthouse, but if you push too far, every picture of the lighthouse starts to look the same.
+:::
+
+# Latent diffusion: work in a smaller space
+
+Running hundreds of denoising steps on full-size pixel images is expensive. **Latent diffusion models** (LDMs) move the work into a smaller space. First, a [variational autoencoder](variational-autoencoders.qmd) is trained to compress images into a latent grid that is much smaller than the pixel image, for example 8 times smaller on each side. The diffusion model is then trained and sampled entirely on those latents. At the end, the VAE decoder turns the final latent back into pixels.
+
+This is the design of [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752){.external target="_blank"} (Rombach, Blattmann, Lorenz, Esser and Ommer, 2022), which became the basis of Stable Diffusion. The paper adds cross-attention layers to the U-Net so that text, and other conditions, can steer the denoising. Most of the expensive steps now happen on a small latent, so high-resolution images become practical on much less hardware.
+
+::: {.light-only}
+![Text-to-image with latent diffusion: the prompt is encoded and steers a denoiser, a U-Net or DiT with classifier-free guidance, which turns latent noise into a clean latent; the VAE decoder turns it into an image, and the VAE encoder prepares latents during training. Image: Albert Profe](/images/deep/diffusion-latent-pipeline-light.webp){#fig-diff-ldm fig-alt="Pipeline diagram. Top: a text prompt, a lighthouse at dusk, goes to a text encoder, which turns the prompt into vectors, and then, as conditioning through cross-attention, into the denoiser. Middle: latent noise zT drawn from a standard normal, the starting point, goes into the denoiser, a U-Net or DiT that repeats the step from T to 0 with classifier-free guidance, and the denoiser outputs a clean latent z0. The clean latent goes down to a VAE decoder, which turns the latent back into pixels, and then left to the generated image. Bottom left: a training image, only needed while training, goes to a VAE encoder, which compresses the image to a small latent, and a dashed arrow labelled training only, the denoiser learns to recover noised latents, goes up into the denoiser. A note says the latent is many times smaller than the image, so each denoising step is much cheaper than working on pixels." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Text-to-image with latent diffusion: the prompt is encoded and steers a denoiser, a U-Net or DiT with classifier-free guidance, which turns latent noise into a clean latent; the VAE decoder turns it into an image, and the VAE encoder prepares latents during training. Image: Albert Profe](/images/deep/diffusion-latent-pipeline-dark.webp){#fig-diff-ldm-dark fig-alt="The same latent diffusion pipeline on a dark background: text prompt and text encoder conditioning the denoiser through cross-attention, latent noise going through the U-Net or DiT denoiser with classifier-free guidance to a clean latent, then the VAE decoder to the generated image, with the training image and VAE encoder on a dashed training-only path." .lightbox width="100%" fig-align="center"}
+:::
+
+# From U-Nets to Diffusion Transformers, and flow matching
+
+For several years the denoiser was almost always a U-Net. [Scalable Diffusion Models with Transformers](https://arxiv.org/abs/2212.09748){.external target="_blank"} (Peebles and Xie, 2022; ICCV 2023) replaced it with a Transformer. The **Diffusion Transformer** (DiT) cuts the latent into patches, treats the patches as tokens, and processes them with Transformer blocks, with the step $t$ and the condition fed in through adaptive layer normalisation. The paper found that the quality of the samples improved steadily as the Transformer grew, which made DiT a natural fit for large models.
+
+A related change is in the path itself. **Flow matching**, from [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747){.external target="_blank"} (Lipman and colleagues, 2022), trains a network to predict a velocity that moves samples from noise to data along a chosen path. With a straight path between noise and data, the route is simpler to follow, and fewer solver steps can be enough. [Scaling Rectified Flow Transformers for High-Resolution Image Synthesis](https://arxiv.org/abs/2403.03206){.external target="_blank"} (Esser and colleagues, 2024) combined rectified flows with Transformers for high-resolution text-to-image generation. The goal is the same as in DDPM, turning noise into data step by step; the path and the network have changed.
+
+# Why diffusion overtook GANs for still pictures
+
+In 2021, [Diffusion Models Beat GANs on Image Synthesis](https://arxiv.org/abs/2105.05233){.external target="_blank"} (Dhariwal and Nichol) showed that diffusion models could beat the best GANs on image quality benchmarks. Two reasons are often given. Training is a stable regression, not a game between two networks. And diffusion models tend to cover the variety of the data, while GANs can suffer from mode collapse. The price was slow sampling, which DDIM, latent diffusion, better solvers and distillation later reduced. The GAN page tells this turn [from the GAN side](gans.qmd#a-short-family-tree).
+
+# Four diffusion recipes in one table
+
+::: {.table-responsive}
+
+| | DDPM (2020) | DDIM (2020) | Latent diffusion (2022) | DiT / flow matching (2022–2024) |
+| --- | --- | --- | --- | --- |
+| Where it works | Pixels | Pixels | Latent space of a VAE | Usually latents, in patches |
+| Denoiser | U-Net | Same trained network as DDPM | U-Net with cross-attention | Transformer |
+| Reverse walk | Stochastic, about 1000 steps | Can be deterministic, fewer steps by skipping | Same as DDPM or DDIM, but each step is cheaper | Velocity along a path; straight paths need fewer steps |
+| Conditioning | Class labels in later work | Same | Text, layouts and more, through cross-attention | Class or text, through adaptive normalisation or attention |
+| Main gain | Stable training, good samples | Faster sampling without retraining | High resolution at lower cost | Scales well with model size |
+:::
+
+# FAQ
+
+**Does the model learn the forward process?**
+No. The forward process is fixed by the noise schedule. It only creates the noisy training examples. The network learns the reverse direction.
+
+**Why predict the noise, and not the clean image?**
+Both are possible, and they are closely related, because $x_t$ is a known mix of $x_0$ and $\varepsilon$. Predicting the noise worked well in practice and gave the simple squared-error loss of DDPM.
+
+**Why does sampling need so many steps?**
+Each reverse step is only accurate when it is small. Taking large steps makes more errors, so the original sampler used many small ones. DDIM, ODE solvers and distillation reduce the number of steps needed.
+
+**What does the guidance scale control?**
+How strongly the sample is pushed towards the prompt. A higher scale follows the prompt more closely, but the results become less varied and can look over-saturated.
+
+**Is latent diffusion a different kind of model?**
+No. It is the same diffusion process, run on the compressed latent of a VAE instead of on pixels, with a decoder that turns the final latent back into an image.
 
 # See also
 
-- [Generative adversarial networks](gans.qmd)
-- [Variational autoencoders](variational-autoencoders.qmd)
-- [Deep Learning](deep-index.qmd)
-- [Start here](../generative/generative-index.qmd), in LLMs and Transformers
+- [Variational autoencoders](variational-autoencoders.qmd) — the distribution bottleneck, and the compressor inside latent diffusion
+- [Generative adversarial networks](gans.qmd) — the forger-and-detective game that diffusion overtook for still pictures
+- [Attention Is All You Need](../generative/attention-is-all-you-need.qmd) — the attention used in cross-attention and in Diffusion Transformers
+- [What is distillation?](../generative/what-is-distillation.qmd) — training a faster student, also used to speed up sampling
+- [ANN: Evolution](/ann/evolution-of-neural-networks.qmd) — where generative models sit in the longer timeline
+- [Deep Learning](deep-index.qmd) — the section overview
+
+# Resources
+
+- [Denoising Diffusion Probabilistic Models](https://arxiv.org/abs/2006.11239){.external target="_blank"} — Ho, Jain and Abbeel, 2020: the DDPM recipe.
+- [Deep Unsupervised Learning using Nonequilibrium Thermodynamics](https://arxiv.org/abs/1503.03585){.external target="_blank"} — Sohl-Dickstein and colleagues, 2015: the earlier diffusion idea.
+- [Denoising Diffusion Implicit Models](https://arxiv.org/abs/2010.02502){.external target="_blank"} — Song, Meng and Ermon, 2020: faster, deterministic sampling.
+- [Diffusion Models Beat GANs on Image Synthesis](https://arxiv.org/abs/2105.05233){.external target="_blank"} — Dhariwal and Nichol, 2021.
+- [Classifier-Free Diffusion Guidance](https://arxiv.org/abs/2207.12598){.external target="_blank"} — Ho and Salimans, 2022.
+- [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752){.external target="_blank"} — Rombach and colleagues, 2022.
+- [Scalable Diffusion Models with Transformers](https://arxiv.org/abs/2212.09748){.external target="_blank"} — Peebles and Xie, 2022.
+- [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747){.external target="_blank"} — Lipman and colleagues, 2022.
+- [What are Diffusion Models?](https://lilianweng.github.io/posts/2021-07-11-diffusion-models/){.external target="_blank"} — Lilian Weng, 2021: a detailed blog walk-through.

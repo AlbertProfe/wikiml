@@ -1,6 +1,7 @@
 ---
 title: "Variational autoencoders"
-subtitle: "Draft"
+subtitle: "A bottleneck that is a distribution, so you can sample from it"
+description: "Variational autoencoders: why a plain autoencoder compresses well but generates poorly, how a VAE turns the bottleneck into a distribution with a mean and a spread, the reparameterization trick, the ELBO loss as reconstruction plus KL divergence, posterior collapse, beta-VAE, blurry samples, and the VAE inside latent diffusion."
 format:
   html:
     fontsize: "1.0em"
@@ -12,48 +13,182 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
-
 # Encode, a distribution, decode
 
-A plain autoencoder compresses an input and then reconstructs it. A **variational autoencoder** (VAE) does something extra: it learns a *distribution* in the middle, usually a simple one such as a Gaussian, so you can draw a new point from that space and decode it into a new sample. This page will tell that idea in plain language, and sit it next to [Generative adversarial networks](gans.qmd) and [Diffusion models](diffusion-models.qmd) in this chapter.
+A plain autoencoder compresses an input and then reconstructs it. A **variational autoencoder** (VAE) does something extra: it learns a *distribution* in the middle, usually a simple one such as a Gaussian, so you can draw a new point from that space and decode it into a new sample.
 
-# The idea
+The idea was introduced in [Auto-Encoding Variational Bayes](https://arxiv.org/abs/1312.6114){.external target="_blank"} (Kingma and Welling, December 2013). This page tells it in plain language, and sits it next to [Generative adversarial networks](gans.qmd) and [Diffusion models](diffusion-models.qmd) in this chapter. The packing idea on its own is explained in [ANN Types: Autoencoders](/ann/ann-types-autoencoders.qmd).
 
-- An encoder does not output one code; it outputs the parameters of a distribution (a mean and a spread).
-- A decoder turns a draw from that distribution back into data.
-- The training loss has two jobs: reconstruct the input, and keep the learned distribution close to a chosen prior. That second term is a Kullback–Leibler (KL) divergence — the same kind of "how different are these two distributions?" already used on [What is distillation?](../generative/what-is-distillation.qmd), in another setting.
+# Why a plain autoencoder generates poorly
 
-# Why people used VAEs
+An autoencoder has two halves. The **encoder** packs an input $x$ into a smaller code $z$, the **bottleneck**. The **decoder** unpacks $z$ and tries to rebuild $x$. Training only asks for one thing: the rebuild should look like the input. Nothing tells the encoder where to put the codes.
 
-- You get a generator *and* a structured latent space you can walk through.
-- Training is usually more stable than the GAN game, at the cost of samples that often look blurrier than a good GAN (and, later, than a diffusion model).
-- Planned: one short comparison table (VAE / GAN / diffusion) once those three pages exist, not a long bake-off here.
+So the encoder does what is easiest. It places each training example, or each small group of similar examples, in its own little island of the latent space, and leaves the space between the islands unused. For compression and for spotting odd examples, that is fine: every real input still lands on its island and comes back rebuilt.
 
-# What this page will not do
+For generation it is a problem. To invent a new example, you would pick a point in the latent space and decode it. But which point? If you pick one at random, it will probably land in a gap between islands, a place the decoder never saw during training. The decoder has no idea what lives there, and what comes out is often a meaningless blur. The latent space of a plain autoencoder has holes.
 
-- It will not derive every $\beta$-VAE variant, or turn into a variational-inference textbook. The teaching point is the probabilistic bottleneck and the two-term loss.
+::: {.callout-tip}
+# Everyday example
 
-# Planned diagrams
+Think of a library where every reader puts books back wherever they like. Over time, books on the same topic end up in small piles on the floor, with empty floor between the piles. If you know where your pile is, you can always find your book. But if a new visitor closes their eyes and points at a random spot, they will most likely point at bare floor. A VAE is the librarian who asks everyone to shelve books in one big, tidy area, with related books near each other and no bare shelves in between. Now a random spot almost always lands on a book.
+:::
 
-- Light and dark: encoder $\to$ a small Gaussian "cloud" $\to$ decoder, with a reconstruction arrow and a KL arrow to the prior.
-- Optional: a short walk in latent space (two decoded points and a point in between).
+# The bottleneck becomes a distribution
 
-# Planned references
+The VAE changes what the encoder outputs. Instead of one code $z$, the encoder outputs the *parameters of a distribution*: a mean $\mu$ and a spread $\sigma$, one pair for each latent dimension. The code is then a random draw from that distribution:
 
-- Kingma and Welling, 2014, *Auto-Encoding Variational Bayes*.
-- [Lilian Weng, From Autoencoder to Beta-VAE](https://lilianweng.github.io/posts/2018-08-12-vae/){.external target="_blank"}.
-- [Generative adversarial networks](gans.qmd) and [Diffusion models](diffusion-models.qmd).
-- The old short VAE panel on the [LLMs and Transformers start-here page](../generative/generative-index.qmd), now only a pointer here.
+$$
+q_\phi(z \mid x) = \mathcal{N}\bigl(z;\, \mu_\phi(x),\, \operatorname{diag}(\sigma_\phi^2(x))\bigr).
+$$
+
+Here $q_\phi(z \mid x)$ is the encoder's distribution for the input $x$, and $\phi$ are the encoder's weights. It is often called the *approximate posterior*, because it is our learned guess of which codes could explain $x$.
+
+Because each input is now a small cloud rather than a single point, nearby points in the cloud must all decode to something close to $x$. The clouds of similar inputs overlap, and the gaps fill in. A second force, the KL term of the loss below, pulls all the clouds towards one shared centre, so the whole latent space becomes one connected region.
+
+To generate, we no longer need an input at all. We draw $z$ from a simple fixed distribution, the **prior** $p(z) = \mathcal{N}(0, I)$, a standard Gaussian centred at zero, and pass it through the decoder. If training went well, most of that region is covered by meaningful codes.
+
+::: {.light-only}
+![Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe](/images/deep/vae-architecture-light.webp){#fig-vae-architecture fig-alt="Diagram of a variational autoencoder. An input x goes to an encoder, which outputs a mean mu, the centre of the cloud, and a spread sigma, the width of the cloud. Both feed a reparameterization step, z = mu + sigma times epsilon, which also receives random noise epsilon drawn from a standard normal. The sampled code z goes to a decoder, which produces the output x-hat. Below, dashed lines show the ELBO loss: a reconstruction loss that makes x-hat close to x, and a KL divergence that keeps each cloud q(z given x) close to the prior standard normal." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe](/images/deep/vae-architecture-dark.webp){#fig-vae-architecture-dark fig-alt="The same variational autoencoder diagram on a dark background: input x, encoder, mean mu and spread sigma, reparameterization z = mu + sigma times epsilon with random noise epsilon, decoder and output x-hat, with the ELBO loss split into reconstruction loss and KL divergence." .lightbox width="100%" fig-align="center"}
+:::
+
+# The reparameterization trick
+
+There is a catch. Training a neural network needs gradients, and gradients flow backwards through operations that are smooth functions of the weights. Drawing a random sample is not such an operation: "pick a random point from this cloud" has no derivative that backpropagation can use.
+
+The **reparameterization trick** moves the randomness outside the learned path. Instead of sampling $z$ directly, we sample a separate noise $\varepsilon$ from a standard Gaussian, and then build $z$ with a simple formula:
+
+$$
+\varepsilon \sim \mathcal{N}(0, I), \qquad z = \mu + \sigma \odot \varepsilon.
+$$
+
+The symbol $\odot$ means multiply element by element. Now $z$ is an ordinary, smooth function of $\mu$ and $\sigma$: shift by the mean, scale by the spread. The random part $\varepsilon$ does not depend on any weight. So the gradient can flow from the decoder, through $z$, back into $\mu$, $\sigma$ and the encoder, while the sampling still happens, fresh, at every training step.
+
+::: {.callout-tip}
+# Everyday example
+
+Imagine adjusting a shower. You cannot "differentiate" the act of the water arriving at a random temperature. But you can write the temperature as *your setting plus the day's random wobble*. The wobble is out of your hands, yet the setting is a knob you control, and you can learn which way to turn it. The mean $\mu$ is the setting, the spread $\sigma$ is how much you let the wobble through, and $\varepsilon$ is the wobble itself.
+:::
+
+# The ELBO loss: two jobs at once
+
+A VAE is trained to maximise a lower bound on the likelihood of the data, the **evidence lower bound** (ELBO). In practice we minimise its negative, which has two terms:
+
+$$
+\begin{aligned}
+\mathcal{L}(\theta, \phi; x) ={} &
+\underbrace{-\,\mathbb{E}_{q_\phi(z \mid x)}\bigl[\log p_\theta(x \mid z)\bigr]}_{\text{reconstruction}} \\
+&+ \underbrace{D_{\mathrm{KL}}\bigl(q_\phi(z \mid x)\,\|\,p(z)\bigr)}_{\text{regularization}}.
+\end{aligned}
+$$
+
+Here $\theta$ are the decoder's weights.
+
+**The reconstruction term** asks the decoder to rebuild $x$ from the sampled $z$. For images with pixel values treated as continuous, it is often a squared error; for black-and-white pixels, a binary cross-entropy. It is the same kind of "did the unpacking work?" check as in a plain autoencoder, except that the code is sampled from the cloud.
+
+**The KL term** measures how different the encoder's cloud $q_\phi(z \mid x)$ is from the prior $p(z) = \mathcal{N}(0, I)$. It is the same kind of "how different are these two distributions?" already used on [What is distillation?](../generative/what-is-distillation.qmd), in another setting. For two Gaussians it has a closed form. With a diagonal Gaussian encoder it is
+
+$$
+D_{\mathrm{KL}} = \tfrac{1}{2} \sum_{j=1}^{d} \Bigl( \mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1 \Bigr),
+$$
+
+summed over the $d$ latent dimensions. It is zero only when every $\mu_j = 0$ and every $\sigma_j = 1$.
+
+::: {.callout-tip}
+# Everyday example
+
+Think of a shared office with hot desks. The reconstruction term is each team saying "keep my things close to where I work, so I can find them". Left alone, every team would spread into its own far corner, and the middle of the office would be empty. The KL term is the office rule: "everyone stays within the same central area, and no team takes a whole corner". The two rules pull in opposite directions, and the balance between them decides how tidy, and how personal, the office becomes. A good VAE is an office where every team can still find its things, and a visitor who sits anywhere near the middle finds something useful.
+:::
+
+The two terms really do pull against each other. If the KL term wins completely, every input gets the same cloud, the prior, and $z$ carries no information about $x$: the decoder learns to ignore it. If the reconstruction term wins completely, the clouds shrink to points and drift apart, and we are back to the plain autoencoder with its holes. Training finds a compromise, and that compromise is what makes the latent space both informative and smooth.
+
+::: {.light-only}
+![Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe](/images/deep/vae-latent-space-light.webp){#fig-vae-latent fig-alt="Two panels. Left, plain autoencoder: five tight clusters of coloured dots, each colour a class, with three dashed circles marked with a question mark in the empty gaps between clusters; caption says tight islands with empty gaps, and a random point in a gap can decode to something meaningless. Right, variational autoencoder: the same coloured dots form overlapping clouds inside a soft shaded Gaussian blob centred in the panel; below them a dashed line with five points shows a walk from one code to another, where the decoded images change smoothly; caption says overlapping clouds packed around the centre, close to a standard normal, so a point drawn from the prior usually lands somewhere meaningful." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe](/images/deep/vae-latent-space-dark.webp){#fig-vae-latent-dark fig-alt="The same two-panel comparison on a dark background: on the left, a plain autoencoder with tight clusters and question marks in the gaps; on the right, a variational autoencoder with overlapping clouds around the centre and a dashed interpolation line with five points." .lightbox width="100%" fig-align="center"}
+:::
+
+# Practical details
+
+## Posterior collapse
+
+Sometimes the compromise goes wrong in one direction: the decoder becomes strong enough to model the data without looking at $z$, and the encoder learns to output the prior for every input. Then the KL term is near zero, but $z$ carries nothing. This is called **posterior collapse**, or KL vanishing. It is common when the decoder is autoregressive, as in the sentence model of [Generating Sentences from a Continuous Space](https://arxiv.org/abs/1511.06349){.external target="_blank"} (Bowman and colleagues, 2016), which introduced *KL annealing*: the KL term starts with weight zero and is slowly increased, so the encoder learns to use $z$ before it is pushed towards the prior.
+
+## The $\beta$-VAE trade-off
+
+A simple knob makes the balance explicit. **$\beta$-VAE** multiplies the KL term by a weight $\beta$:
+
+$$
+\begin{aligned}
+\mathcal{L}_\beta ={} &\ \text{reconstruction} \\
+&+ \beta \, D_{\mathrm{KL}}\bigl(q_\phi(z \mid x)\,\|\,p(z)\bigr).
+\end{aligned}
+$$
+
+With $\beta = 1$ we have the ordinary VAE. With $\beta > 1$ the prior is enforced more strongly, and the latent dimensions are pushed to be more independent; $\beta$-VAE became known for *disentangled* representations, where one dimension might track rotation and another size. The price is reconstruction quality: a larger $\beta$ squeezes more information out of $z$. With $\beta < 1$ the reconstructions get sharper, but the latent space becomes less regular. The idea is described in [From Autoencoder to Beta-VAE](https://lilianweng.github.io/posts/2018-08-12-vae/){.external target="_blank"} by Lilian Weng, and studied further in [Understanding disentangling in $\beta$-VAE](https://arxiv.org/abs/1804.03599){.external target="_blank"} (Burgess and colleagues, 2018).
+
+## Blurry reconstructions, smooth interpolation
+
+VAEs are often described as producing blurry images. Part of the reason is the reconstruction term itself: with a squared error, or a simple Gaussian decoder, the best answer for uncertain details is an average, and an average of many possible sharp edges is a soft edge. Part of it is the KL term, which limits how much detail the code may carry. GANs, trained by a critic that looks at the whole image, tend to give sharper samples, and diffusion models later did better still.
+
+What VAEs give in return is a **smooth latent space**. Take two codes, $z_a$ and $z_b$, and walk along the straight line between them, decoding each step: the decoded images usually change gradually, a "3" slowly turning into an "8", a face slowly turning to the side. That walk, called *interpolation*, is a simple way to see that the space has no holes.
+
+## VAEs inside modern latent diffusion
+
+VAEs did not disappear when diffusion took the lead for images. They moved inside. A **latent diffusion model** first trains a VAE (often with an extra perceptual and adversarial loss, so its reconstructions stay sharp) to compress images into a smaller latent grid. The diffusion model then works only in that latent space, and at the end the VAE decoder turns the finished latent back into pixels. This is the design of [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752){.external target="_blank"} (Rombach and colleagues, 2022), the work behind Stable Diffusion. Here the VAE is used less as a generator and more as a learned compressor with a well-behaved latent space. The diffusion side of the story is told in [Diffusion models](diffusion-models.qmd).
+
+# Four generative families in one table
+
+::: {.table-responsive}
+
+| | Autoencoder | VAE | GAN | Diffusion |
+| --- | --- | --- | --- | --- |
+| Main idea | Compress, then rebuild | Compress to a distribution, then rebuild | A generator and a critic compete | Add noise step by step, learn to remove it |
+| Latent space | Tight islands with gaps | Smooth, close to a Gaussian prior | Noise input, no encoder | No single latent code; a chain of noisy versions |
+| Training signal | Reconstruction error | Reconstruction + KL divergence | Minimax game | Predict the noise (squared error) |
+| Training stability | Stable | Stable | Can be unstable, mode collapse | Stable |
+| New samples | Poor: random codes fall in gaps | Easy: sample the prior and decode | Easy: one pass of the generator | Good, but many denoising steps |
+| Typical look | Sharp rebuilds of known inputs | Smooth, often blurry | Sharp | Sharp and diverse |
+| Encoder for real inputs | Yes | Yes | No | No (a VAE encoder is used in latent diffusion) |
+:::
+
+# FAQ
+
+**Is a VAE just an autoencoder with noise?**
+Not quite. Adding noise to the code would make the decoder tolerant, but a VAE does more: the encoder chooses the mean *and* the spread for each input, and the KL term ties every cloud to the same prior. That is what shapes the latent space into one connected region.
+
+**Why do we need the reparameterization trick?**
+Because sampling is random, and backpropagation cannot pass a gradient through a random draw. Writing $z = \mu + \sigma \odot \varepsilon$ keeps the randomness in $\varepsilon$, which has no weights, and leaves a smooth path from $z$ back to $\mu$ and $\sigma$.
+
+**What does the KL term actually do?**
+It keeps each encoder cloud close to the standard Gaussian prior. This stops the clouds from shrinking to points and drifting apart, so the space between training examples stays filled and meaningful.
+
+**Why are VAE images often blurry?**
+Because the reconstruction term rewards an average when details are uncertain, and the KL term limits how much detail the code can carry. Latent diffusion VAEs add perceptual and adversarial losses to keep reconstructions sharp.
+
+**Are VAEs still used?**
+Yes. Besides being a generator and a tool for representation learning, the VAE is the compressor inside latent diffusion models such as Stable Diffusion, where it turns images into a smaller latent space and back.
 
 # See also
 
-- [Generative adversarial networks](gans.qmd)
-- [Diffusion models](diffusion-models.qmd)
-- [Deep Learning](deep-index.qmd)
-- [What is distillation?](../generative/what-is-distillation.qmd), for another use of KL
+- [ANN Types: Autoencoders](/ann/ann-types-autoencoders.qmd) — the plain packing idea, before the probabilistic twist
+- [Generative adversarial networks](gans.qmd) — the forger-and-detective game, the other classic generator
+- [Diffusion models](diffusion-models.qmd) — add noise, then learn to take it away; latent diffusion runs inside a VAE
+- [What is distillation?](../generative/what-is-distillation.qmd) — another use of KL divergence
+- [ANN: Evolution](/ann/evolution-of-neural-networks.qmd) — where VAEs sit in the longer timeline
+- [Deep Learning](deep-index.qmd) — the section overview
+
+# Resources
+
+- [Auto-Encoding Variational Bayes](https://arxiv.org/abs/1312.6114){.external target="_blank"} — Kingma and Welling, 2013: the original paper.
+- [Tutorial on Variational Autoencoders](https://arxiv.org/abs/1606.05908){.external target="_blank"} — Carl Doersch, 2016: a careful, readable derivation.
+- [An Introduction to Variational Autoencoders](https://arxiv.org/abs/1906.02691){.external target="_blank"} — Kingma and Welling, 2019: a longer survey by the authors.
+- [From Autoencoder to Beta-VAE](https://lilianweng.github.io/posts/2018-08-12-vae/){.external target="_blank"} — Lilian Weng, 2018: from plain autoencoders to $\beta$-VAE.
+- [Understanding disentangling in $\beta$-VAE](https://arxiv.org/abs/1804.03599){.external target="_blank"} — Burgess and colleagues, 2018.
+- [Generating Sentences from a Continuous Space](https://arxiv.org/abs/1511.06349){.external target="_blank"} — Bowman and colleagues, 2016: posterior collapse and KL annealing.
+- [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752){.external target="_blank"} — Rombach and colleagues, 2022: the VAE as the latent space of diffusion.
