@@ -1,28 +1,857 @@
 ---
 title: "Lab#OP05-1: A model life cycle end to end"
-subtitle: Lab
+subtitle: "Lab"
+description: "A browser lab that follows one small model through its life cycle: a reproducible split and baseline, experiment tracking, a registry with a validation gate, serving behind an inference contract, drift monitoring and a retraining decision."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#OP05-1: A model life cycle end to end**
 
-This page is a placeholder: the planned outline, not the lab yet.
+The earlier MLOps labs each practise one part of the work: [Lab#OP02-1](op02-1.qmd) tracks runs and moves versions in a registry, and [Lab#OP03-1](op03-1.qmd) runs a pipeline with checks before release. This lab joins the parts into **one life cycle**: the same small model is trained, tracked, registered, served, monitored, and finally replaced by a retrained version.
+
+We first think through the stages, then run them in the browser, one cell per stage: a reproducible split and a baseline, a tracking log, a registry with a validation gate, a serving contract, six weeks of monitoring, and the retraining decision.
+
+The articles that go with this lab are [Monitoring and drift](monitoring-and-drift.qmd), [Retraining and feedback loops](retraining-and-feedback-loops.qmd) and [Model registry](model-registry.qmd). MLflow, model servers and monitoring tools do not run in the browser, so the cells imitate them with plain Python and fixed random seeds: results repeat, and there is nothing to install. Each cell rebuilds what it needs, so every cell can be run on its own.
 :::
 
-# Goal
+# The thinking first
 
-Train, track, register, deploy, monitor and retrain one small model.
+## What is a life cycle?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A model is not finished when it is trained. It is one step in a loop that keeps going while the model is in use: data is prepared, models are trained and compared, one version is chosen and served, the served model is watched, and when it no longer fits the data, a new version is trained and the loop starts again.
 
-# Steps
+Each stage answers a question:
 
-1. Train and track a model, then register and deploy it.
-2. Send new data week by week and measure drift.
-3. Trigger retraining when drift passes a limit, and compare the new model with the old one.
+1. **Data and baseline.** Can we repeat the data and the split, and what score must a model beat?
+2. **Training and tracking.** Which run, with which settings, produced which result?
+3. **Registry and gate.** Which version may go to production, and which versions came before?
+4. **Serving.** How do callers send inputs and receive predictions, and which version answered?
+5. **Monitoring.** Is the model still doing its job after deployment?
+6. **Retraining.** When should a new version be trained, and is it really better than the current one?
+
+::: {.callout-tip}
+# Everyday example
+
+A bakery does not stop at the first loaf. It writes down the recipe and the oven settings, tastes each batch and keeps the best one, labels it, sells it, and asks customers whether the bread is still good. When the flour supplier changes and customers complain, the baker adjusts the recipe, tastes the new bread next to the old one, and only then changes what is sold. The old recipe stays in the notebook.
+:::
+
+## The six stages
+
+1. **Split and baseline.** Build the data with a fixed seed, split it into training, validation and test, fingerprint each part, and measure a baseline that always predicts the most common class.
+2. **Track.** Train the model with different settings, and record the settings, the data fingerprint and the metrics of each run.
+3. **Register and gate.** Register the best run as a version, promote it only if it passes the validation gate, and see a weaker version rejected.
+4. **Serve.** Answer requests through an inference contract that checks the input and returns the prediction with the model version.
+5. **Monitor.** Send new data week by week, compare the inputs with the training inputs, measure the accuracy when labels arrive, and decide whether to retrain.
+6. **Retrain and compare.** Train a new version on recent labelled data, compare it with the model in production on the same rows, and promote it only if it is better.
+
+Before you run anything, predict:
+
+1. A baseline that always predicts the most common class: will it be close to 50%?
+2. With `k = 1`, a nearest neighbour classifier scores 100% on its training data. Will it pass a validation gate of 85%?
+3. If the inputs of each week look like the training inputs, can the accuracy still fall?
+4. When a retrained version is promoted, is the old version deleted?
+
+::: {.light-only}
+![The life cycle of one model: six stages in a loop, from the data split to the retraining decision. Image: Albert Profe](/images/mlops/op05-1-model-life-cycle-light.webp){#fig-op05-1-cycle fig-alt="Six numbered stages in a loop. 1 Data and baseline: fixed seeds, fingerprints, a majority-class baseline. 2 Train and track: seven runs with different k, settings and metrics logged. 3 Register and gate: version, run, data and artifact fingerprints, promote only if validation is at least 85 percent. 4 Serve: an inference contract checks the request and returns the prediction and model version. 5 Monitor: PSI on the inputs and accuracy when labels arrive, week by week. 6 Retrain and compare: train on recent labelled data and promote only if better than production. An arrow returns from stage 6 to stage 1: the loop starts again, and the new version is registered, served and monitored again." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The life cycle of one model: six stages in a loop, from the data split to the retraining decision. Image: Albert Profe](/images/mlops/op05-1-model-life-cycle-dark.webp){#fig-op05-1-cycle-dark fig-alt="The same six-stage life cycle loop on a dark background: data and baseline, train and track, register and gate, serve, monitor, and retrain and compare, with an arrow returning from stage 6 to stage 3." .lightbox width="100%" fig-align="center"}
+:::
+
+# The data and the model
+
+The data is the same as in [Lab#OP02-1](op02-1.qmd) and [Lab#OP03-1](op03-1.qmd): 400 points on a plane. Points inside a circle belong to class 1, points outside to class 0, and 10% of the labels are flipped as noise. The data is split into training (240), validation (80) and test (80).
+
+The model is a **k nearest neighbours** classifier: to classify a point, it looks at the `k` closest training points and takes the majority label. For this model, the training points and `k` are the model artifact that serving loads.
+
+A **fingerprint** is a short code computed from the content of some data, here with SHA-256. If the content changes, the fingerprint changes. It lets us check that two runs used the same data without comparing every row.
+
+# Step 1: a reproducible split and a baseline
+
+Before training anything, we make sure the starting point can be repeated. The data is generated with seed 2 and split with seed 0. If the same seeds give the same fingerprints, anyone can rebuild exactly the same training, validation and test rows.
+
+Then we measure a **baseline**: the accuracy of a rule that always predicts the most common class in the training data. A trained model is only useful if it beats this rule. The baseline is cheap, and it stops us from calling 62% a good score when 62% is what doing nothing gives.
+
+::: {.code-unit #lab-op05-1 data-id="Lab#OP05-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A reproducible split and a majority-class baseline</div>
+<div class="code-unit-tags"><span class="code-unit-tag">reproducibility</span> <span class="code-unit-tag">fingerprint</span> <span class="code-unit-tag">baseline</span></div>
+</div>
+
+[Lab#OP05-1](#lab-op05-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 1: a reproducible split and a baseline
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+print("Step 1. Data and split")
+print(f"  data fingerprint {fingerprint(rows)}, {len(rows)} rows, class 1: {sum(r[2] for r in rows) / len(rows):.1%}")
+for name, part in [("training", train), ("validation", val), ("test", test)]:
+    print(f"  {name:11} {len(part):>3} rows   fingerprint {fingerprint(part)}")
+
+# reproducibility: the same seeds must give exactly the same split
+again = split(make_points(seed=2), seed=0)
+print(f"  same seeds again: training fingerprint {fingerprint(again[0])}, identical: {again[0] == train}")
+
+print(f"\n  Baseline, always predict class {majority}: validation accuracy {base_val:.1%}")
+```
+:::
+
+The data fingerprint is `956757bc`, and the training, validation and test parts have their own fingerprints. Running the same seeds again gives the same training fingerprint, so the split is reproducible. The baseline always predicts class 0 and scores 62.5% on the validation data.
+
+# Step 2: train and track every run
+
+Now we train the model seven times, with `k` from 1 to 51. Each run adds a record to the tracking log: the run name, `k`, the fingerprint of the training data, the training accuracy and the validation accuracy. The data fingerprint shows that all runs used the same training rows, so their scores can be compared.
+
+The runs are sorted by validation accuracy, and if two runs tie, the smaller `k` comes first. The test data is not used here: it is kept for the final check in the next step.
+
+::: {.code-unit #ex-op05-4 data-id="Ex#OP05-4" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Track seven runs and choose the best on validation</div>
+<div class="code-unit-tags"><span class="code-unit-tag">experiment tracking</span> <span class="code-unit-tag">validation</span> <span class="code-unit-tag">model selection</span></div>
+</div>
+
+[Ex#OP05-4](#ex-op05-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: track every run
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({
+        "run": f"run-{len(tracking_log) + 1}",
+        "k": k,
+        "data": fingerprint(train),
+        "train_accuracy": accuracy(train, train, k),
+        "val_accuracy": accuracy(train, val, k),
+    })
+
+print("Step 2. Tracking log")
+print(f"  {'run':7}{'k':>4}{'data':>10}{'train':>9}{'validation':>12}")
+for r in tracking_log:
+    print(f"  {r['run']:7}{r['k']:>4}{r['data']:>10}{r['train_accuracy']:>9.1%}{r['val_accuracy']:>12.1%}")
+
+ranked = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))
+best = ranked[0]
+print(f"\n  Best on validation: {best['run']} (k = {best['k']}), {best['val_accuracy']:.1%}")
+print(f"  Baseline: {base_val:.1%}. The best run is {(best['val_accuracy'] - base_val) * 100:.1f} points above it.")
+```
+:::
+
+Run-1 with `k = 1` scores 100% on the training data but only 80.0% on the validation data. The best run is run-5, with `k = 15` and 92.5%, which is 30.0 points above the baseline of 62.5%.
+
+# Step 3: register, check with the validation gate, and promote
+
+The best run becomes a candidate version in the registry. Each version records its lineage: the run it came from, `k`, the fingerprint of the training data, the fingerprint of the artifact, its validation accuracy and its stage.
+
+A candidate is not promoted just because it is the best run. It must pass a **validation gate**:
+
+- its validation accuracy is at least 85%;
+- it beats the baseline.
+
+If the gate passes, the version is promoted to production and checked once on the test data. If it fails, the version is marked rejected, and production does not change. To see the gate work, a weaker run, run-1 with `k = 1`, is registered as a second version.
+
+::: {.code-unit #ex-op05-5 data-id="Ex#OP05-5" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Register versions with their lineage, apply the validation gate, promote</div>
+<div class="code-unit-tags"><span class="code-unit-tag">model registry</span> <span class="code-unit-tag">validation gate</span> <span class="code-unit-tag">lineage</span></div>
+</div>
+
+[Ex#OP05-5](#ex-op05-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 3: register, check with the validation gate, and promote
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+registry = []
+production = None
+
+def register(run_name, k, model, data_fp, metrics):
+    artifact = {"k": k, "rows": model}          # what serving will load
+    registry.append({
+        "version": len(registry) + 1,
+        "run": run_name,
+        "k": k,
+        "data": data_fp,
+        "artifact": fingerprint(artifact),
+        "metrics": metrics,
+        "stage": "candidate",
+    })
+    return registry[-1]
+
+def promote(version):
+    global production
+    for m in registry:
+        if m["stage"] == "production":
+            m["stage"] = "archived"
+    registry[version - 1]["stage"] = "production"
+    production = version
+
+def show_registry(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} data {m['data']}  artifact {m['artifact']}  "
+              f"val {m['metrics']['val_accuracy']:.1%}  {m['stage']}")
+
+MIN_VAL = 0.85
+
+def gate(entry):
+    reasons = []
+    v = entry["metrics"]["val_accuracy"]
+    if v < MIN_VAL:
+        reasons.append(f"validation {v:.1%} is below {MIN_VAL:.0%}")
+    if v <= base_val:
+        reasons.append("does not beat the baseline")
+    return (not reasons), reasons
+
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({"run": f"run-{len(tracking_log) + 1}", "k": k,
+                         "val_accuracy": accuracy(train, val, k)})
+best = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))[0]
+
+print("Step 3. Register, check and promote")
+v1 = register(best["run"], best["k"], train, fingerprint(train), {"val_accuracy": best["val_accuracy"]})
+passed, reasons = gate(v1)
+print(f"  v1 from {v1['run']}: validation gate {'PASSED' if passed else 'FAILED'}")
+if passed:
+    promote(1)
+    v1["metrics"]["test_accuracy"] = accuracy(train, test, v1["k"])
+    print(f"  v1 promoted to production. Final check on the test data: {v1['metrics']['test_accuracy']:.1%}")
+
+# a weaker run is proposed as a new version
+weak = next(r for r in tracking_log if r["k"] == 1)
+v2 = register(weak["run"], weak["k"], train, fingerprint(train), {"val_accuracy": weak["val_accuracy"]})
+passed, reasons = gate(v2)
+print(f"  v2 from {v2['run']} (k = 1): validation gate {'PASSED' if passed else 'FAILED'}, {'; '.join(reasons)}")
+if not passed:
+    v2["stage"] = "rejected"
+print()
+show_registry("Registry after the gate:")
+```
+:::
+
+Version 1, from run-5, passes the gate and is promoted. Its final check on the test data is 88.8%. Version 2, from run-1, scores 80.0% on validation, below 85%, so the gate fails and version 2 is rejected. The registry keeps both versions with their fingerprints.
+
+# Step 4: serve behind an inference contract
+
+Serving is a different job from training, as on [Training versus serving](training-versus-serving.qmd). A caller sends a request and expects a prediction back. The agreement between caller and service is the **inference contract**:
+
+- the request is JSON with two numbers, `x1` and `x2`;
+- the response is JSON with the `prediction` and the `model_version` that made it.
+
+The service checks every request before using the model. A request that breaks the contract gets an error message, not a crash and not a silent wrong answer. Returning the model version matters later: when a prediction is reviewed, we know which version made it.
+
+Finally, the test rows are sent through the contract. Serving must give the same answers as the model gave during training; a difference would be training-serving skew.
+
+::: {.code-unit #ex-op05-6 data-id="Ex#OP05-6" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Serve the production model behind an inference contract</div>
+<div class="code-unit-tags"><span class="code-unit-tag">serving</span> <span class="code-unit-tag">inference contract</span> <span class="code-unit-tag">model version</span></div>
+</div>
+
+[Ex#OP05-6](#ex-op05-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 4: serve the production model behind an inference contract
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+registry = []
+production = None
+
+def register(run_name, k, model, data_fp, metrics):
+    artifact = {"k": k, "rows": model}
+    registry.append({
+        "version": len(registry) + 1,
+        "run": run_name,
+        "k": k,
+        "data": data_fp,
+        "artifact": fingerprint(artifact),
+        "metrics": metrics,
+        "stage": "candidate",
+    })
+    return registry[-1]
+
+def promote(version):
+    global production
+    for m in registry:
+        if m["stage"] == "production":
+            m["stage"] = "archived"
+    registry[version - 1]["stage"] = "production"
+    production = version
+
+def show_registry(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} data {m['data']}  artifact {m['artifact']}  "
+              f"val {m['metrics']['val_accuracy']:.1%}  {m['stage']}")
+
+MIN_VAL = 0.85
+
+# the first life cycle: track seven runs, register the best, and promote it
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({"run": f"run-{len(tracking_log) + 1}", "k": k,
+                         "val_accuracy": accuracy(train, val, k)})
+best = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))[0]
+v1 = register(best["run"], best["k"], train, fingerprint(train), {"val_accuracy": best["val_accuracy"]})
+promote(1)
+weak = next(r for r in tracking_log if r["k"] == 1)
+v2 = register(weak["run"], weak["k"], train, fingerprint(train), {"val_accuracy": weak["val_accuracy"]})
+v2["stage"] = "rejected"
+served = registry[production - 1]
+
+def predict(request):
+    # the inference contract: the request must be JSON with numeric x1 and x2
+    try:
+        req = json.loads(request)
+    except json.JSONDecodeError:
+        return {"error": "request is not valid JSON"}
+    if not isinstance(req, dict) or "x1" not in req or "x2" not in req:
+        return {"error": "request needs x1 and x2"}
+    for f in ("x1", "x2"):
+        if isinstance(req[f], bool) or not isinstance(req[f], (int, float)):
+            return {"error": f"{f} must be a number"}
+    label = knn(train, (req["x1"], req["x2"]), served["k"])
+    return {"prediction": label, "model_version": served["version"]}
+
+requests = [
+    '{"x1": 0.4, "x2": -0.3}',
+    '{"x1": 2.5, "x2": 2.1}',
+    '{"x1": "0.4", "x2": -0.3}',
+    '{"x1": 1.0}',
+    'x1=1.0, x2=1.0',
+]
+
+print(f"Step 4. Serving model v{served['version']} (k = {served['k']})")
+for q in requests:
+    print(f"  {q:28} -> {json.dumps(predict(q))}")
+
+# the same contract on the test data: serving must answer as training did
+same = 0
+for x1, x2, y in test:
+    same += predict(json.dumps({"x1": x1, "x2": x2}))["prediction"] == knn(train, (x1, x2), served["k"])
+print(f"\n  Test rows answered through the contract: {len(test)}, same answer as in training: {same}")
+```
+:::
+
+The two valid requests get a prediction and `model_version` 1. The request with `x1` as text, the request without `x2`, and the request that is not JSON each get a clear error. All 80 test rows get the same answer through the contract as in training.
+
+# Step 5: monitor week by week
+
+Once the model is served, new data arrives every week: 300 requests per week for six weeks. Each week we watch two things:
+
+- **The inputs**, without labels. The distribution of `x1` and of `x2` in the week is compared with the training data using the **Population Stability Index (PSI)**, as on [Monitoring and drift](monitoring-and-drift.qmd). As a rule of thumb, under 0.1 is stable, 0.1 to 0.25 is worth watching, and over 0.25 needs investigation.
+- **The quality**, with labels. We suppose the true labels of each week arrive at the end of the week, so the accuracy can be measured. If it falls below 80%, the decision is to retrain.
+
+Watching both matters, because they can disagree.
+
+::: {.code-unit #ex-op05-7 data-id="Ex#OP05-7" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Monitor inputs with PSI and quality with labels, week by week</div>
+<div class="code-unit-tags"><span class="code-unit-tag">monitoring</span> <span class="code-unit-tag">PSI</span> <span class="code-unit-tag">concept drift</span></div>
+</div>
+
+[Ex#OP05-7](#ex-op05-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 5: monitor the inputs and the quality, week by week
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+registry = []
+production = None
+
+def register(run_name, k, model, data_fp, metrics):
+    artifact = {"k": k, "rows": model}
+    registry.append({
+        "version": len(registry) + 1,
+        "run": run_name,
+        "k": k,
+        "data": data_fp,
+        "artifact": fingerprint(artifact),
+        "metrics": metrics,
+        "stage": "candidate",
+    })
+    return registry[-1]
+
+def promote(version):
+    global production
+    for m in registry:
+        if m["stage"] == "production":
+            m["stage"] = "archived"
+    registry[version - 1]["stage"] = "production"
+    production = version
+
+def show_registry(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} data {m['data']}  artifact {m['artifact']}  "
+              f"val {m['metrics']['val_accuracy']:.1%}  {m['stage']}")
+
+MIN_VAL = 0.85
+
+# the first life cycle: track seven runs, register the best, and promote it
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({"run": f"run-{len(tracking_log) + 1}", "k": k,
+                         "val_accuracy": accuracy(train, val, k)})
+best = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))[0]
+v1 = register(best["run"], best["k"], train, fingerprint(train), {"val_accuracy": best["val_accuracy"]})
+promote(1)
+weak = next(r for r in tracking_log if r["k"] == 1)
+v2 = register(weak["run"], weak["k"], train, fingerprint(train), {"val_accuracy": weak["val_accuracy"]})
+v2["stage"] = "rejected"
+served = registry[production - 1]
+
+import math
+
+def psi(expected, actual, bins=10):
+    s = sorted(expected)
+    edges = [s[int(i * len(s) / bins)] for i in range(1, bins)]
+    def dist(v):
+        counts = [0] * bins
+        for x in v:
+            j = 0
+            while j < len(edges) and x > edges[j]:
+                j += 1
+            counts[j] += 1
+        return [max(c / len(v), 1e-4) for c in counts]
+    e, a = dist(expected), dist(actual)
+    return sum((ai - ei) * math.log(ai / ei) for ei, ai in zip(e, a))
+
+# six weeks of production data; from week 3 the circle of class 1 moves
+weeks = [make_points(100 + w, n=300, shift=0.0 if w < 3 else 1.2) for w in range(1, 7)]
+
+MIN_QUALITY = 0.80
+
+print("Step 5. Monitoring, week by week, with v1 in production")
+print(f"  {'week':5}{'PSI x1':>8}{'PSI x2':>8}{'inputs':>10}{'accuracy':>10}  decision")
+decisions = []
+for w, wk in enumerate(weeks, start=1):
+    p1 = psi([a for a, _, _ in train], [a for a, _, _ in wk])
+    p2 = psi([b for _, b, _ in train], [b for _, b, _ in wk])
+    worst = max(p1, p2)
+    inputs = "stable" if worst < 0.1 else "watch" if worst < 0.25 else "investigate"
+    acc = accuracy(train, wk, served["k"])
+    decision = "keep v1" if acc >= MIN_QUALITY else "retrain"
+    decisions.append(decision)
+    print(f"  {w:<5}{p1:>8.3f}{p2:>8.3f}{inputs:>10}{acc:>10.1%}  {decision}")
+
+trigger = decisions.index("retrain") + 1
+print(f"\n  Week {trigger}: accuracy fell below {MIN_QUALITY:.0%} while the inputs stayed stable.")
+print("  The inputs did not change; the relation between inputs and labels did: concept drift.")
+```
+:::
+
+In weeks 1 and 2, the inputs are stable and the accuracy is about 87%, so version 1 stays. In week 3, the inputs are still stable, with PSI under 0.1, but the accuracy falls to 63.0%. The inputs did not change; the relation between inputs and labels did. This is **concept drift**, and only the labels reveal it. From week 3 on, the decision is to retrain. Weeks 4 to 6 show what would happen if version 1 stayed in production.
+
+# Step 6: retrain, compare, and decide
+
+The retraining decision starts the loop again, but a retrained model is not promoted just because it is newer. At the end of week 4, the labelled data of weeks 3 and 4 is used: 600 rows, split into 420 for training and 180 for validation.
+
+The new runs are tracked like the first ones, and the best new run is registered as version 3. The gate now has one more condition: the new version must be **better than the model in production on the same recent rows**. Only then is it promoted, and version 1 is archived, not deleted, so a rollback is still possible.
+
+Finally, weeks 5 and 6, which neither model has seen, are answered by both versions.
+
+::: {.code-unit #ex-op05-8 data-id="Ex#OP05-8" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Retrain on recent data, compare with production, promote or keep</div>
+<div class="code-unit-tags"><span class="code-unit-tag">retraining</span> <span class="code-unit-tag">model comparison</span> <span class="code-unit-tag">promotion</span></div>
+</div>
+
+[Ex#OP05-8](#ex-op05-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 6: retrain on recent labelled data, and promote only if the new model is better
+import random, hashlib, json
+
+def make_points(seed, n=400, noise=0.1, shift=0.0):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        x1 = rng.uniform(-3, 3)
+        x2 = rng.uniform(-3, 3)
+        label = 1 if (x1 - shift) ** 2 + (x2 - shift) ** 2 < 4 else 0
+        if rng.random() < noise:
+            label = 1 - label
+        rows.append((round(x1, 4), round(x2, 4), label))
+    return rows
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:8]
+
+def split(rows, seed=0):
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    shuffled = [rows[i] for i in order]
+    return shuffled[:240], shuffled[240:320], shuffled[320:]
+
+rows = make_points(seed=2)
+train, val, test = split(rows, seed=0)
+majority = 1 if sum(r[2] for r in train) * 2 > len(train) else 0
+base_val = sum(y == majority for *_, y in val) / len(val)
+
+def knn(model, x, k):
+    near = sorted(model, key=lambda p: (p[0] - x[0]) ** 2 + (p[1] - x[1]) ** 2)[:k]
+    return 1 if sum(p[2] for p in near) * 2 > k else 0
+
+def accuracy(model, data, k):
+    return sum(knn(model, (a, b), k) == y for a, b, y in data) / len(data)
+
+registry = []
+production = None
+
+def register(run_name, k, model, data_fp, metrics):
+    artifact = {"k": k, "rows": model}
+    registry.append({
+        "version": len(registry) + 1,
+        "run": run_name,
+        "k": k,
+        "data": data_fp,
+        "artifact": fingerprint(artifact),
+        "metrics": metrics,
+        "stage": "candidate",
+    })
+    return registry[-1]
+
+def promote(version):
+    global production
+    for m in registry:
+        if m["stage"] == "production":
+            m["stage"] = "archived"
+    registry[version - 1]["stage"] = "production"
+    production = version
+
+def show_registry(title):
+    print(title)
+    for m in registry:
+        print(f"  v{m['version']}  {m['run']:6} k={m['k']:<3} data {m['data']}  artifact {m['artifact']}  "
+              f"val {m['metrics']['val_accuracy']:.1%}  {m['stage']}")
+
+MIN_VAL = 0.85
+
+# the first life cycle: track seven runs, register the best, and promote it
+tracking_log = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    tracking_log.append({"run": f"run-{len(tracking_log) + 1}", "k": k,
+                         "val_accuracy": accuracy(train, val, k)})
+best = sorted(tracking_log, key=lambda r: (-r["val_accuracy"], r["k"]))[0]
+v1 = register(best["run"], best["k"], train, fingerprint(train), {"val_accuracy": best["val_accuracy"]})
+promote(1)
+weak = next(r for r in tracking_log if r["k"] == 1)
+v2 = register(weak["run"], weak["k"], train, fingerprint(train), {"val_accuracy": weak["val_accuracy"]})
+v2["stage"] = "rejected"
+served = registry[production - 1]
+
+import math
+
+def psi(expected, actual, bins=10):
+    s = sorted(expected)
+    edges = [s[int(i * len(s) / bins)] for i in range(1, bins)]
+    def dist(v):
+        counts = [0] * bins
+        for x in v:
+            j = 0
+            while j < len(edges) and x > edges[j]:
+                j += 1
+            counts[j] += 1
+        return [max(c / len(v), 1e-4) for c in counts]
+    e, a = dist(expected), dist(actual)
+    return sum((ai - ei) * math.log(ai / ei) for ei, ai in zip(e, a))
+
+# six weeks of production data; from week 3 the circle of class 1 moves
+weeks = [make_points(100 + w, n=300, shift=0.0 if w < 3 else 1.2) for w in range(1, 7)]
+
+def split2(data, seed=0, frac=0.7):
+    order = list(range(len(data)))
+    random.Random(seed).shuffle(order)
+    s = [data[i] for i in order]
+    cut = int(len(s) * frac)
+    return s[:cut], s[cut:]
+
+recent = weeks[2] + weeks[3]          # weeks 3 and 4, with their labels
+r_train, r_val = split2(recent, seed=0)
+print("Step 6. Retrain on the labelled data of weeks 3 and 4")
+print(f"  {len(recent)} rows: {len(r_train)} for training, {len(r_val)} for validation, fingerprint {fingerprint(r_train)}")
+
+log2 = []
+for k in [1, 3, 5, 9, 15, 25, 51]:
+    log2.append({"run": f"run-{8 + len(log2)}", "k": k, "val_accuracy": accuracy(r_train, r_val, k)})
+best2 = sorted(log2, key=lambda r: (-r["val_accuracy"], r["k"]))[0]
+print(f"  {'run':7}{'k':>4}{'validation':>12}")
+for r in log2:
+    print(f"  {r['run']:7}{r['k']:>4}{r['val_accuracy']:>12.1%}")
+print(f"  Best new run: {best2['run']} (k = {best2['k']}), {best2['val_accuracy']:.1%}")
+
+# compare the new model with the model in production on the same recent rows
+old_on_recent = accuracy(train, r_val, served["k"])
+print(f"\n  Same validation rows, model in production v1: {old_on_recent:.1%}")
+
+v3 = register(best2["run"], best2["k"], r_train, fingerprint(r_train), {"val_accuracy": best2["val_accuracy"]})
+good_enough = best2["val_accuracy"] >= MIN_VAL
+better = best2["val_accuracy"] > old_on_recent
+print(f"  v3 gate: validation at least {MIN_VAL:.0%}: {good_enough}; better than v1 on the same rows: {better}")
+if good_enough and better:
+    promote(v3["version"])
+    print("  v3 promoted. v1 is archived, not deleted.")
+print()
+show_registry("Registry at the end:")
+
+new_served = registry[production - 1]
+print(f"\n  The weeks after the decision, answered by v1 and by v{new_served['version']}:")
+for w in (5, 6):
+    a_old = accuracy(train, weeks[w - 1], 15)
+    a_new = accuracy(r_train, weeks[w - 1], new_served["k"])
+    print(f"  week {w}: v1 {a_old:.1%}   v{new_served['version']} {a_new:.1%}")
+```
+:::
+
+The best new run is run-12, with `k = 15` and 90.6% on the recent validation rows. On the same rows, version 1 scores 56.1%. Version 3 passes both conditions and is promoted; version 1 is archived. On the following weeks, version 1 would score 59.3% and 62.0%, while version 3 scores 87.0% and 88.7%. The life cycle has gone round once, and version 3 is now the model that monitoring watches.
+
+# Reading the results
+
+- **Step 1.** The split is reproducible: the same seeds give the same fingerprints. The baseline is 62.5%.
+- **Step 2.** Seven runs are tracked with the same data fingerprint. The best is run-5, `k = 15`, with 92.5% on validation.
+- **Step 3.** Version 1 passes the gate and is promoted, with 88.8% on the test data. Version 2, with 80.0%, is rejected.
+- **Step 4.** Valid requests get a prediction and the model version; invalid requests get an error. Serving matches training on all 80 test rows.
+- **Step 5.** The inputs stay stable in every week, but the accuracy falls to 63.0% in week 3: concept drift, found by the labels.
+- **Step 6.** Version 3, trained on weeks 3 and 4, scores 90.6% against 56.1% for version 1 on the same rows, and is promoted. On weeks 5 and 6 it scores 87.0% and 88.7%.
+
+# Try it yourself
+
+- Change the seed of the split in step 1 from 0 to 1. Do the fingerprints change? Does the baseline change much?
+- Raise the validation gate in step 3 to 90%. Which versions pass?
+- Send a request with `x2` as text, or with `x1` missing, in step 4.
+- In step 5, change the quality limit from 0.80 to 0.65. In which week does the retraining decision come?
+- In step 6, retrain on week 3 only (`recent = weeks[2]`). Is version 3 still better than version 1?
+
+# What this toy leaves out
+
+- Real trackers and registries store the code commit, the environment and the artifact files, and show them in a web interface.
+- Real serving runs as a service with latency limits, batching, authentication and logging of every request.
+- Real monitoring also watches service health, outputs and slices of users, and labels often arrive late or not at all.
+- Real retraining is often automated by a pipeline, as on [CI/CD/CT for machine learning](ci-cd-ct.qmd), and a new model can be tried in shadow or in a canary before promotion, as on [Deployment strategies](deployment-strategies.qmd).
+
+# Summary
+
+| Stage | What happens | Result |
+|---|---|---|
+| Split and baseline | Fixed seeds, fingerprints, majority class | Reproducible split, baseline 62.5% |
+| Train and track | Seven runs with different `k` | Best run-5, `k = 15`, 92.5% |
+| Register and gate | Version 1 checked, version 2 checked | v1 promoted, 88.8% on test; v2 rejected, 80.0% |
+| Serve | Requests through the inference contract | Predictions with model version, errors for bad requests |
+| Monitor | Six weeks of inputs and labels | Inputs stable, accuracy 63.0% in week 3: retrain |
+| Retrain and compare | Version 3 trained on weeks 3 and 4 | v3 promoted, 90.6% vs 56.1%; v1 archived |
+
+# Questions people ask
+
+**Why fingerprint the data?** To know that runs used the same data, and to trace a model back to the data it learned from, without storing or comparing every row by hand.
+
+**Why keep a rejected version in the registry?** It records what was tried and why it was not promoted. Deleting it would lose that history.
+
+**Why did PSI not warn us?** PSI compares inputs. In concept drift the inputs stay the same and the labels change, so only the quality, measured with labels, shows it.
+
+**Why compare the new model with the old one on recent rows?** Because the question is which model works better on the data that arrives now, not on the data the old model was trained on.
+
+**Does the life cycle end after retraining?** No. Version 3 is served and monitored like version 1, and the next drift will start the loop again.
 
 # See also
 
-- [Monitoring and drift](monitoring-and-drift.qmd)
-- [Retraining and feedback loops](retraining-and-feedback-loops.qmd)
-- [MLOps: Labs](labs.qmd)
+- [Monitoring and drift](monitoring-and-drift.qmd).
+- [Retraining and feedback loops](retraining-and-feedback-loops.qmd).
+- [Model registry](model-registry.qmd).
+- [Lab#OP02-1: Track and compare runs, promote and roll back a model version](op02-1.qmd).
+- [Lab#OP03-1: A pipeline as a DAG, with checks before release](op03-1.qmd).
+- [MLOps: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Software Lifecycle](https://albertprofe.dev/devops/devops-what-lifecycle.html){.external target="_blank"}: the life cycle of software, from development to monitoring.
+- [Jenkins pipelines](https://albertprofe.dev/devops/devops-tools-jenkins.html){.external target="_blank"}: pipelines that can run training and checks automatically.
+
+**Elsewhere**
+
+- [Google: MLOps, continuous delivery and automation pipelines](https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning){.external target="_blank"}.
+- [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/){.external target="_blank"}.
