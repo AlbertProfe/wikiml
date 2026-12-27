@@ -1,28 +1,558 @@
 ---
 title: "Lab#SD06-2: Design an LLM serving stack"
-subtitle: Lab
+subtitle: "Lab"
+description: "A browser lab that designs an LLM serving stack: KV-cache memory and batch size, prefill and decode latency, static against continuous batching, prefix caching, and admission control with autoscaling under bursty traffic."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD06-2: Design an LLM serving stack**
 
-This page is a placeholder: the planned outline, not the lab yet.
+[Lab#SD06-1](sd06-1.qmd) designs a prediction service that answers each request with one score. A large language model is different: it writes its answer **one token at a time**, and every request stays on the GPU for seconds. This lab designs the serving stack around that fact.
+
+We first think through the design, then build it in the browser, one cell per stage: the memory of the KV cache and how many sequences fit on one GPU, prefill and decode latency, static against continuous batching, prefix caching, and admission control with autoscaling under bursty traffic.
+
+The articles that go with this lab are [LLM inference](../generative/llm-inference.qmd), [LLM and RAG serving](../rag/llm-and-rag-serving.qmd) and [Load balancing for model serving](load-balancing-for-model-serving.qmd), and [Lab#SD01-2](sd01-2.qmd) has the napkin math for a model service. Real serving engines such as vLLM do not run in the browser, so the cells imitate them with plain Python and fixed random seeds: results repeat, and there is nothing to install. Each cell rebuilds what it needs, so every cell can be run on its own.
 :::
 
-# Goal
+# The thinking first
 
-Put routing, a batching queue, a generation cache and rate limits together.
+## Why is serving an LLM different?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A prediction model reads its input once and returns one answer. An LLM reads the prompt, then generates the answer token by token, and each new token depends on all the tokens before it. To avoid computing the past again for every token, the model keeps the **keys and values** of every token of every sequence in GPU memory: the **KV cache**.
 
-# Steps
+This changes the design in four ways:
 
-1. Model requests with different generation lengths.
-2. Route by queue length and batch requests.
-3. Add a generation cache and per-key limits, and compare latency.
+1. **Memory limits the batch.** The KV cache grows with the length of the context and with the number of sequences. When it is full, no new request can start.
+2. **Two phases, two speeds.** Reading the prompt (**prefill**) is done in parallel and is fast per token. Generating (**decode**) produces one token per step, and each step reads all the weights.
+3. **Requests have very different lengths.** A reply of 20 tokens and a reply of 400 tokens share the GPU. How batches are formed decides who waits for whom.
+4. **Prompts repeat.** Many requests start with the same system prompt or the same document, so part of the prefill can be reused.
+
+::: {.callout-tip}
+# Everyday example
+
+A tour guide with a small bus. The bus has a fixed number of seats (the KV cache). Before the tour starts, the guide reads the whole route at once (prefill); then the bus moves stop by stop, one stop at a time (decode). If the guide waits until every passenger of a trip is back at the start before taking new passengers, the ones who only wanted two stops wait for the one who visits them all. If new passengers can take a free seat at every stop, nobody waits for the long tours. And if many groups start with the same walk through the old town, the guide can reuse the notes from the last group.
+:::
+
+## The five stages
+
+1. **KV-cache memory and VRAM sizing.** Compute the KV cache per token, and how many sequences fit next to the weights, with and without grouped-query attention and quantization.
+2. **Prefill and decode.** Split the latency into time to first token (TTFT) and time per output token (TPOT), and see how batch size trades speed per user for throughput.
+3. **Static against continuous batching.** Serve requests with uneven reply lengths, and compare waiting for the whole batch with letting sequences join and leave at every step.
+4. **Prefix caching.** Reuse the KV cache of shared beginnings, and see how the cache size changes the prefill work saved.
+5. **Admission control and autoscaling.** Send a burst of traffic, and compare an unlimited queue, admission control, and admission control with autoscaling.
+
+Before you run anything, predict:
+
+1. A 7B-class model with grouped-query attention keeps 128 KiB of KV cache per token. At a context of 4,096 tokens, do about 25, 100 or 400 sequences fit on an 80 GB GPU?
+2. For a prompt of 2,000 tokens and a reply of 200 tokens, is most of the waiting time spent on the first token, or on generating the reply?
+3. With static batching, a short reply shares a batch with a reply of 400 tokens. Does the short reply finish early?
+4. A new GPU replica needs 60 seconds to start. Can autoscaling absorb a burst that starts suddenly?
+
+::: {.light-only}
+![An LLM serving stack: requests pass a router with admission control, reuse cached prefixes, and share the GPU through continuous batching, which reads and writes the KV cache; an autoscaler adds replicas when the queue grows. Image: Albert Profe](/images/sysdesign/sd06-2-llm-serving-stack-light.webp){#fig-sd06-2-stack fig-alt="A request path from left to right: Clients (chat, search, support: prompts of many lengths), 1 Router (admission control: queue, or reject when the queue is full), 2 Prefix cache (reuse the KV cache of a shared beginning: system prompt, document), 3 Continuous batcher (finished sequences leave, waiting ones join), and Tokens (streamed back: TTFT for the first, TPOT for each next). Below the batcher, a dashed KV cache box (keys and values of every token, in GPU memory; it limits the batch size), joined to the batcher by two arrows labelled reads and writes. Below the router, a dashed box 5 Autoscaler (adds replicas when the queue grows; a new GPU replica takes time to start), with dashed arrows labelled scale from the clients and queue length from the prefix cache." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![An LLM serving stack: requests pass a router with admission control, reuse cached prefixes, and share the GPU through continuous batching, which reads and writes the KV cache; an autoscaler adds replicas when the queue grows. Image: Albert Profe](/images/sysdesign/sd06-2-llm-serving-stack-dark.webp){#fig-sd06-2-stack-dark fig-alt="The same LLM serving stack diagram on a dark background: clients, router, prefix cache, continuous batcher and tokens in a row, the KV cache below the batcher, and the autoscaler below the router." .lightbox width="100%" fig-align="center"}
+:::
+
+# Step 1: KV-cache memory and VRAM sizing
+
+The GPU memory holds the **weights** of the model and the **KV cache** of the sequences being served. What is left after the weights, minus some room for activations, decides how many sequences can be served at once.
+
+The KV cache per token is `2 × layers × kv_heads × head_size × bytes`: 2 for keys and values. Two design choices shrink it. **Grouped-query attention** (GQA) lets several query heads share one key/value head, so there are fewer KV heads. **Quantizing the cache** to 8 bits halves the bytes. Quantizing the weights frees memory too, but for a model with GQA the cache is usually the bigger part.
+
+::: {.code-unit #lab-sd06-2 data-id="Lab#SD06-2" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">KV-cache memory and sequences per GPU</div>
+<div class="code-unit-tags"><span class="code-unit-tag">KV cache</span> <span class="code-unit-tag">GQA</span> <span class="code-unit-tag">quantization</span> <span class="code-unit-tag">VRAM</span></div>
+</div>
+
+[Lab#SD06-2](#lab-sd06-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+# Step 1: KV-cache memory and VRAM sizing for a 7B-class model on one 80 GB GPU.
+LAYERS, Q_HEADS, HEAD_DIM, PARAMS = 32, 32, 128, 7e9
+GPU_GB, RESERVED = 80, 0.10          # 10% kept free for activations and fragmentation
+
+def kv_per_token(kv_heads, bytes_each):
+    return 2 * LAYERS * kv_heads * HEAD_DIM * bytes_each   # keys and values
+
+print("Step 1. KV cache per token")
+for name, kv, b in [("MHA, 32 KV heads, 16-bit", 32, 2), ("GQA, 8 KV heads, 16-bit", 8, 2),
+                    ("GQA, 8 KV heads, 8-bit cache", 8, 1)]:
+    print(f"  {name:30} {kv_per_token(kv, b) / 1024:6.0f} KiB")
+
+print("\n  Sequences that fit next to the weights (context 4,096 tokens):")
+print(f"  {'weights':22} {'KV cache':22} {'free for KV':>11} {'sequences':>10}")
+for wname, wb in [("16-bit, 14.0 GB", 2), ("8-bit, 7.0 GB", 1), ("4-bit, 3.5 GB", 0.5)]:
+    weights = PARAMS * wb / 1e9
+    for kname, kv, kb in [("MHA 16-bit", 32, 2), ("GQA 16-bit", 8, 2), ("GQA 8-bit", 8, 1)]:
+        free = GPU_GB * (1 - RESERVED) - weights
+        one = 4096 * kv_per_token(kv, kb) / 1e9
+        print(f"  {wname:22} {kname:22} {free:>8.1f} GB {int(free // one):>10}")
+
+print("\n  GQA, 16-bit weights and cache: batch size against context length")
+free = GPU_GB * (1 - RESERVED) - PARAMS * 2 / 1e9
+per_tok = kv_per_token(8, 2)
+print(f"  {'context':>8} {'one sequence':>13} {'max batch':>10}")
+for ctx in (1024, 4096, 16384, 32768, 131072):
+    one = ctx * per_tok / 1e9
+    print(f"  {ctx:>8,} {one:>10.2f} GB {int(free // one):>10}")
+```
+:::
+
+With 32 KV heads, the cache takes 512 KiB per token; with GQA and 8 KV heads, 128 KiB; with an 8-bit cache, 64 KiB. On an 80 GB GPU with 16-bit weights, 58.0 GB are left for caches: 27 sequences of 4,096 tokens with 32 KV heads, 108 with GQA, and 216 with GQA and an 8-bit cache. Making the weights smaller helps less: 4-bit weights raise the 108 to 127.
+
+The context length matters most. With GQA, the same GPU holds 432 sequences of 1,024 tokens, 108 of 4,096, and only 3 of 131,072. Long contexts are expensive because each sequence takes more of the cache.
+
+# Step 2: prefill and decode
+
+The latency of one answer has two parts.
+
+- **Time to first token (TTFT)** is the wait until the first token appears. It is mostly the **prefill**, which reads the whole prompt.
+- **Time per output token (TPOT)**, also called inter-token latency, is the time between two tokens during **decode**.
+
+The total time is TTFT + output tokens × TPOT. Because decode is one step per token, a long reply spends most of its time in decode.
+
+Batching changes both. A decode step reads all the weights once, whatever the batch size, so a bigger batch produces more tokens per second. But each sequence in the batch adds a little work, so each user receives tokens a little more slowly.
+
+::: {.code-unit #ex-sd06-9 data-id="Ex#SD06-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Prefill and decode: TTFT, TPOT and batch size</div>
+<div class="code-unit-tags"><span class="code-unit-tag">prefill</span> <span class="code-unit-tag">decode</span> <span class="code-unit-tag">TTFT</span> <span class="code-unit-tag">TPOT</span></div>
+</div>
+
+[Ex#SD06-9](#ex-sd06-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Step 2: prefill and decode. Time to first token (TTFT) and time per output token (TPOT).
+# Round planning numbers for one 7B-class model on one GPU, to be replaced by measurements.
+PREFILL_TOKENS_PER_S = 20000     # prefill reads the prompt in parallel: compute-bound
+DECODE_MS_ALONE = 20            # one decode step for a single sequence: memory-bound
+DECODE_EXTRA_MS = 0.6           # each extra sequence in the batch adds a little
+
+def ttft(prompt):
+    return prompt / PREFILL_TOKENS_PER_S * 1000
+
+def tpot(batch):
+    return DECODE_MS_ALONE + DECODE_EXTRA_MS * (batch - 1)
+
+print("Step 2. Prefill and decode")
+print(f"  {'prompt':>7} {'output':>7} {'TTFT':>8} {'TPOT':>8} {'decode':>9} {'total':>9} {'share of TTFT':>14}")
+for prompt, out in [(200, 200), (2000, 200), (2000, 20), (8000, 500)]:
+    a, b = ttft(prompt), tpot(1)
+    dec = out * b
+    print(f"  {prompt:>7,} {out:>7,} {a:>5.0f} ms {b:>5.1f} ms {dec:>6.0f} ms {a + dec:>6.0f} ms {a / (a + dec):>13.0%}")
+
+print("\n  Decode step and throughput against batch size")
+print(f"  {'batch':>5} {'TPOT':>8} {'tokens/s':>9} {'per sequence':>13}")
+for b in (1, 4, 8, 16, 32, 64):
+    t = tpot(b)
+    total = b / t * 1000
+    print(f"  {b:>5} {t:>5.1f} ms {total:>9.0f} {total / b:>10.1f}/s")
+```
+:::
+
+For a prompt of 2,000 tokens and a reply of 200, the TTFT is 100 ms and the decode takes 4,000 ms: the first token is only 2% of the wait. Only a short reply makes the TTFT a large share: 20% for a reply of 20 tokens.
+
+With a batch of 1, the GPU produces 50 tokens a second. With a batch of 32, it produces 829 tokens a second, but each sequence receives 25.9 tokens a second instead of 50.0. The batch size is a trade-off between throughput and the speed each user sees, and the KV cache of step 1 sets the largest batch.
+
+# Step 3: static against continuous batching
+
+Replies have very different lengths: most are short, a few are long.
+
+With **static batching**, the GPU takes a batch of requests and runs it until the **last** sequence of the batch is finished. A short reply that finished early keeps its place, doing no useful work, until the longest reply ends, and new requests wait for the whole batch.
+
+With **continuous batching**, also called iteration-level batching, the batch can change at **every decode step**. A finished sequence leaves at once, and a waiting request takes its place. No place stays busy for nothing, and new requests do not wait for long replies.
+
+::: {.code-unit #ex-sd06-10 data-id="Ex#SD06-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Static against continuous batching</div>
+<div class="code-unit-tags"><span class="code-unit-tag">static batching</span> <span class="code-unit-tag">continuous batching</span> <span class="code-unit-tag">tail latency</span></div>
+</div>
+
+[Ex#SD06-10](#ex-sd06-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 3: static batching against continuous (iteration-level) batching.
+# One GPU, at most MAX_BATCH sequences decoding at once.
+# Output lengths are very uneven: most replies are short, a few are long.
+MAX_BATCH = 8
+RATE = 1.0                 # requests per second
+STEP = 0.020               # one decode iteration, seconds (batch overhead ignored here)
+PREFILL = 0.050            # prefill of one request, seconds
+
+def make_requests(n=300, seed=8):
+    rng = random.Random(seed)
+    reqs, t = [], 0.0
+    for _ in range(n):
+        t += rng.expovariate(RATE)
+        out = rng.choice([20] * 5 + [40] * 3 + [80] * 2 + [400])   # 1 in 11 is long
+        reqs.append({"arrival": t, "out": out})
+    return reqs
+
+def pct(xs, p):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(math.ceil(p / 100 * len(xs))) - 1)]
+
+def static_batching(reqs):
+    free_at, i, done = 0.0, 0, []
+    while i < len(reqs):
+        batch = []
+        # take up to MAX_BATCH requests that have arrived; if none, jump to the next arrival
+        start = max(free_at, reqs[i]["arrival"])
+        while i < len(reqs) and len(batch) < MAX_BATCH and reqs[i]["arrival"] <= start:
+            batch.append(reqs[i]); i += 1
+        longest = max(r["out"] for r in batch)
+        end = start + PREFILL * len(batch) + longest * STEP
+        for r in batch:
+            done.append({"wait": start - r["arrival"], "latency": end - r["arrival"],
+                         "useful": r["out"], "slots": longest, "out": r["out"]})
+        free_at = end
+    return done, free_at
+
+def continuous_batching(reqs):
+    t, i = 0.0, 0
+    running = []      # [request, tokens left]
+    done = []
+    while i < len(reqs) or running:
+        if not running and i < len(reqs) and reqs[i]["arrival"] > t:
+            t = reqs[i]["arrival"]
+        # admit waiting requests into free slots, one prefill at a time
+        while len(running) < MAX_BATCH and i < len(reqs) and reqs[i]["arrival"] <= t:
+            r = reqs[i]; i += 1
+            t += PREFILL
+            r["start"] = t
+            running.append([r, r["out"]])
+        if not running:
+            continue
+        t += STEP
+        still = []
+        for r, left in running:
+            left -= 1
+            if left == 0:
+                done.append({"wait": r["start"] - r["arrival"], "latency": t - r["arrival"], "out": r["out"]})
+            else:
+                still.append([r, left])
+        running = still
+    return done, t
+
+reqs = make_requests()
+print(f"Step 3. Static against continuous batching: {len(reqs)} requests, {RATE:.0f}/s, at most {MAX_BATCH} sequences at once")
+outs = sorted(r["out"] for r in reqs)
+print(f"  output lengths: median {outs[len(outs)//2]}, longest {outs[-1]} tokens\n")
+print(f"  {'policy':22} {'p50 wait':>9} {'p99 wait':>9} {'p50 latency':>12} {'p99 latency':>12} {'finished at':>12} {'requests/s':>11}")
+for name, fn in (("static batching", static_batching), ("continuous batching", continuous_batching)):
+    done, end = fn(make_requests())
+    waits = [d["wait"] for d in done]
+    lat = [d["latency"] for d in done]
+    print(f"  {name:22} {pct(waits, 50):>7.2f} s {pct(waits, 99):>7.2f} s {pct(lat, 50):>10.2f} s {pct(lat, 99):>10.2f} s {end:>10.1f} s {len(done) / end:>11.2f}")
+    if name == "static batching":
+        useful = sum(d["useful"] for d in done)
+        slots = sum(d["slots"] for d in done)
+        print(f"  {'':22} decode slots used for real tokens: {useful / slots:.0%}")
+    short = [d["latency"] for d in done if d["out"] <= 40]
+    print(f"  {'':22} short replies (40 tokens or fewer): p50 latency {pct(short, 50):.2f} s, p99 {pct(short, 99):.2f} s")
+```
+:::
+
+With static batching, only 32% of the decode slots are used for real tokens: the rest wait for the longest reply in the batch. The median wait before a request starts is 3.57 s, and the p99 latency is 21.79 s. Short replies suffer most: their median latency is 9.39 s.
+
+With continuous batching, the median wait is 0.06 s and the p99 latency is 8.62 s. Short replies have a median latency of 0.52 s. The p99 is set by the long replies themselves, which need 400 decode steps. Both policies finish the 300 requests at about the same time here, because the load is moderate; the difference is in who waits.
+
+# Step 4: prefix caching
+
+The prefill computes the KV cache of the prompt. If a new prompt starts with the same tokens as an earlier one, the KV cache of that beginning is the same, and it can be **reused**. Only the rest of the prompt is prefilled. This is **prefix caching**.
+
+The cache stores prefixes in blocks of tokens, here 16. A block can be reused only if every block before it is the same, because the keys and values of a token depend on the tokens before it. Shared beginnings are common: a system prompt used by every request of an app, or a document that many questions ask about.
+
+::: {.code-unit #ex-sd06-11 data-id="Ex#SD06-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Prefix caching: reused prompt tokens</div>
+<div class="code-unit-tags"><span class="code-unit-tag">prefix cache</span> <span class="code-unit-tag">prefill</span> <span class="code-unit-tag">hit rate</span></div>
+</div>
+
+[Ex#SD06-11](#ex-sd06-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import random
+from collections import OrderedDict
+
+# Step 4: prefix caching. Many requests start with the same system prompt or the same document.
+# Prefill computes the KV cache of the prompt. If the beginning of the prompt was computed before,
+# its KV cache can be reused, and only the rest of the prompt is prefilled.
+BLOCK = 16                    # the cache stores prefixes in blocks of 16 tokens
+SYSTEM = 800                  # tokens of system prompt, shared by every request of an app
+PREFILL_TOKENS_PER_S = 20000
+
+rng = random.Random(12)
+N = 4000
+requests = []
+for _ in range(N):
+    app = rng.choices(["support", "search", "code", "chat"], weights=[5, 3, 2, 2])[0]
+    doc = rng.randrange(6) if app == "search" else None      # search asks about one of 6 documents
+    doc_tokens = 1500 if doc is not None else 0
+    question = rng.randint(20, 120)
+    requests.append((app, doc, SYSTEM + doc_tokens, question))
+
+def blocks_of(app, doc, prompt_tokens):
+    # the prefix as a list of blocks; a block is shared only if everything before it is the same
+    keys, prefix = [], ("sys", app)
+    n_sys = SYSTEM // BLOCK
+    keys += [prefix + (i,) for i in range(n_sys)]
+    if doc is not None:
+        keys += [("doc", app, doc, i) for i in range(1500 // BLOCK)]
+    return keys
+
+print(f"Step 4. Prefix caching: {N} requests, blocks of {BLOCK} tokens")
+total_prompt = sum(p + q for _, _, p, q in requests)
+print(f"  prompt tokens in total: {total_prompt:,}\n")
+print(f"  {'cache blocks':>12} {'tokens reused':>14} {'hit rate':>9} {'prefill time':>13} {'saved':>7}")
+base_time = total_prompt / PREFILL_TOKENS_PER_S
+for size in (0, 50, 200, 1000):
+    cache = OrderedDict()
+    reused = 0
+    for app, doc, p, q in requests:
+        keys = blocks_of(app, doc, p)
+        hit = 0
+        if size:
+            for k in keys:
+                if k in cache:
+                    hit += 1
+                else:
+                    break
+        reused += hit * BLOCK
+        if size:
+            for k in keys:
+                cache[k] = True
+                cache.move_to_end(k)
+            while len(cache) > size:
+                cache.popitem(last=False)
+    t = (total_prompt - reused) / PREFILL_TOKENS_PER_S
+    label = "no cache" if size == 0 else f"{size}"
+    print(f"  {label:>12} {reused:>14,} {reused / total_prompt:>9.1%} {t:>10.1f} s {1 - t / base_time:>7.1%}")
+
+print("\n  Where the reuse comes from (cache of 1,000 blocks):")
+for app in ("support", "search", "code", "chat"):
+    rs = [r for r in requests if r[0] == app]
+    prompt = sum(p + q for _, _, p, q in rs) / len(rs)
+    shared = SYSTEM + (1500 if app == "search" else 0)
+    print(f"    {app:8} {len(rs):>5} requests, average prompt {prompt:6.0f} tokens, shared beginning up to {shared:>4} tokens")
+```
+:::
+
+With a cache of 1,000 blocks, 93.8% of the prompt tokens are reused, and the prefill time falls from 247.9 s to 15.3 s. A small cache helps less: 50 blocks save 14.7%, and 200 blocks save 40.4%, because the blocks of the different apps and documents compete for space. The search requests gain most, because they share a system prompt and one of six documents, up to 2,300 tokens.
+
+# Step 5: admission control and autoscaling
+
+Each replica can serve only a few sequences at once, because of the KV cache. When more requests arrive than the replicas can serve, they wait in a queue.
+
+An unlimited queue is not kind. During a burst, the queue grows, and requests wait so long that the user has already left when the answer comes. **Admission control** limits the queue: it rejects a request when the queue is full, and drops a request that has waited longer than a limit, here 5 seconds. A fast rejection is better than a late answer.
+
+**Autoscaling** adds replicas when the queue grows. But a new GPU replica must start a machine, load the weights and warm up, here 60 seconds. It helps with a burst that lasts, not with the first seconds of it.
+
+::: {.code-unit #ex-sd06-12 data-id="Ex#SD06-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Admission control and autoscaling under a burst</div>
+<div class="code-unit-tags"><span class="code-unit-tag">admission control</span> <span class="code-unit-tag">autoscaling</span> <span class="code-unit-tag">queue</span></div>
+</div>
+
+[Ex#SD06-12](#ex-sd06-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 5: admission control and autoscaling under bursty traffic.
+# Each replica serves at most 4 requests at once (its KV cache is full beyond that)
+# and finishes about 2 requests per second. A new GPU replica needs 60 s to start.
+SLOTS = 4
+SERVICE_S = 2.0
+START_S = 60
+SECONDS = 600
+MAX_WAIT_S = 5          # a request that waits longer than this is not worth serving
+
+def arrivals(seed=15):
+    rng = random.Random(seed)
+    out = []
+    for s in range(SECONDS):
+        rate = 6.0 if 200 <= s < 320 else 1.5      # a burst of two minutes
+        n = 0
+        # Poisson count
+        L, p = math.exp(-rate), 1.0
+        while True:
+            p *= rng.random()
+            if p <= L:
+                break
+            n += 1
+        for _ in range(n):
+            out.append(s + rng.random())
+    return sorted(out)
+
+def pct(xs, p):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(math.ceil(p / 100 * len(xs))) - 1)] if xs else 0
+
+def simulate(admission, autoscale, queue_limit=20):
+    reqs = arrivals()
+    rng = random.Random(99)
+    slots = [0.0] * (2 * SLOTS)
+    starting = []                 # times when new replicas become ready
+    queue = []                    # arrival times
+    served_wait, rejected, late = [], 0, 0
+    i = 0
+    max_queue = 0
+    replica_seconds = 0.0
+    last_scale = -1e9
+    dt = 0.05
+    events = sorted(reqs)
+    now = 0.0
+    active_until = []             # end time of each running request
+    while now < SECONDS + 120:
+        # new replicas ready
+        ready = [s for s in starting if s <= now]
+        for s in ready:
+            slots += [0.0] * SLOTS
+            starting.remove(s)
+        # arrivals
+        while i < len(events) and events[i] <= now:
+            queue.append(events[i]); i += 1
+        # finished
+        active_until = [f for f in active_until if f > now]
+        free = len(slots) - len(active_until)
+        # drop requests that waited too long
+        if admission:
+            keep = []
+            for a in queue:
+                if now - a > MAX_WAIT_S:
+                    late += 1
+                else:
+                    keep.append(a)
+            queue = keep
+            if len(queue) > queue_limit:
+                rejected += len(queue) - queue_limit
+                queue = queue[:queue_limit]
+        while free > 0 and queue:
+            a = queue.pop(0)
+            served_wait.append(now - a)
+            active_until.append(now + rng.expovariate(1 / SERVICE_S))
+            free -= 1
+        max_queue = max(max_queue, len(queue))
+        n_rep = len(slots) // SLOTS
+        replica_seconds += n_rep * dt
+        if autoscale and now - last_scale > 10:
+            if len(queue) > 4 and len(starting) == 0 and n_rep + len(starting) < 6:
+                starting.append(now + START_S)
+                last_scale = now
+            elif len(queue) == 0 and len(active_until) < (n_rep - 1) * SLOTS * 0.5 and n_rep > 2 and not starting:
+                # remove one idle replica
+                slots = slots[:-SLOTS]
+                last_scale = now
+        if i >= len(events) and not queue and not active_until and now > SECONDS:
+            break
+        now += dt
+    return served_wait, rejected, late, max_queue, replica_seconds, len(reqs)
+
+print("Step 5. Bursty traffic: 1.5 requests/s, 6/s from second 200 to 320; 2 replicas, each 4 slots")
+print(f"  {'policy':34} {'served':>7} {'rejected':>9} {'too late':>9} {'p50 wait':>9} {'p99 wait':>9} {'max queue':>10} {'replica-min':>12}")
+for name, adm, auto in [("queue, no limits, fixed replicas", False, False),
+                        ("admission control, fixed replicas", True, False),
+                        ("admission control + autoscaling", True, True)]:
+    waits, rej, late, mq, rs, n = simulate(adm, auto)
+    print(f"  {name:34} {len(waits):>7} {rej:>9} {late:>9} {pct(waits, 50):>7.1f} s {pct(waits, 99):>7.1f} s {mq:>10} {rs / 60:>12.1f}")
+    print(f"  {'':34} requests in total {n}")
+```
+:::
+
+With an unlimited queue and fixed replicas, every request is served, but the queue reaches 260 requests and the p99 wait is 62.8 s. With admission control, the queue never passes 20, the p99 wait is 4.9 s, and 243 requests are rejected or dropped as too late. With autoscaling on top, 1,325 requests are served instead of 1,221, and 139 are rejected or dropped instead of 243. Autoscaling helps, but it cannot avoid all rejections, because the new replicas arrive 60 seconds after the burst starts.
+
+# Reading the results
+
+- **Step 1.** With GQA, 108 sequences of 4,096 tokens fit on one 80 GB GPU; with 32 KV heads, 27. At 131,072 tokens, only 3 fit.
+- **Step 2.** For 2,000 prompt tokens and 200 output tokens, the TTFT is 100 ms of 4,100 ms. A batch of 32 gives 829 tokens a second, at 25.9 tokens a second per sequence.
+- **Step 3.** Static batching uses 32% of its decode slots for real tokens, with a p99 latency of 21.79 s; continuous batching has a p99 of 8.62 s, and short replies take 0.52 s instead of 9.39 s.
+- **Step 4.** A prefix cache of 1,000 blocks reuses 93.8% of prompt tokens and cuts prefill time from 247.9 s to 15.3 s.
+- **Step 5.** An unlimited queue gives a p99 wait of 62.8 s; admission control keeps it at 4.9 s; autoscaling serves 104 more requests.
+
+# Try it yourself
+
+- In step 1, change the GPU from 80 GB to 24 GB. How many sequences of 4,096 tokens fit with GQA?
+- In step 2, change the decode step of one sequence from 20 ms to 40 ms. How does the throughput of a batch of 32 change?
+- In step 3, make 1 in 4 replies long (`[400]` three more times). Does static batching get worse?
+- In step 4, change the system prompt from 800 to 200 tokens. How much prefill time is saved with 1,000 blocks?
+- In step 5, change the start time of a replica from 60 s to 10 s. How many requests are rejected with autoscaling?
+
+# What this toy leaves out
+
+- Real engines store the KV cache in pages, so memory is not wasted on reserved space, and they can pause and recompute or swap sequences when memory is full.
+- Real continuous batching mixes prefill and decode in the same step, and a long prefill can delay the decode steps of other sequences.
+- Real prefix caches share blocks between requests with a tree of prefixes, and routing can send requests with the same prefix to the same replica.
+- Real autoscaling also looks at tokens per second, queue time and KV-cache use, and costs money for every GPU that stays on.
+
+# Summary
+
+| Stage | What we compare | Result |
+|---|---|---|
+| KV-cache memory | KV heads, cache precision, context length | 27, 108 or 216 sequences of 4,096 tokens; 3 at 131,072 |
+| Prefill and decode | TTFT against decode time, batch size | TTFT 100 ms of 4,100 ms; batch 32: 829 tokens/s |
+| Static against continuous batching | Uneven reply lengths | p99 latency 21.79 s against 8.62 s |
+| Prefix caching | Cache sizes from 0 to 1,000 blocks | Up to 93.8% of prompt tokens reused |
+| Admission and autoscaling | Unlimited queue, admission, autoscaling | p99 wait 62.8 s against 4.9 s; autoscaling serves 104 more |
+
+# Questions people ask
+
+**Why does the KV cache limit the batch and not the weights?** The weights are loaded once. The KV cache grows with every token of every sequence, so it is the part that fills up as more or longer requests arrive.
+
+**Is TTFT or TPOT more important?** It depends on the use. For a chat, the first token shows that the answer has started, so TTFT matters. For a long answer, TPOT decides how long the whole answer takes.
+
+**Why is continuous batching better for short replies?** Because a finished sequence leaves at once, and a waiting request can take its place at the next step, instead of waiting for the longest reply of a fixed batch.
+
+**Does prefix caching change the answer?** No. It reuses the keys and values that the prefill would compute again, so the result is the same and only the work is saved.
+
+**Why reject requests instead of queueing them?** Because a request that waits too long often has no value left: the user has gone, or the caller has timed out and retried. Rejecting early saves work for the requests that can still be served.
 
 # See also
 
-- [LLM and RAG serving](../rag/llm-and-rag-serving.qmd)
-- [Load balancing for model serving](load-balancing-for-model-serving.qmd)
-- [System Design: Labs](labs.qmd)
+- [LLM inference](../generative/llm-inference.qmd).
+- [LLM and RAG serving](../rag/llm-and-rag-serving.qmd).
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd).
+- [Lab#SD01-2: Napkin math for a model service](sd01-2.qmd).
+- [Message queues](message-queues.qmd) and [Lab#SD04-1: A message queue absorbing a traffic spike](sd04-1.qmd).
+- [Lab#SD06-1: Design an ML prediction service end to end](sd06-1.qmd).
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running a model server locally.
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: the API that calls a model service.
+
+**Elsewhere**
+
+- [vLLM documentation: automatic prefix caching](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html){.external target="_blank"}.
+- [Orca: A Distributed Serving System for Transformer-Based Generative Models](https://www.usenix.org/conference/osdi22/presentation/yu){.external target="_blank"}, the paper on iteration-level scheduling.
+- [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180){.external target="_blank"}.
+- [Hugging Face: LLM inference optimization](https://huggingface.co/docs/transformers/main/en/llm_optims){.external target="_blank"}.
