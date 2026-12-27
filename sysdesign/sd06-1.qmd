@@ -1,28 +1,561 @@
 ---
 title: "Lab#SD06-1: Design an ML prediction service end to end"
-subtitle: Lab
+subtitle: "Lab"
+description: "A browser lab that designs a fraud-score prediction service end to end: capacity and a latency budget, a feature cache, dynamic batching, a circuit breaker with a fallback under a load spike, and a shadow and canary rollout of a new model."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
 ---
 
-::: {.callout-warning}
-# Draft
+::: {.labs}
+📘 **Lab#SD06-1: Design an ML prediction service end to end**
 
-This page is a placeholder: the planned outline, not the lab yet.
+The earlier system design labs each practise one building block: latency percentiles, napkin math, load balancing, caching, queues, rate limits and circuit breakers. This lab puts them together to design **one whole service**: a prediction API that gives the checkout of an online shop a fraud score for every order.
+
+We first think through the design, then build it in the browser, one cell per stage: capacity and a latency budget, a cache in front of the feature store, dynamic batching on the model, a circuit breaker with a fallback when the feature store is slow, and a shadow and canary rollout of a new model version.
+
+The articles that go with this lab are [Latency and throughput](latency-and-throughput.qmd), [Caching](caching.qmd), [Load balancing for model serving](load-balancing-for-model-serving.qmd) and [Timeouts and retries](timeouts-and-retries.qmd). Real gateways, feature stores and model servers do not run in the browser, so the cells imitate them with plain Python and fixed random seeds: results repeat, and there is nothing to install. Each cell rebuilds what it needs, so every cell can be run on its own.
 :::
 
-# Goal
+# The thinking first
 
-Put capacity, cache, queue and limits together for a prediction API.
+## What does a prediction service have to do?
 
-This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.
+A prediction service answers a question in a few tens of milliseconds: *given this order, how likely is it to be fraud?* Behind that simple question there is a chain. The request passes a gateway, the service looks up features about the customer (recent orders, account age, usual country) in a **feature store**, the model scores the order, and the answer goes back to the checkout.
 
-# Steps
+Each part of the chain answers a design question:
 
-1. Estimate capacity.
-2. Add a balancer and a cache.
-3. Add a queue and rate limits, and measure latency.
+1. **Capacity and latency budget.** How many replicas does the peak need, and how many milliseconds may each part of the chain use?
+2. **Features.** Where do the features come from, and how often can a cache answer instead of the feature store?
+3. **The model.** Should each replica score requests one by one, or in batches?
+4. **Failure.** What does the checkout get when the feature store is slow or down?
+5. **Change.** How do we put a new model version into production without risking every order?
+
+::: {.callout-tip}
+# Everyday example
+
+A restaurant kitchen at lunch time. The chef knows how many dishes the kitchen can serve per hour, and plans the staff for the busiest hour, not the average one. Ingredients that are used all the time stay on the counter instead of in the store room. When many orders arrive together, the cook prepares them together. If the fish delivery is late, the kitchen offers a simpler dish instead of making every guest wait. And a new recipe is first cooked for the staff, then offered to a few tables, before it goes on the menu.
+:::
+
+## The five stages
+
+1. **Capacity and latency budget.** Estimate the replicas for the peak, split the p99 target into a budget for each part, and read a load test with percentiles, not averages.
+2. **Feature cache.** Put an LRU cache in front of the feature store, and see how the hit rate changes the average, the median and the tail.
+3. **Dynamic batching.** Compare scoring one request at a time with waiting a few milliseconds to score several together, at normal load and at a busy peak.
+4. **Circuit breaker and fallback.** Make the feature store slow during a traffic spike, and compare the service with and without a circuit breaker and a fallback score.
+5. **Shadow and canary.** Send a copy of the traffic to a new model version without using its answers, then give it 5% of the traffic, and compare latency and quality.
+
+Before you run anything, predict:
+
+1. One replica serves 150 predictions a second, and we plan to use at most 70% of each replica. For a peak of 600 requests a second, do we need 4, 6 or 8 replicas?
+2. A cache answers 87% of the feature lookups. Does the p99 of the lookup fall as much as the average?
+3. At 120 requests a second, one worker scores 100 requests a second one by one. What happens to the latency without batching?
+4. A canary gets 5% of 20,000 requests. Will its precision and recall be as reliable as the shadow's, which saw all 20,000?
+
+::: {.light-only}
+![An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe](/images/sysdesign/sd06-1-prediction-service-light.webp){#fig-sd06-1-service fig-alt="A request path from left to right: Client (checkout asks for a fraud score), 1 Gateway (authentication, rate limit, latency budget), 2 Feature cache (hit: features in 1 ms, miss: read the store), 3 Model (dynamic batching on each replica), and Response (score, model version, p99 within 100 ms). Below, an arrow labelled miss goes from the feature cache to the Feature store (read on a cache miss, can be slow under load). A dashed arrow labelled store slow goes from the model to 4 Fallback (circuit breaker opens when the store is slow: a simple score, fast). A dashed arrow labelled new version goes from the response to 5 Canary (shadow first, then 5 percent of traffic goes to v2)." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe](/images/sysdesign/sd06-1-prediction-service-dark.webp){#fig-sd06-1-service-dark fig-alt="The same prediction service diagram on a dark background: client, gateway, feature cache, model and response in a row, with the feature store below the cache, a fallback behind a circuit breaker below the model, and a canary below the response." .lightbox width="100%" fig-align="center"}
+:::
+
+# Step 1: capacity and a latency budget
+
+A design starts with two numbers: **how many** requests arrive, and **how fast** each one must be answered.
+
+For the first, we size for the **peak**, not the average, and we do not plan to use a replica at 100%. A replica that is almost busy has a queue, and the queue adds waiting time to every request. So we plan to use at most 70% of each replica, and we keep one spare replica so that the service still holds the peak when one replica fails.
+
+For the second, the target is a **percentile**, here p99 under 100 ms: 99 requests out of 100 must be answered within 100 ms. We split this target into a **latency budget**: each part of the chain gets a share, and what is left is the time a request may wait in queues. Then we read a load test of one replica. The average can look fine while the slowest requests miss the target, which is why we look at p95 and p99, as in [Lab#SD01-1](sd01-1.qmd).
+
+::: {.code-unit #lab-sd06-1 data-id="Lab#SD06-1" data-fold="off"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Capacity, a latency budget and a load test</div>
+<div class="code-unit-tags"><span class="code-unit-tag">capacity</span> <span class="code-unit-tag">latency budget</span> <span class="code-unit-tag">percentiles</span></div>
+</div>
+
+[Lab#SD06-1](#lab-sd06-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 1: capacity and latency budget for a fraud-score prediction API.
+PEAK_QPS = 600            # requests per second at the busiest minute
+PER_REPLICA = 150         # predictions per second one replica serves within the latency target
+TARGET_USE = 0.70         # plan to use at most 70% of each replica, so queues stay short
+P99_TARGET = 100          # ms, end to end
+
+usable = PER_REPLICA * TARGET_USE
+replicas = math.ceil(PEAK_QPS / usable)
+print("Step 1. Capacity")
+print(f"  peak {PEAK_QPS} requests/s, one replica {PER_REPLICA}/s, planned use {TARGET_USE:.0%} -> {usable:.0f}/s per replica")
+print(f"  replicas for the peak: ceil({PEAK_QPS} / {usable:.0f}) = {replicas}")
+print(f"  with one spare replica for a failure: {replicas + 1}")
+for n in range(replicas - 1, replicas + 2):
+    use = PEAK_QPS / (n * PER_REPLICA)
+    print(f"  {n} replicas: each one {use:.0%} busy at the peak" + ("   too busy: queues grow" if use > TARGET_USE else ""))
+
+budget = [("network and load balancer", 10), ("gateway: authentication, rate limit", 5),
+          ("feature lookup", 15), ("model inference", 40), ("response", 5)]
+used = sum(ms for _, ms in budget)
+print(f"\n  Latency budget, p99 target {P99_TARGET} ms:")
+for name, ms in budget:
+    print(f"    {name:38} {ms:>3} ms")
+print(f"    {'left for waiting in queues':38} {P99_TARGET - used:>3} ms")
+
+# a load test of one replica: 4,000 requests, lognormal service times
+rng = random.Random(7)
+lat = sorted(rng.lognormvariate(math.log(28), 0.45) for _ in range(4000))
+def pct(xs, p):
+    return xs[min(len(xs) - 1, int(math.ceil(p / 100 * len(xs))) - 1)]
+mean = sum(lat) / len(lat)
+print(f"\n  Load test of one replica, {len(lat)} requests:")
+print(f"    average {mean:.1f} ms   p50 {pct(lat, 50):.1f} ms   p95 {pct(lat, 95):.1f} ms   p99 {pct(lat, 99):.1f} ms   max {lat[-1]:.1f} ms")
+over = sum(x > P99_TARGET for x in lat) / len(lat)
+print(f"    requests slower than {P99_TARGET} ms: {over:.2%}")
+```
+:::
+
+The peak of 600 requests a second, with 105 usable predictions a second per replica, needs 6 replicas, and 7 with a spare. With 5 replicas each one would be 80% busy, above the 70% we planned. The budget uses 75 ms of the 100 ms, so 25 ms are left for waiting in queues. In the load test the average is 30.6 ms and the median 27.9 ms, but p95 is 57.6 ms and p99 is 76.0 ms: the slowest 1% of requests take more than twice the average. The replica meets the 100 ms target, with 0.20% of requests slower than it.
+
+# Step 2: a cache in front of the feature store
+
+The model needs features about the customer, and they live in a **feature store**, often a fast key-value database. Reading it takes time, here 15 ms, and it is one more service that can be slow or down.
+
+A **cache** in front of the store keeps the features of the customers seen recently. A hit costs 1 ms. A miss reads the store and then stores the features, so it costs 16 ms. The cache forgets the least recently used customer when it is full (LRU), as in [Lab#SD03-2](sd03-2.qmd).
+
+The hit rate depends on how requests repeat. A few customers order often, and many order rarely, so a small cache already catches the frequent ones, and each bigger cache adds less.
+
+::: {.code-unit #ex-sd06-5 data-id="Ex#SD06-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A feature cache: hit rate, average and tail</div>
+<div class="code-unit-tags"><span class="code-unit-tag">feature store</span> <span class="code-unit-tag">cache</span> <span class="code-unit-tag">hit rate</span></div>
+</div>
+
+[Ex#SD06-5](#ex-sd06-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+from collections import OrderedDict
+
+# Step 2: feature store lookup and a cache in front of it.
+# 20,000 prediction requests for 3,000 customers. A few customers order often (Zipf-like popularity).
+N_REQ, N_CUST = 20000, 3000
+rng = random.Random(11)
+weights = [1 / (i + 1) ** 0.9 for i in range(N_CUST)]
+customers = rng.choices(range(N_CUST), weights=weights, k=N_REQ)
+
+HIT_MS, MISS_MS = 1.0, 15.0     # cache lookup, feature store read
+
+def run(size):
+    cache = OrderedDict()
+    hits, lat = 0, []
+    for c in customers:
+        if size and c in cache:
+            cache.move_to_end(c)
+            hits += 1
+            lat.append(HIT_MS)
+        else:
+            lat.append(MISS_MS + (HIT_MS if size else 0))
+            if size:
+                cache[c] = True
+                if len(cache) > size:
+                    cache.popitem(last=False)
+    lat.sort()
+    def pct(p):
+        return lat[min(len(lat) - 1, int(math.ceil(p / 100 * len(lat))) - 1)]
+    return hits / N_REQ, sum(lat) / len(lat), pct(50), pct(99)
+
+print(f"Step 2. Feature cache: {N_REQ} requests, {len(set(customers))} different customers")
+print(f"  {'cache size':>10}  {'hit rate':>8}  {'average':>8}  {'p50':>6}  {'p99':>6}  feature store reads")
+for size in [0, 50, 200, 500, 1000, 3000]:
+    hr, avg, p50, p99 = run(size)
+    reads = round(N_REQ * (1 - hr))
+    label = "no cache" if size == 0 else str(size)
+    print(f"  {label:>10}  {hr:>8.1%}  {avg:>6.1f} ms  {p50:>4.1f}  {p99:>4.1f}  {reads:>8}")
+```
+:::
+
+A cache of 50 customers already answers 26.7% of the lookups, and a cache of 1,000 answers 72.8%. With 3,000, enough for every customer seen, the hit rate is 87.0%: the rest are first visits, which no cache can answer. The average lookup falls from 15.0 ms to 3.0 ms.
+
+The tail tells a different story. The p99 stays at 16.0 ms for every cache size, because more than 1% of the lookups are misses, and a miss still reads the feature store. The cache lowers the average load on the feature store, from 20,000 reads to 2,601, but the latency budget must still count the miss.
+
+# Step 3: dynamic batching on the model
+
+A model often scores a batch of requests almost as fast as a single request, because the fixed cost of one call is shared. Here one request alone takes 10 ms, and a batch of *b* requests takes 10 + 1.5 × (*b* − 1) ms.
+
+**Dynamic batching** waits a little for more requests: the worker starts a batch when it is full, or when the first request in the queue has waited the maximum wait, whichever comes first. The trade-off is clear. Waiting adds latency to each request, but a bigger batch raises the throughput of the worker, and a worker with more throughput has shorter queues.
+
+::: {.code-unit #ex-sd06-6 data-id="Ex#SD06-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Dynamic batching against one request at a time</div>
+<div class="code-unit-tags"><span class="code-unit-tag">batching</span> <span class="code-unit-tag">throughput</span> <span class="code-unit-tag">latency</span></div>
+</div>
+
+[Ex#SD06-6](#ex-sd06-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 3: dynamic batching. One model worker.
+# A single request takes 10 ms. A batch costs 10 ms + 1.5 ms per extra request:
+# the fixed cost of one call is shared by the whole batch.
+SINGLE_MS = 10.0
+PER_EXTRA_MS = 1.5
+
+def batch_ms(b):
+    return SINGLE_MS + PER_EXTRA_MS * (b - 1)
+
+def arrivals_for(rate, seconds, seed=5):
+    rng = random.Random(seed)
+    out, t = [], 0.0
+    while True:
+        t += rng.expovariate(rate)
+        if t > seconds:
+            return out
+        out.append(t)
+
+def simulate(rate, max_batch, max_wait_ms, seconds=60):
+    arrivals = arrivals_for(rate, seconds)
+    n = len(arrivals)
+    i = 0                 # next arrival not yet looked at
+    pending = []          # arrived, waiting for the worker
+    free_at = 0.0
+    lat, sizes, busy = [], [], 0.0
+    while i < n or pending:
+        if not pending:
+            pending.append(arrivals[i]); i += 1
+        if max_batch == 1:
+            start = max(free_at, pending[0])
+        else:
+            deadline = pending[0] + max_wait_ms / 1000
+            # collect requests that arrive before the deadline, until the batch is full
+            # (or that arrived while the worker was still busy)
+            while len(pending) < max_batch and i < n and arrivals[i] <= max(deadline, free_at):
+                pending.append(arrivals[i]); i += 1
+            if len(pending) >= max_batch:
+                start = max(free_at, pending[max_batch - 1])
+            else:
+                start = max(free_at, deadline)
+        batch = pending[:max_batch]
+        pending = pending[max_batch:]
+        dur = batch_ms(len(batch)) / 1000
+        end = start + dur
+        busy += dur
+        sizes.append(len(batch))
+        lat.extend((end - a) * 1000 for a in batch)
+        free_at = end
+        while i < n and arrivals[i] <= free_at:
+            pending.append(arrivals[i]); i += 1
+    lat.sort()
+    def pct(p):
+        return lat[min(len(lat) - 1, int(math.ceil(p / 100 * len(lat))) - 1)]
+    span = max(seconds, free_at)
+    return sum(sizes) / len(sizes), pct(50), pct(99), busy / span
+
+policies = [("no batching (batch of 1)", 1, 0), ("batch 8, wait up to 5 ms", 8, 5),
+            ("batch 8, wait up to 20 ms", 8, 20), ("batch 32, wait up to 20 ms", 32, 20)]
+print("Step 3. Dynamic batching on one model worker")
+print(f"  one request alone: {SINGLE_MS:.0f} ms; a batch of b: {SINGLE_MS:.0f} + {PER_EXTRA_MS} x (b - 1) ms")
+print(f"  capacity: no batching {1000 / SINGLE_MS:.0f} requests/s; batches of 8 {8 / batch_ms(8) * 1000:.0f}/s; batches of 32 {32 / batch_ms(32) * 1000:.0f}/s")
+for rate in (60, 120):
+    print(f"\n  {rate} requests/s for 60 s:")
+    print(f"  {'policy':28} {'avg batch':>9} {'p50':>9} {'p99':>9} {'worker busy':>12}")
+    for name, mb, mw in policies:
+        avg_b, p50, p99, busy = simulate(rate, mb, mw)
+        print(f"  {name:28} {avg_b:>9.1f} {p50:>6.1f} ms {p99:>6.1f} ms {busy:>11.0%}")
+```
+:::
+
+Without batching, one worker serves 100 requests a second; with batches of 8, about 390. At 60 requests a second, no batching has the best median, 13.9 ms, but its p99 is 56.0 ms because the worker is 60% busy and queues form. Batching with a wait of up to 5 ms gives a p99 of 23.2 ms.
+
+At 120 requests a second, no batching is above the worker's capacity: the queue grows without end, and the p99 reaches 11,343.8 ms. With batching, the same worker stays at a p99 of 27.1 ms. A longer wait of 20 ms makes bigger batches, but adds waiting, so its p99 is higher, 38.7 ms. A maximum batch of 32 changes almost nothing, because at these rates the batches rarely reach 8.
+
+# Step 4: a circuit breaker and a fallback
+
+The feature store is a dependency. When it becomes slow, every request that waits for it waits too, and the checkout gives up after its timeout. Worse, during a traffic spike the slow calls pile up.
+
+Two tools help, as in [Lab#SD05-2](sd05-2.qmd). A **circuit breaker** watches the last calls to the feature store. When too many are slow, it **opens** and stops calling the store. While it is open, the service answers with a **fallback**: a simple score computed from the request itself, in 3 ms. The fallback is less accurate, but a slightly less accurate score in time is better for the checkout than no score at all. This is **graceful degradation**. Every 5 seconds the breaker lets one **trial** call through; if the store is fast again, it closes.
+
+::: {.code-unit #ex-sd06-7 data-id="Ex#SD06-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A slow feature store, with and without a breaker and fallback</div>
+<div class="code-unit-tags"><span class="code-unit-tag">circuit breaker</span> <span class="code-unit-tag">fallback</span> <span class="code-unit-tag">graceful degradation</span></div>
+</div>
+
+[Ex#SD06-7](#ex-sd06-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 4: a slow feature store, a circuit breaker and a fallback.
+# Every 10 ms slot the service takes the requests that arrived.
+# Normal traffic 300 requests/s; from second 20 to 40 it spikes to 900/s.
+# The feature store answers in 12 ms, but from second 20 to 40 it is slow: 400 ms.
+# The caller gives up after 150 ms (timeout).
+SLOT = 0.010
+SECONDS = 60
+TIMEOUT_MS = 150
+
+def traffic(seed=3):
+    rng = random.Random(seed)
+    out = []
+    for s in range(int(SECONDS / SLOT)):
+        t = s * SLOT
+        rate = 900 if 20 <= t < 40 else 300
+        out.append((t, poisson(rng, rate * SLOT)))
+    return out
+
+def poisson(rng, lam):
+    # Knuth's method, fine for small lam
+    L, k, p = math.exp(-lam), 0, 1.0
+    while True:
+        p *= rng.random()
+        if p <= L:
+            return k
+        k += 1
+
+def store_ms(t):
+    return 400 if 20 <= t < 40 else 12
+
+def pct(xs, p):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(math.ceil(p / 100 * len(xs))) - 1)]
+
+def run(protect):
+    slots = traffic()
+    breaker = "closed"
+    opened_at = None
+    recent = []            # results of the last calls: True = slow or failed
+    lat, timeouts, fallback, calls_to_store = [], 0, 0, 0
+    per_second = {}
+    events = []
+    for t, n in slots:
+        for _ in range(n):
+            use_fallback = False
+            if protect:
+                if breaker == "open":
+                    if t - opened_at >= 5:
+                        breaker = "half-open"
+                        events.append((t, "half-open: one trial call to the feature store"))
+                    else:
+                        use_fallback = True
+            if use_fallback:
+                fallback += 1
+                lat.append(3)          # fallback: a simple score from the request itself
+            else:
+                calls_to_store += 1
+                ms = store_ms(t)
+                slow = ms > TIMEOUT_MS
+                lat.append(min(ms, TIMEOUT_MS) + 30)   # + model and the rest
+                if slow:
+                    timeouts += 1
+                if protect:
+                    recent.append(slow)
+                    recent = recent[-20:]
+                    if breaker == "half-open":
+                        if slow:
+                            breaker, opened_at = "open", t
+                            events.append((t, "trial failed: open again"))
+                        else:
+                            breaker = "closed"
+                            recent = []
+                            events.append((t, "trial succeeded: closed"))
+                    elif breaker == "closed" and len(recent) == 20 and sum(recent) >= 10:
+                        breaker, opened_at = "open", t
+                        events.append((t, "open: too many slow calls"))
+            sec = int(t)
+            per_second.setdefault(sec, []).append(lat[-1])
+    return lat, timeouts, fallback, calls_to_store, events, per_second
+
+print("Step 4. A slow feature store: 300 requests/s, 900/s from second 20 to 40; the store takes 400 ms then")
+print(f"  the caller gives up after {TIMEOUT_MS} ms\n")
+for protect in (False, True):
+    lat, timeouts, fallback, calls, events, per_second = run(protect)
+    n = len(lat)
+    print(f"  {'with' if protect else 'without'} a circuit breaker and a fallback:")
+    print(f"    requests {n}, timed out {timeouts} ({timeouts / n:.1%}), answered by the fallback {fallback} ({fallback / n:.1%})")
+    print(f"    calls to the feature store {calls}, p50 {pct(lat, 50):.0f} ms, p99 {pct(lat, 99):.0f} ms")
+    spike = [x for s in range(20, 40) for x in per_second[s]]
+    print(f"    during the spike: p99 {pct(spike, 99):.0f} ms")
+    for t, e in events:
+        print(f"    t = {t:5.2f} s  breaker {e}")
+    print()
+```
+:::
+
+Without protection, every request during the spike waits for the slow store and times out: 18,015 requests, 59.9% of all requests, get no score. With the breaker and the fallback, only 13 requests time out: the few slow calls that open the breaker, and the failed trials. The breaker opens at 20.01 s, tries the store every 5 seconds, and closes at 40.02 s when the store is fast again. During the spike, 18,008 requests get the fallback score, and the p99 stays at 3 ms instead of 180 ms.
+
+# Step 5: shadow traffic, then a canary
+
+A new model version should not replace the current one in one step. Two steps lower the risk.
+
+In a **shadow** rollout, every request is answered by the current version v1, and a copy is sent to the new version v2. The answers of v2 are recorded but never returned, so v2 cannot harm any order. We can compare the decisions and the latency of both versions on the same requests.
+
+In a **canary** rollout, a small share of the traffic, here 5%, is really answered by v2. Now v2's answers affect real orders, but only a few. When the outcomes arrive later, we compare precision and recall.
+
+::: {.code-unit #ex-sd06-8 data-id="Ex#SD06-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Shadow traffic and a 5% canary</div>
+<div class="code-unit-tags"><span class="code-unit-tag">shadow</span> <span class="code-unit-tag">canary</span> <span class="code-unit-tag">rollout</span></div>
+</div>
+
+[Ex#SD06-8](#ex-sd06-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math, random
+
+# Step 5: shadow traffic, then a canary.
+# v1 is in production, v2 is a candidate. The true outcome (fraud or not) is known only later.
+N = 20000
+rng = random.Random(21)
+
+def make_request():
+    x = [rng.gauss(0, 1) for _ in range(3)]
+    fraud = 1 if (1.2 * x[0] - 0.8 * x[1] + 0.5 * x[2] + rng.gauss(0, 0.8)) > 2.2 else 0
+    return x, fraud
+
+requests = [make_request() for _ in range(N)]
+
+def sig(z):
+    return 1 / (1 + math.exp(-z))
+
+def score_v1(x):
+    return sig(0.7 * x[0] - 0.3 * x[1] + 0.1 * x[2] - 1.0)
+
+def score_v2(x):
+    return sig(1.2 * x[0] - 0.8 * x[1] + 0.5 * x[2] - 2.0)
+
+def latency(version, r):
+    base = 30 if version == "v1" else 33
+    return r.lognormvariate(math.log(base), 0.35)
+
+def pct(xs, p):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(math.ceil(p / 100 * len(xs))) - 1)]
+
+def quality(scores, labels, threshold=0.5):
+    tp = sum(s >= threshold and y == 1 for s, y in zip(scores, labels))
+    fp = sum(s >= threshold and y == 0 for s, y in zip(scores, labels))
+    fn = sum(s < threshold and y == 1 for s, y in zip(scores, labels))
+    return (tp / (tp + fp) if tp + fp else 0.0), (tp / (tp + fn) if tp + fn else 0.0)
+
+print(f"Step 5a. Shadow: {N} requests answered by v1 and copied to v2; the caller only sees v1")
+lat_rng = random.Random(4)
+s1, s2, l1, l2, labels = [], [], [], [], []
+for x, y in requests:
+    s1.append(score_v1(x)); s2.append(score_v2(x)); labels.append(y)
+    l1.append(latency("v1", lat_rng)); l2.append(latency("v2", lat_rng))
+agree = sum((a >= 0.5) == (b >= 0.5) for a, b in zip(s1, s2)) / N
+print(f"  frauds in the traffic: {sum(labels) / N:.1%}")
+print(f"  v1 and v2 give the same decision on {agree:.1%} of requests")
+print(f"  flagged as fraud: v1 {sum(s >= 0.5 for s in s1) / N:.1%}, v2 {sum(s >= 0.5 for s in s2) / N:.1%}")
+print(f"  latency p99: v1 {pct(l1, 99):.0f} ms, v2 {pct(l2, 99):.0f} ms")
+for name, s in (("v1", s1), ("v2", s2)):
+    p, r = quality(s, labels)
+    print(f"  later, with the outcomes: {name} precision {p:.1%}, recall {r:.1%}")
+
+print(f"\nStep 5b. Canary: 5% of requests are answered by v2, the rest by v1")
+can = random.Random(9)
+groups = {"v1": {"s": [], "y": [], "l": []}, "v2": {"s": [], "y": [], "l": []}}
+lat_rng = random.Random(4)
+for x, y in requests:
+    v = "v2" if can.random() < 0.05 else "v1"
+    groups[v]["s"].append(score_v2(x) if v == "v2" else score_v1(x))
+    groups[v]["y"].append(y)
+    groups[v]["l"].append(latency(v, lat_rng))
+for v in ("v1", "v2"):
+    g = groups[v]
+    p, r = quality(g["s"], g["y"])
+    print(f"  {v}: {len(g['s']):>5} requests, p99 {pct(g['l'], 99):.0f} ms, precision {p:.1%}, recall {r:.1%}, frauds seen {sum(g['y'])}")
+```
+:::
+
+In the shadow, v1 and v2 give the same decision on 96.4% of requests. On latency, v2 is a little slower: its p99 is 74 ms against 68 ms for v1, still within the budget. When the outcomes arrive, v2 is better on both precision (67.1% against 62.5%) and recall (63.0% against 59.9%).
+
+In the canary, v2 answers 1,021 requests and sees only 89 frauds. Its precision, 61.3%, and recall, 55.1%, look worse than v1's, although the shadow showed v2 is better on all 20,000 requests. With so few frauds, the quality of a small canary moves a lot from one sample to another. Latency, on the other hand, can be compared sooner, because every request has a latency.
+
+# Reading the results
+
+- **Step 1.** The peak needs 6 replicas, 7 with a spare. The budget leaves 25 ms for queues. The load test average is 30.6 ms, but p99 is 76.0 ms.
+- **Step 2.** A cache of 3,000 customers answers 87.0% of lookups and lowers the average from 15.0 ms to 3.0 ms, but the p99 stays at 16.0 ms.
+- **Step 3.** At 120 requests a second, no batching falls behind and the p99 reaches 11,343.8 ms; batching with a 5 ms wait keeps it at 27.1 ms.
+- **Step 4.** Without protection, 59.9% of requests time out; with the breaker and the fallback, 13 requests, and the rest of the spike gets a fast fallback score.
+- **Step 5.** The shadow shows v2 better on precision and recall over 20,000 requests; the 5% canary, with 89 frauds, does not show it yet.
+
+# Try it yourself
+
+- In step 1, change the planned use from 70% to 60%. How many replicas are needed?
+- In step 2, make the customers more uneven with `** 1.2` instead of `** 0.9`. Does a small cache get a higher hit rate?
+- In step 3, try a wait of up to 2 ms at 120 requests a second. Is the p99 lower than with 5 ms?
+- In step 4, make the spike last from second 20 to 50. When does the breaker close?
+- In step 5, change the canary share from 5% to 25%. Are the precision and recall of v2 closer to the shadow's?
+
+# What this toy leaves out
+
+- Real services have many replicas behind a load balancer, and features that change, so caches need expiry times and invalidation.
+- Real fallbacks are chosen with care: a default score, the last score of the customer, or a rule, and each has a cost in missed fraud.
+- Real rollouts also compare business results, such as fraud losses and blocked good orders, and use automatic checks that roll back a bad canary, as on [Deployment strategies](../mlops/deployment-strategies.qmd).
+- Real latency budgets include retries, cold starts and slow dependencies, and are checked with tracing, as on [Observability](observability.qmd).
+
+# Summary
+
+| Stage | What we compare | Result |
+|---|---|---|
+| Capacity and budget | Replicas for the peak, budget for p99 | 6 replicas, 7 with a spare; 25 ms left for queues |
+| Feature cache | Cache sizes from 0 to 3,000 | Hit rate up to 87.0%, average 15.0 to 3.0 ms, p99 stays 16.0 ms |
+| Dynamic batching | One by one against batches with a wait | At 120 requests/s, p99 11,343.8 ms against 27.1 ms |
+| Breaker and fallback | Slow feature store during a spike | Timeouts 59.9% against 13 requests |
+| Shadow and canary | v1 against v2 | Shadow: v2 better; 5% canary too small to show it |
+
+# Questions people ask
+
+**Why plan for 70% of each replica?** Because waiting time grows quickly as a server gets busy. Leaving room keeps queues short and leaves space for small bursts.
+
+**Why does the cache not lower the p99?** Because the p99 is set by the slowest 1% of lookups. If more than 1% are misses, the p99 is a miss, and a miss still reads the feature store.
+
+**Is batching always better?** No. At low load, waiting for a batch adds latency and saves little. Batching helps most when the worker is busy.
+
+**Is a fallback score safe?** It depends on the decision. For fraud, a fallback can be a simple rule, and the checkout can ask for a manual review when the fallback was used. The response should say which model answered.
+
+**Why not start with a canary?** A shadow shows errors, latency and disagreements of the new version without affecting any order. The canary then checks the new version on real decisions, with a small share of the traffic.
 
 # See also
 
-- [Training versus serving](../mlops/training-versus-serving.qmd)
-- [Load balancing](load-balancing.qmd)
-- [System Design: Labs](labs.qmd)
+- [Latency and throughput](latency-and-throughput.qmd) and [Lab#SD01-1: Latency percentiles and a queue](sd01-1.qmd).
+- [Caching](caching.qmd) and [Lab#SD03-2: Cache hit rate and LRU eviction](sd03-2.qmd).
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd).
+- [Timeouts and retries](timeouts-and-retries.qmd) and [Lab#SD05-2: Retries with backoff and jitter](sd05-2.qmd).
+- [Training versus serving](../mlops/training-versus-serving.qmd) and [Deployment strategies](../mlops/deployment-strategies.qmd).
+- [Lab#SD06-2: Design an LLM serving stack](sd06-2.qmd).
+- [System Design: Labs](labs.qmd).
+
+# Resources
+
+**On albertprofe.dev**
+
+- [Spring Boot: Rest](https://albertprofe.dev/springboot/boot-concepts-rest.html){.external target="_blank"}: building the API that would call a prediction service.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"}: running a model server and a cache locally.
+
+**Elsewhere**
+
+- [Google SRE Book: Handling overload](https://sre.google/sre-book/handling-overload/){.external target="_blank"}.
+- [AWS Builders' Library: Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/){.external target="_blank"}.
+- [Martin Fowler: Canary release](https://martinfowler.com/bliki/CanaryRelease.html){.external target="_blank"}.
+- [Martin Fowler: Circuit breaker](https://martinfowler.com/bliki/CircuitBreaker.html){.external target="_blank"}.
