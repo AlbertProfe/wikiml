@@ -1,6 +1,7 @@
 ---
 title: "Inference-time scaling"
-subtitle: "Draft"
+subtitle: "Spending more compute on a question after the model is trained"
+description: "Inference-time scaling: chain of thought, self-consistency, best-of-N, reward models, search and self-refinement, and the cost of spending more compute at test time."
 format:
   html:
     fontsize: "1.0em"
@@ -12,52 +13,128 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
+::: {.column-page-right}
+![](/images/generative/reasoning/inference-time-scaling-hero.webp){fig-alt="A trained model with fixed weights receives one hard question and branches into four methods: chain of thought with longer traces and budget forcing; self-consistency, sampling several traces and voting; best-of-N and search, scoring with outcome or process reward models; and self-refinement, checking and revising an attempt. The outcome is a stronger answer, at the cost of more tokens per question and higher latency." .lightbox width="100%" fig-align="center"}
 :::
 
+::: {.shot-credit}
+Four ways to spend more compute on a question without changing the trained model. Image: Albert Profe
+:::
 
 # Spending compute after the model is already trained
 
-One way to get better reasoning is to train a better model. Another is to give the model you already have *more time at the question*: a longer chain of thought, several attempts and a vote, or a second pass that tries to fix the first. That is inference-time scaling. This page will take the idea in Raschka's chapters 4 and 5, in plain language, and keep training (RL, distillation) for their own pages.
+One way to get better reasoning is to train a better model. Another is to give the model you already have *more time at the question*: a longer chain of thought, several attempts and a vote, or a second pass that tries to fix the first. That is **inference-time scaling**, also called test-time scaling. This page takes the idea in plain language, following the spirit of Raschka's chapters 4 and 5 [1]. Training (RL, distillation) stays on its own pages.
+
+The serving side of inference — prefill, decode and the KV cache — is on [Language model inference](language-model-inference.qmd). Here the question is different: not how fast each token is produced, but how many tokens, and how many attempts, are worth spending on one problem.
 
 # Chain of thought: one longer attempt
 
-- Ask the model to write the working, then the answer. Often that alone raises accuracy, because the extra tokens give it room to plan.
-- Everyday analogy: thinking with a pencil instead of answering from the doorway.
+The oldest widely used move is **chain of thought**: ask the model to write the intermediate steps, then the answer [2]. Often that alone raises accuracy on multi-step problems, because the extra tokens give the model room to plan and to keep partial results.
+
+::: {.callout-tip}
+# Everyday example
+
+Answering from the doorway, you say the first number that comes to mind. Sitting down with a pencil, you write the steps and catch your own mistakes. Chain of thought is the pencil.
+:::
+
+Reasoning models take this further: they are trained to write long traces, and some let you set how long the thinking may be. The trace is still generated one token at a time, so a longer trace means more computation before the answer.
 
 # Several attempts, then a vote
 
-- Self-consistency and best-of-N: sample more than one trace, then pick the answer that appears most often, or the one a scorer prefers. You buy accuracy with test-time compute.
-- The leftover problem: you pay for every question, and a confident majority can still be wrong.
+A single chain can go wrong halfway. **Self-consistency** [3] samples several chains of thought for the same question, with some randomness, and keeps the final answer that appears most often. It needs no checker, only a way to compare final answers.
+
+::: {.light-only}
+![One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe](/images/generative/reasoning/its-vote-light.webp){#fig-its-vote fig-alt="Two panels. Left, one chain of thought: question, one trace, answer 42. Right, self-consistency with five sampled traces: traces 1, 3 and 4 answer 42, trace 2 answers 36 and trace 5 answers 40. A vote counts 42 three times and picks the majority answer 42." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe](/images/generative/reasoning/its-vote-dark.webp){#fig-its-vote-dark fig-alt="The same two panels on a dark background: one chain of thought on the left, and five sampled traces with a majority vote on the right." .lightbox width="100%" fig-align="center"}
+:::
+
+The leftover problem: you pay for every question, and a confident majority can still be wrong. If most samples share the same mistake, the vote repeats it.
+
+# Letting a scorer pick: best-of-N and reward models
+
+**Best-of-N** also samples $N$ attempts, but instead of voting it asks a **scorer** to choose one. The scorer is often a **reward model**. There are two kinds:
+
+- An **outcome reward model** (ORM) scores the final answer and the whole solution once.
+- A **process reward model** (PRM) scores each step of the solution, so it can prefer a solution whose steps are sound, not only one that ends well [4].
+
+With a checker that knows the right answer, best-of-N becomes an upper bound on what selection could achieve: if any of the $N$ samples is correct, a perfect picker would find it. That is close to **pass@k**, explained on [Evaluating reasoning](evaluating-reasoning.qmd#pass1-passk-and-majority-voting). Without a checker, the scorer is only as good as its own judgement.
+
+# Searching over steps
+
+Voting and best-of-N judge whole attempts. **Search** methods work step by step. A tree search keeps several partial solutions, extends the promising ones, and uses a scorer, often a PRM, to decide which branches to follow. **Monte Carlo tree search** (MCTS) is one well-known way to balance trying new branches and deepening good ones.
+
+Search can find solutions that a single sample misses, but it is more complex to run, and it depends heavily on the quality of the step scorer.
+
+# Controlling the length: budget forcing
+
+Sometimes the problem is the opposite: the model stops thinking too early. **Budget forcing**, from the s1 work [5], sets a limit on the thinking tokens. If the model tries to end its thinking before the minimum, the end token is replaced by a word such as "Wait", so the model keeps reasoning. If it thinks too long, the thinking is stopped. It is a simple way to trade compute for accuracy at test time, without retraining.
 
 # A second look: self-refinement
 
-- Raschka's chapter 5 is the natural next step: the model (or a small loop around it) reviews or revises an attempt instead of only voting among first drafts.
-- Keep this short and practical: when a second pass helps, and when it just spends tokens.
+Another family lets the model, or a small loop around it, review an attempt and revise it [6]. The check can come from outside, such as unit tests or a verifier, or from the model itself.
+
+::: {.light-only}
+![The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe](/images/generative/reasoning/its-refine-light.webp){#fig-its-refine fig-alt="Flow from Question to Attempt to Check or critique, then to Final answer when the check passes. If the check fails, an arrow loops back to Attempt to revise it and check again. The check can be a verifier, tests, or the model itself." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe](/images/generative/reasoning/its-refine-dark.webp){#fig-its-refine-dark fig-alt="The same self-refinement loop on a dark background: question, attempt, check or critique, final answer, and a loop back to the attempt when the check fails." .lightbox width="100%" fig-align="center"}
+:::
+
+A second pass helps most when the check carries real information: a failed unit test, a compiler error, a verifier that compares with a known answer. When the model only re-reads its own answer with no outside signal, it can also talk itself out of a correct answer. So self-refinement is useful, but it is not free improvement.
 
 # The bill at test time
 
-- A simple picture of the trade-off: more samples or longer traces versus cost and latency. This is why later work also tries to *train* the model to use its thinking time well, which belongs on the RL page, and why a smaller distilled student can still be useful.
+Every method on this page spends tokens, and tokens cost latency and money.
 
-# Planned diagrams
+| Method | Needs a checker or scorer? | What grows with compute | Main limit |
+| --- | --- | --- | --- |
+| Chain of thought | No | Length of one trace | One unchecked pass |
+| Self-consistency | No, only answer matching | Number of samples | A shared mistake wins the vote |
+| Best-of-N with ORM or PRM | Yes, a reward model | Number of samples | Only as good as the scorer |
+| Tree search / MCTS | Yes, usually a step scorer | Branches and depth | Complex; depends on the scorer |
+| Budget forcing | No | Minimum thinking length | Longer is not always better |
+| Self-refinement | Best with an outside check | Number of revision rounds | Can undo a correct answer |
 
-- Own light and dark: one chain-of-thought path beside a bundle of sampled paths that meet in a vote.
-- Own light and dark: a small self-refinement loop (attempt → critique or check → revised attempt).
-- Optional: a sketch of "more compute, higher accuracy" that stays honest about diminishing returns.
+Two patterns are common. First, **diminishing returns**: the first extra samples or tokens usually help more than the later ones. Second, the best use of a compute budget depends on the model and the problem; spending it on a longer trace or on more samples are different choices, and neither wins everywhere.
 
-# Planned references
+This is why later work also tries to *train* the model to use its thinking time well, which belongs on [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd), and why length costs appear in recent recipes, on [RL at scale](rl-at-scale.qmd#tokens-have-a-price). A smaller distilled student can also be a cheaper way to get some of the same behaviour; see [What is distillation?](what-is-distillation.qmd).
 
-- Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapters 4 and 5.
-- Jason Wei et al., *Chain-of-Thought Prompting Elicits Reasoning in Large Language Models*, 2022.
-- Xuezhi Wang et al., *Self-Consistency Improves Chain of Thought Reasoning in Language Models*, 2023.
-- OpenAI, *Learning to Reason with LLMs* (o1), 2024, as the public example of spending more at test time.
+# FAQ
+
+**Is inference-time scaling the same as making inference faster?**
+No. Faster inference, such as speculative decoding or a better KV cache, tries to produce the same tokens sooner. Inference-time scaling spends *more* tokens to get a better answer.
+
+**Is self-consistency the same as best-of-N?**
+They both sample several attempts. Self-consistency picks by majority vote and needs no scorer. Best-of-N picks with a scorer, such as a reward model.
+
+**Does voting work for open-ended answers?**
+It is harder. Voting needs answers that can be compared for equality. For free text, a scorer or a judge is usually needed instead.
+
+**Why not always use the largest budget?**
+Because of cost, latency and diminishing returns. For easy questions, a large budget mostly adds tokens.
+
+**Where is this used during training?**
+Sampling many attempts is also part of RL for reasoning: the group of attempts in GRPO is a set of samples for the same problem. See [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd).
 
 # See also
 
-- [What is a reasoning model?](what-is-a-reasoning-model.qmd) (draft)
-- [Evaluating reasoning](evaluating-reasoning.qmd) (draft)
-- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) (draft)
+- [What is a reasoning model?](what-is-a-reasoning-model.qmd)
+- [Evaluating reasoning](evaluating-reasoning.qmd)
+- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd)
+- [Evolution of reasoning models](evolution-of-reasoning-models.qmd)
 - [Language model inference](language-model-inference.qmd)
+
+# References
+
+- [1] Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapters 4 and 5. [Publisher](https://mng.bz/lZ5B){.external target="_blank"}. Code: [rasbt/reasoning-from-scratch](https://github.com/rasbt/reasoning-from-scratch){.external target="_blank"} (Apache 2.0).
+- [2] Jason Wei and colleagues, *Chain-of-Thought Prompting Elicits Reasoning in Large Language Models*, 2022. [https://arxiv.org/abs/2201.11903](https://arxiv.org/abs/2201.11903){.external target="_blank"}.
+- [3] Xuezhi Wang and colleagues, *Self-Consistency Improves Chain of Thought Reasoning in Language Models*, 2022. [https://arxiv.org/abs/2203.11171](https://arxiv.org/abs/2203.11171){.external target="_blank"}.
+- [4] Hunter Lightman and colleagues, *Let's Verify Step by Step*, 2023. [https://arxiv.org/abs/2305.20050](https://arxiv.org/abs/2305.20050){.external target="_blank"}.
+- [5] Niklas Muennighoff and colleagues, *s1: Simple test-time scaling*, 2025. [https://arxiv.org/abs/2501.19393](https://arxiv.org/abs/2501.19393){.external target="_blank"}.
+- [6] Aman Madaan and colleagues, *Self-Refine: Iterative Refinement with Self-Feedback*, 2023. [https://arxiv.org/abs/2303.17651](https://arxiv.org/abs/2303.17651){.external target="_blank"}.
+- [7] Charlie Snell and colleagues, *Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters*, 2024. [https://arxiv.org/abs/2408.03314](https://arxiv.org/abs/2408.03314){.external target="_blank"}.
+- [8] OpenAI, *Learning to Reason with LLMs*, 2024. [https://openai.com/index/learning-to-reason-with-llms/](https://openai.com/index/learning-to-reason-with-llms/){.external target="_blank"}.

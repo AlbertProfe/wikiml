@@ -1,6 +1,7 @@
 ---
 title: "Evaluating reasoning"
-subtitle: "Draft"
+subtitle: "Verifiers, benchmarks, and what a score can say"
+description: "Evaluating reasoning: outcome verifiers, MATH-500 and other benchmarks, pass@k and majority voting, process reward models, contamination and overthinking."
 format:
   html:
     fontsize: "1.0em"
@@ -12,54 +13,153 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
+::: {.column-page-right}
+![](/images/generative/reasoning/evaluating-reasoning-hero.webp){fig-alt="Three columns. Outcome verifier: extract the final answer, normalise units and form, compare for an exact tick or cross. Answer versus path: faulty working can give a right answer with bad steps; an outcome reward model scores a whole solution and a process reward model scores each reasoning step. Metrics and benchmarks: pass at 1, pass at k, and majority vote on MATH-500, AIME and GPQA. Below, what a score can hide: contamination, saturation, prompt sensitivity and overthinking." .lightbox width="100%" fig-align="center"}
 :::
 
+::: {.shot-credit}
+Outcome verifiers, answer-versus-path checks, metrics, and what a score can hide. Image: Albert Profe
+:::
 
 # How do we know the model actually solved it?
 
-A fluent trace can still hide a wrong answer, and a right answer can sit under messy working. To train or compare reasoning models we need a way to *check* the result, not only to read the prose. This page will be about that check: verifiers, datasets such as MATH-500, and the gap between grading the final number and grading the path.
+A fluent trace can still hide a wrong answer, and a right answer can sit under messy working. To train or compare reasoning models we need a way to *check* the result, not only to read the prose. This page is about that check: verifiers, datasets such as MATH-500, and the gap between grading the final number and grading the path.
 
-It follows the spirit of Raschka's chapter 3, and it will feed the later pages on test-time scaling and on RL with verifiable rewards. It will not retell distillation.
+It follows the spirit of Raschka's chapter 3 [1], and it feeds the later pages on test-time scaling and on RL with verifiable rewards. It does not retell distillation. General questions about benchmarks, leaderboards and contamination are on [Benchmarks and leaderboards](/evaluation/benchmarks-and-leaderboards.qmd); judging open-ended answers with a model is on [LLM-as-a-judge](/evaluation/llm-as-a-judge.qmd).
 
 # The answer, and the path
 
-- Everyday analogy: a maths teacher who only looks at the boxed number, versus one who also reads the working. Most automatic checks today look at the boxed number.
-- That is already useful, and it is also a limitation: a model can luck into the right value, or have a sound method and trip on the last line.
+::: {.callout-tip}
+# Everyday example
+
+A maths teacher who only looks at the boxed number, versus one who also reads the working. Most automatic checks today look at the boxed number.
+:::
+
+Checking the boxed number is already useful, and it is also a limitation: a model can luck into the right value, or have a sound method and trip on the last line.
+
+::: {.light-only}
+![The boxed answer and the working can disagree: a right answer with faulty working, and a sound method with a slip at the end. Image: Albert Profe](/images/generative/reasoning/ev-answer-vs-path-light.webp){#fig-ev-path fig-alt="Two panels about the perimeter of a 6 cm by 4 cm rectangle, which is 24 cm. Left, right answer with faulty working: the model computes the area 6 times 4 equals 24 and writes Perimeter equals 24 cm; the outcome check ticks it, while a process check finds the slip. Right, sound method with a slip at the end: the model writes 2 times (6 + 4) but ends with 22 cm; the outcome check marks it wrong, while a process check sees the method was right." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The boxed answer and the working can disagree: a right answer with faulty working, and a sound method with a slip at the end. Image: Albert Profe](/images/generative/reasoning/ev-answer-vs-path-dark.webp){#fig-ev-path-dark fig-alt="The same two panels on a dark background: a right answer with faulty working on the left, and a sound method with a slip at the end on the right." .lightbox width="100%" fig-align="center"}
+:::
 
 # Verifiers
 
-- A verifier extracts a final answer from the model's text and compares it with a gold value (exact match, a little normalisation, sometimes a small computer-algebra check).
-- Raschka's chapter 3 builds this kind of checker for maths and uses it both to report accuracy and, later, as a training signal. We will walk through the idea, not paste the book.
+An **outcome verifier** extracts a final answer from the model's text and compares it with a gold value. A typical check has four steps:
+
+1. **Extract.** Find the final answer, for example inside `\boxed{...}`, after "Answer:", or as the last number.
+2. **Normalise.** Put both answers in the same form: remove spaces, units or thousands separators, and write fractions the same way.
+3. **Compare.** Exact match, or a small computer-algebra check that sees that $1/2$ and $0.5$ are equal.
+4. **Record.** A tick or a cross for this problem.
+
+::: {.light-only}
+![How an outcome verifier grades one answer: extract, normalise, and compare with the gold answer. Image: Albert Profe](/images/generative/reasoning/ev-verifier-pipeline-light.webp){#fig-ev-verifier fig-alt="Flow from a problem with a known gold answer, to the model trace with working and the final answer, to extract, which reads the boxed or last stated answer, to normalise, which puts answers in the same form, to compare with the gold answer. Accuracy is the share of ticks over the test set." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![How an outcome verifier grades one answer: extract, normalise, and compare with the gold answer. Image: Albert Profe](/images/generative/reasoning/ev-verifier-pipeline-dark.webp){#fig-ev-verifier-dark fig-alt="The same outcome-verifier flow on a dark background: problem, model trace, extract, normalise, compare." .lightbox width="100%" fig-align="center"}
+:::
+
+Raschka's chapter 3 builds this kind of checker for maths and uses it both to report accuracy and, later, as a training signal [1]. The accuracy of a test set is simply the share of ticks:
+
+$$
+\text{accuracy} = \frac{\text{number of correct answers}}{\text{number of problems}}
+$$
+
+The score depends on the parser as well as on the model. A strict extractor can mark a correct answer wrong because it was written in an unexpected format. So when two reports disagree, it is worth asking how each one extracted the answer.
+
+For code, the verifier is usually a set of **unit tests**: the answer is correct if the program passes them. For formal proofs, a proof checker can play the same role.
+
+# Outcome and process reward models
+
+A verifier with a known answer is not always available at test time. A **reward model** learns to score solutions instead:
+
+- An **outcome reward model** (ORM) gives one score to the whole solution.
+- A **process reward model** (PRM) scores each step, so it can notice a wrong step even when the final answer happens to be right [4].
+
+Process supervision is closer to reading the working, but step labels are expensive to collect, and a learned scorer can be gamed. How these scorers are used to pick among several attempts is on [Inference-time scaling](inference-time-scaling.qmd#letting-a-scorer-pick-best-of-n-and-reward-models).
 
 # Benchmarks worth knowing by name
 
-- MATH and the MATH-500 split: a held-out set of competition problems, used in the book and in a lot of published tables. Say what it measures, and what it does not.
-- A short mention of related sets (for example GSM8K) so MATH-500 is not treated as the whole of "reasoning".
+| Benchmark | What it asks | How it is usually checked |
+| --- | --- | --- |
+| GSM8K [3] | Grade-school maths word problems | Final numeric answer |
+| MATH [2] and MATH-500 | Competition maths, five difficulty levels | Final answer, often in `\boxed{}` |
+| AIME | American invitational maths contest problems, integer answers | Final integer answer |
+| GPQA Diamond | Hard science questions written by experts | Multiple choice |
+| SWE-bench Verified | Fixing real issues in code repositories | Tests on the patched repository |
+| ARC-AGI | New puzzle tasks meant to resist memorisation | Exact output grid |
+
+**MATH-500** is a subset of 500 problems from the MATH test set, used in the OpenAI work on process supervision [4] and in many later reasoning-model reports, including Raschka's book. It is a clear, comparable yardstick for maths, but it is not the whole of "reasoning". Coding, science questions and novel puzzles test different skills.
+
+# pass@1, pass@k and majority voting
+
+When a model samples several answers, there is more than one way to report success:
+
+- **pass@1**: the share of problems solved by a single attempt. With sampling, it is often estimated as the average over samples.
+- **pass@k**: the share of problems where at least one of $k$ attempts is correct [5]. It measures what the model *can* solve, if something could pick the right attempt.
+- **Majority vote** (self-consistency): the share of problems where the most common answer among the samples is correct. It measures what a simple selection rule actually achieves.
+
+The gap between pass@k and majority voting shows how much is lost because the right answer is present but not chosen. That gap is one reason for better scorers.
 
 # What a number on a table can and cannot say
 
-- Accuracy on a verifier is a clear, comparable figure. It is not a full verdict on reasoning, and it depends on the parser as well as on the model.
-- Link forward: inference-time methods will try to raise that number with more compute; RL will try to raise it with a reward; the distillation article already shows a published MATH-500 table for a 0.6B student.
+Accuracy on a verifier is a clear, comparable figure. It is not a full verdict on reasoning, and a few failure modes deserve care:
 
-# Planned diagrams
+- **Contamination.** If test problems, or close copies, appeared in training data, a high score may reflect memory rather than skill. Newer or private test sets reduce this risk.
+- **Saturation.** When most strong models score near the top of a benchmark, it no longer separates them, and harder sets appear.
+- **Prompt and format sensitivity.** The same model can score differently with a different prompt, answer format or sampling setting.
+- **Overthinking.** Reasoning models can spend many tokens on easy questions, and very long traces can wander. Reporting accuracy together with the number of tokens gives a fairer picture.
+- **Cost.** A score reached with many samples or a long budget is not the same as the same score from one short attempt.
 
-- Own light and dark: problem → model trace → extracted answer → verifier compares with the gold answer (tick or cross).
-- Own light and dark: a tiny example where the working is wrong but the final number is right, to make the path-versus-answer point visible.
+Looking forward: inference-time methods try to raise the score with more compute, on [Inference-time scaling](inference-time-scaling.qmd); RL tries to raise it with a reward, on [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd); and [Lab#LL01-1: Distilling a reasoning model](ll01-1-distilling-a-reasoning-model.qmd) shows published MATH-500 figures for a 0.6B student.
 
-# Planned references
+# In one table
 
-- Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapter 3, and the MATH-500 verifier scripts in [rasbt/reasoning-from-scratch](https://github.com/rasbt/reasoning-from-scratch){.external target="_blank"}.
-- Dan Hendrycks et al., *Measuring Mathematical Problem Solving with the MATH Dataset*, 2021.
-- The MATH-500 test split, as used in the book and in later reasoning-model reports.
-- DeepSeek-AI, *DeepSeek-R1*, 2025 (for how a verifier enters a training story, without turning this page into the RL article).
+| Idea | In one sentence |
+| --- | --- |
+| Outcome verifier | Checks only the final answer against a gold answer |
+| Process check | Reads the steps, not only the last line |
+| ORM | A learned model that scores a whole solution |
+| PRM | A learned model that scores each step |
+| pass@1 | Success with one attempt |
+| pass@k | Success if any of $k$ attempts is correct |
+| Majority voting | Success of the most common answer among samples |
+| Contamination | Test items seen during training |
+
+# FAQ
+
+**Why is MATH-500 used so often?**
+It is small enough to run quickly, hard enough to separate models, and has answers that can be checked automatically. It became a common reference after the process-supervision work [4].
+
+**Can a verifier be wrong?**
+Yes. Extraction and normalisation can fail, and equivalent answers can be written in different ways. Checking a sample of graded answers by hand helps find such errors.
+
+**Is a correct final answer proof of correct reasoning?**
+No. The answer can be right for the wrong reason, as the figure above shows. It is still the most practical check for many tasks.
+
+**Why report tokens as well as accuracy?**
+Because two models with the same accuracy can differ a lot in how much thinking they spend. Cost and latency matter in practice.
+
+**Where does evaluation become a training signal?**
+When the verifier's tick or cross is used as a reward in reinforcement learning. See [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd).
 
 # See also
 
-- [What is a reasoning model?](what-is-a-reasoning-model.qmd) (draft)
-- [Inference-time scaling](inference-time-scaling.qmd) (draft)
-- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) (draft)
+- [What is a reasoning model?](what-is-a-reasoning-model.qmd)
+- [Inference-time scaling](inference-time-scaling.qmd)
+- [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd)
 - [Lab#LL01-1: Distilling a reasoning model](ll01-1-distilling-a-reasoning-model.qmd) (published MATH-500 figures for a distilled student)
+- [Benchmarks and leaderboards](/evaluation/benchmarks-and-leaderboards.qmd)
+- [LLM-as-a-judge](/evaluation/llm-as-a-judge.qmd)
+
+# References
+
+- [1] Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapter 3. [Publisher](https://mng.bz/lZ5B){.external target="_blank"}. Code and MATH-500 verifier scripts: [rasbt/reasoning-from-scratch](https://github.com/rasbt/reasoning-from-scratch){.external target="_blank"} (Apache 2.0).
+- [2] Dan Hendrycks and colleagues, *Measuring Mathematical Problem Solving With the MATH Dataset*, 2021. [https://arxiv.org/abs/2103.03874](https://arxiv.org/abs/2103.03874){.external target="_blank"}.
+- [3] Karl Cobbe and colleagues, *Training Verifiers to Solve Math Word Problems*, 2021 (GSM8K). [https://arxiv.org/abs/2110.14168](https://arxiv.org/abs/2110.14168){.external target="_blank"}.
+- [4] Hunter Lightman and colleagues, *Let's Verify Step by Step*, 2023 (PRM800K and the MATH-500 split). [https://arxiv.org/abs/2305.20050](https://arxiv.org/abs/2305.20050){.external target="_blank"}.
+- [5] Mark Chen and colleagues, *Evaluating Large Language Models Trained on Code*, 2021 (pass@k). [https://arxiv.org/abs/2107.03374](https://arxiv.org/abs/2107.03374){.external target="_blank"}.
+- [6] DeepSeek-AI, *DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning*, 2025. [https://arxiv.org/abs/2501.12948](https://arxiv.org/abs/2501.12948){.external target="_blank"}.
