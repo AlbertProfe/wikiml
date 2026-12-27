@@ -6,6 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
+<meta name="description" content="Variational autoencoders: why a plain autoencoder compresses well but generates poorly, how a VAE turns the bottleneck into a distribution with a mean and a spread, the reparameterization trick, the ELBO loss as reconstruction plus KL divergence, posterior collapse, beta-VAE, blurry samples, and the VAE inside latent diffusion.">
 
 <title>Variational autoencoders – Wiki-ML</title>
 <style>
@@ -44,6 +45,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -578,15 +582,63 @@ window.Quarto = {
     <a class="dropdown-item" href="../evaluation/evaluation-index.html">
  <span class="dropdown-text">Model evaluation</span></a>
   </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Classic metrics and validation</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/classification-metrics.html">
+ <span class="dropdown-text">Classification metrics and the confusion matrix</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/roc-pr-and-thresholds.html">
+ <span class="dropdown-text">ROC, PR curves and choosing a threshold</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/regression-metrics.html">
+ <span class="dropdown-text">Regression metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/cross-validation-and-tuning.html">
+ <span class="dropdown-text">Cross-validation and hyperparameter tuning</span></a>
+  </li>  
         <li>
     <a class="dropdown-item" href="../evaluation/online-and-offline-evaluation.html">
  <span class="dropdown-text">Online and offline evaluation</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Evaluating LLMs and generative models</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/benchmarks-and-leaderboards.html">
+ <span class="dropdown-text">Benchmarks and leaderboards</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/text-metrics.html">
+ <span class="dropdown-text">Text metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/llm-as-a-judge.html">
+ <span class="dropdown-text">LLM-as-a-judge and human evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/rag-evaluation.html">
+ <span class="dropdown-text">RAG evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/evolution-of-ml-evaluation.html">
+ <span class="dropdown-text">The evolution of ML evaluation</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Labs</li>
         <li>
     <a class="dropdown-item" href="../evaluation/labs.html">
  <span class="dropdown-text">Model evaluation: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev01-1.html">
+ <span class="dropdown-text">Lab#EV01-1: Evaluate an imbalanced classifier</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev02-1.html">
+ <span class="dropdown-text">Lab#EV02-1: A tiny eval set for two prompts</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Resources</li>
@@ -783,6 +835,10 @@ window.Quarto = {
         <li>
     <a class="dropdown-item" href="../generative/transformer-by-hand-2.html">
  <span class="dropdown-text">Transformer by hand II</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/transformer-playground.html">
+ <span class="dropdown-text">Transformer playground</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../generative/generative-transformer.html">
@@ -1253,6 +1309,10 @@ window.Quarto = {
         <li>
     <a class="dropdown-item" href="../sysdesign/evolution-of-system-architecture.html">
  <span class="dropdown-text">The evolution of web and system architecture</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../sysdesign/dsa-roadmap-2027.html">
+ <span class="dropdown-text">The DSA Roadmap for 2027</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Foundations</li>
@@ -1800,24 +1860,38 @@ window.Quarto = {
    
   <ul>
   <li><a href="#encode-a-distribution-decode" id="toc-encode-a-distribution-decode" class="nav-link active" data-scroll-target="#encode-a-distribution-decode">Encode, a distribution, decode</a></li>
-  <li><a href="#the-idea" id="toc-the-idea" class="nav-link" data-scroll-target="#the-idea">The idea</a></li>
-  <li><a href="#why-people-used-vaes" id="toc-why-people-used-vaes" class="nav-link" data-scroll-target="#why-people-used-vaes">Why people used VAEs</a></li>
-  <li><a href="#what-this-page-will-not-do" id="toc-what-this-page-will-not-do" class="nav-link" data-scroll-target="#what-this-page-will-not-do">What this page will not do</a></li>
-  <li><a href="#planned-diagrams" id="toc-planned-diagrams" class="nav-link" data-scroll-target="#planned-diagrams">Planned diagrams</a></li>
-  <li><a href="#planned-references" id="toc-planned-references" class="nav-link" data-scroll-target="#planned-references">Planned references</a></li>
+  <li><a href="#why-a-plain-autoencoder-generates-poorly" id="toc-why-a-plain-autoencoder-generates-poorly" class="nav-link" data-scroll-target="#why-a-plain-autoencoder-generates-poorly">Why a plain autoencoder generates poorly</a></li>
+  <li><a href="#the-bottleneck-becomes-a-distribution" id="toc-the-bottleneck-becomes-a-distribution" class="nav-link" data-scroll-target="#the-bottleneck-becomes-a-distribution">The bottleneck becomes a distribution</a></li>
+  <li><a href="#the-reparameterization-trick" id="toc-the-reparameterization-trick" class="nav-link" data-scroll-target="#the-reparameterization-trick">The reparameterization trick</a></li>
+  <li><a href="#the-elbo-loss-two-jobs-at-once" id="toc-the-elbo-loss-two-jobs-at-once" class="nav-link" data-scroll-target="#the-elbo-loss-two-jobs-at-once">The ELBO loss: two jobs at once</a></li>
+  <li><a href="#practical-details" id="toc-practical-details" class="nav-link" data-scroll-target="#practical-details">Practical details</a>
+  <ul>
+  <li><a href="#posterior-collapse" id="toc-posterior-collapse" class="nav-link" data-scroll-target="#posterior-collapse">Posterior collapse</a></li>
+  <li><a href="#the-beta-vae-trade-off" id="toc-the-beta-vae-trade-off" class="nav-link" data-scroll-target="#the-beta-vae-trade-off">The <span class="math inline">\(\beta\)</span>-VAE trade-off</a></li>
+  <li><a href="#blurry-reconstructions-smooth-interpolation" id="toc-blurry-reconstructions-smooth-interpolation" class="nav-link" data-scroll-target="#blurry-reconstructions-smooth-interpolation">Blurry reconstructions, smooth interpolation</a></li>
+  <li><a href="#vaes-inside-modern-latent-diffusion" id="toc-vaes-inside-modern-latent-diffusion" class="nav-link" data-scroll-target="#vaes-inside-modern-latent-diffusion">VAEs inside modern latent diffusion</a></li>
+  </ul></li>
+  <li><a href="#four-generative-families-in-one-table" id="toc-four-generative-families-in-one-table" class="nav-link" data-scroll-target="#four-generative-families-in-one-table">Four generative families in one table</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
   <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also">See also</a></li>
+  <li><a href="#resources" id="toc-resources" class="nav-link" data-scroll-target="#resources">Resources</a></li>
   </ul>
 </nav>
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content">
+<main class="content page-columns page-full" id="quarto-document-content">
 
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../deep/gans.html">Generative models</a></li><li class="breadcrumb-item"><a href="../deep/variational-autoencoders.html">Variational autoencoders</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Variational autoencoders</h1>
-<p class="subtitle lead">Draft</p>
+<p class="subtitle lead">A bottleneck that is a distribution, so you can sample from it</p>
 </div>
 
+<div>
+  <div class="description">
+    Variational autoencoders: why a plain autoencoder compresses well but generates poorly, how a VAE turns the bottleneck into a distribution with a mean and a spread, the reparameterization trick, the ELBO loss as reconstruction plus KL divergence, posterior collapse, beta-VAE, blurry samples, and the VAE inside latent diffusion.
+  </div>
+</div>
 
 
 <div class="quarto-title-meta">
@@ -1832,68 +1906,282 @@ window.Quarto = {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
+<div class="page-columns page-full">
+<div class="quarto-figure quarto-figure-center page-columns page-full">
+<figure class="figure page-columns page-full">
+<p class="page-columns page-full"><a href="../images/deep/variational-autoencoders-hero.webp" class="lightbox page-columns page-full" data-gallery="quarto-lightbox-gallery-1"><img src="../images/deep/variational-autoencoders-hero.webp" class="img-fluid quarto-figure quarto-figure-center figure-img column-page-right" style="width:100.0%" alt="Variational autoencoders: encode, a distribution, decode. An encoder maps the input to a mean and a variance, defining a Gaussian latent space. A sampled latent code is passed to the decoder to reconstruct the output. The diagram also shows reparameterization, KL divergence to the standard normal prior, and reconstruction loss."></a></p>
+</figure>
+</div>
+</div>
+<div class="shot-credit column-page-right">
+<p>Image: Albert Profe</p>
+</div>
+<section id="encode-a-distribution-decode" class="level1">
+<h1>Encode, a distribution, decode</h1>
+<p>A plain autoencoder compresses an input and then reconstructs it. A <strong>variational autoencoder</strong> (VAE) does something extra: it learns a <em>distribution</em> in the middle, usually a simple one such as a Gaussian, so you can draw a new point from that space and decode it into a new sample.</p>
+<p>The idea was introduced in <a href="https://arxiv.org/abs/1312.6114" class="external" target="_blank">Auto-Encoding Variational Bayes</a> (Kingma and Welling, December 2013). This page tells it in plain language, and sits it next to <a href="../deep/gans.html">Generative adversarial networks</a> and <a href="../deep/diffusion-models.html">Diffusion models</a> in this chapter. The packing idea on its own is explained in <a href="../ann/ann-types-autoencoders.html">ANN Types: Autoencoders</a>.</p>
+</section>
+<section id="why-a-plain-autoencoder-generates-poorly" class="level1">
+<h1>Why a plain autoencoder generates poorly</h1>
+<p>An autoencoder has two halves. The <strong>encoder</strong> packs an input <span class="math inline">\(x\)</span> into a smaller code <span class="math inline">\(z\)</span>, the <strong>bottleneck</strong>. The <strong>decoder</strong> unpacks <span class="math inline">\(z\)</span> and tries to rebuild <span class="math inline">\(x\)</span>. Training only asks for one thing: the rebuild should look like the input. Nothing tells the encoder where to put the codes.</p>
+<p>So the encoder does what is easiest. It places each training example, or each small group of similar examples, in its own little island of the latent space, and leaves the space between the islands unused. For compression and for spotting odd examples, that is fine: every real input still lands on its island and comes back rebuilt.</p>
+<p>For generation it is a problem. To invent a new example, you would pick a point in the latent space and decode it. But which point? If you pick one at random, it will probably land in a gap between islands, a place the decoder never saw during training. The decoder has no idea what lives there, and what comes out is often a meaningless blur. The latent space of a plain autoencoder has holes.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-Draft
+Everyday example
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
+<p>Think of a library where every reader puts books back wherever they like. Over time, books on the same topic end up in small piles on the floor, with empty floor between the piles. If you know where your pile is, you can always find your book. But if a new visitor closes their eyes and points at a random spot, they will most likely point at bare floor. A VAE is the librarian who asks everyone to shelve books in one big, tidy area, with related books near each other and no bare shelves in between. Now a random spot almost always lands on a book.</p>
 </div>
 </div>
-<section id="encode-a-distribution-decode" class="level1">
-<h1>Encode, a distribution, decode</h1>
-<p>A plain autoencoder compresses an input and then reconstructs it. A <strong>variational autoencoder</strong> (VAE) does something extra: it learns a <em>distribution</em> in the middle, usually a simple one such as a Gaussian, so you can draw a new point from that space and decode it into a new sample. This page will tell that idea in plain language, and sit it next to <a href="../deep/gans.html">Generative adversarial networks</a> and <a href="../deep/diffusion-models.html">Diffusion models</a> in this chapter.</p>
 </section>
-<section id="the-idea" class="level1">
-<h1>The idea</h1>
-<ul>
-<li>An encoder does not output one code; it outputs the parameters of a distribution (a mean and a spread).</li>
-<li>A decoder turns a draw from that distribution back into data.</li>
-<li>The training loss has two jobs: reconstruct the input, and keep the learned distribution close to a chosen prior. That second term is a Kullback–Leibler (KL) divergence — the same kind of “how different are these two distributions?” already used on <a href="../generative/what-is-distillation.html">What is distillation?</a>, in another setting.</li>
-</ul>
+<section id="the-bottleneck-becomes-a-distribution" class="level1">
+<h1>The bottleneck becomes a distribution</h1>
+<p>The VAE changes what the encoder outputs. Instead of one code <span class="math inline">\(z\)</span>, the encoder outputs the <em>parameters of a distribution</em>: a mean <span class="math inline">\(\mu\)</span> and a spread <span class="math inline">\(\sigma\)</span>, one pair for each latent dimension. The code is then a random draw from that distribution:</p>
+<p><span class="math display">\[
+q_\phi(z \mid x) = \mathcal{N}\bigl(z;\, \mu_\phi(x),\, \operatorname{diag}(\sigma_\phi^2(x))\bigr).
+\]</span></p>
+<p>Here <span class="math inline">\(q_\phi(z \mid x)\)</span> is the encoder’s distribution for the input <span class="math inline">\(x\)</span>, and <span class="math inline">\(\phi\)</span> are the encoder’s weights. It is often called the <em>approximate posterior</em>, because it is our learned guess of which codes could explain <span class="math inline">\(x\)</span>.</p>
+<p>Because each input is now a small cloud rather than a single point, nearby points in the cloud must all decode to something close to <span class="math inline">\(x\)</span>. The clouds of similar inputs overlap, and the gaps fill in. A second force, the KL term of the loss below, pulls all the clouds towards one shared centre, so the whole latent space becomes one connected region.</p>
+<p>To generate, we no longer need an input at all. We draw <span class="math inline">\(z\)</span> from a simple fixed distribution, the <strong>prior</strong> <span class="math inline">\(p(z) = \mathcal{N}(0, I)\)</span>, a standard Gaussian centred at zero, and pass it through the decoder. If training went well, most of that region is covered by meaningful codes.</p>
+<div class="light-only">
+<div id="fig-vae-architecture" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="Diagram of a variational autoencoder. An input x goes to an encoder, which outputs a mean mu, the centre of the cloud, and a spread sigma, the width of the cloud. Both feed a reparameterization step, z = mu + sigma times epsilon, which also receives random noise epsilon drawn from a standard normal. The sampled code z goes to a decoder, which produces the output x-hat. Below, dashed lines show the ELBO loss: a reconstruction loss that makes x-hat close to x, and a KL divergence that keeps each cloud q(z given x) close to the prior standard normal.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-vae-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/deep/vae-architecture-light.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;1: Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe"><img src="../images/deep/vae-architecture-light.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Diagram of a variational autoencoder. An input x goes to an encoder, which outputs a mean mu, the centre of the cloud, and a spread sigma, the width of the cloud. Both feed a reparameterization step, z = mu + sigma times epsilon, which also receives random noise epsilon drawn from a standard normal. The sampled code z goes to a decoder, which produces the output x-hat. Below, dashed lines show the ELBO loss: a reconstruction loss that makes x-hat close to x, and a KL divergence that keeps each cloud q(z given x) close to the prior standard normal."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-vae-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div id="fig-vae-architecture-dark" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="The same variational autoencoder diagram on a dark background: input x, encoder, mean mu and spread sigma, reparameterization z = mu + sigma times epsilon with random noise epsilon, decoder and output x-hat, with the ELBO loss split into reconstruction loss and KL divergence.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-vae-architecture-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/deep/vae-architecture-dark.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;2: Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe"><img src="../images/deep/vae-architecture-dark.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same variational autoencoder diagram on a dark background: input x, encoder, mean mu and spread sigma, reparameterization z = mu + sigma times epsilon with random noise epsilon, decoder and output x-hat, with the ELBO loss split into reconstruction loss and KL divergence."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-vae-architecture-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Inside a variational autoencoder: the encoder outputs a mean and a spread, the reparameterization trick samples a code, and the decoder rebuilds the input; the ELBO loss adds reconstruction and KL divergence. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
 </section>
-<section id="why-people-used-vaes" class="level1">
-<h1>Why people used VAEs</h1>
-<ul>
-<li>You get a generator <em>and</em> a structured latent space you can walk through.</li>
-<li>Training is usually more stable than the GAN game, at the cost of samples that often look blurrier than a good GAN (and, later, than a diffusion model).</li>
-<li>Planned: one short comparison table (VAE / GAN / diffusion) once those three pages exist, not a long bake-off here.</li>
-</ul>
+<section id="the-reparameterization-trick" class="level1">
+<h1>The reparameterization trick</h1>
+<p>There is a catch. Training a neural network needs gradients, and gradients flow backwards through operations that are smooth functions of the weights. Drawing a random sample is not such an operation: “pick a random point from this cloud” has no derivative that backpropagation can use.</p>
+<p>The <strong>reparameterization trick</strong> moves the randomness outside the learned path. Instead of sampling <span class="math inline">\(z\)</span> directly, we sample a separate noise <span class="math inline">\(\varepsilon\)</span> from a standard Gaussian, and then build <span class="math inline">\(z\)</span> with a simple formula:</p>
+<p><span class="math display">\[
+\varepsilon \sim \mathcal{N}(0, I), \qquad z = \mu + \sigma \odot \varepsilon.
+\]</span></p>
+<p>The symbol <span class="math inline">\(\odot\)</span> means multiply element by element. Now <span class="math inline">\(z\)</span> is an ordinary, smooth function of <span class="math inline">\(\mu\)</span> and <span class="math inline">\(\sigma\)</span>: shift by the mean, scale by the spread. The random part <span class="math inline">\(\varepsilon\)</span> does not depend on any weight. So the gradient can flow from the decoder, through <span class="math inline">\(z\)</span>, back into <span class="math inline">\(\mu\)</span>, <span class="math inline">\(\sigma\)</span> and the encoder, while the sampling still happens, fresh, at every training step.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Everyday example
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Imagine adjusting a shower. You cannot “differentiate” the act of the water arriving at a random temperature. But you can write the temperature as <em>your setting plus the day’s random wobble</em>. The wobble is out of your hands, yet the setting is a knob you control, and you can learn which way to turn it. The mean <span class="math inline">\(\mu\)</span> is the setting, the spread <span class="math inline">\(\sigma\)</span> is how much you let the wobble through, and <span class="math inline">\(\varepsilon\)</span> is the wobble itself.</p>
+</div>
+</div>
 </section>
-<section id="what-this-page-will-not-do" class="level1">
-<h1>What this page will not do</h1>
-<ul>
-<li>It will not derive every <span class="math inline">\(\beta\)</span>-VAE variant, or turn into a variational-inference textbook. The teaching point is the probabilistic bottleneck and the two-term loss.</li>
-</ul>
+<section id="the-elbo-loss-two-jobs-at-once" class="level1">
+<h1>The ELBO loss: two jobs at once</h1>
+<p>A VAE is trained to maximise a lower bound on the likelihood of the data, the <strong>evidence lower bound</strong> (ELBO). In practice we minimise its negative, which has two terms:</p>
+<p><span class="math display">\[
+\begin{aligned}
+\mathcal{L}(\theta, \phi; x) ={} &amp;
+\underbrace{-\,\mathbb{E}_{q_\phi(z \mid x)}\bigl[\log p_\theta(x \mid z)\bigr]}_{\text{reconstruction}} \\
+&amp;+ \underbrace{D_{\mathrm{KL}}\bigl(q_\phi(z \mid x)\,\|\,p(z)\bigr)}_{\text{regularization}}.
+\end{aligned}
+\]</span></p>
+<p>Here <span class="math inline">\(\theta\)</span> are the decoder’s weights.</p>
+<p><strong>The reconstruction term</strong> asks the decoder to rebuild <span class="math inline">\(x\)</span> from the sampled <span class="math inline">\(z\)</span>. For images with pixel values treated as continuous, it is often a squared error; for black-and-white pixels, a binary cross-entropy. It is the same kind of “did the unpacking work?” check as in a plain autoencoder, except that the code is sampled from the cloud.</p>
+<p><strong>The KL term</strong> measures how different the encoder’s cloud <span class="math inline">\(q_\phi(z \mid x)\)</span> is from the prior <span class="math inline">\(p(z) = \mathcal{N}(0, I)\)</span>. It is the same kind of “how different are these two distributions?” already used on <a href="../generative/what-is-distillation.html">What is distillation?</a>, in another setting. For two Gaussians it has a closed form. With a diagonal Gaussian encoder it is</p>
+<p><span class="math display">\[
+D_{\mathrm{KL}} = \tfrac{1}{2} \sum_{j=1}^{d} \Bigl( \mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1 \Bigr),
+\]</span></p>
+<p>summed over the <span class="math inline">\(d\)</span> latent dimensions. It is zero only when every <span class="math inline">\(\mu_j = 0\)</span> and every <span class="math inline">\(\sigma_j = 1\)</span>.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Everyday example
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Think of a shared office with hot desks. The reconstruction term is each team saying “keep my things close to where I work, so I can find them”. Left alone, every team would spread into its own far corner, and the middle of the office would be empty. The KL term is the office rule: “everyone stays within the same central area, and no team takes a whole corner”. The two rules pull in opposite directions, and the balance between them decides how tidy, and how personal, the office becomes. A good VAE is an office where every team can still find its things, and a visitor who sits anywhere near the middle finds something useful.</p>
+</div>
+</div>
+<p>The two terms really do pull against each other. If the KL term wins completely, every input gets the same cloud, the prior, and <span class="math inline">\(z\)</span> carries no information about <span class="math inline">\(x\)</span>: the decoder learns to ignore it. If the reconstruction term wins completely, the clouds shrink to points and drift apart, and we are back to the plain autoencoder with its holes. Training finds a compromise, and that compromise is what makes the latent space both informative and smooth.</p>
+<div class="light-only">
+<div id="fig-vae-latent" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="Two panels. Left, plain autoencoder: five tight clusters of coloured dots, each colour a class, with three dashed circles marked with a question mark in the empty gaps between clusters; caption says tight islands with empty gaps, and a random point in a gap can decode to something meaningless. Right, variational autoencoder: the same coloured dots form overlapping clouds inside a soft shaded Gaussian blob centred in the panel; below them a dashed line with five points shows a walk from one code to another, where the decoded images change smoothly; caption says overlapping clouds packed around the centre, close to a standard normal, so a point drawn from the prior usually lands somewhere meaningful.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-vae-latent-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/deep/vae-latent-space-light.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Figure&nbsp;3: Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe"><img src="../images/deep/vae-latent-space-light.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left, plain autoencoder: five tight clusters of coloured dots, each colour a class, with three dashed circles marked with a question mark in the empty gaps between clusters; caption says tight islands with empty gaps, and a random point in a gap can decode to something meaningless. Right, variational autoencoder: the same coloured dots form overlapping clouds inside a soft shaded Gaussian blob centred in the panel; below them a dashed line with five points shows a walk from one code to another, where the decoded images change smoothly; caption says overlapping clouds packed around the centre, close to a standard normal, so a point drawn from the prior usually lands somewhere meaningful."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-vae-latent-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div id="fig-vae-latent-dark" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="The same two-panel comparison on a dark background: on the left, a plain autoencoder with tight clusters and question marks in the gaps; on the right, a variational autoencoder with overlapping clouds around the centre and a dashed interpolation line with five points.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-vae-latent-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/deep/vae-latent-space-dark.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Figure&nbsp;4: Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe"><img src="../images/deep/vae-latent-space-dark.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two-panel comparison on a dark background: on the left, a plain autoencoder with tight clusters and question marks in the gaps; on the right, a variational autoencoder with overlapping clouds around the centre and a dashed interpolation line with five points."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-vae-latent-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Two latent spaces: a plain autoencoder leaves tight islands with empty gaps, while a VAE packs overlapping clouds around the centre so that a random point and a walk between codes stay meaningful. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
 </section>
-<section id="planned-diagrams" class="level1">
-<h1>Planned diagrams</h1>
-<ul>
-<li>Light and dark: encoder <span class="math inline">\(\to\)</span> a small Gaussian “cloud” <span class="math inline">\(\to\)</span> decoder, with a reconstruction arrow and a KL arrow to the prior.</li>
-<li>Optional: a short walk in latent space (two decoded points and a point in between).</li>
-</ul>
+<section id="practical-details" class="level1">
+<h1>Practical details</h1>
+<section id="posterior-collapse" class="level2">
+<h2 class="anchored" data-anchor-id="posterior-collapse">Posterior collapse</h2>
+<p>Sometimes the compromise goes wrong in one direction: the decoder becomes strong enough to model the data without looking at <span class="math inline">\(z\)</span>, and the encoder learns to output the prior for every input. Then the KL term is near zero, but <span class="math inline">\(z\)</span> carries nothing. This is called <strong>posterior collapse</strong>, or KL vanishing. It is common when the decoder is autoregressive, as in the sentence model of <a href="https://arxiv.org/abs/1511.06349" class="external" target="_blank">Generating Sentences from a Continuous Space</a> (Bowman and colleagues, 2016), which introduced <em>KL annealing</em>: the KL term starts with weight zero and is slowly increased, so the encoder learns to use <span class="math inline">\(z\)</span> before it is pushed towards the prior.</p>
 </section>
-<section id="planned-references" class="level1">
-<h1>Planned references</h1>
-<ul>
-<li>Kingma and Welling, 2014, <em>Auto-Encoding Variational Bayes</em>.</li>
-<li><a href="https://lilianweng.github.io/posts/2018-08-12-vae/" class="external" target="_blank">Lilian Weng, From Autoencoder to Beta-VAE</a>.</li>
-<li><a href="../deep/gans.html">Generative adversarial networks</a> and <a href="../deep/diffusion-models.html">Diffusion models</a>.</li>
-<li>The old short VAE panel on the <a href="../generative/generative-index.html">LLMs and Transformers start-here page</a>, now only a pointer here.</li>
-</ul>
+<section id="the-beta-vae-trade-off" class="level2">
+<h2 class="anchored" data-anchor-id="the-beta-vae-trade-off">The <span class="math inline">\(\beta\)</span>-VAE trade-off</h2>
+<p>A simple knob makes the balance explicit. <strong><span class="math inline">\(\beta\)</span>-VAE</strong> multiplies the KL term by a weight <span class="math inline">\(\beta\)</span>:</p>
+<p><span class="math display">\[
+\begin{aligned}
+\mathcal{L}_\beta ={} &amp;\ \text{reconstruction} \\
+&amp;+ \beta \, D_{\mathrm{KL}}\bigl(q_\phi(z \mid x)\,\|\,p(z)\bigr).
+\end{aligned}
+\]</span></p>
+<p>With <span class="math inline">\(\beta = 1\)</span> we have the ordinary VAE. With <span class="math inline">\(\beta &gt; 1\)</span> the prior is enforced more strongly, and the latent dimensions are pushed to be more independent; <span class="math inline">\(\beta\)</span>-VAE became known for <em>disentangled</em> representations, where one dimension might track rotation and another size. The price is reconstruction quality: a larger <span class="math inline">\(\beta\)</span> squeezes more information out of <span class="math inline">\(z\)</span>. With <span class="math inline">\(\beta &lt; 1\)</span> the reconstructions get sharper, but the latent space becomes less regular. The idea is described in <a href="https://lilianweng.github.io/posts/2018-08-12-vae/" class="external" target="_blank">From Autoencoder to Beta-VAE</a> by Lilian Weng, and studied further in <a href="https://arxiv.org/abs/1804.03599" class="external" target="_blank">Understanding disentangling in <span class="math inline">\(\beta\)</span>-VAE</a> (Burgess and colleagues, 2018).</p>
+</section>
+<section id="blurry-reconstructions-smooth-interpolation" class="level2">
+<h2 class="anchored" data-anchor-id="blurry-reconstructions-smooth-interpolation">Blurry reconstructions, smooth interpolation</h2>
+<p>VAEs are often described as producing blurry images. Part of the reason is the reconstruction term itself: with a squared error, or a simple Gaussian decoder, the best answer for uncertain details is an average, and an average of many possible sharp edges is a soft edge. Part of it is the KL term, which limits how much detail the code may carry. GANs, trained by a critic that looks at the whole image, tend to give sharper samples, and diffusion models later did better still.</p>
+<p>What VAEs give in return is a <strong>smooth latent space</strong>. Take two codes, <span class="math inline">\(z_a\)</span> and <span class="math inline">\(z_b\)</span>, and walk along the straight line between them, decoding each step: the decoded images usually change gradually, a “3” slowly turning into an “8”, a face slowly turning to the side. That walk, called <em>interpolation</em>, is a simple way to see that the space has no holes.</p>
+</section>
+<section id="vaes-inside-modern-latent-diffusion" class="level2">
+<h2 class="anchored" data-anchor-id="vaes-inside-modern-latent-diffusion">VAEs inside modern latent diffusion</h2>
+<p>VAEs did not disappear when diffusion took the lead for images. They moved inside. A <strong>latent diffusion model</strong> first trains a VAE (often with an extra perceptual and adversarial loss, so its reconstructions stay sharp) to compress images into a smaller latent grid. The diffusion model then works only in that latent space, and at the end the VAE decoder turns the finished latent back into pixels. This is the design of <a href="https://arxiv.org/abs/2112.10752" class="external" target="_blank">High-Resolution Image Synthesis with Latent Diffusion Models</a> (Rombach and colleagues, 2022), the work behind Stable Diffusion. Here the VAE is used less as a generator and more as a learned compressor with a well-behaved latent space. The diffusion side of the story is told in <a href="../deep/diffusion-models.html">Diffusion models</a>.</p>
+</section>
+</section>
+<section id="four-generative-families-in-one-table" class="level1">
+<h1>Four generative families in one table</h1>
+<div class="table-responsive">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Autoencoder</th>
+<th>VAE</th>
+<th>GAN</th>
+<th>Diffusion</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Main idea</td>
+<td>Compress, then rebuild</td>
+<td>Compress to a distribution, then rebuild</td>
+<td>A generator and a critic compete</td>
+<td>Add noise step by step, learn to remove it</td>
+</tr>
+<tr class="even">
+<td>Latent space</td>
+<td>Tight islands with gaps</td>
+<td>Smooth, close to a Gaussian prior</td>
+<td>Noise input, no encoder</td>
+<td>No single latent code; a chain of noisy versions</td>
+</tr>
+<tr class="odd">
+<td>Training signal</td>
+<td>Reconstruction error</td>
+<td>Reconstruction + KL divergence</td>
+<td>Minimax game</td>
+<td>Predict the noise (squared error)</td>
+</tr>
+<tr class="even">
+<td>Training stability</td>
+<td>Stable</td>
+<td>Stable</td>
+<td>Can be unstable, mode collapse</td>
+<td>Stable</td>
+</tr>
+<tr class="odd">
+<td>New samples</td>
+<td>Poor: random codes fall in gaps</td>
+<td>Easy: sample the prior and decode</td>
+<td>Easy: one pass of the generator</td>
+<td>Good, but many denoising steps</td>
+</tr>
+<tr class="even">
+<td>Typical look</td>
+<td>Sharp rebuilds of known inputs</td>
+<td>Smooth, often blurry</td>
+<td>Sharp</td>
+<td>Sharp and diverse</td>
+</tr>
+<tr class="odd">
+<td>Encoder for real inputs</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>No</td>
+<td>No (a VAE encoder is used in latent diffusion)</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Is a VAE just an autoencoder with noise?</strong> Not quite. Adding noise to the code would make the decoder tolerant, but a VAE does more: the encoder chooses the mean <em>and</em> the spread for each input, and the KL term ties every cloud to the same prior. That is what shapes the latent space into one connected region.</p>
+<p><strong>Why do we need the reparameterization trick?</strong> Because sampling is random, and backpropagation cannot pass a gradient through a random draw. Writing <span class="math inline">\(z = \mu + \sigma \odot \varepsilon\)</span> keeps the randomness in <span class="math inline">\(\varepsilon\)</span>, which has no weights, and leaves a smooth path from <span class="math inline">\(z\)</span> back to <span class="math inline">\(\mu\)</span> and <span class="math inline">\(\sigma\)</span>.</p>
+<p><strong>What does the KL term actually do?</strong> It keeps each encoder cloud close to the standard Gaussian prior. This stops the clouds from shrinking to points and drifting apart, so the space between training examples stays filled and meaningful.</p>
+<p><strong>Why are VAE images often blurry?</strong> Because the reconstruction term rewards an average when details are uncertain, and the KL term limits how much detail the code can carry. Latent diffusion VAEs add perceptual and adversarial losses to keep reconstructions sharp.</p>
+<p><strong>Are VAEs still used?</strong> Yes. Besides being a generator and a tool for representation learning, the VAE is the compressor inside latent diffusion models such as Stable Diffusion, where it turns images into a smaller latent space and back.</p>
 </section>
 <section id="see-also" class="level1">
 <h1>See also</h1>
 <ul>
-<li><a href="../deep/gans.html">Generative adversarial networks</a></li>
-<li><a href="../deep/diffusion-models.html">Diffusion models</a></li>
-<li><a href="../deep/deep-index.html">Deep Learning</a></li>
-<li><a href="../generative/what-is-distillation.html">What is distillation?</a>, for another use of KL</li>
+<li><a href="../ann/ann-types-autoencoders.html">ANN Types: Autoencoders</a> — the plain packing idea, before the probabilistic twist</li>
+<li><a href="../deep/gans.html">Generative adversarial networks</a> — the forger-and-detective game, the other classic generator</li>
+<li><a href="../deep/diffusion-models.html">Diffusion models</a> — add noise, then learn to take it away; latent diffusion runs inside a VAE</li>
+<li><a href="../generative/what-is-distillation.html">What is distillation?</a> — another use of KL divergence</li>
+<li><a href="../ann/evolution-of-neural-networks.html">ANN: Evolution</a> — where VAEs sit in the longer timeline</li>
+<li><a href="../deep/deep-index.html">Deep Learning</a> — the section overview</li>
+</ul>
+</section>
+<section id="resources" class="level1">
+<h1>Resources</h1>
+<ul>
+<li><a href="https://arxiv.org/abs/1312.6114" class="external" target="_blank">Auto-Encoding Variational Bayes</a> — Kingma and Welling, 2013: the original paper.</li>
+<li><a href="https://arxiv.org/abs/1606.05908" class="external" target="_blank">Tutorial on Variational Autoencoders</a> — Carl Doersch, 2016: a careful, readable derivation.</li>
+<li><a href="https://arxiv.org/abs/1906.02691" class="external" target="_blank">An Introduction to Variational Autoencoders</a> — Kingma and Welling, 2019: a longer survey by the authors.</li>
+<li><a href="https://lilianweng.github.io/posts/2018-08-12-vae/" class="external" target="_blank">From Autoencoder to Beta-VAE</a> — Lilian Weng, 2018: from plain autoencoders to <span class="math inline">\(\beta\)</span>-VAE.</li>
+<li><a href="https://arxiv.org/abs/1804.03599" class="external" target="_blank">Understanding disentangling in <span class="math inline">\(\beta\)</span>-VAE</a> — Burgess and colleagues, 2018.</li>
+<li><a href="https://arxiv.org/abs/1511.06349" class="external" target="_blank">Generating Sentences from a Continuous Space</a> — Bowman and colleagues, 2016: posterior collapse and KL annealing.</li>
+<li><a href="https://arxiv.org/abs/2112.10752" class="external" target="_blank">High-Resolution Image Synthesis with Latent Diffusion Models</a> — Rombach and colleagues, 2022: the VAE as the latent space of diffusion.</li>
 </ul>
 
 
@@ -2497,6 +2785,38 @@ window.document.addEventListener("DOMContentLoaded", function (event) {
     </div>
   </div>
 </footer>
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
 
 
 
