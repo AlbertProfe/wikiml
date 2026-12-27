@@ -6,6 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
+<meta name="description" content="Inference-time scaling: chain of thought, self-consistency, best-of-N, reward models, search and self-refinement, and the cost of spending more compute at test time.">
 
 <title>Inference-time scaling – Wiki-ML</title>
 <style>
@@ -44,6 +45,9 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -72,6 +76,35 @@ ul.task-list li input[type="checkbox"] {
   }
 }</script>
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -549,15 +582,63 @@ ul.task-list li input[type="checkbox"] {
     <a class="dropdown-item" href="../evaluation/evaluation-index.html">
  <span class="dropdown-text">Model evaluation</span></a>
   </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Classic metrics and validation</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/classification-metrics.html">
+ <span class="dropdown-text">Classification metrics and the confusion matrix</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/roc-pr-and-thresholds.html">
+ <span class="dropdown-text">ROC, PR curves and choosing a threshold</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/regression-metrics.html">
+ <span class="dropdown-text">Regression metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/cross-validation-and-tuning.html">
+ <span class="dropdown-text">Cross-validation and hyperparameter tuning</span></a>
+  </li>  
         <li>
     <a class="dropdown-item" href="../evaluation/online-and-offline-evaluation.html">
  <span class="dropdown-text">Online and offline evaluation</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Evaluating LLMs and generative models</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/benchmarks-and-leaderboards.html">
+ <span class="dropdown-text">Benchmarks and leaderboards</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/text-metrics.html">
+ <span class="dropdown-text">Text metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/llm-as-a-judge.html">
+ <span class="dropdown-text">LLM-as-a-judge and human evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/rag-evaluation.html">
+ <span class="dropdown-text">RAG evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/evolution-of-ml-evaluation.html">
+ <span class="dropdown-text">The evolution of ML evaluation</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Labs</li>
         <li>
     <a class="dropdown-item" href="../evaluation/labs.html">
  <span class="dropdown-text">Model evaluation: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev01-1.html">
+ <span class="dropdown-text">Lab#EV01-1: Evaluate an imbalanced classifier</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev02-1.html">
+ <span class="dropdown-text">Lab#EV02-1: A tiny eval set for two prompts</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Resources</li>
@@ -754,6 +835,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../generative/transformer-by-hand-2.html">
  <span class="dropdown-text">Transformer by hand II</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/transformer-playground.html">
+ <span class="dropdown-text">Transformer playground</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../generative/generative-transformer.html">
@@ -1628,6 +1713,12 @@ ul.task-list li input[type="checkbox"] {
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="../generative/transformer-playground.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Transformer playground</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="../generative/generative-transformer.html" class="sidebar-item-text sidebar-link">
  <span class="menu-text">The Transformer</span></a>
   </div>
@@ -1845,23 +1936,31 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#spending-compute-after-the-model-is-already-trained" id="toc-spending-compute-after-the-model-is-already-trained" class="nav-link active" data-scroll-target="#spending-compute-after-the-model-is-already-trained">Spending compute after the model is already trained</a></li>
   <li><a href="#chain-of-thought-one-longer-attempt" id="toc-chain-of-thought-one-longer-attempt" class="nav-link" data-scroll-target="#chain-of-thought-one-longer-attempt">Chain of thought: one longer attempt</a></li>
   <li><a href="#several-attempts-then-a-vote" id="toc-several-attempts-then-a-vote" class="nav-link" data-scroll-target="#several-attempts-then-a-vote">Several attempts, then a vote</a></li>
+  <li><a href="#letting-a-scorer-pick-best-of-n-and-reward-models" id="toc-letting-a-scorer-pick-best-of-n-and-reward-models" class="nav-link" data-scroll-target="#letting-a-scorer-pick-best-of-n-and-reward-models">Letting a scorer pick: best-of-N and reward models</a></li>
+  <li><a href="#searching-over-steps" id="toc-searching-over-steps" class="nav-link" data-scroll-target="#searching-over-steps">Searching over steps</a></li>
+  <li><a href="#controlling-the-length-budget-forcing" id="toc-controlling-the-length-budget-forcing" class="nav-link" data-scroll-target="#controlling-the-length-budget-forcing">Controlling the length: budget forcing</a></li>
   <li><a href="#a-second-look-self-refinement" id="toc-a-second-look-self-refinement" class="nav-link" data-scroll-target="#a-second-look-self-refinement">A second look: self-refinement</a></li>
   <li><a href="#the-bill-at-test-time" id="toc-the-bill-at-test-time" class="nav-link" data-scroll-target="#the-bill-at-test-time">The bill at test time</a></li>
-  <li><a href="#planned-diagrams" id="toc-planned-diagrams" class="nav-link" data-scroll-target="#planned-diagrams">Planned diagrams</a></li>
-  <li><a href="#planned-references" id="toc-planned-references" class="nav-link" data-scroll-target="#planned-references">Planned references</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
   <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also">See also</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content">
+<main class="content page-columns page-full" id="quarto-document-content">
 
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../generative/what-is-a-reasoning-model.html">Reasoning models</a></li><li class="breadcrumb-item"><a href="../generative/inference-time-scaling.html">Inference-time scaling</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Inference-time scaling</h1>
-<p class="subtitle lead">Draft</p>
+<p class="subtitle lead">Spending more compute on a question after the model is trained</p>
 </div>
 
+<div>
+  <div class="description">
+    Inference-time scaling: chain of thought, self-consistency, best-of-N, reward models, search and self-refinement, and the cost of spending more compute at test time.
+  </div>
+</div>
 
 
 <div class="quarto-title-meta">
@@ -1876,74 +1975,204 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
+<div class="page-columns page-full">
+<div class="quarto-figure quarto-figure-center page-columns page-full">
+<figure class="figure page-columns page-full">
+<p class="page-columns page-full"><a href="../images/generative/reasoning/inference-time-scaling-hero.webp" class="lightbox page-columns page-full" data-gallery="quarto-lightbox-gallery-1"><img src="../images/generative/reasoning/inference-time-scaling-hero.webp" class="img-fluid quarto-figure quarto-figure-center figure-img column-page-right" style="width:100.0%" alt="A trained model with fixed weights receives one hard question and branches into four methods: chain of thought with longer traces and budget forcing; self-consistency, sampling several traces and voting; best-of-N and search, scoring with outcome or process reward models; and self-refinement, checking and revising an attempt. The outcome is a stronger answer, at the cost of more tokens per question and higher latency."></a></p>
+</figure>
+</div>
+</div>
+<div class="shot-credit">
+<p>Four ways to spend more compute on a question without changing the trained model. Image: Albert Profe</p>
+</div>
+<section id="spending-compute-after-the-model-is-already-trained" class="level1">
+<h1>Spending compute after the model is already trained</h1>
+<p>One way to get better reasoning is to train a better model. Another is to give the model you already have <em>more time at the question</em>: a longer chain of thought, several attempts and a vote, or a second pass that tries to fix the first. That is <strong>inference-time scaling</strong>, also called test-time scaling. This page takes the idea in plain language, following the spirit of Raschka’s chapters 4 and 5 [1]. Training (RL, distillation) stays on its own pages.</p>
+<p>The serving side of inference — prefill, decode and the KV cache — is on <a href="../generative/language-model-inference.html">Language model inference</a>. Here the question is different: not how fast each token is produced, but how many tokens, and how many attempts, are worth spending on one problem.</p>
+</section>
+<section id="chain-of-thought-one-longer-attempt" class="level1">
+<h1>Chain of thought: one longer attempt</h1>
+<p>The oldest widely used move is <strong>chain of thought</strong>: ask the model to write the intermediate steps, then the answer [2]. Often that alone raises accuracy on multi-step problems, because the extra tokens give the model room to plan and to keep partial results.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-Draft
+Everyday example
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
+<p>Answering from the doorway, you say the first number that comes to mind. Sitting down with a pencil, you write the steps and catch your own mistakes. Chain of thought is the pencil.</p>
 </div>
 </div>
-<section id="spending-compute-after-the-model-is-already-trained" class="level1">
-<h1>Spending compute after the model is already trained</h1>
-<p>One way to get better reasoning is to train a better model. Another is to give the model you already have <em>more time at the question</em>: a longer chain of thought, several attempts and a vote, or a second pass that tries to fix the first. That is inference-time scaling. This page will take the idea in Raschka’s chapters 4 and 5, in plain language, and keep training (RL, distillation) for their own pages.</p>
-</section>
-<section id="chain-of-thought-one-longer-attempt" class="level1">
-<h1>Chain of thought: one longer attempt</h1>
-<ul>
-<li>Ask the model to write the working, then the answer. Often that alone raises accuracy, because the extra tokens give it room to plan.</li>
-<li>Everyday analogy: thinking with a pencil instead of answering from the doorway.</li>
-</ul>
+<p>Reasoning models take this further: they are trained to write long traces, and some let you set how long the thinking may be. The trace is still generated one token at a time, so a longer trace means more computation before the answer.</p>
 </section>
 <section id="several-attempts-then-a-vote" class="level1">
 <h1>Several attempts, then a vote</h1>
+<p>A single chain can go wrong halfway. <strong>Self-consistency</strong> [3] samples several chains of thought for the same question, with some randomness, and keeps the final answer that appears most often. It needs no checker, only a way to compare final answers.</p>
+<div class="light-only">
+<div id="fig-its-vote" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="Two panels. Left, one chain of thought: question, one trace, answer 42. Right, self-consistency with five sampled traces: traces 1, 3 and 4 answer 42, trace 2 answers 36 and trace 5 answers 40. A vote counts 42 three times and picks the majority answer 42." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-its-vote-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/generative/reasoning/its-vote-light.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;1: One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe"><img src="../images/generative/reasoning/its-vote-light.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left, one chain of thought: question, one trace, answer 42. Right, self-consistency with five sampled traces: traces 1, 3 and 4 answer 42, trace 2 answers 36 and trace 5 answers 40. A vote counts 42 three times and picks the majority answer 42."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-its-vote-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div id="fig-its-vote-dark" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="The same two panels on a dark background: one chain of thought on the left, and five sampled traces with a majority vote on the right." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-its-vote-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/generative/reasoning/its-vote-dark.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;2: One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe"><img src="../images/generative/reasoning/its-vote-dark.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background: one chain of thought on the left, and five sampled traces with a majority vote on the right."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-its-vote-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: One chain of thought, beside self-consistency: five sampled traces and a majority vote. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<p>The leftover problem: you pay for every question, and a confident majority can still be wrong. If most samples share the same mistake, the vote repeats it.</p>
+</section>
+<section id="letting-a-scorer-pick-best-of-n-and-reward-models" class="level1">
+<h1>Letting a scorer pick: best-of-N and reward models</h1>
+<p><strong>Best-of-N</strong> also samples <span class="math inline">\(N\)</span> attempts, but instead of voting it asks a <strong>scorer</strong> to choose one. The scorer is often a <strong>reward model</strong>. There are two kinds:</p>
 <ul>
-<li>Self-consistency and best-of-N: sample more than one trace, then pick the answer that appears most often, or the one a scorer prefers. You buy accuracy with test-time compute.</li>
-<li>The leftover problem: you pay for every question, and a confident majority can still be wrong.</li>
+<li>An <strong>outcome reward model</strong> (ORM) scores the final answer and the whole solution once.</li>
+<li>A <strong>process reward model</strong> (PRM) scores each step of the solution, so it can prefer a solution whose steps are sound, not only one that ends well [4].</li>
 </ul>
+<p>With a checker that knows the right answer, best-of-N becomes an upper bound on what selection could achieve: if any of the <span class="math inline">\(N\)</span> samples is correct, a perfect picker would find it. That is close to <strong>pass@k</strong>, explained on <a href="../generative/evaluating-reasoning.html#pass1-passk-and-majority-voting">Evaluating reasoning</a>. Without a checker, the scorer is only as good as its own judgement.</p>
+</section>
+<section id="searching-over-steps" class="level1">
+<h1>Searching over steps</h1>
+<p>Voting and best-of-N judge whole attempts. <strong>Search</strong> methods work step by step. A tree search keeps several partial solutions, extends the promising ones, and uses a scorer, often a PRM, to decide which branches to follow. <strong>Monte Carlo tree search</strong> (MCTS) is one well-known way to balance trying new branches and deepening good ones.</p>
+<p>Search can find solutions that a single sample misses, but it is more complex to run, and it depends heavily on the quality of the step scorer.</p>
+</section>
+<section id="controlling-the-length-budget-forcing" class="level1">
+<h1>Controlling the length: budget forcing</h1>
+<p>Sometimes the problem is the opposite: the model stops thinking too early. <strong>Budget forcing</strong>, from the s1 work [5], sets a limit on the thinking tokens. If the model tries to end its thinking before the minimum, the end token is replaced by a word such as “Wait”, so the model keeps reasoning. If it thinks too long, the thinking is stopped. It is a simple way to trade compute for accuracy at test time, without retraining.</p>
 </section>
 <section id="a-second-look-self-refinement" class="level1">
 <h1>A second look: self-refinement</h1>
-<ul>
-<li>Raschka’s chapter 5 is the natural next step: the model (or a small loop around it) reviews or revises an attempt instead of only voting among first drafts.</li>
-<li>Keep this short and practical: when a second pass helps, and when it just spends tokens.</li>
-</ul>
+<p>Another family lets the model, or a small loop around it, review an attempt and revise it [6]. The check can come from outside, such as unit tests or a verifier, or from the model itself.</p>
+<div class="light-only">
+<div id="fig-its-refine" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="Flow from Question to Attempt to Check or critique, then to Final answer when the check passes. If the check fails, an arrow loops back to Attempt to revise it and check again. The check can be a verifier, tests, or the model itself." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-its-refine-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/generative/reasoning/its-refine-light.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Figure&nbsp;3: The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe"><img src="../images/generative/reasoning/its-refine-light.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Flow from Question to Attempt to Check or critique, then to Final answer when the check passes. If the check fails, an arrow loops back to Attempt to revise it and check again. The check can be a verifier, tests, or the model itself."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-its-refine-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div id="fig-its-refine-dark" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="The same self-refinement loop on a dark background: question, attempt, check or critique, final answer, and a loop back to the attempt when the check fails." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-its-refine-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/generative/reasoning/its-refine-dark.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Figure&nbsp;4: The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe"><img src="../images/generative/reasoning/its-refine-dark.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same self-refinement loop on a dark background: question, attempt, check or critique, final answer, and a loop back to the attempt when the check fails."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-its-refine-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: The self-refinement loop: an attempt is checked, and revised if the check fails. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<p>A second pass helps most when the check carries real information: a failed unit test, a compiler error, a verifier that compares with a known answer. When the model only re-reads its own answer with no outside signal, it can also talk itself out of a correct answer. So self-refinement is useful, but it is not free improvement.</p>
 </section>
 <section id="the-bill-at-test-time" class="level1">
 <h1>The bill at test time</h1>
-<ul>
-<li>A simple picture of the trade-off: more samples or longer traces versus cost and latency. This is why later work also tries to <em>train</em> the model to use its thinking time well, which belongs on the RL page, and why a smaller distilled student can still be useful.</li>
-</ul>
+<p>Every method on this page spends tokens, and tokens cost latency and money.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Needs a checker or scorer?</th>
+<th>What grows with compute</th>
+<th>Main limit</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Chain of thought</td>
+<td>No</td>
+<td>Length of one trace</td>
+<td>One unchecked pass</td>
+</tr>
+<tr class="even">
+<td>Self-consistency</td>
+<td>No, only answer matching</td>
+<td>Number of samples</td>
+<td>A shared mistake wins the vote</td>
+</tr>
+<tr class="odd">
+<td>Best-of-N with ORM or PRM</td>
+<td>Yes, a reward model</td>
+<td>Number of samples</td>
+<td>Only as good as the scorer</td>
+</tr>
+<tr class="even">
+<td>Tree search / MCTS</td>
+<td>Yes, usually a step scorer</td>
+<td>Branches and depth</td>
+<td>Complex; depends on the scorer</td>
+</tr>
+<tr class="odd">
+<td>Budget forcing</td>
+<td>No</td>
+<td>Minimum thinking length</td>
+<td>Longer is not always better</td>
+</tr>
+<tr class="even">
+<td>Self-refinement</td>
+<td>Best with an outside check</td>
+<td>Number of revision rounds</td>
+<td>Can undo a correct answer</td>
+</tr>
+</tbody>
+</table>
+<p>Two patterns are common. First, <strong>diminishing returns</strong>: the first extra samples or tokens usually help more than the later ones. Second, the best use of a compute budget depends on the model and the problem; spending it on a longer trace or on more samples are different choices, and neither wins everywhere.</p>
+<p>This is why later work also tries to <em>train</em> the model to use its thinking time well, which belongs on <a href="../generative/reinforcement-learning-for-reasoning.html">Reinforcement learning for reasoning</a>, and why length costs appear in recent recipes, on <a href="../generative/rl-at-scale.html#tokens-have-a-price">RL at scale</a>. A smaller distilled student can also be a cheaper way to get some of the same behaviour; see <a href="../generative/what-is-distillation.html">What is distillation?</a>.</p>
 </section>
-<section id="planned-diagrams" class="level1">
-<h1>Planned diagrams</h1>
-<ul>
-<li>Own light and dark: one chain-of-thought path beside a bundle of sampled paths that meet in a vote.</li>
-<li>Own light and dark: a small self-refinement loop (attempt → critique or check → revised attempt).</li>
-<li>Optional: a sketch of “more compute, higher accuracy” that stays honest about diminishing returns.</li>
-</ul>
-</section>
-<section id="planned-references" class="level1">
-<h1>Planned references</h1>
-<ul>
-<li>Sebastian Raschka, <em>Build a Reasoning Model (From Scratch)</em>, Manning, chapters 4 and 5.</li>
-<li>Jason Wei et al., <em>Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</em>, 2022.</li>
-<li>Xuezhi Wang et al., <em>Self-Consistency Improves Chain of Thought Reasoning in Language Models</em>, 2023.</li>
-<li>OpenAI, <em>Learning to Reason with LLMs</em> (o1), 2024, as the public example of spending more at test time.</li>
-</ul>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Is inference-time scaling the same as making inference faster?</strong> No.&nbsp;Faster inference, such as speculative decoding or a better KV cache, tries to produce the same tokens sooner. Inference-time scaling spends <em>more</em> tokens to get a better answer.</p>
+<p><strong>Is self-consistency the same as best-of-N?</strong> They both sample several attempts. Self-consistency picks by majority vote and needs no scorer. Best-of-N picks with a scorer, such as a reward model.</p>
+<p><strong>Does voting work for open-ended answers?</strong> It is harder. Voting needs answers that can be compared for equality. For free text, a scorer or a judge is usually needed instead.</p>
+<p><strong>Why not always use the largest budget?</strong> Because of cost, latency and diminishing returns. For easy questions, a large budget mostly adds tokens.</p>
+<p><strong>Where is this used during training?</strong> Sampling many attempts is also part of RL for reasoning: the group of attempts in GRPO is a set of samples for the same problem. See <a href="../generative/reinforcement-learning-for-reasoning.html">Reinforcement learning for reasoning</a>.</p>
 </section>
 <section id="see-also" class="level1">
 <h1>See also</h1>
 <ul>
-<li><a href="../generative/what-is-a-reasoning-model.html">What is a reasoning model?</a> (draft)</li>
-<li><a href="../generative/evaluating-reasoning.html">Evaluating reasoning</a> (draft)</li>
-<li><a href="../generative/reinforcement-learning-for-reasoning.html">Reinforcement learning for reasoning</a> (draft)</li>
+<li><a href="../generative/what-is-a-reasoning-model.html">What is a reasoning model?</a></li>
+<li><a href="../generative/evaluating-reasoning.html">Evaluating reasoning</a></li>
+<li><a href="../generative/reinforcement-learning-for-reasoning.html">Reinforcement learning for reasoning</a></li>
+<li><a href="../generative/evolution-of-reasoning-models.html">Evolution of reasoning models</a></li>
 <li><a href="../generative/language-model-inference.html">Language model inference</a></li>
+</ul>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Sebastian Raschka, <em>Build a Reasoning Model (From Scratch)</em>, Manning, chapters 4 and 5. <a href="https://mng.bz/lZ5B" class="external" target="_blank">Publisher</a>. Code: <a href="https://github.com/rasbt/reasoning-from-scratch" class="external" target="_blank">rasbt/reasoning-from-scratch</a> (Apache 2.0).</li>
+<li>[2] Jason Wei and colleagues, <em>Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</em>, 2022. <a href="https://arxiv.org/abs/2201.11903" class="external" target="_blank">https://arxiv.org/abs/2201.11903</a>.</li>
+<li>[3] Xuezhi Wang and colleagues, <em>Self-Consistency Improves Chain of Thought Reasoning in Language Models</em>, 2022. <a href="https://arxiv.org/abs/2203.11171" class="external" target="_blank">https://arxiv.org/abs/2203.11171</a>.</li>
+<li>[4] Hunter Lightman and colleagues, <em>Let’s Verify Step by Step</em>, 2023. <a href="https://arxiv.org/abs/2305.20050" class="external" target="_blank">https://arxiv.org/abs/2305.20050</a>.</li>
+<li>[5] Niklas Muennighoff and colleagues, <em>s1: Simple test-time scaling</em>, 2025. <a href="https://arxiv.org/abs/2501.19393" class="external" target="_blank">https://arxiv.org/abs/2501.19393</a>.</li>
+<li>[6] Aman Madaan and colleagues, <em>Self-Refine: Iterative Refinement with Self-Feedback</em>, 2023. <a href="https://arxiv.org/abs/2303.17651" class="external" target="_blank">https://arxiv.org/abs/2303.17651</a>.</li>
+<li>[7] Charlie Snell and colleagues, <em>Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters</em>, 2024. <a href="https://arxiv.org/abs/2408.03314" class="external" target="_blank">https://arxiv.org/abs/2408.03314</a>.</li>
+<li>[8] OpenAI, <em>Learning to Reason with LLMs</em>, 2024. <a href="https://openai.com/index/learning-to-reason-with-llms/" class="external" target="_blank">https://openai.com/index/learning-to-reason-with-llms/</a>.</li>
 </ul>
 
 
@@ -2547,6 +2776,38 @@ window.document.addEventListener("DOMContentLoaded", function (event) {
     </div>
   </div>
 </footer>
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
 
 
 
