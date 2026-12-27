@@ -1,6 +1,7 @@
 ---
 title: "Fine-tuning and alignment"
-subtitle: "Draft"
+subtitle: "Supervised fine-tuning, LoRA, RLHF and DPO"
+description: "Fine-tuning and alignment: how supervised fine-tuning, LoRA and QLoRA, RLHF and DPO turn a pretrained language model into an assistant that follows instructions."
 format:
   html:
     fontsize: "1.0em"
@@ -12,52 +13,134 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
-
 # After the model has already read the internet
 
-Pretraining teaches a model the next token on a huge mix of text. That is only a starting point. **Fine-tuning** points the same model at a narrower job; **alignment**, in the narrow sense used here, is the later work that makes it follow instructions and stay closer to what people asked for. This page will walk through the common recipes — supervised fine-tuning, LoRA, RLHF and DPO — without turning into a safety encyclopaedia.
+Pretraining teaches a model the next token on a huge mix of text. That is only a starting point. A pretrained model knows a great deal, but it was trained to *continue* text, not to help. Ask it "What is the capital of France?" and a likely continuation is a list of more quiz questions.
 
-The training *map* (pretraining, midtraining, post-training) stays on [Language model training](language-model-training.qmd). This article is the closer look at the post-training column of that map.
+**Fine-tuning** keeps training the same model on a smaller, more focused set of examples, so that it points at a narrower job. **Alignment**, in the narrow sense used on this page, is the later work that makes the model follow instructions and stay closer to what people asked for. The recipes are few and they build on each other: supervised fine-tuning, parameter-efficient methods such as LoRA, and preference learning with RLHF or DPO.
+
+The training *map* (pretraining, midtraining, post-training) stays on [Language model training](language-model-training.qmd). This article is the closer look at the post-training column of that map. The story of how these recipes grew into verifiers, agents and merged specialists is [Evolution of post-training](evolution-of-post-training.qmd).
+
+::: {.light-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe](/images/generative/reasoning/ft-pipeline-light.webp){#fig-ft-pipeline fig-alt="Four boxes in a row: pretrained model, next-token prediction on a huge text mix; supervised fine-tuning, imitate written good answers; preference learning, RLHF with a reward model or DPO directly; assistant, follows the request, helpful and careful. Below the arrows: demonstrations are a request and a good reply, and comparisons say answer A is better than answer B." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe](/images/generative/reasoning/ft-pipeline-dark.webp){#fig-ft-pipeline-dark fig-alt="The same four-box pipeline on a dark background: pretrained model, supervised fine-tuning, preference learning, assistant." .lightbox width="100%" fig-align="center"}
+:::
 
 # Supervised fine-tuning
 
-- Instruction fine-tuning: a request, a good response, and ordinary next-token loss on the response.
-- Planned: one plain example of an instruction pair, and a note that the quality of the examples matters more than a fancy name for the stage.
-- How this relates to midtraining: still the same loss, but now the data looks like the product.
+**Supervised fine-tuning** (SFT), also called instruction tuning, is the simplest step. We collect pairs: a request, and a good response written by a person or by a stronger model. Then we keep training with the ordinary next-token loss, but we usually count the loss only on the response, not on the request.
+
+::: {.callout-tip}
+# Everyday example
+
+A new colleague has read every manual in the building. On the first day you do not teach them the manuals again. You show them a dozen answered emails: "a customer asks this, and a good reply looks like that". After a while they answer in the same shape. That is SFT.
+:::
+
+One training example might look like this:
+
+| Part | Text | Counted in the loss? |
+| --- | --- | --- |
+| Request | "Summarise this paragraph in one sentence: …" | No |
+| Response | "The paragraph argues that …" | Yes |
+
+The quality of the examples matters more than the name of the stage. A few thousand careful, varied examples often beat a much larger pile of sloppy ones. The model learns the *format* of helping: answer the question, follow the chat template, stop when done. It also picks up style, tone and length from whatever the writers did.
+
+SFT uses the same loss as pretraining and midtraining. What changes is the data: it now looks like the product, requests and replies, instead of raw documents. Large instruction collections such as Flan [4] showed that training on many tasks written as instructions helps the model follow new instructions it never saw.
+
+**The limit:** someone has to write every good answer. That is slow, and it is capped by the writer's skill. For many requests there is no single right answer to copy, only better and worse ones.
 
 # Parameter-efficient methods (LoRA)
 
-- Full fine-tuning rewrites every weight. LoRA and friends freeze most of the model and train a small adapter.
-- Why people use it: one base model, many cheap specialisations; less memory; less risk of wiping general skill.
-- Planned: a small diagram of a frozen weight matrix with a low-rank update beside it, in light and dark. No need to derive every variant (QLoRA, DoRA) in the first pass.
+Full fine-tuning updates every weight in the model. For a large model that is expensive: you need memory for the weights, their gradients and the optimiser state, and you end up with a full copy of the model for every specialisation.
+
+**LoRA** (Low-Rank Adaptation) [3] takes a different route. It freezes the pretrained weights and adds a small trainable update beside them. For a weight matrix $W$, the update is written as a product of two thin matrices, $B$ and $A$:
+
+$$
+h = Wx + \Delta W x = Wx + \frac{\alpha}{r} BAx
+$$
+
+Here $r$ is the **rank**, a small number compared with the size of $W$, and $\alpha$ is a scaling factor. $A$ is initialised at random and $B$ at zero, so at the start $\Delta W = 0$ and the model behaves exactly like the base model.
+
+::: {.light-only}
+![LoRA: the pretrained matrix W stays frozen, and a low-rank adapter B A is trained beside it. Image: Albert Profe](/images/generative/reasoning/ft-lora-light.webp){#fig-ft-lora fig-alt="Diagram of LoRA. The input x splits into two paths. The top path goes through the frozen pretrained matrix W. The bottom path goes through the adapter matrices A, a scaling by alpha over r, and B. The two paths meet at a plus sign that gives the output h. Only A and B are trained." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![LoRA: the pretrained matrix W stays frozen, and a low-rank adapter B A is trained beside it. Image: Albert Profe](/images/generative/reasoning/ft-lora-dark.webp){#fig-ft-lora-dark fig-alt="The same LoRA diagram on a dark background: a frozen matrix W on the top path and the trainable adapter A, scaling and B on the bottom path, joined at a plus sign." .lightbox width="100%" fig-align="center"}
+:::
+
+Why count parameters? A $d \times k$ matrix has $d\,k$ weights. The adapter has $r(d + k)$. For a square matrix of size 4096 and rank 8, that is about 16.8 million weights against about 65 thousand: roughly 250 times fewer.
+
+Why people use it:
+
+- **One base model, many adapters.** Each specialisation is a small file that can be loaded, swapped or shared.
+- **Less memory.** Gradients and optimiser state are kept only for the adapter.
+- **Less drift.** Because most weights do not move, the model tends to keep more of its general skill.
+
+Two common relatives: **QLoRA** [5] keeps the frozen base in 4-bit precision and trains the LoRA adapter on top, which lowers memory further. **DoRA** splits the update into a magnitude and a direction, and learns them separately. You do not need them to understand the idea: freeze the big matrix, train a small low-rank change.
 
 # Preference methods: RLHF and DPO
 
-- RLHF, in the InstructGPT picture: demonstrations, a reward model from comparisons, then a policy update (often PPO). The lecture figure already lives on [Language model training](language-model-training.qmd); this page can point at it.
-- DPO: a later recipe that learns from preferences without a separate reward model and RL loop. Planned: one paragraph on *why that looked attractive*, not a paper-by-paper bake-off.
-- Cracks that already appear on the training page (annotators disagree, sycophancy, reward hacking) belong here as a short warning, with a pointer rather than a second copy.
+## RLHF: learn from comparisons
+
+It is easier to *compare* two answers than to write a perfect one. **Reinforcement learning from human feedback** (RLHF), in the InstructGPT picture [1], uses that fact in three steps:
+
+1. **Supervised fine-tuning** on demonstrations, as above.
+2. **A reward model.** People compare pairs of answers to the same request. A second model is trained to give a higher score to the answer people preferred.
+3. **A policy update.** The language model is improved with reinforcement learning, often PPO [7], so that its answers get higher scores from the reward model. A penalty keeps it from drifting too far from the SFT model.
+
+The lecture figure of this three-step recipe is on [Language model training](language-model-training.qmd#post-training).
+
+## DPO: preferences, without the reward model
+
+**Direct Preference Optimization** (DPO) [2] showed that the same preference pairs can be learned with a simple loss, without training a separate reward model and without an RL loop. In outline, the loss raises the probability of the preferred answer and lowers the probability of the rejected one, measured relative to a frozen reference model:
+
+$$
+\mathcal{L}_{\text{DPO}} = -\log \sigma\!\left(\beta \log\frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log\frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right)
+$$
+
+where $y_w$ is the preferred ("winning") answer, $y_l$ the rejected one, and $\beta$ controls how far the model may move from the reference.
+
+Why that looked attractive: fewer moving parts, no reward model to train and serve, and a stable supervised-style training loop. That is why DPO and its variants became common in open models. It is not a free win: the preference data still has to be good, and results depend on the data and the settings.
+
+## Where preferences fall short
+
+Preference training has well-known cracks, listed on the training page. Annotators are unreliable and people disagree. The model can learn to please rather than to be right: longer answers, flattery, a confident tone. A learned reward can be gamed, which is called **reward hacking**. And for maths, code or other checkable work, taste is the wrong signal: either the answer is correct or it is not. That is where a verifier takes over, on [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd).
 
 # What "alignment" means on this wiki
 
-- Here it means: make the model more helpful and more willing to follow a request, using the recipes above.
-- It does not mean a full treatment of safety, misuse, or policy. A later short page can sit next to this one if Albert wants it; it is not a new chapter.
+Here, alignment means: make the model more helpful and more willing to follow a request, using the recipes above. SFT teaches the shape of a good answer; preference learning teaches which of two answers people would rather have.
 
-# Planned diagrams
+It does not mean a full treatment of safety, misuse or policy. Some of that work, such as training a model to reason about written rules, is touched on in [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd#deliberative-alignment-reason-about-the-rules).
 
-- Light and dark: a three-stage strip (SFT, then preference data, then a policy update), and a LoRA "small adapter on a frozen base" picture.
-- Reuse, with credit, the InstructGPT figure already on the training page rather than redrawing it.
+# In one table
 
-# Planned references
+| Recipe | Training signal | What it needs | Main limit |
+| --- | --- | --- | --- |
+| Supervised fine-tuning | Written good responses | Request–response pairs | Slow to write, capped at the writer |
+| LoRA / QLoRA | Same loss as the step it serves | A frozen base and a small adapter | An adapter is not always equal to full fine-tuning |
+| RLHF | Human comparisons, through a reward model | Comparisons, a reward model, an RL loop | Reward model can be gamed; heavy machinery |
+| DPO | Human comparisons, directly | Preference pairs and a reference model | Still learns from taste |
 
-- [Language model training](language-model-training.qmd) — the map this page zooms into.
-- Ouyang et al., 2022 (InstructGPT / RLHF); Rafailov et al., 2023 (DPO); Hu et al., 2021 (LoRA); Chung et al., 2022 (Flan).
-- For verifiable rewards and GRPO, point to [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd) (draft) instead of repeating that story here.
+# FAQ
+
+**Is fine-tuning the same as post-training?**
+Fine-tuning is one tool inside post-training. Post-training is the whole stage after pretraining and midtraining, and it includes SFT, preference learning, RL and distillation.
+
+**Does preference learning replace SFT?**
+No. SFT usually comes first. It teaches the format of a helpful answer, so that preference learning starts from sensible replies.
+
+**Is LoRA only for SFT?**
+No. LoRA is a way of updating weights, not a training objective. It can be used for SFT, for DPO, and in some RL setups.
+
+**Is DPO reinforcement learning?**
+Not in the usual sense. It learns from preference data with a classification-style loss, without sampling from the model during training and without a reward model.
+
+**Where does alignment for reasoning models fit?**
+Reasoning models are often trained with verifiable rewards rather than preferences, because their answers can be checked. See [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd).
 
 ::: {.callout-note}
 # Next: post-training
@@ -68,6 +151,17 @@ What came after these recipes — verifiers, agentic tasks, RL at scale and merg
 # See also
 
 - [Language model training](language-model-training.qmd)
+- [Evolution of post-training](evolution-of-post-training.qmd)
 - [Language model inference](language-model-inference.qmd)
 - [Reinforcement learning for reasoning](reinforcement-learning-for-reasoning.qmd)
 - [What is distillation?](what-is-distillation.qmd)
+
+# References
+
+- [1] Long Ouyang and colleagues, *Training language models to follow instructions with human feedback*, 2022 (InstructGPT). [https://arxiv.org/abs/2203.02155](https://arxiv.org/abs/2203.02155){.external target="_blank"}.
+- [2] Rafael Rafailov and colleagues, *Direct Preference Optimization: Your Language Model is Secretly a Reward Model*, 2023. [https://arxiv.org/abs/2305.18290](https://arxiv.org/abs/2305.18290){.external target="_blank"}.
+- [3] Edward J. Hu and colleagues, *LoRA: Low-Rank Adaptation of Large Language Models*, 2021. [https://arxiv.org/abs/2106.09685](https://arxiv.org/abs/2106.09685){.external target="_blank"}.
+- [4] Hyung Won Chung and colleagues, *Scaling Instruction-Finetuned Language Models*, 2022 (Flan). [https://arxiv.org/abs/2210.11416](https://arxiv.org/abs/2210.11416){.external target="_blank"}.
+- [5] Tim Dettmers and colleagues, *QLoRA: Efficient Finetuning of Quantized LLMs*, 2023. [https://arxiv.org/abs/2305.14314](https://arxiv.org/abs/2305.14314){.external target="_blank"}.
+- [6] Shih-Yang Liu and colleagues, *DoRA: Weight-Decomposed Low-Rank Adaptation*, 2024. [https://arxiv.org/abs/2402.09353](https://arxiv.org/abs/2402.09353){.external target="_blank"}.
+- [7] John Schulman and colleagues, *Proximal Policy Optimization Algorithms*, 2017. [https://arxiv.org/abs/1707.06347](https://arxiv.org/abs/1707.06347){.external target="_blank"}.

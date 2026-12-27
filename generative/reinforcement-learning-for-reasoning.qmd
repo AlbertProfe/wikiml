@@ -1,6 +1,7 @@
 ---
 title: "Reinforcement learning for reasoning"
-subtitle: "Draft"
+subtitle: "Learning from a verifier, with GRPO and the DeepSeek-R1 story"
+description: "Reinforcement learning for reasoning: RLVR, GRPO and DAPO, how a verifier turns a checkable answer into a training signal, and what DeepSeek-R1 showed."
 format:
   html:
     fontsize: "1.0em"
@@ -12,46 +13,116 @@ format:
     toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
-
 # Learning from a tick, not only from a teacher
 
-Distillation copies a teacher's written solution. Reinforcement learning with a **verifiable reward** (RLVR) does something different: the model tries, a checker says whether the final answer is right, and that tick or cross becomes the training signal. This page will explain that idea, and the GRPO-style updates used in Raschka's chapters 6 and 7, in Albert's classroom voice. The large DeepSeek-R1 training story belongs here; the later step where a big model teaches a small one already lives in [What is distillation?](what-is-distillation.qmd).
+Distillation copies a teacher's written solution. Reinforcement learning with a **verifiable reward** (RLVR) does something different: the model tries, a checker says whether the final answer is right, and that tick or cross becomes the training signal. This page explains that idea, and the GRPO-style updates used in Raschka's chapters 6 and 7 [1], in a classroom voice. The large DeepSeek-R1 training story belongs here; the later step where a big model teaches a small one already lives in [What is distillation?](what-is-distillation.qmd).
+
+The basic vocabulary of reinforcement learning — states, actions, rewards and returns — is introduced with small grid worlds in [Markov Decision Processes](/algorithms/algo-markov-decision-processes.qmd). For a language model, the "state" is the text so far, an "action" is the next token, and the reward usually arrives only at the end.
 
 # A verifier as the marking scheme
 
-- Everyday analogy: a student who practises past papers and is told only whether the boxed answer is correct. They must invent the working; nobody hands them a model solution.
-- That is why this page depends on [Evaluating reasoning](evaluating-reasoning.qmd): without a checker, there is no reward.
+::: {.callout-tip}
+# Everyday example
+
+A student who practises past papers and is told only whether the boxed answer is correct. Nobody hands them a model solution. To get more ticks, they must invent the working, check it, and try again when it fails.
+:::
+
+The **verifier** is the marking scheme. For maths it extracts the final answer and compares it with the known answer; for code it runs unit tests; for a proof it can be a proof checker. How such a checker is built is on [Evaluating reasoning](evaluating-reasoning.qmd). Without a checker, there is no reward.
+
+Because the reward depends only on the result, the model is free to find its own way of getting there. That is the key difference from supervised fine-tuning, which rewards copying a given solution.
 
 # From a reward to an update: GRPO in outline
 
-- The model writes several attempts at the same problem (a group). The ones the verifier likes are reinforced; the others are not. GRPO (Group Relative Policy Optimisation) is a way of doing that comparison without a separate critic network.
-- Raschka's chapters 6 and 7 are the place we will walk through the loop in code later; the draft only fixes the idea and the vocabulary (policy, reward, group, clip, a KL term toward a reference model).
+A reward for one answer does not yet say how to change the model. **Group Relative Policy Optimization** (GRPO), introduced in DeepSeekMath [3], turns rewards into an update by comparison within a group:
+
+1. Take one problem and sample a **group** of attempts from the current model.
+2. Let the verifier score each attempt, for example 1 for correct and 0 for wrong.
+3. Compute each attempt's **advantage**: how far its reward is above or below the group average, often divided by the spread of the group.
+4. Update the model so that tokens in attempts with positive advantage become more likely, and tokens in attempts with negative advantage become less likely.
+
+::: {.light-only}
+![GRPO in outline: a group of attempts at one problem, marked by a verifier, each compared with the group average. Image: Albert Profe](/images/generative/reasoning/rl-group-light.webp){#fig-rl-group fig-alt="A problem leads to a group of four attempts. A verifier marks attempts 1 and 3 correct with reward 1, and attempts 2 and 4 wrong with reward 0. The advantages are plus 0.5 for the correct attempts and minus 0.5 for the wrong ones, and all feed an update of the model. The group mean reward is 0.5." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![GRPO in outline: a group of attempts at one problem, marked by a verifier, each compared with the group average. Image: Albert Profe](/images/generative/reasoning/rl-group-dark.webp){#fig-rl-group-dark fig-alt="The same GRPO diagram on a dark background: one problem, four attempts, a verifier marking each one, advantages relative to the group, and an update of the model." .lightbox width="100%" fig-align="center"}
+:::
+
+In symbols, for a group of $G$ attempts with rewards $r_1, \dots, r_G$:
+
+$$
+A_i = \frac{r_i - \operatorname{mean}(r_1, \dots, r_G)}{\operatorname{std}(r_1, \dots, r_G)}
+$$
+
+The same advantage $A_i$ is given to every token of attempt $i$. PPO [5] usually learns a separate **critic** network to estimate how good a state is; GRPO uses the group average instead, which saves memory and simplifies the loop.
+
+Two more pieces keep the update steady:
+
+- **Clipping.** The update limits how much the probability of a token may change in one step, as in PPO, so a single batch cannot move the model too far.
+- **A KL term.** A penalty keeps the new model close to a reference model, often the model before RL, so it does not drift into strange text while chasing rewards. Some later recipes drop or change this term.
+
+If every attempt in a group gets the same reward, all advantages are zero and the group teaches nothing. That is one reason task difficulty matters: problems that are always solved, or never solved, give no signal.
+
+A toy version of this calculation, on small groups of rollouts, runs in the browser in [Lab#LL02-1: Group advantage and length cost](ll02-1-group-advantage-and-length-cost.qmd).
 
 # What DeepSeek-R1 showed, at a high level
 
-- A large model can be trained to reason with this kind of verifiable reward, and then used as a teacher for smaller models. Keep the training story here, and point to the distillation article for the student side.
-- Be honest about scope: maths and code have checkers; many open-ended tasks do not.
+The DeepSeek-R1 report [2] described two related results.
 
-# What this page will not do
+- **R1-Zero.** A large base model was trained with RLVR and GRPO directly, without supervised fine-tuning first. As training went on, the model wrote longer traces and began to check and revisit its steps. The report also noted traces that were hard to read and mixed languages.
+- **R1.** To fix readability, R1 started with a small **cold-start** set of carefully written long traces, then alternated RL and further training stages, including rejection sampling: keeping good traces from the model and training on them with SFT.
 
-- It will not run GRPO in the browser, and it will not retell chapter 8. A later lab, if Albert wants one, can sit under Labs the way Lab#LL01-1 does.
+::: {.light-only}
+![A DeepSeek-R1-style recipe in two halves: RLVR grows a large reasoner, then distillation trains smaller students. Image: Albert Profe](/images/generative/reasoning/rl-pipeline-light.webp){#fig-rl-pipeline fig-alt="Flow from a base model, pretrained and not yet a careful reasoner, to RLVR with GRPO, which rewards checkable answers so that long traces emerge, then to a large reasoner such as DeepSeek-R1 with 671B parameters, then by distillation to small students trained on the teacher's traces. The first part is marked as this page, and the distillation step points to What is distillation." .lightbox width="100%" fig-align="center"}
+:::
 
-# Planned diagrams
+::: {.dark-only}
+![A DeepSeek-R1-style recipe in two halves: RLVR grows a large reasoner, then distillation trains smaller students. Image: Albert Profe](/images/generative/reasoning/rl-pipeline-dark.webp){#fig-rl-pipeline-dark fig-alt="The same DeepSeek-R1-style recipe on a dark background: base model, RLVR with GRPO, large reasoner, and small students trained by distillation." .lightbox width="100%" fig-align="center"}
+:::
 
-- Own light and dark: several attempts at one problem, a verifier marking each final answer, and a group update that strengthens the better traces.
-- Own light and dark: a two-step map of the R1-style pipeline — RLVR on the large model, then an arrow off-page to distillation for the smaller ones.
+The report also distilled the large model into smaller ones, and found that for those small models distillation worked better than RL alone [2]. That student side is told on [What is distillation?](what-is-distillation.qmd).
 
-# Planned references
+Be honest about scope: maths and code have checkers; many open-ended tasks do not. For those, a reward model or a judge can stand in, but a learned judge can be fooled, as preference rewards can. See [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd).
 
-- Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapters 6 and 7, and the GRPO scripts in [rasbt/reasoning-from-scratch](https://github.com/rasbt/reasoning-from-scratch){.external target="_blank"} (Apache 2.0).
-- DeepSeek-AI, *DeepSeek-R1*, 2025, [arXiv:2501.12948](https://arxiv.org/abs/2501.12948){.external target="_blank"}.
-- Zhihong Shao et al., *DeepSeekMath* / GRPO, 2024, [arXiv:2402.03300](https://arxiv.org/abs/2402.03300){.external target="_blank"}.
+# Refinements and costs
+
+Later work adjusted the GRPO recipe. **DAPO** [4] describes four changes: a higher clipping range for raising probabilities, to keep exploration; dropping groups where all attempts are right or all are wrong; a loss averaged over tokens rather than over attempts; and a softer penalty for answers cut off at the length limit.
+
+A model rewarded only for being right also learns to write very long answers. Recent recipes add a cost for length, often tied to a reasoning-effort setting. How the same loop runs on thousands of GPUs, with stale samples and a length cost, is [RL at scale](rl-at-scale.qmd).
+
+# What this page does not do
+
+It does not run GRPO in the browser. The small, runnable calculations are in [Lab#LL02-1: Group advantage and length cost](ll02-1-group-advantage-and-length-cost.qmd), and the distillation walk-through is [Lab#LL01-1: Distilling a reasoning model](ll01-1-distilling-a-reasoning-model.qmd).
+
+# In one table
+
+| Idea | In one sentence |
+| --- | --- |
+| RLVR | Reinforcement learning where a program checks the answer and gives the reward |
+| Verifier | The checker: exact match, unit tests, a proof checker |
+| Rollout | One full attempt at a problem |
+| Group | Several rollouts for the same problem |
+| Advantage | How much better or worse a rollout is than its group average |
+| GRPO | Policy update using group-relative advantages, without a critic network |
+| KL term | A penalty that keeps the model close to a reference model |
+| DAPO | A set of changes to GRPO for long RL runs |
+
+# FAQ
+
+**Is RLVR the same as RLHF?**
+Both use reinforcement learning to update a language model. RLHF uses a reward model trained on human preferences. RLVR uses a checker with a known correct answer, where one exists.
+
+**Why compare within a group?**
+The group average is a baseline for that problem. A correct answer to a hard problem, where most attempts fail, stands out more than a correct answer to an easy one.
+
+**Does RLVR teach the model new knowledge?**
+It mainly teaches the model to use what it already knows: to plan, check and retry. If the base model never produces a correct attempt, there is little signal to learn from.
+
+**Why do reasoning traces get longer during RL?**
+Longer traces give more room to check and retry, and if only correctness is rewarded, extra tokens cost the model nothing. Length costs are one answer; see [RL at scale](rl-at-scale.qmd#tokens-have-a-price).
+
+**Is SFT still needed?**
+Often yes. R1 used cold-start traces for readability, and distilled students are trained with SFT on teacher traces. See [Fine-tuning and alignment](fine-tuning-and-alignment.qmd).
 
 ::: {.callout-note}
 # Next: post-training
@@ -62,7 +133,17 @@ How the same loop runs on thousands of GPUs, with a length cost and an effort se
 # See also
 
 - [Markov Decision Processes](/algorithms/algo-markov-decision-processes.qmd) — states, actions, chance, and value iteration
-- [Evaluating reasoning](evaluating-reasoning.qmd) (draft)
+- [Evaluating reasoning](evaluating-reasoning.qmd)
 - [What is distillation?](what-is-distillation.qmd)
 - [Lab#LL01-1: Distilling a reasoning model](ll01-1-distilling-a-reasoning-model.qmd)
-- [Inference-time scaling](inference-time-scaling.qmd) (draft)
+- [Lab#LL02-1: Group advantage and length cost](ll02-1-group-advantage-and-length-cost.qmd)
+- [Inference-time scaling](inference-time-scaling.qmd)
+- [Evolution of reasoning models](evolution-of-reasoning-models.qmd)
+
+# References
+
+- [1] Sebastian Raschka, *Build a Reasoning Model (From Scratch)*, Manning, chapters 6 and 7. [Publisher](https://mng.bz/lZ5B){.external target="_blank"}. Code and GRPO scripts: [rasbt/reasoning-from-scratch](https://github.com/rasbt/reasoning-from-scratch){.external target="_blank"} (Apache 2.0).
+- [2] DeepSeek-AI, *DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning*, 2025. [https://arxiv.org/abs/2501.12948](https://arxiv.org/abs/2501.12948){.external target="_blank"}.
+- [3] Zhihong Shao and colleagues, *DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models*, 2024 (GRPO). [https://arxiv.org/abs/2402.03300](https://arxiv.org/abs/2402.03300){.external target="_blank"}.
+- [4] Qiying Yu and colleagues, *DAPO: An Open-Source LLM Reinforcement Learning System at Scale*, 2025. [https://arxiv.org/abs/2503.14476](https://arxiv.org/abs/2503.14476){.external target="_blank"}.
+- [5] John Schulman and colleagues, *Proximal Policy Optimization Algorithms*, 2017. [https://arxiv.org/abs/1707.06347](https://arxiv.org/abs/1707.06347){.external target="_blank"}.
