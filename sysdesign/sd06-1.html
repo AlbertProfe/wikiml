@@ -6,6 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
+<meta name="description" content="A browser lab that designs a fraud-score prediction service end to end: capacity and a latency budget, a feature cache, dynamic batching, a circuit breaker with a fallback under a load spike, and a shadow and canary rollout of a new model.">
 
 <title>Lab#SD06-1: Design an ML prediction service end to end – Wiki-ML</title>
 <style>
@@ -43,6 +44,11 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
+<script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -70,6 +76,8 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
 
 <link rel="stylesheet" href="../styles.css">
@@ -548,15 +556,63 @@ ul.task-list li input[type="checkbox"] {
     <a class="dropdown-item" href="../evaluation/evaluation-index.html">
  <span class="dropdown-text">Model evaluation</span></a>
   </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Classic metrics and validation</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/classification-metrics.html">
+ <span class="dropdown-text">Classification metrics and the confusion matrix</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/roc-pr-and-thresholds.html">
+ <span class="dropdown-text">ROC, PR curves and choosing a threshold</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/regression-metrics.html">
+ <span class="dropdown-text">Regression metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/cross-validation-and-tuning.html">
+ <span class="dropdown-text">Cross-validation and hyperparameter tuning</span></a>
+  </li>  
         <li>
     <a class="dropdown-item" href="../evaluation/online-and-offline-evaluation.html">
  <span class="dropdown-text">Online and offline evaluation</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li class="dropdown-header">Evaluating LLMs and generative models</li>
+        <li>
+    <a class="dropdown-item" href="../evaluation/benchmarks-and-leaderboards.html">
+ <span class="dropdown-text">Benchmarks and leaderboards</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/text-metrics.html">
+ <span class="dropdown-text">Text metrics</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/llm-as-a-judge.html">
+ <span class="dropdown-text">LLM-as-a-judge and human evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/rag-evaluation.html">
+ <span class="dropdown-text">RAG evaluation</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/evolution-of-ml-evaluation.html">
+ <span class="dropdown-text">The evolution of ML evaluation</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Labs</li>
         <li>
     <a class="dropdown-item" href="../evaluation/labs.html">
  <span class="dropdown-text">Model evaluation: Labs</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev01-1.html">
+ <span class="dropdown-text">Lab#EV01-1: Evaluate an imbalanced classifier</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../evaluation/ev02-1.html">
+ <span class="dropdown-text">Lab#EV02-1: A tiny eval set for two prompts</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">Resources</li>
@@ -753,6 +809,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../generative/transformer-by-hand-2.html">
  <span class="dropdown-text">Transformer by hand II</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../generative/transformer-playground.html">
+ <span class="dropdown-text">Transformer playground</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../generative/generative-transformer.html">
@@ -2002,9 +2062,23 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#goal" id="toc-goal" class="nav-link active" data-scroll-target="#goal">Goal</a></li>
-  <li><a href="#steps" id="toc-steps" class="nav-link" data-scroll-target="#steps">Steps</a></li>
-  <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also">See also</a></li>
+  <li><a href="#the-thinking-first" id="toc-the-thinking-first" class="nav-link active" data-scroll-target="#the-thinking-first"><span class="header-section-number">1</span> The thinking first</a>
+  <ul>
+  <li><a href="#what-does-a-prediction-service-have-to-do" id="toc-what-does-a-prediction-service-have-to-do" class="nav-link" data-scroll-target="#what-does-a-prediction-service-have-to-do"><span class="header-section-number">1.1</span> What does a prediction service have to do?</a></li>
+  <li><a href="#the-five-stages" id="toc-the-five-stages" class="nav-link" data-scroll-target="#the-five-stages"><span class="header-section-number">1.2</span> The five stages</a></li>
+  </ul></li>
+  <li><a href="#step-1-capacity-and-a-latency-budget" id="toc-step-1-capacity-and-a-latency-budget" class="nav-link" data-scroll-target="#step-1-capacity-and-a-latency-budget"><span class="header-section-number">2</span> Step 1: capacity and a latency budget</a></li>
+  <li><a href="#step-2-a-cache-in-front-of-the-feature-store" id="toc-step-2-a-cache-in-front-of-the-feature-store" class="nav-link" data-scroll-target="#step-2-a-cache-in-front-of-the-feature-store"><span class="header-section-number">3</span> Step 2: a cache in front of the feature store</a></li>
+  <li><a href="#step-3-dynamic-batching-on-the-model" id="toc-step-3-dynamic-batching-on-the-model" class="nav-link" data-scroll-target="#step-3-dynamic-batching-on-the-model"><span class="header-section-number">4</span> Step 3: dynamic batching on the model</a></li>
+  <li><a href="#step-4-a-circuit-breaker-and-a-fallback" id="toc-step-4-a-circuit-breaker-and-a-fallback" class="nav-link" data-scroll-target="#step-4-a-circuit-breaker-and-a-fallback"><span class="header-section-number">5</span> Step 4: a circuit breaker and a fallback</a></li>
+  <li><a href="#step-5-shadow-traffic-then-a-canary" id="toc-step-5-shadow-traffic-then-a-canary" class="nav-link" data-scroll-target="#step-5-shadow-traffic-then-a-canary"><span class="header-section-number">6</span> Step 5: shadow traffic, then a canary</a></li>
+  <li><a href="#reading-the-results" id="toc-reading-the-results" class="nav-link" data-scroll-target="#reading-the-results"><span class="header-section-number">7</span> Reading the results</a></li>
+  <li><a href="#try-it-yourself" id="toc-try-it-yourself" class="nav-link" data-scroll-target="#try-it-yourself"><span class="header-section-number">8</span> Try it yourself</a></li>
+  <li><a href="#what-this-toy-leaves-out" id="toc-what-this-toy-leaves-out" class="nav-link" data-scroll-target="#what-this-toy-leaves-out"><span class="header-section-number">9</span> What this toy leaves out</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary"><span class="header-section-number">10</span> Summary</a></li>
+  <li><a href="#questions-people-ask" id="toc-questions-people-ask" class="nav-link" data-scroll-target="#questions-people-ask"><span class="header-section-number">11</span> Questions people ask</a></li>
+  <li><a href="#see-also" id="toc-see-also" class="nav-link" data-scroll-target="#see-also"><span class="header-section-number">12</span> See also</a></li>
+  <li><a href="#resources" id="toc-resources" class="nav-link" data-scroll-target="#resources"><span class="header-section-number">13</span> Resources</a></li>
   </ul>
 </nav>
     </div>
@@ -2017,6 +2091,11 @@ ul.task-list li input[type="checkbox"] {
 <p class="subtitle lead">Lab</p>
 </div>
 
+<div>
+  <div class="description">
+    A browser lab that designs a fraud-score prediction service end to end: capacity and a latency budget, a feature cache, dynamic batching, a circuit breaker with a fallback under a load spike, and a shadow and canary rollout of a new model.
+  </div>
+</div>
 
 
 <div class="quarto-title-meta">
@@ -2031,44 +2110,1315 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
+<div class="labs">
+<p>📘 <strong>Lab#SD06-1: Design an ML prediction service end to end</strong></p>
+<p>The earlier system design labs each practise one building block: latency percentiles, napkin math, load balancing, caching, queues, rate limits and circuit breakers. This lab puts them together to design <strong>one whole service</strong>: a prediction API that gives the checkout of an online shop a fraud score for every order.</p>
+<p>We first think through the design, then build it in the browser, one cell per stage: capacity and a latency budget, a cache in front of the feature store, dynamic batching on the model, a circuit breaker with a fallback when the feature store is slow, and a shadow and canary rollout of a new model version.</p>
+<p>The articles that go with this lab are <a href="../sysdesign/latency-and-throughput.html">Latency and throughput</a>, <a href="../sysdesign/caching.html">Caching</a>, <a href="../sysdesign/load-balancing-for-model-serving.html">Load balancing for model serving</a> and <a href="../sysdesign/timeouts-and-retries.html">Timeouts and retries</a>. Real gateways, feature stores and model servers do not run in the browser, so the cells imitate them with plain Python and fixed random seeds: results repeat, and there is nothing to install. Each cell rebuilds what it needs, so every cell can be run on its own.</p>
+</div>
+<section id="the-thinking-first" class="level1" data-number="1">
+<h1 data-number="1"><span class="header-section-number">1</span> The thinking first</h1>
+<section id="what-does-a-prediction-service-have-to-do" class="level2" data-number="1.1">
+<h2 data-number="1.1" class="anchored" data-anchor-id="what-does-a-prediction-service-have-to-do"><span class="header-section-number">1.1</span> What does a prediction service have to do?</h2>
+<p>A prediction service answers a question in a few tens of milliseconds: <em>given this order, how likely is it to be fraud?</em> Behind that simple question there is a chain. The request passes a gateway, the service looks up features about the customer (recent orders, account age, usual country) in a <strong>feature store</strong>, the model scores the order, and the answer goes back to the checkout.</p>
+<p>Each part of the chain answers a design question:</p>
+<ol type="1">
+<li><strong>Capacity and latency budget.</strong> How many replicas does the peak need, and how many milliseconds may each part of the chain use?</li>
+<li><strong>Features.</strong> Where do the features come from, and how often can a cache answer instead of the feature store?</li>
+<li><strong>The model.</strong> Should each replica score requests one by one, or in batches?</li>
+<li><strong>Failure.</strong> What does the checkout get when the feature store is slow or down?</li>
+<li><strong>Change.</strong> How do we put a new model version into production without risking every order?</li>
+</ol>
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-Draft
+Everyday example
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>This page is a placeholder: the planned outline, not the lab yet.</p>
+<p>A restaurant kitchen at lunch time. The chef knows how many dishes the kitchen can serve per hour, and plans the staff for the busiest hour, not the average one. Ingredients that are used all the time stay on the counter instead of in the store room. When many orders arrive together, the cook prepares them together. If the fish delivery is late, the kitchen offers a simpler dish instead of making every guest wait. And a new recipe is first cooked for the staff, then offered to a few tables, before it goes on the menu.</p>
 </div>
 </div>
-<section id="goal" class="level1">
-<h1>Goal</h1>
-<p>Put capacity, cache, queue and limits together for a prediction API.</p>
-<p>This lab will run live in the browser (Pyodide), with plain Python and a fixed random seed, so results repeat and no install or key is needed.</p>
 </section>
-<section id="steps" class="level1">
-<h1>Steps</h1>
+<section id="the-five-stages" class="level2" data-number="1.2">
+<h2 data-number="1.2" class="anchored" data-anchor-id="the-five-stages"><span class="header-section-number">1.2</span> The five stages</h2>
 <ol type="1">
-<li>Estimate capacity.</li>
-<li>Add a balancer and a cache.</li>
-<li>Add a queue and rate limits, and measure latency.</li>
+<li><strong>Capacity and latency budget.</strong> Estimate the replicas for the peak, split the p99 target into a budget for each part, and read a load test with percentiles, not averages.</li>
+<li><strong>Feature cache.</strong> Put an LRU cache in front of the feature store, and see how the hit rate changes the average, the median and the tail.</li>
+<li><strong>Dynamic batching.</strong> Compare scoring one request at a time with waiting a few milliseconds to score several together, at normal load and at a busy peak.</li>
+<li><strong>Circuit breaker and fallback.</strong> Make the feature store slow during a traffic spike, and compare the service with and without a circuit breaker and a fallback score.</li>
+<li><strong>Shadow and canary.</strong> Send a copy of the traffic to a new model version without using its answers, then give it 5% of the traffic, and compare latency and quality.</li>
 </ol>
+<p>Before you run anything, predict:</p>
+<ol type="1">
+<li>One replica serves 150 predictions a second, and we plan to use at most 70% of each replica. For a peak of 600 requests a second, do we need 4, 6 or 8 replicas?</li>
+<li>A cache answers 87% of the feature lookups. Does the p99 of the lookup fall as much as the average?</li>
+<li>At 120 requests a second, one worker scores 100 requests a second one by one. What happens to the latency without batching?</li>
+<li>A canary gets 5% of 20,000 requests. Will its precision and recall be as reliable as the shadow’s, which saw all 20,000?</li>
+</ol>
+<div class="light-only">
+<div id="fig-sd06-1-service" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="A request path from left to right: Client (checkout asks for a fraud score), 1 Gateway (authentication, rate limit, latency budget), 2 Feature cache (hit: features in 1 ms, miss: read the store), 3 Model (dynamic batching on each replica), and Response (score, model version, p99 within 100 ms). Below, an arrow labelled miss goes from the feature cache to the Feature store (read on a cache miss, can be slow under load). A dashed arrow labelled store slow goes from the model to 4 Fallback (circuit breaker opens when the store is slow: a simple score, fast). A dashed arrow labelled new version goes from the response to 5 Canary (shadow first, then 5 percent of traffic goes to v2)." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-sd06-1-service-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/sysdesign/sd06-1-prediction-service-light.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Figure&nbsp;1: An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe"><img src="../images/sysdesign/sd06-1-prediction-service-light.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A request path from left to right: Client (checkout asks for a fraud score), 1 Gateway (authentication, rate limit, latency budget), 2 Feature cache (hit: features in 1 ms, miss: read the store), 3 Model (dynamic batching on each replica), and Response (score, model version, p99 within 100 ms). Below, an arrow labelled miss goes from the feature cache to the Feature store (read on a cache miss, can be slow under load). A dashed arrow labelled store slow goes from the model to 4 Fallback (circuit breaker opens when the store is slow: a simple score, fast). A dashed arrow labelled new version goes from the response to 5 Canary (shadow first, then 5 percent of traffic goes to v2)."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-sd06-1-service-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div id="fig-sd06-1-service-dark" class="lightbox quarto-float quarto-figure quarto-figure-center anchored" alt="The same prediction service diagram on a dark background: client, gateway, feature cache, model and response in a row, with the feature store below the cache, a fallback behind a circuit breaker below the model, and a canary below the response." data-fig-align="center">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-sd06-1-service-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="../images/sysdesign/sd06-1-prediction-service-dark.webp" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe"><img src="../images/sysdesign/sd06-1-prediction-service-dark.webp" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same prediction service diagram on a dark background: client, gateway, feature cache, model and response in a row, with the feature store below the cache, a fallback behind a circuit breaker below the model, and a canary below the response."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-sd06-1-service-dark-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: An ML prediction service, end to end: the request path through the gateway, the feature cache and the model, with the feature store, a fallback behind a circuit breaker, and a canary for new versions. Image: Albert Profe
+</figcaption>
+</figure>
+</div>
+</div>
 </section>
-<section id="see-also" class="level1">
-<h1>See also</h1>
+</section>
+<section id="step-1-capacity-and-a-latency-budget" class="level1" data-number="2">
+<h1 data-number="2"><span class="header-section-number">2</span> Step 1: capacity and a latency budget</h1>
+<p>A design starts with two numbers: <strong>how many</strong> requests arrive, and <strong>how fast</strong> each one must be answered.</p>
+<p>For the first, we size for the <strong>peak</strong>, not the average, and we do not plan to use a replica at 100%. A replica that is almost busy has a queue, and the queue adds waiting time to every request. So we plan to use at most 70% of each replica, and we keep one spare replica so that the service still holds the peak when one replica fails.</p>
+<p>For the second, the target is a <strong>percentile</strong>, here p99 under 100 ms: 99 requests out of 100 must be answered within 100 ms. We split this target into a <strong>latency budget</strong>: each part of the chain gets a share, and what is left is the time a request may wait in queues. Then we read a load test of one replica. The average can look fine while the slowest requests miss the target, which is why we look at p95 and p99, as in <a href="../sysdesign/sd01-1.html">Lab#SD01-1</a>.</p>
+<div id="lab-sd06-1" class="code-unit" data-id="Lab#SD06-1" data-fold="off">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Capacity, a latency budget and a load test
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">capacity</span> <span class="code-unit-tag">latency budget</span> <span class="code-unit-tag">percentiles</span>
+</div>
+</div>
+<p><a href="#lab-sd06-1" class="code-unit-id">Lab#SD06-1</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGgsIHJhbmRvbVxuXG4jIFN0ZXAgMTogY2FwYWNpdHkgYW5kIGxhdGVuY3kgYnVkZ2V0IGZvciBhIGZyYXVkLXNjb3JlIHByZWRpY3Rpb24gQVBJLlxuUEVBS19RUFMgPSA2MDAgICAgICAgICAgICAjIHJlcXVlc3RzIHBlciBzZWNvbmQgYXQgdGhlIGJ1c2llc3QgbWludXRlXG5QRVJfUkVQTElDQSA9IDE1MCAgICAgICAgICMgcHJlZGljdGlvbnMgcGVyIHNlY29uZCBvbmUgcmVwbGljYSBzZXJ2ZXMgd2l0aGluIHRoZSBsYXRlbmN5IHRhcmdldFxuVEFSR0VUX1VTRSA9IDAuNzAgICAgICAgICAjIHBsYW4gdG8gdXNlIGF0IG1vc3QgNzAlIG9mIGVhY2ggcmVwbGljYSwgc28gcXVldWVzIHN0YXkgc2hvcnRcblA5OV9UQVJHRVQgPSAxMDAgICAgICAgICAgIyBtcywgZW5kIHRvIGVuZFxuXG51c2FibGUgPSBQRVJfUkVQTElDQSAqIFRBUkdFVF9VU0VcbnJlcGxpY2FzID0gbWF0aC5jZWlsKFBFQUtfUVBTIC8gdXNhYmxlKVxucHJpbnQoXCJTdGVwIDEuIENhcGFjaXR5XCIpXG5wcmludChmXCIgIHBlYWsge1BFQUtfUVBTfSByZXF1ZXN0cy9zLCBvbmUgcmVwbGljYSB7UEVSX1JFUExJQ0F9L3MsIHBsYW5uZWQgdXNlIHtUQVJHRVRfVVNFOi4wJX0gLT4ge3VzYWJsZTouMGZ9L3MgcGVyIHJlcGxpY2FcIilcbnByaW50KGZcIiAgcmVwbGljYXMgZm9yIHRoZSBwZWFrOiBjZWlsKHtQRUFLX1FQU30gLyB7dXNhYmxlOi4wZn0pID0ge3JlcGxpY2FzfVwiKVxucHJpbnQoZlwiICB3aXRoIG9uZSBzcGFyZSByZXBsaWNhIGZvciBhIGZhaWx1cmU6IHtyZXBsaWNhcyArIDF9XCIpXG5mb3IgbiBpbiByYW5nZShyZXBsaWNhcyAtIDEsIHJlcGxpY2FzICsgMik6XG4gICAgdXNlID0gUEVBS19RUFMgLyAobiAqIFBFUl9SRVBMSUNBKVxuICAgIHByaW50KGZcIiAge259IHJlcGxpY2FzOiBlYWNoIG9uZSB7dXNlOi4wJX0gYnVzeSBhdCB0aGUgcGVha1wiICsgKFwiICAgdG9vIGJ1c3k6IHF1ZXVlcyBncm93XCIgaWYgdXNlID4gVEFSR0VUX1VTRSBlbHNlIFwiXCIpKVxuXG5idWRnZXQgPSBbKFwibmV0d29yayBhbmQgbG9hZCBiYWxhbmNlclwiLCAxMCksIChcImdhdGV3YXk6IGF1dGhlbnRpY2F0aW9uLCByYXRlIGxpbWl0XCIsIDUpLFxuICAgICAgICAgIChcImZlYXR1cmUgbG9va3VwXCIsIDE1KSwgKFwibW9kZWwgaW5mZXJlbmNlXCIsIDQwKSwgKFwicmVzcG9uc2VcIiwgNSldXG51c2VkID0gc3VtKG1zIGZvciBfLCBtcyBpbiBidWRnZXQpXG5wcmludChmXCJcXG4gIExhdGVuY3kgYnVkZ2V0LCBwOTkgdGFyZ2V0IHtQOTlfVEFSR0VUfSBtczpcIilcbmZvciBuYW1lLCBtcyBpbiBidWRnZXQ6XG4gICAgcHJpbnQoZlwiICAgIHtuYW1lOjM4fSB7bXM6PjN9IG1zXCIpXG5wcmludChmXCIgICAgeydsZWZ0IGZvciB3YWl0aW5nIGluIHF1ZXVlcyc6Mzh9IHtQOTlfVEFSR0VUIC0gdXNlZDo+M30gbXNcIilcblxuIyBhIGxvYWQgdGVzdCBvZiBvbmUgcmVwbGljYTogNCwwMDAgcmVxdWVzdHMsIGxvZ25vcm1hbCBzZXJ2aWNlIHRpbWVzXG5ybmcgPSByYW5kb20uUmFuZG9tKDcpXG5sYXQgPSBzb3J0ZWQocm5nLmxvZ25vcm12YXJpYXRlKG1hdGgubG9nKDI4KSwgMC40NSkgZm9yIF8gaW4gcmFuZ2UoNDAwMCkpXG5kZWYgcGN0KHhzLCBwKTpcbiAgICByZXR1cm4geHNbbWluKGxlbih4cykgLSAxLCBpbnQobWF0aC5jZWlsKHAgLyAxMDAgKiBsZW4oeHMpKSkgLSAxKV1cbm1lYW4gPSBzdW0obGF0KSAvIGxlbihsYXQpXG5wcmludChmXCJcXG4gIExvYWQgdGVzdCBvZiBvbmUgcmVwbGljYSwge2xlbihsYXQpfSByZXF1ZXN0czpcIilcbnByaW50KGZcIiAgICBhdmVyYWdlIHttZWFuOi4xZn0gbXMgICBwNTAge3BjdChsYXQsIDUwKTouMWZ9IG1zICAgcDk1IHtwY3QobGF0LCA5NSk6LjFmfSBtcyAgIHA5OSB7cGN0KGxhdCwgOTkpOi4xZn0gbXMgICBtYXgge2xhdFstMV06LjFmfSBtc1wiKVxub3ZlciA9IHN1bSh4ID4gUDk5X1RBUkdFVCBmb3IgeCBpbiBsYXQpIC8gbGVuKGxhdClcbnByaW50KGZcIiAgICByZXF1ZXN0cyBzbG93ZXIgdGhhbiB7UDk5X1RBUkdFVH0gbXM6IHtvdmVyOi4yJX1cIikifQ==
+</script>
+</div>
+</div>
+<p>The peak of 600 requests a second, with 105 usable predictions a second per replica, needs 6 replicas, and 7 with a spare. With 5 replicas each one would be 80% busy, above the 70% we planned. The budget uses 75 ms of the 100 ms, so 25 ms are left for waiting in queues. In the load test the average is 30.6 ms and the median 27.9 ms, but p95 is 57.6 ms and p99 is 76.0 ms: the slowest 1% of requests take more than twice the average. The replica meets the 100 ms target, with 0.20% of requests slower than it.</p>
+</section>
+<section id="step-2-a-cache-in-front-of-the-feature-store" class="level1" data-number="3">
+<h1 data-number="3"><span class="header-section-number">3</span> Step 2: a cache in front of the feature store</h1>
+<p>The model needs features about the customer, and they live in a <strong>feature store</strong>, often a fast key-value database. Reading it takes time, here 15 ms, and it is one more service that can be slow or down.</p>
+<p>A <strong>cache</strong> in front of the store keeps the features of the customers seen recently. A hit costs 1 ms. A miss reads the store and then stores the features, so it costs 16 ms. The cache forgets the least recently used customer when it is full (LRU), as in <a href="../sysdesign/sd03-2.html">Lab#SD03-2</a>.</p>
+<p>The hit rate depends on how requests repeat. A few customers order often, and many order rarely, so a small cache already catches the frequent ones, and each bigger cache adds less.</p>
+<div id="ex-sd06-5" class="code-unit" data-id="Ex#SD06-5">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+A feature cache: hit rate, average and tail
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">feature store</span> <span class="code-unit-tag">cache</span> <span class="code-unit-tag">hit rate</span>
+</div>
+</div>
+<p><a href="#ex-sd06-5" class="code-unit-id">Ex#SD06-5</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGgsIHJhbmRvbVxuZnJvbSBjb2xsZWN0aW9ucyBpbXBvcnQgT3JkZXJlZERpY3RcblxuIyBTdGVwIDI6IGZlYXR1cmUgc3RvcmUgbG9va3VwIGFuZCBhIGNhY2hlIGluIGZyb250IG9mIGl0LlxuIyAyMCwwMDAgcHJlZGljdGlvbiByZXF1ZXN0cyBmb3IgMywwMDAgY3VzdG9tZXJzLiBBIGZldyBjdXN0b21lcnMgb3JkZXIgb2Z0ZW4gKFppcGYtbGlrZSBwb3B1bGFyaXR5KS5cbk5fUkVRLCBOX0NVU1QgPSAyMDAwMCwgMzAwMFxucm5nID0gcmFuZG9tLlJhbmRvbSgxMSlcbndlaWdodHMgPSBbMSAvIChpICsgMSkgKiogMC45IGZvciBpIGluIHJhbmdlKE5fQ1VTVCldXG5jdXN0b21lcnMgPSBybmcuY2hvaWNlcyhyYW5nZShOX0NVU1QpLCB3ZWlnaHRzPXdlaWdodHMsIGs9Tl9SRVEpXG5cbkhJVF9NUywgTUlTU19NUyA9IDEuMCwgMTUuMCAgICAgIyBjYWNoZSBsb29rdXAsIGZlYXR1cmUgc3RvcmUgcmVhZFxuXG5kZWYgcnVuKHNpemUpOlxuICAgIGNhY2hlID0gT3JkZXJlZERpY3QoKVxuICAgIGhpdHMsIGxhdCA9IDAsIFtdXG4gICAgZm9yIGMgaW4gY3VzdG9tZXJzOlxuICAgICAgICBpZiBzaXplIGFuZCBjIGluIGNhY2hlOlxuICAgICAgICAgICAgY2FjaGUubW92ZV90b19lbmQoYylcbiAgICAgICAgICAgIGhpdHMgKz0gMVxuICAgICAgICAgICAgbGF0LmFwcGVuZChISVRfTVMpXG4gICAgICAgIGVsc2U6XG4gICAgICAgICAgICBsYXQuYXBwZW5kKE1JU1NfTVMgKyAoSElUX01TIGlmIHNpemUgZWxzZSAwKSlcbiAgICAgICAgICAgIGlmIHNpemU6XG4gICAgICAgICAgICAgICAgY2FjaGVbY10gPSBUcnVlXG4gICAgICAgICAgICAgICAgaWYgbGVuKGNhY2hlKSA+IHNpemU6XG4gICAgICAgICAgICAgICAgICAgIGNhY2hlLnBvcGl0ZW0obGFzdD1GYWxzZSlcbiAgICBsYXQuc29ydCgpXG4gICAgZGVmIHBjdChwKTpcbiAgICAgICAgcmV0dXJuIGxhdFttaW4obGVuKGxhdCkgLSAxLCBpbnQobWF0aC5jZWlsKHAgLyAxMDAgKiBsZW4obGF0KSkpIC0gMSldXG4gICAgcmV0dXJuIGhpdHMgLyBOX1JFUSwgc3VtKGxhdCkgLyBsZW4obGF0KSwgcGN0KDUwKSwgcGN0KDk5KVxuXG5wcmludChmXCJTdGVwIDIuIEZlYXR1cmUgY2FjaGU6IHtOX1JFUX0gcmVxdWVzdHMsIHtsZW4oc2V0KGN1c3RvbWVycykpfSBkaWZmZXJlbnQgY3VzdG9tZXJzXCIpXG5wcmludChmXCIgIHsnY2FjaGUgc2l6ZSc6PjEwfSAgeydoaXQgcmF0ZSc6Pjh9ICB7J2F2ZXJhZ2UnOj44fSAgeydwNTAnOj42fSAgeydwOTknOj42fSAgZmVhdHVyZSBzdG9yZSByZWFkc1wiKVxuZm9yIHNpemUgaW4gWzAsIDUwLCAyMDAsIDUwMCwgMTAwMCwgMzAwMF06XG4gICAgaHIsIGF2ZywgcDUwLCBwOTkgPSBydW4oc2l6ZSlcbiAgICByZWFkcyA9IHJvdW5kKE5fUkVRICogKDEgLSBocikpXG4gICAgbGFiZWwgPSBcIm5vIGNhY2hlXCIgaWYgc2l6ZSA9PSAwIGVsc2Ugc3RyKHNpemUpXG4gICAgcHJpbnQoZlwiICB7bGFiZWw6PjEwfSAge2hyOj44LjElfSAge2F2Zzo+Ni4xZn0gbXMgIHtwNTA6PjQuMWZ9ICB7cDk5Oj40LjFmfSAge3JlYWRzOj44fVwiKSJ9
+</script>
+</div>
+</div>
+<p>A cache of 50 customers already answers 26.7% of the lookups, and a cache of 1,000 answers 72.8%. With 3,000, enough for every customer seen, the hit rate is 87.0%: the rest are first visits, which no cache can answer. The average lookup falls from 15.0 ms to 3.0 ms.</p>
+<p>The tail tells a different story. The p99 stays at 16.0 ms for every cache size, because more than 1% of the lookups are misses, and a miss still reads the feature store. The cache lowers the average load on the feature store, from 20,000 reads to 2,601, but the latency budget must still count the miss.</p>
+</section>
+<section id="step-3-dynamic-batching-on-the-model" class="level1" data-number="4">
+<h1 data-number="4"><span class="header-section-number">4</span> Step 3: dynamic batching on the model</h1>
+<p>A model often scores a batch of requests almost as fast as a single request, because the fixed cost of one call is shared. Here one request alone takes 10 ms, and a batch of <em>b</em> requests takes 10 + 1.5 × (<em>b</em> − 1) ms.</p>
+<p><strong>Dynamic batching</strong> waits a little for more requests: the worker starts a batch when it is full, or when the first request in the queue has waited the maximum wait, whichever comes first. The trade-off is clear. Waiting adds latency to each request, but a bigger batch raises the throughput of the worker, and a worker with more throughput has shorter queues.</p>
+<div id="ex-sd06-6" class="code-unit" data-id="Ex#SD06-6">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Dynamic batching against one request at a time
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">batching</span> <span class="code-unit-tag">throughput</span> <span class="code-unit-tag">latency</span>
+</div>
+</div>
+<p><a href="#ex-sd06-6" class="code-unit-id">Ex#SD06-6</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGgsIHJhbmRvbVxuXG4jIFN0ZXAgMzogZHluYW1pYyBiYXRjaGluZy4gT25lIG1vZGVsIHdvcmtlci5cbiMgQSBzaW5nbGUgcmVxdWVzdCB0YWtlcyAxMCBtcy4gQSBiYXRjaCBjb3N0cyAxMCBtcyArIDEuNSBtcyBwZXIgZXh0cmEgcmVxdWVzdDpcbiMgdGhlIGZpeGVkIGNvc3Qgb2Ygb25lIGNhbGwgaXMgc2hhcmVkIGJ5IHRoZSB3aG9sZSBiYXRjaC5cblNJTkdMRV9NUyA9IDEwLjBcblBFUl9FWFRSQV9NUyA9IDEuNVxuXG5kZWYgYmF0Y2hfbXMoYik6XG4gICAgcmV0dXJuIFNJTkdMRV9NUyArIFBFUl9FWFRSQV9NUyAqIChiIC0gMSlcblxuZGVmIGFycml2YWxzX2ZvcihyYXRlLCBzZWNvbmRzLCBzZWVkPTUpOlxuICAgIHJuZyA9IHJhbmRvbS5SYW5kb20oc2VlZClcbiAgICBvdXQsIHQgPSBbXSwgMC4wXG4gICAgd2hpbGUgVHJ1ZTpcbiAgICAgICAgdCArPSBybmcuZXhwb3ZhcmlhdGUocmF0ZSlcbiAgICAgICAgaWYgdCA+IHNlY29uZHM6XG4gICAgICAgICAgICByZXR1cm4gb3V0XG4gICAgICAgIG91dC5hcHBlbmQodClcblxuZGVmIHNpbXVsYXRlKHJhdGUsIG1heF9iYXRjaCwgbWF4X3dhaXRfbXMsIHNlY29uZHM9NjApOlxuICAgIGFycml2YWxzID0gYXJyaXZhbHNfZm9yKHJhdGUsIHNlY29uZHMpXG4gICAgbiA9IGxlbihhcnJpdmFscylcbiAgICBpID0gMCAgICAgICAgICAgICAgICAgIyBuZXh0IGFycml2YWwgbm90IHlldCBsb29rZWQgYXRcbiAgICBwZW5kaW5nID0gW10gICAgICAgICAgIyBhcnJpdmVkLCB3YWl0aW5nIGZvciB0aGUgd29ya2VyXG4gICAgZnJlZV9hdCA9IDAuMFxuICAgIGxhdCwgc2l6ZXMsIGJ1c3kgPSBbXSwgW10sIDAuMFxuICAgIHdoaWxlIGkgPCBuIG9yIHBlbmRpbmc6XG4gICAgICAgIGlmIG5vdCBwZW5kaW5nOlxuICAgICAgICAgICAgcGVuZGluZy5hcHBlbmQoYXJyaXZhbHNbaV0pOyBpICs9IDFcbiAgICAgICAgaWYgbWF4X2JhdGNoID09IDE6XG4gICAgICAgICAgICBzdGFydCA9IG1heChmcmVlX2F0LCBwZW5kaW5nWzBdKVxuICAgICAgICBlbHNlOlxuICAgICAgICAgICAgZGVhZGxpbmUgPSBwZW5kaW5nWzBdICsgbWF4X3dhaXRfbXMgLyAxMDAwXG4gICAgICAgICAgICAjIGNvbGxlY3QgcmVxdWVzdHMgdGhhdCBhcnJpdmUgYmVmb3JlIHRoZSBkZWFkbGluZSwgdW50aWwgdGhlIGJhdGNoIGlzIGZ1bGxcbiAgICAgICAgICAgICMgKG9yIHRoYXQgYXJyaXZlZCB3aGlsZSB0aGUgd29ya2VyIHdhcyBzdGlsbCBidXN5KVxuICAgICAgICAgICAgd2hpbGUgbGVuKHBlbmRpbmcpIDwgbWF4X2JhdGNoIGFuZCBpIDwgbiBhbmQgYXJyaXZhbHNbaV0gPD0gbWF4KGRlYWRsaW5lLCBmcmVlX2F0KTpcbiAgICAgICAgICAgICAgICBwZW5kaW5nLmFwcGVuZChhcnJpdmFsc1tpXSk7IGkgKz0gMVxuICAgICAgICAgICAgaWYgbGVuKHBlbmRpbmcpID49IG1heF9iYXRjaDpcbiAgICAgICAgICAgICAgICBzdGFydCA9IG1heChmcmVlX2F0LCBwZW5kaW5nW21heF9iYXRjaCAtIDFdKVxuICAgICAgICAgICAgZWxzZTpcbiAgICAgICAgICAgICAgICBzdGFydCA9IG1heChmcmVlX2F0LCBkZWFkbGluZSlcbiAgICAgICAgYmF0Y2ggPSBwZW5kaW5nWzptYXhfYmF0Y2hdXG4gICAgICAgIHBlbmRpbmcgPSBwZW5kaW5nW21heF9iYXRjaDpdXG4gICAgICAgIGR1ciA9IGJhdGNoX21zKGxlbihiYXRjaCkpIC8gMTAwMFxuICAgICAgICBlbmQgPSBzdGFydCArIGR1clxuICAgICAgICBidXN5ICs9IGR1clxuICAgICAgICBzaXplcy5hcHBlbmQobGVuKGJhdGNoKSlcbiAgICAgICAgbGF0LmV4dGVuZCgoZW5kIC0gYSkgKiAxMDAwIGZvciBhIGluIGJhdGNoKVxuICAgICAgICBmcmVlX2F0ID0gZW5kXG4gICAgICAgIHdoaWxlIGkgPCBuIGFuZCBhcnJpdmFsc1tpXSA8PSBmcmVlX2F0OlxuICAgICAgICAgICAgcGVuZGluZy5hcHBlbmQoYXJyaXZhbHNbaV0pOyBpICs9IDFcbiAgICBsYXQuc29ydCgpXG4gICAgZGVmIHBjdChwKTpcbiAgICAgICAgcmV0dXJuIGxhdFttaW4obGVuKGxhdCkgLSAxLCBpbnQobWF0aC5jZWlsKHAgLyAxMDAgKiBsZW4obGF0KSkpIC0gMSldXG4gICAgc3BhbiA9IG1heChzZWNvbmRzLCBmcmVlX2F0KVxuICAgIHJldHVybiBzdW0oc2l6ZXMpIC8gbGVuKHNpemVzKSwgcGN0KDUwKSwgcGN0KDk5KSwgYnVzeSAvIHNwYW5cblxucG9saWNpZXMgPSBbKFwibm8gYmF0Y2hpbmcgKGJhdGNoIG9mIDEpXCIsIDEsIDApLCAoXCJiYXRjaCA4LCB3YWl0IHVwIHRvIDUgbXNcIiwgOCwgNSksXG4gICAgICAgICAgICAoXCJiYXRjaCA4LCB3YWl0IHVwIHRvIDIwIG1zXCIsIDgsIDIwKSwgKFwiYmF0Y2ggMzIsIHdhaXQgdXAgdG8gMjAgbXNcIiwgMzIsIDIwKV1cbnByaW50KFwiU3RlcCAzLiBEeW5hbWljIGJhdGNoaW5nIG9uIG9uZSBtb2RlbCB3b3JrZXJcIilcbnByaW50KGZcIiAgb25lIHJlcXVlc3QgYWxvbmU6IHtTSU5HTEVfTVM6LjBmfSBtczsgYSBiYXRjaCBvZiBiOiB7U0lOR0xFX01TOi4wZn0gKyB7UEVSX0VYVFJBX01TfSB4IChiIC0gMSkgbXNcIilcbnByaW50KGZcIiAgY2FwYWNpdHk6IG5vIGJhdGNoaW5nIHsxMDAwIC8gU0lOR0xFX01TOi4wZn0gcmVxdWVzdHMvczsgYmF0Y2hlcyBvZiA4IHs4IC8gYmF0Y2hfbXMoOCkgKiAxMDAwOi4wZn0vczsgYmF0Y2hlcyBvZiAzMiB7MzIgLyBiYXRjaF9tcygzMikgKiAxMDAwOi4wZn0vc1wiKVxuZm9yIHJhdGUgaW4gKDYwLCAxMjApOlxuICAgIHByaW50KGZcIlxcbiAge3JhdGV9IHJlcXVlc3RzL3MgZm9yIDYwIHM6XCIpXG4gICAgcHJpbnQoZlwiICB7J3BvbGljeSc6Mjh9IHsnYXZnIGJhdGNoJzo+OX0geydwNTAnOj45fSB7J3A5OSc6Pjl9IHsnd29ya2VyIGJ1c3knOj4xMn1cIilcbiAgICBmb3IgbmFtZSwgbWIsIG13IGluIHBvbGljaWVzOlxuICAgICAgICBhdmdfYiwgcDUwLCBwOTksIGJ1c3kgPSBzaW11bGF0ZShyYXRlLCBtYiwgbXcpXG4gICAgICAgIHByaW50KGZcIiAge25hbWU6Mjh9IHthdmdfYjo+OS4xZn0ge3A1MDo+Ni4xZn0gbXMge3A5OTo+Ni4xZn0gbXMge2J1c3k6PjExLjAlfVwiKSJ9
+</script>
+</div>
+</div>
+<p>Without batching, one worker serves 100 requests a second; with batches of 8, about 390. At 60 requests a second, no batching has the best median, 13.9 ms, but its p99 is 56.0 ms because the worker is 60% busy and queues form. Batching with a wait of up to 5 ms gives a p99 of 23.2 ms.</p>
+<p>At 120 requests a second, no batching is above the worker’s capacity: the queue grows without end, and the p99 reaches 11,343.8 ms. With batching, the same worker stays at a p99 of 27.1 ms. A longer wait of 20 ms makes bigger batches, but adds waiting, so its p99 is higher, 38.7 ms. A maximum batch of 32 changes almost nothing, because at these rates the batches rarely reach 8.</p>
+</section>
+<section id="step-4-a-circuit-breaker-and-a-fallback" class="level1" data-number="5">
+<h1 data-number="5"><span class="header-section-number">5</span> Step 4: a circuit breaker and a fallback</h1>
+<p>The feature store is a dependency. When it becomes slow, every request that waits for it waits too, and the checkout gives up after its timeout. Worse, during a traffic spike the slow calls pile up.</p>
+<p>Two tools help, as in <a href="../sysdesign/sd05-2.html">Lab#SD05-2</a>. A <strong>circuit breaker</strong> watches the last calls to the feature store. When too many are slow, it <strong>opens</strong> and stops calling the store. While it is open, the service answers with a <strong>fallback</strong>: a simple score computed from the request itself, in 3 ms. The fallback is less accurate, but a slightly less accurate score in time is better for the checkout than no score at all. This is <strong>graceful degradation</strong>. Every 5 seconds the breaker lets one <strong>trial</strong> call through; if the store is fast again, it closes.</p>
+<div id="ex-sd06-7" class="code-unit" data-id="Ex#SD06-7">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+A slow feature store, with and without a breaker and fallback
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">circuit breaker</span> <span class="code-unit-tag">fallback</span> <span class="code-unit-tag">graceful degradation</span>
+</div>
+</div>
+<p><a href="#ex-sd06-7" class="code-unit-id">Ex#SD06-7</a></p>
+<div>
+<div id="pyodide-4" class="exercise-cell">
+
+</div>
+<script type="pyodide-4-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGgsIHJhbmRvbVxuXG4jIFN0ZXAgNDogYSBzbG93IGZlYXR1cmUgc3RvcmUsIGEgY2lyY3VpdCBicmVha2VyIGFuZCBhIGZhbGxiYWNrLlxuIyBFdmVyeSAxMCBtcyBzbG90IHRoZSBzZXJ2aWNlIHRha2VzIHRoZSByZXF1ZXN0cyB0aGF0IGFycml2ZWQuXG4jIE5vcm1hbCB0cmFmZmljIDMwMCByZXF1ZXN0cy9zOyBmcm9tIHNlY29uZCAyMCB0byA0MCBpdCBzcGlrZXMgdG8gOTAwL3MuXG4jIFRoZSBmZWF0dXJlIHN0b3JlIGFuc3dlcnMgaW4gMTIgbXMsIGJ1dCBmcm9tIHNlY29uZCAyMCB0byA0MCBpdCBpcyBzbG93OiA0MDAgbXMuXG4jIFRoZSBjYWxsZXIgZ2l2ZXMgdXAgYWZ0ZXIgMTUwIG1zICh0aW1lb3V0KS5cblNMT1QgPSAwLjAxMFxuU0VDT05EUyA9IDYwXG5USU1FT1VUX01TID0gMTUwXG5cbmRlZiB0cmFmZmljKHNlZWQ9Myk6XG4gICAgcm5nID0gcmFuZG9tLlJhbmRvbShzZWVkKVxuICAgIG91dCA9IFtdXG4gICAgZm9yIHMgaW4gcmFuZ2UoaW50KFNFQ09ORFMgLyBTTE9UKSk6XG4gICAgICAgIHQgPSBzICogU0xPVFxuICAgICAgICByYXRlID0gOTAwIGlmIDIwIDw9IHQgPCA0MCBlbHNlIDMwMFxuICAgICAgICBvdXQuYXBwZW5kKCh0LCBwb2lzc29uKHJuZywgcmF0ZSAqIFNMT1QpKSlcbiAgICByZXR1cm4gb3V0XG5cbmRlZiBwb2lzc29uKHJuZywgbGFtKTpcbiAgICAjIEtudXRoJ3MgbWV0aG9kLCBmaW5lIGZvciBzbWFsbCBsYW1cbiAgICBMLCBrLCBwID0gbWF0aC5leHAoLWxhbSksIDAsIDEuMFxuICAgIHdoaWxlIFRydWU6XG4gICAgICAgIHAgKj0gcm5nLnJhbmRvbSgpXG4gICAgICAgIGlmIHAgPD0gTDpcbiAgICAgICAgICAgIHJldHVybiBrXG4gICAgICAgIGsgKz0gMVxuXG5kZWYgc3RvcmVfbXModCk6XG4gICAgcmV0dXJuIDQwMCBpZiAyMCA8PSB0IDwgNDAgZWxzZSAxMlxuXG5kZWYgcGN0KHhzLCBwKTpcbiAgICB4cyA9IHNvcnRlZCh4cylcbiAgICByZXR1cm4geHNbbWluKGxlbih4cykgLSAxLCBpbnQobWF0aC5jZWlsKHAgLyAxMDAgKiBsZW4oeHMpKSkgLSAxKV1cblxuZGVmIHJ1bihwcm90ZWN0KTpcbiAgICBzbG90cyA9IHRyYWZmaWMoKVxuICAgIGJyZWFrZXIgPSBcImNsb3NlZFwiXG4gICAgb3BlbmVkX2F0ID0gTm9uZVxuICAgIHJlY2VudCA9IFtdICAgICAgICAgICAgIyByZXN1bHRzIG9mIHRoZSBsYXN0IGNhbGxzOiBUcnVlID0gc2xvdyBvciBmYWlsZWRcbiAgICBsYXQsIHRpbWVvdXRzLCBmYWxsYmFjaywgY2FsbHNfdG9fc3RvcmUgPSBbXSwgMCwgMCwgMFxuICAgIHBlcl9zZWNvbmQgPSB7fVxuICAgIGV2ZW50cyA9IFtdXG4gICAgZm9yIHQsIG4gaW4gc2xvdHM6XG4gICAgICAgIGZvciBfIGluIHJhbmdlKG4pOlxuICAgICAgICAgICAgdXNlX2ZhbGxiYWNrID0gRmFsc2VcbiAgICAgICAgICAgIGlmIHByb3RlY3Q6XG4gICAgICAgICAgICAgICAgaWYgYnJlYWtlciA9PSBcIm9wZW5cIjpcbiAgICAgICAgICAgICAgICAgICAgaWYgdCAtIG9wZW5lZF9hdCA+PSA1OlxuICAgICAgICAgICAgICAgICAgICAgICAgYnJlYWtlciA9IFwiaGFsZi1vcGVuXCJcbiAgICAgICAgICAgICAgICAgICAgICAgIGV2ZW50cy5hcHBlbmQoKHQsIFwiaGFsZi1vcGVuOiBvbmUgdHJpYWwgY2FsbCB0byB0aGUgZmVhdHVyZSBzdG9yZVwiKSlcbiAgICAgICAgICAgICAgICAgICAgZWxzZTpcbiAgICAgICAgICAgICAgICAgICAgICAgIHVzZV9mYWxsYmFjayA9IFRydWVcbiAgICAgICAgICAgIGlmIHVzZV9mYWxsYmFjazpcbiAgICAgICAgICAgICAgICBmYWxsYmFjayArPSAxXG4gICAgICAgICAgICAgICAgbGF0LmFwcGVuZCgzKSAgICAgICAgICAjIGZhbGxiYWNrOiBhIHNpbXBsZSBzY29yZSBmcm9tIHRoZSByZXF1ZXN0IGl0c2VsZlxuICAgICAgICAgICAgZWxzZTpcbiAgICAgICAgICAgICAgICBjYWxsc190b19zdG9yZSArPSAxXG4gICAgICAgICAgICAgICAgbXMgPSBzdG9yZV9tcyh0KVxuICAgICAgICAgICAgICAgIHNsb3cgPSBtcyA+IFRJTUVPVVRfTVNcbiAgICAgICAgICAgICAgICBsYXQuYXBwZW5kKG1pbihtcywgVElNRU9VVF9NUykgKyAzMCkgICAjICsgbW9kZWwgYW5kIHRoZSByZXN0XG4gICAgICAgICAgICAgICAgaWYgc2xvdzpcbiAgICAgICAgICAgICAgICAgICAgdGltZW91dHMgKz0gMVxuICAgICAgICAgICAgICAgIGlmIHByb3RlY3Q6XG4gICAgICAgICAgICAgICAgICAgIHJlY2VudC5hcHBlbmQoc2xvdylcbiAgICAgICAgICAgICAgICAgICAgcmVjZW50ID0gcmVjZW50Wy0yMDpdXG4gICAgICAgICAgICAgICAgICAgIGlmIGJyZWFrZXIgPT0gXCJoYWxmLW9wZW5cIjpcbiAgICAgICAgICAgICAgICAgICAgICAgIGlmIHNsb3c6XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgYnJlYWtlciwgb3BlbmVkX2F0ID0gXCJvcGVuXCIsIHRcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICBldmVudHMuYXBwZW5kKCh0LCBcInRyaWFsIGZhaWxlZDogb3BlbiBhZ2FpblwiKSlcbiAgICAgICAgICAgICAgICAgICAgICAgIGVsc2U6XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgYnJlYWtlciA9IFwiY2xvc2VkXCJcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICByZWNlbnQgPSBbXVxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIGV2ZW50cy5hcHBlbmQoKHQsIFwidHJpYWwgc3VjY2VlZGVkOiBjbG9zZWRcIikpXG4gICAgICAgICAgICAgICAgICAgIGVsaWYgYnJlYWtlciA9PSBcImNsb3NlZFwiIGFuZCBsZW4ocmVjZW50KSA9PSAyMCBhbmQgc3VtKHJlY2VudCkgPj0gMTA6XG4gICAgICAgICAgICAgICAgICAgICAgICBicmVha2VyLCBvcGVuZWRfYXQgPSBcIm9wZW5cIiwgdFxuICAgICAgICAgICAgICAgICAgICAgICAgZXZlbnRzLmFwcGVuZCgodCwgXCJvcGVuOiB0b28gbWFueSBzbG93IGNhbGxzXCIpKVxuICAgICAgICAgICAgc2VjID0gaW50KHQpXG4gICAgICAgICAgICBwZXJfc2Vjb25kLnNldGRlZmF1bHQoc2VjLCBbXSkuYXBwZW5kKGxhdFstMV0pXG4gICAgcmV0dXJuIGxhdCwgdGltZW91dHMsIGZhbGxiYWNrLCBjYWxsc190b19zdG9yZSwgZXZlbnRzLCBwZXJfc2Vjb25kXG5cbnByaW50KFwiU3RlcCA0LiBBIHNsb3cgZmVhdHVyZSBzdG9yZTogMzAwIHJlcXVlc3RzL3MsIDkwMC9zIGZyb20gc2Vjb25kIDIwIHRvIDQwOyB0aGUgc3RvcmUgdGFrZXMgNDAwIG1zIHRoZW5cIilcbnByaW50KGZcIiAgdGhlIGNhbGxlciBnaXZlcyB1cCBhZnRlciB7VElNRU9VVF9NU30gbXNcXG5cIilcbmZvciBwcm90ZWN0IGluIChGYWxzZSwgVHJ1ZSk6XG4gICAgbGF0LCB0aW1lb3V0cywgZmFsbGJhY2ssIGNhbGxzLCBldmVudHMsIHBlcl9zZWNvbmQgPSBydW4ocHJvdGVjdClcbiAgICBuID0gbGVuKGxhdClcbiAgICBwcmludChmXCIgIHsnd2l0aCcgaWYgcHJvdGVjdCBlbHNlICd3aXRob3V0J30gYSBjaXJjdWl0IGJyZWFrZXIgYW5kIGEgZmFsbGJhY2s6XCIpXG4gICAgcHJpbnQoZlwiICAgIHJlcXVlc3RzIHtufSwgdGltZWQgb3V0IHt0aW1lb3V0c30gKHt0aW1lb3V0cyAvIG46LjElfSksIGFuc3dlcmVkIGJ5IHRoZSBmYWxsYmFjayB7ZmFsbGJhY2t9ICh7ZmFsbGJhY2sgLyBuOi4xJX0pXCIpXG4gICAgcHJpbnQoZlwiICAgIGNhbGxzIHRvIHRoZSBmZWF0dXJlIHN0b3JlIHtjYWxsc30sIHA1MCB7cGN0KGxhdCwgNTApOi4wZn0gbXMsIHA5OSB7cGN0KGxhdCwgOTkpOi4wZn0gbXNcIilcbiAgICBzcGlrZSA9IFt4IGZvciBzIGluIHJhbmdlKDIwLCA0MCkgZm9yIHggaW4gcGVyX3NlY29uZFtzXV1cbiAgICBwcmludChmXCIgICAgZHVyaW5nIHRoZSBzcGlrZTogcDk5IHtwY3Qoc3Bpa2UsIDk5KTouMGZ9IG1zXCIpXG4gICAgZm9yIHQsIGUgaW4gZXZlbnRzOlxuICAgICAgICBwcmludChmXCIgICAgdCA9IHt0OjUuMmZ9IHMgIGJyZWFrZXIge2V9XCIpXG4gICAgcHJpbnQoKSJ9
+</script>
+</div>
+</div>
+<p>Without protection, every request during the spike waits for the slow store and times out: 18,015 requests, 59.9% of all requests, get no score. With the breaker and the fallback, only 13 requests time out: the few slow calls that open the breaker, and the failed trials. The breaker opens at 20.01 s, tries the store every 5 seconds, and closes at 40.02 s when the store is fast again. During the spike, 18,008 requests get the fallback score, and the p99 stays at 3 ms instead of 180 ms.</p>
+</section>
+<section id="step-5-shadow-traffic-then-a-canary" class="level1" data-number="6">
+<h1 data-number="6"><span class="header-section-number">6</span> Step 5: shadow traffic, then a canary</h1>
+<p>A new model version should not replace the current one in one step. Two steps lower the risk.</p>
+<p>In a <strong>shadow</strong> rollout, every request is answered by the current version v1, and a copy is sent to the new version v2. The answers of v2 are recorded but never returned, so v2 cannot harm any order. We can compare the decisions and the latency of both versions on the same requests.</p>
+<p>In a <strong>canary</strong> rollout, a small share of the traffic, here 5%, is really answered by v2. Now v2’s answers affect real orders, but only a few. When the outcomes arrive later, we compare precision and recall.</p>
+<div id="ex-sd06-8" class="code-unit" data-id="Ex#SD06-8">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Shadow traffic and a 5% canary
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">shadow</span> <span class="code-unit-tag">canary</span> <span class="code-unit-tag">rollout</span>
+</div>
+</div>
+<p><a href="#ex-sd06-8" class="code-unit-id">Ex#SD06-8</a></p>
+<div>
+<div id="pyodide-5" class="exercise-cell">
+
+</div>
+<script type="pyodide-5-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGgsIHJhbmRvbVxuXG4jIFN0ZXAgNTogc2hhZG93IHRyYWZmaWMsIHRoZW4gYSBjYW5hcnkuXG4jIHYxIGlzIGluIHByb2R1Y3Rpb24sIHYyIGlzIGEgY2FuZGlkYXRlLiBUaGUgdHJ1ZSBvdXRjb21lIChmcmF1ZCBvciBub3QpIGlzIGtub3duIG9ubHkgbGF0ZXIuXG5OID0gMjAwMDBcbnJuZyA9IHJhbmRvbS5SYW5kb20oMjEpXG5cbmRlZiBtYWtlX3JlcXVlc3QoKTpcbiAgICB4ID0gW3JuZy5nYXVzcygwLCAxKSBmb3IgXyBpbiByYW5nZSgzKV1cbiAgICBmcmF1ZCA9IDEgaWYgKDEuMiAqIHhbMF0gLSAwLjggKiB4WzFdICsgMC41ICogeFsyXSArIHJuZy5nYXVzcygwLCAwLjgpKSA+IDIuMiBlbHNlIDBcbiAgICByZXR1cm4geCwgZnJhdWRcblxucmVxdWVzdHMgPSBbbWFrZV9yZXF1ZXN0KCkgZm9yIF8gaW4gcmFuZ2UoTildXG5cbmRlZiBzaWcoeik6XG4gICAgcmV0dXJuIDEgLyAoMSArIG1hdGguZXhwKC16KSlcblxuZGVmIHNjb3JlX3YxKHgpOlxuICAgIHJldHVybiBzaWcoMC43ICogeFswXSAtIDAuMyAqIHhbMV0gKyAwLjEgKiB4WzJdIC0gMS4wKVxuXG5kZWYgc2NvcmVfdjIoeCk6XG4gICAgcmV0dXJuIHNpZygxLjIgKiB4WzBdIC0gMC44ICogeFsxXSArIDAuNSAqIHhbMl0gLSAyLjApXG5cbmRlZiBsYXRlbmN5KHZlcnNpb24sIHIpOlxuICAgIGJhc2UgPSAzMCBpZiB2ZXJzaW9uID09IFwidjFcIiBlbHNlIDMzXG4gICAgcmV0dXJuIHIubG9nbm9ybXZhcmlhdGUobWF0aC5sb2coYmFzZSksIDAuMzUpXG5cbmRlZiBwY3QoeHMsIHApOlxuICAgIHhzID0gc29ydGVkKHhzKVxuICAgIHJldHVybiB4c1ttaW4obGVuKHhzKSAtIDEsIGludChtYXRoLmNlaWwocCAvIDEwMCAqIGxlbih4cykpKSAtIDEpXVxuXG5kZWYgcXVhbGl0eShzY29yZXMsIGxhYmVscywgdGhyZXNob2xkPTAuNSk6XG4gICAgdHAgPSBzdW0ocyA+PSB0aHJlc2hvbGQgYW5kIHkgPT0gMSBmb3IgcywgeSBpbiB6aXAoc2NvcmVzLCBsYWJlbHMpKVxuICAgIGZwID0gc3VtKHMgPj0gdGhyZXNob2xkIGFuZCB5ID09IDAgZm9yIHMsIHkgaW4gemlwKHNjb3JlcywgbGFiZWxzKSlcbiAgICBmbiA9IHN1bShzIDwgdGhyZXNob2xkIGFuZCB5ID09IDEgZm9yIHMsIHkgaW4gemlwKHNjb3JlcywgbGFiZWxzKSlcbiAgICByZXR1cm4gKHRwIC8gKHRwICsgZnApIGlmIHRwICsgZnAgZWxzZSAwLjApLCAodHAgLyAodHAgKyBmbikgaWYgdHAgKyBmbiBlbHNlIDAuMClcblxucHJpbnQoZlwiU3RlcCA1YS4gU2hhZG93OiB7Tn0gcmVxdWVzdHMgYW5zd2VyZWQgYnkgdjEgYW5kIGNvcGllZCB0byB2MjsgdGhlIGNhbGxlciBvbmx5IHNlZXMgdjFcIilcbmxhdF9ybmcgPSByYW5kb20uUmFuZG9tKDQpXG5zMSwgczIsIGwxLCBsMiwgbGFiZWxzID0gW10sIFtdLCBbXSwgW10sIFtdXG5mb3IgeCwgeSBpbiByZXF1ZXN0czpcbiAgICBzMS5hcHBlbmQoc2NvcmVfdjEoeCkpOyBzMi5hcHBlbmQoc2NvcmVfdjIoeCkpOyBsYWJlbHMuYXBwZW5kKHkpXG4gICAgbDEuYXBwZW5kKGxhdGVuY3koXCJ2MVwiLCBsYXRfcm5nKSk7IGwyLmFwcGVuZChsYXRlbmN5KFwidjJcIiwgbGF0X3JuZykpXG5hZ3JlZSA9IHN1bSgoYSA+PSAwLjUpID09IChiID49IDAuNSkgZm9yIGEsIGIgaW4gemlwKHMxLCBzMikpIC8gTlxucHJpbnQoZlwiICBmcmF1ZHMgaW4gdGhlIHRyYWZmaWM6IHtzdW0obGFiZWxzKSAvIE46LjElfVwiKVxucHJpbnQoZlwiICB2MSBhbmQgdjIgZ2l2ZSB0aGUgc2FtZSBkZWNpc2lvbiBvbiB7YWdyZWU6LjElfSBvZiByZXF1ZXN0c1wiKVxucHJpbnQoZlwiICBmbGFnZ2VkIGFzIGZyYXVkOiB2MSB7c3VtKHMgPj0gMC41IGZvciBzIGluIHMxKSAvIE46LjElfSwgdjIge3N1bShzID49IDAuNSBmb3IgcyBpbiBzMikgLyBOOi4xJX1cIilcbnByaW50KGZcIiAgbGF0ZW5jeSBwOTk6IHYxIHtwY3QobDEsIDk5KTouMGZ9IG1zLCB2MiB7cGN0KGwyLCA5OSk6LjBmfSBtc1wiKVxuZm9yIG5hbWUsIHMgaW4gKChcInYxXCIsIHMxKSwgKFwidjJcIiwgczIpKTpcbiAgICBwLCByID0gcXVhbGl0eShzLCBsYWJlbHMpXG4gICAgcHJpbnQoZlwiICBsYXRlciwgd2l0aCB0aGUgb3V0Y29tZXM6IHtuYW1lfSBwcmVjaXNpb24ge3A6LjElfSwgcmVjYWxsIHtyOi4xJX1cIilcblxucHJpbnQoZlwiXFxuU3RlcCA1Yi4gQ2FuYXJ5OiA1JSBvZiByZXF1ZXN0cyBhcmUgYW5zd2VyZWQgYnkgdjIsIHRoZSByZXN0IGJ5IHYxXCIpXG5jYW4gPSByYW5kb20uUmFuZG9tKDkpXG5ncm91cHMgPSB7XCJ2MVwiOiB7XCJzXCI6IFtdLCBcInlcIjogW10sIFwibFwiOiBbXX0sIFwidjJcIjoge1wic1wiOiBbXSwgXCJ5XCI6IFtdLCBcImxcIjogW119fVxubGF0X3JuZyA9IHJhbmRvbS5SYW5kb20oNClcbmZvciB4LCB5IGluIHJlcXVlc3RzOlxuICAgIHYgPSBcInYyXCIgaWYgY2FuLnJhbmRvbSgpIDwgMC4wNSBlbHNlIFwidjFcIlxuICAgIGdyb3Vwc1t2XVtcInNcIl0uYXBwZW5kKHNjb3JlX3YyKHgpIGlmIHYgPT0gXCJ2MlwiIGVsc2Ugc2NvcmVfdjEoeCkpXG4gICAgZ3JvdXBzW3ZdW1wieVwiXS5hcHBlbmQoeSlcbiAgICBncm91cHNbdl1bXCJsXCJdLmFwcGVuZChsYXRlbmN5KHYsIGxhdF9ybmcpKVxuZm9yIHYgaW4gKFwidjFcIiwgXCJ2MlwiKTpcbiAgICBnID0gZ3JvdXBzW3ZdXG4gICAgcCwgciA9IHF1YWxpdHkoZ1tcInNcIl0sIGdbXCJ5XCJdKVxuICAgIHByaW50KGZcIiAge3Z9OiB7bGVuKGdbJ3MnXSk6PjV9IHJlcXVlc3RzLCBwOTkge3BjdChnWydsJ10sIDk5KTouMGZ9IG1zLCBwcmVjaXNpb24ge3A6LjElfSwgcmVjYWxsIHtyOi4xJX0sIGZyYXVkcyBzZWVuIHtzdW0oZ1sneSddKX1cIikifQ==
+</script>
+</div>
+</div>
+<p>In the shadow, v1 and v2 give the same decision on 96.4% of requests. On latency, v2 is a little slower: its p99 is 74 ms against 68 ms for v1, still within the budget. When the outcomes arrive, v2 is better on both precision (67.1% against 62.5%) and recall (63.0% against 59.9%).</p>
+<p>In the canary, v2 answers 1,021 requests and sees only 89 frauds. Its precision, 61.3%, and recall, 55.1%, look worse than v1’s, although the shadow showed v2 is better on all 20,000 requests. With so few frauds, the quality of a small canary moves a lot from one sample to another. Latency, on the other hand, can be compared sooner, because every request has a latency.</p>
+</section>
+<section id="reading-the-results" class="level1" data-number="7">
+<h1 data-number="7"><span class="header-section-number">7</span> Reading the results</h1>
 <ul>
-<li><a href="../mlops/training-versus-serving.html">Training versus serving</a></li>
-<li><a href="../sysdesign/load-balancing.html">Load balancing</a></li>
-<li><a href="../sysdesign/labs.html">System Design: Labs</a></li>
+<li><strong>Step 1.</strong> The peak needs 6 replicas, 7 with a spare. The budget leaves 25 ms for queues. The load test average is 30.6 ms, but p99 is 76.0 ms.</li>
+<li><strong>Step 2.</strong> A cache of 3,000 customers answers 87.0% of lookups and lowers the average from 15.0 ms to 3.0 ms, but the p99 stays at 16.0 ms.</li>
+<li><strong>Step 3.</strong> At 120 requests a second, no batching falls behind and the p99 reaches 11,343.8 ms; batching with a 5 ms wait keeps it at 27.1 ms.</li>
+<li><strong>Step 4.</strong> Without protection, 59.9% of requests time out; with the breaker and the fallback, 13 requests, and the rest of the spike gets a fast fallback score.</li>
+<li><strong>Step 5.</strong> The shadow shows v2 better on precision and recall over 20,000 requests; the 5% canary, with 89 frauds, does not show it yet.</li>
+</ul>
+</section>
+<section id="try-it-yourself" class="level1" data-number="8">
+<h1 data-number="8"><span class="header-section-number">8</span> Try it yourself</h1>
+<ul>
+<li>In step 1, change the planned use from 70% to 60%. How many replicas are needed?</li>
+<li>In step 2, make the customers more uneven with <code>** 1.2</code> instead of <code>** 0.9</code>. Does a small cache get a higher hit rate?</li>
+<li>In step 3, try a wait of up to 2 ms at 120 requests a second. Is the p99 lower than with 5 ms?</li>
+<li>In step 4, make the spike last from second 20 to 50. When does the breaker close?</li>
+<li>In step 5, change the canary share from 5% to 25%. Are the precision and recall of v2 closer to the shadow’s?</li>
+</ul>
+</section>
+<section id="what-this-toy-leaves-out" class="level1" data-number="9">
+<h1 data-number="9"><span class="header-section-number">9</span> What this toy leaves out</h1>
+<ul>
+<li>Real services have many replicas behind a load balancer, and features that change, so caches need expiry times and invalidation.</li>
+<li>Real fallbacks are chosen with care: a default score, the last score of the customer, or a rule, and each has a cost in missed fraud.</li>
+<li>Real rollouts also compare business results, such as fraud losses and blocked good orders, and use automatic checks that roll back a bad canary, as on <a href="../mlops/deployment-strategies.html">Deployment strategies</a>.</li>
+<li>Real latency budgets include retries, cold starts and slow dependencies, and are checked with tracing, as on <a href="../sysdesign/observability.html">Observability</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1" data-number="10">
+<h1 data-number="10"><span class="header-section-number">10</span> Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Stage</th>
+<th>What we compare</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Capacity and budget</td>
+<td>Replicas for the peak, budget for p99</td>
+<td>6 replicas, 7 with a spare; 25 ms left for queues</td>
+</tr>
+<tr class="even">
+<td>Feature cache</td>
+<td>Cache sizes from 0 to 3,000</td>
+<td>Hit rate up to 87.0%, average 15.0 to 3.0 ms, p99 stays 16.0 ms</td>
+</tr>
+<tr class="odd">
+<td>Dynamic batching</td>
+<td>One by one against batches with a wait</td>
+<td>At 120 requests/s, p99 11,343.8 ms against 27.1 ms</td>
+</tr>
+<tr class="even">
+<td>Breaker and fallback</td>
+<td>Slow feature store during a spike</td>
+<td>Timeouts 59.9% against 13 requests</td>
+</tr>
+<tr class="odd">
+<td>Shadow and canary</td>
+<td>v1 against v2</td>
+<td>Shadow: v2 better; 5% canary too small to show it</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="questions-people-ask" class="level1" data-number="11">
+<h1 data-number="11"><span class="header-section-number">11</span> Questions people ask</h1>
+<p><strong>Why plan for 70% of each replica?</strong> Because waiting time grows quickly as a server gets busy. Leaving room keeps queues short and leaves space for small bursts.</p>
+<p><strong>Why does the cache not lower the p99?</strong> Because the p99 is set by the slowest 1% of lookups. If more than 1% are misses, the p99 is a miss, and a miss still reads the feature store.</p>
+<p><strong>Is batching always better?</strong> No.&nbsp;At low load, waiting for a batch adds latency and saves little. Batching helps most when the worker is busy.</p>
+<p><strong>Is a fallback score safe?</strong> It depends on the decision. For fraud, a fallback can be a simple rule, and the checkout can ask for a manual review when the fallback was used. The response should say which model answered.</p>
+<p><strong>Why not start with a canary?</strong> A shadow shows errors, latency and disagreements of the new version without affecting any order. The canary then checks the new version on real decisions, with a small share of the traffic.</p>
+</section>
+<section id="see-also" class="level1" data-number="12">
+<h1 data-number="12"><span class="header-section-number">12</span> See also</h1>
+<ul>
+<li><a href="../sysdesign/latency-and-throughput.html">Latency and throughput</a> and <a href="../sysdesign/sd01-1.html">Lab#SD01-1: Latency percentiles and a queue</a>.</li>
+<li><a href="../sysdesign/caching.html">Caching</a> and <a href="../sysdesign/sd03-2.html">Lab#SD03-2: Cache hit rate and LRU eviction</a>.</li>
+<li><a href="../sysdesign/load-balancing-for-model-serving.html">Load balancing for model serving</a>.</li>
+<li><a href="../sysdesign/timeouts-and-retries.html">Timeouts and retries</a> and <a href="../sysdesign/sd05-2.html">Lab#SD05-2: Retries with backoff and jitter</a>.</li>
+<li><a href="../mlops/training-versus-serving.html">Training versus serving</a> and <a href="../mlops/deployment-strategies.html">Deployment strategies</a>.</li>
+<li><a href="../sysdesign/sd06-2.html">Lab#SD06-2: Design an LLM serving stack</a>.</li>
+<li><a href="../sysdesign/labs.html">System Design: Labs</a>.</li>
+</ul>
+</section>
+<section id="resources" class="level1" data-number="13">
+<h1 data-number="13"><span class="header-section-number">13</span> Resources</h1>
+<p><strong>On albertprofe.dev</strong></p>
+<ul>
+<li><a href="https://albertprofe.dev/springboot/boot-concepts-rest.html" class="external" target="_blank">Spring Boot: Rest</a>: building the API that would call a prediction service.</li>
+<li><a href="https://albertprofe.dev/devops/devops-tools-docker.html" class="external" target="_blank">Docker</a>: running a model server and a cache locally.</li>
+</ul>
+<p><strong>Elsewhere</strong></p>
+<ul>
+<li><a href="https://sre.google/sre-book/handling-overload/" class="external" target="_blank">Google SRE Book: Handling overload</a>.</li>
+<li><a href="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" class="external" target="_blank">AWS Builders’ Library: Making retries safe with idempotent APIs</a>.</li>
+<li><a href="https://martinfowler.com/bliki/CanaryRelease.html" class="external" target="_blank">Martin Fowler: Canary release</a>.</li>
+<li><a href="https://martinfowler.com/bliki/CircuitBreaker.html" class="external" target="_blank">Martin Fowler: Circuit breaker</a>.</li>
 </ul>
 
 
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIl19fQ==
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl81ID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS01LWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtNS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzUgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzUsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTQiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl80ID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS00LWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtNC1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzQgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzQsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
 </section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../sysdesign";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {
@@ -2663,6 +4013,38 @@ window.document.addEventListener("DOMContentLoaded", function (event) {
     </div>
   </div>
 </footer>
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
 
 
 
