@@ -1,0 +1,278 @@
+---
+title: "Neural Net Playground"
+subtitle: "Watching a 13,002-parameter network learn MNIST, weight by weight"
+description: "A guided tour of Ben Dicken's Neural Net Playground on MNIST: random weights before training, one neuron up close, one epoch of learning, the nine steps of backpropagation, live testing, and Miles Cranmer's 154-byte MNIST classifier as a counterpoint."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Why a playground (and why MNIST)?
+
+A neural network is easy to draw and hard to picture while it learns. The weights are thousands of numbers, and training changes all of them a little at every step. [Ben Dicken's Neural Net Playground](https://benjdd.com/neural-nets/){.external target="_blank"} draws those numbers. You press play, and you watch the weights, the signals and the predictions change as a small network learns, live in your browser.
+
+**MNIST** is the classic first task: 70,000 handwritten digits, each a $28 \times 28$ greyscale image, split into 60,000 training images and 10,000 test images. The playground uses the 60,000 to train and reports its accuracy on held-out test images.
+
+The default network is small enough to draw in full:
+
+$$
+784 \;\longrightarrow\; 16 \;\longrightarrow\; 16 \;\longrightarrow\; 10
+$$
+
+- **Input:** 784 pixels, one per pixel of the image, scaled from 0 to 1.
+- **Two hidden layers** of 16 neurons each, with the **sigmoid** activation.
+- **Output:** 10 neurons, one per digit, turned into probabilities by **softmax**.
+
+Counting every weight and every bias gives **13,002 parameters**:
+
+| Layer | Weights | Biases | Total |
+| --- | ---: | ---: | ---: |
+| Input → hidden 1 | $784 \times 16 = 12{,}544$ | 16 | 12,560 |
+| Hidden 1 → hidden 2 | $16 \times 16 = 256$ | 16 | 272 |
+| Hidden 2 → output | $16 \times 10 = 160$ | 10 | 170 |
+| **Total** | 12,960 | 42 | **13,002** |
+
+Training uses **cross-entropy** as the loss and plain **mini-batch gradient descent**: batches of 16 images, learning rate 0.3, no momentum and no Adam. You can change the number of hidden layers (0 to 4), the neurons per layer (4, 8, 16, 32 or 64), the activation (Sigmoid, ReLU or Tanh), the learning rate and the batch size.
+
+::: {.callout-note}
+# Credit
+
+The **Neural Net Playground** is by [Ben Dicken](https://benjdd.com/){.external target="_blank"}. It runs entirely in the browser: [benjdd.com/neural-nets](https://benjdd.com/neural-nets/){.external target="_blank"}. Open it on a laptop or desktop. Besides **Images**, it has sections for Text, Tokens, Vectors, Attention and Transformer, which this page leaves aside.
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+Think of a new shop assistant learning to sort parcels by the handwritten number on each one. At first the sorting is random. Each mistake comes back with a note saying which way to adjust, and after a day of parcels the sorting is right most of the time. The playground lets you watch the notes and the adjustments, parcel by parcel.
+:::
+
+# Before training: random weights, random guesses
+
+At the start, every weight is a small random number and every bias is zero. The first-layer weights are drawn as 16 small tiles, one per hidden neuron, and they look like coloured static.
+
+::: {.light-only}
+![Before training: the first-layer weight tiles are random noise, and the ten outputs are all near 10%. Test accuracy is 10.9%, about the level of guessing. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-epoch0-light.webp){#fig-nnp-epoch0 fig-alt="Neural Net Playground in light mode before training, showing a handwritten 4. The 16 tiles of the first hidden layer are random red and blue noise. The output bars for digits 0 to 9 are all small, between 6% and 23.6%. Trained on 0% of 60,000, Test accuracy 10.9%, test Loss 2.44, test Accuracy 11%." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Before training: the first-layer weight tiles are random noise, and the ten outputs are all near 10%. Test accuracy is 10.9%, about the level of guessing. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-epoch0-dark.webp){#fig-nnp-epoch0-dark fig-alt="The same view before training, in dark mode: a handwritten 4, random weight tiles, flat output bars, and Test accuracy 10.9%." .lightbox width="100%" fig-align="center"}
+:::
+
+With ten classes, a network that guesses at random is right about one time in ten. The playground shows **10.9%** test accuracy and a test loss of **2.44**. That loss is close to $\ln 10 \approx 2.30$, the cross-entropy of a uniform guess over ten classes. The green ring marks the correct label, and the black dot marks the network's current guess, which is often wrong.
+
+The lines between layers are the weights: blue for positive, red for negative, and thicker for larger values.
+
+# Inside a single neuron
+
+Click a tile in the first hidden layer, and the playground opens that neuron's card. It shows the whole computation of one neuron in one picture.
+
+::: {.light-only}
+![One neuron of the first hidden layer, before training: the pixels, the neuron's 784 weights, and the pixel × weight products, then the sum, the bias, the total z and the sigmoid. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-neuron-card-light.webp){#fig-nnp-neuron fig-alt="Neural Net Playground in light mode with a card open for the second neuron of the first hidden layer. The card shows three small images: pixels (a handwritten 4), weights (random colours) and pixel × weight. Below: Sum of 784 products −0.40, Bias 0.00, Total z −0.40, and a sigmoid curve with a point at sigmoid(−0.40) = 0.40." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![One neuron of the first hidden layer, before training: the pixels, the neuron's 784 weights, and the pixel × weight products, then the sum, the bias, the total z and the sigmoid. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-neuron-card-dark.webp){#fig-nnp-neuron-dark fig-alt="The same neuron card in dark mode: pixels, weights and pixel × weight images, Sum of 784 products −0.40, Bias 0.00, Total z −0.40, and sigmoid(−0.40) = 0.40." .lightbox width="100%" fig-align="center"}
+:::
+
+The card follows the formula of the [mathematical model](ann-mathematical.qmd):
+
+$$
+z = \sum_{i=1}^{784} w_i x_i + b, \qquad a = \sigma(z) = \frac{1}{1 + e^{-z}}
+$$
+
+1. **pixels**: the input image $x$, here a 4.
+2. **weights**: the neuron's 784 weights $w_i$, drawn as a $28 \times 28$ image. Blue is positive, red is negative.
+3. **pixel × weight**: each pixel multiplied by its weight.
+4. **Sum of 784 products**, plus the **Bias**, gives the **Total z**. In the screenshot, $-0.40 + 0.00 = -0.40$.
+5. **Sigmoid** turns $z$ into the neuron's activation: $\sigma(-0.40) = 0.40$.
+
+Before training the weights are random, so the products look like noise. After training, the weights tile starts to look like a pattern the neuron looks for. The sigmoid curve and the other activations are explained in [Activation Functions](ann-activation-functions.qmd).
+
+# One epoch of learning (Weights vs Signals)
+
+Press **Train**, or use **Step** to train on one mini-batch at a time. After only five steps, the weight tiles are still close to noise, and the accuracy is still near chance.
+
+::: {.light-only}
+![After five mini-batches: the weight tiles are still noisy and the network guesses 5 for a 3. Test accuracy is 8.9%. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-after-5-steps-light.webp){#fig-nnp-steps fig-alt="Neural Net Playground in light mode after five steps, showing a handwritten 3. The weight tiles are still mostly random. The highest output is 5 at 14.7%, while the correct 3 has 9%. Trained on 0% of 60,000, Test accuracy 8.9%, Train Loss 2.48, Test Loss 2.34." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![After five mini-batches: the weight tiles are still noisy and the network guesses 5 for a 3. Test accuracy is 8.9%. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-after-5-steps-dark.webp){#fig-nnp-steps-dark fig-alt="The same view after five steps, in dark mode: a handwritten 3, noisy weight tiles, and Test accuracy 8.9%." .lightbox width="100%" fig-align="center"}
+:::
+
+One **epoch** is one pass through all 60,000 training images, that is 3,750 mini-batches of 16. The button next to Step trains to the end of the current epoch and pauses. After one epoch, the picture has changed.
+
+::: {.light-only}
+![After one epoch: the first-layer weight tiles show strokes and curves, the 2 is classified correctly at 97.0%, and the curves show the loss falling and the accuracy rising. Test accuracy is 90.8%. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-after-1-epoch-light.webp){#fig-nnp-epoch1 fig-alt="Neural Net Playground in light mode after one epoch, showing a handwritten 2. The 16 tiles of the first hidden layer now show blue and red stroke patterns. Output 2 is circled and has 97.0%. Trained on 100% of 60,000, Test accuracy 90.8%, Loss Train 0.35 and Test 0.30, Accuracy Train 91% and Test 91%." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![After one epoch: the first-layer weight tiles show strokes and curves, the 2 is classified correctly at 97.0%, and the curves show the loss falling and the accuracy rising. Test accuracy is 90.8%. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-after-1-epoch-dark.webp){#fig-nnp-epoch1-dark fig-alt="The same view after one epoch, in dark mode: a handwritten 2, stroke-like weight tiles, output 2 at 97.0%, and Test accuracy 90.8%." .lightbox width="100%" fig-align="center"}
+:::
+
+Three things are worth reading in this view:
+
+- **The weight tiles.** Each tile is one first-layer neuron's 784 weights, folded back into a $28 \times 28$ image. After training, many tiles show strokes, loops and edges: patterns that appear in handwritten digits. A blue area pushes the neuron up when the digit has ink there; a red area pushes it down.
+- **The output bars.** The correct digit, 2, gets 97.0%, and the other bars are close to zero.
+- **The curves.** The Loss falls from about 2.4 to about 0.3, and the Accuracy rises quickly and then levels off near 91%. The Train and Test lines stay close together, so the network is not just memorising the training images.
+
+The switch at the bottom left changes what the connections show. **Weights** colours the lines by the stored weights. **Signals** colours them by what flows through them for the current image: weight × activation.
+
+::: {.light-only}
+![Signals view after one epoch: the first-layer tiles show the pixel × weight signals for this digit, and the lines show weight × activation. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-signals-light.webp){#fig-nnp-signals fig-alt="Neural Net Playground in light mode, Signals view, after one epoch, showing a handwritten 2. The first-layer tiles now show faint stroke fragments instead of full weight patterns, and the connection lines show the signals for this image. Output 2 has 97.0%, Test accuracy 90.8%." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Signals view after one epoch: the first-layer tiles show the pixel × weight signals for this digit, and the lines show weight × activation. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-signals-dark.webp){#fig-nnp-signals-dark fig-alt="The same Signals view after one epoch, in dark mode: a handwritten 2, faint stroke fragments in the first-layer tiles, and output 2 at 97.0%." .lightbox width="100%" fig-align="center"}
+:::
+
+Weights are the same for every image: they are what the network has learned. Signals depend on the image: they are what this digit makes the network do. Switching between the two views separates *what is stored* from *what happens now*.
+
+# Nine steps of backpropagation
+
+The **Backprop** tab slows one training step down and splits it into nine stages, on one training example.
+
+::: {.light-only}
+![The Backprop tab at the Input stage, with the nine steps listed on the right: Input, Forward · hidden 1, Forward · hidden 2, Forward · output, Loss, Backward · output, Backward · hidden 2, Backward · hidden 1, Update. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-backprop-light.webp){#fig-nnp-backprop fig-alt="Neural Net Playground in light mode on the Backprop tab, showing a handwritten 3 labelled Label 3. The right panel lists nine steps: 1 Input, 2 Forward · hidden 1, 3 Forward · hidden 2, 4 Forward · output, 5 Loss, 6 Backward · output, 7 Backward · hidden 2, 8 Backward · hidden 1, 9 Update. Step 1 is selected, and the text reads: Goal: shift the weights so that 3 gets more probability. Lines: weights." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The Backprop tab at the Input stage, with the nine steps listed on the right: Input, Forward · hidden 1, Forward · hidden 2, Forward · output, Loss, Backward · output, Backward · hidden 2, Backward · hidden 1, Update. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-backprop-dark.webp){#fig-nnp-backprop-dark fig-alt="The same Backprop tab in dark mode: a handwritten 3, the nine steps listed on the right, and the correct output 3 circled in green." .lightbox width="100%" fig-align="center"}
+:::
+
+| Step | What happens |
+| --- | --- |
+| 1. Input | The training image and its label are shown. |
+| 2–4. Forward · hidden 1, hidden 2, output | The signal moves forward, layer by layer. Each neuron computes its weighted sum and activation, and the output becomes ten probabilities. |
+| 5. Loss | The loss compares the probabilities with the correct label. |
+| 6–8. Backward · output, hidden 2, hidden 1 | The error $\delta$ moves backwards, layer by layer, and gives the gradient of every weight. |
+| 9. Update | Every weight and bias moves a small step against its gradient. |
+
+Use the previous, play and next buttons to move through the steps, and the shuffle button to pick another random training example. At each stage, the caption under the drawing says what the lines and the neurons show, for example "Lines: weight × activation · Neurons: activation" or "Neurons: error δ · Lines: gradient".
+
+The gradient and the update step are explained in [ANN: Gradient](ann-gradient.qmd). To compute the same steps by hand on small numbers, see [Lab#DL01-2: Backpropagation by hand](../deep/dl01-2-backpropagation-by-hand.qmd).
+
+# Testing it live and experiments to try
+
+The **Test** tab uses the network as it is now, without training it further. You can draw a digit on the pad on the left, or pick one of the test images on the right.
+
+::: {.light-only}
+![The Test tab after one epoch: a digit 3 drawn on the pad is classified as 3 with 88.4%, next to the grid of test images. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-test-drawn-digit-light.webp){#fig-nnp-test fig-alt="Neural Net Playground in light mode on the Test tab. On the left, a hand-drawn 3 on the drawing pad. Output 3 has a bar at 88.4%, output 9 has 8% and output 5 has 2%. On the right, a grid of 48 small MNIST test images under the heading Test images." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The Test tab after one epoch: a digit 3 drawn on the pad is classified as 3 with 88.4%, next to the grid of test images. Screenshot: Ben Dicken, Neural Net Playground](/images/ann/neural-net-playground/nnp-test-drawn-digit-dark.webp){#fig-nnp-test-dark fig-alt="The same Test tab in dark mode: a hand-drawn 3 on the black drawing pad, output 3 at 88.4%, and the grid of MNIST test images." .lightbox width="100%" fig-align="center"}
+:::
+
+A drawn 3 is read as 3 with 88.4%. Your own drawing is not quite an MNIST image: the stroke, size and position differ. That makes the pad a good way to see where the network is confident and where it hesitates.
+
+::: {.callout-note}
+# Experiments to try
+
+- **Hidden width.** Set both hidden layers to 4, then 16, then 64 neurons, and train one epoch each time. Compare the test accuracy and look at the weight tiles.
+- **Sigmoid vs ReLU.** Switch the activation and train again from Reset. Watch how fast the accuracy rises.
+- **Learning rate and batch size.** Try a much smaller or larger learning rate, and a smaller or larger batch. Look at how smooth or jumpy the Loss curve becomes.
+- **Doodles.** Switch the dataset to **Doodles · Quick, Draw!**: 70,000 doodles in ten categories (apple, bicycle, cat, fish, house, lightning, star, sun, tree, umbrella). The same network now has to tell drawings apart.
+:::
+
+# A 154-byte counterpoint: MNIST without a neural net
+
+On 27 December 2026, Miles Cranmer posted a very different MNIST classifier: a short NumPy program that he describes as "the world's smallest MNIST classifier (95% in 154 bytes, weights included)", found with Astra + PySR. There is no training loop and no hidden layer. The video explains how it works.
+
+![](/videos/ann/milescranmer-mnist-154bytes.mp4){fig-alt="Miles Cranmer's video explaining his 154-byte MNIST classifier: example digits with the prediction, the NumPy code, and the steps from second derivatives to low-frequency Fourier features and a compressed weight matrix."}
+
+::: {.shot-credit}
+Miles Cranmer, "How it works", from [his post on X](https://x.com/milescranmer/status/2137236204248764563){.external target="_blank"}, 27 December 2026.
+:::
+
+The program, as posted:
+
+``` python
+from numpy import*
+d=gradient
+p=argmin([*b"+0GZe1hI-YUmra./_J&UyWxx=xq3f+2_e|#p&fw&0 &SsG-R.b%]Ho@9P"]**c_[11:21]@
+fft.irfftn(X*d(d(X))).T[:,:3].flat[:57])
+```
+
+Read from the inside out, with the image $X$:
+
+1. **`d(d(X))`**: `d` is `numpy.gradient`, so this takes the gradient twice. It measures how quickly the brightness changes, which highlights edges and curvature. Multiplying by $X$ keeps this where the digit has ink: $S = X \cdot d(d(X))$.
+2. **`fft.irfftn(S)`**: an inverse real Fourier transform turns $S$ into wave coefficients. `.T[:,:3].flat[:57]` keeps 57 low-frequency values, the smoothest wave patterns of the shape.
+3. **The byte string**: `[*b"..."]` turns the 57 characters into 57 numbers, one per feature. Raising them to the powers `c_[11:21]` (11 to 20) builds a $10 \times 57$ table, one row per digit. This is how the weights are packed into the text.
+4. **`@` and `argmin`**: the table times the 57 features gives ten scores, and `argmin` picks the digit with the *lowest* score.
+
+We ran the snippet as posted on the 10,000 MNIST test images and got **95.1%** accuracy, in line with the 95% in the post.
+
+::: {.table-responsive}
+| | Playground MLP | 154-byte formula | Small CNN |
+| --- | --- | --- | --- |
+| What it is | Fully connected network, $784 \to 16 \to 16 \to 10$ | Fixed feature recipe plus a linear score | Convolutional network with learned filters |
+| Size | 13,002 parameters | 154 bytes of code, weights included | Tens of thousands of parameters |
+| Where the features come from | Learned from data in the hidden layers | Chosen in advance: curvature and low-frequency Fourier features | Learned from data by the convolutional filters |
+| Training | Mini-batch gradient descent on 60,000 images | Found by symbolic regression (Astra + PySR) | Gradient descent |
+| MNIST test accuracy | About 91% after one epoch in the playground | 95% | Typically above 99% |
+| Inductive bias | Little: any pixel can connect to any neuron | Strong: only smooth shape features are used | Strong: nearby pixels, shared filters |
+:::
+
+The comparison is about *where the knowledge sits*. The MLP starts with almost no assumption about images and learns its features from examples. The formula builds in a strong assumption, that the smooth shape of the strokes is enough, and only fits a small table of weights. A small CNN builds in a different assumption, that patterns repeat across the image, and still learns its filters. Less assumption means more has to be learned; more assumption means fewer numbers, as long as the assumption fits the task.
+
+# Map to the rest of the section, FAQ and credits
+
+::: {.table-responsive}
+| Part of the playground | What it shows | Where it is explained on this wiki |
+| --- | --- | --- |
+| Input image and weight tiles | 784 pixels, weights drawn as $28 \times 28$ images | [ANN: Introduction](ann-introduction.qmd) |
+| Neuron card | Weighted sum, bias, activation | [ANN: Mathematical Model](ann-mathematical.qmd), [ANN: Activation Functions](ann-activation-functions.qmd) |
+| Output bars | Softmax probabilities for the ten digits | [ANN: Mathematical Model](ann-mathematical.qmd) |
+| Loss and Accuracy curves | Training progress over epochs | [ANN: Gradient](ann-gradient.qmd), [Training a Deep Net](../deep/training-a-deep-net.qmd) |
+| Backprop tab | Forward pass, loss, backward pass, update | [ANN: Gradient](ann-gradient.qmd), [Lab#DL01-2: Backpropagation by hand](../deep/dl01-2-backpropagation-by-hand.qmd) |
+| Test tab and drawing pad | Using the trained network on new images | [Training vs Inference](../deep/training-vs-inference.qmd) |
+| Train and Test lines | Generalisation, overfitting | [Overfitting and Regularization](../deep/overfitting-and-regularization.qmd) |
+:::
+
+# FAQ
+
+## Do I need to install anything?
+
+No. The playground runs in your browser, and the training happens on your own machine.
+
+## Why is the accuracy about 10% before training?
+
+There are ten digits, and random weights give random guesses, so about one guess in ten is right.
+
+## Why does the first layer show tiles instead of lines?
+
+Each first-layer neuron has 784 weights, one per pixel. Drawing them as a $28 \times 28$ image shows which parts of the digit that neuron reacts to.
+
+## Can I change the network?
+
+Yes. You can use 0 to 4 hidden layers, 4 to 64 neurons per layer, and Sigmoid, ReLU or Tanh. Any change resets the weights.
+
+## Is the 154-byte classifier a neural network?
+
+No. It is a short formula: fixed shape features and a small table of weights, found by symbolic regression. It is a useful counterpoint, not a replacement for the network.
+
+# Credits
+
+The **Neural Net Playground** is by [Ben Dicken](https://benjdd.com/){.external target="_blank"}, at [benjdd.com/neural-nets](https://benjdd.com/neural-nets/){.external target="_blank"}. The screenshots on this page were captured from the live site in December 2026.
+
+The **154-byte MNIST classifier** and its video are by Miles Cranmer ([@MilesCranmer](https://x.com/MilesCranmer){.external target="_blank"}), from [his post on X](https://x.com/milescranmer/status/2137236204248764563){.external target="_blank"}.
+
+# See also
+
+- [ANN: Mathematical Model](ann-mathematical.qmd): the weighted sum, the bias and the activation.
+- [ANN: Gradient](ann-gradient.qmd): the gradient and the training step.
+- [Lab#DL01-2: Backpropagation by hand](../deep/dl01-2-backpropagation-by-hand.qmd): the same nine steps with small numbers.
+- [Transformer playground](../generative/transformer-playground.qmd): the same idea for GPT-2 small.
