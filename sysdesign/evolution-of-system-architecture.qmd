@@ -1,24 +1,256 @@
 ---
 title: "The evolution of web and system architecture"
 subtitle: "From one server to serving large language models"
+description: "The evolution of web and system architecture: a causal timeline from one server with static pages and CGI, through the three-tier monolith, horizontal scaling, caches and CDNs, sharded data, queues and microservices, to ML prediction services and stateful LLM serving on GPUs."
+format:
+  html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
 ---
 
-::: {.callout-warning}
-# Draft
+# A short story, not a catalogue
 
-This page is a placeholder: the planned outline, not the article yet.
+System architecture did not arrive as a finished design. It grew in steps, and each step exists because the one before it hit a limit.
+
+One server could hand out pages, but only so many, and only while it stayed up. A bigger server bought time, but not forever. Many small servers behind a load balancer could grow with the traffic, until the database behind them became the narrow door. Splitting the data, and putting slow work in queues, opened that door, and turned one application into a distributed system that had to be packaged, found and watched. Then the thing being served changed: first a trained model, which answers each request once, and then a large language model, which writes its answer one token at a time and keeps a growing memory of the conversation on the GPU.
+
+This page tells that story in the same spirit as the other evolution pages of this wiki, such as [Evolution of LLM Architecture](../generative/evolution-of-llm-architecture.qmd) and [The evolution of agentic programming](../aidev/evolution-of-agentic-programming.qmd): each era exists because the previous one left a problem. It is the starting point of the [System Design](sysdesign-index.qmd) section, and each era points to the pages that explain its pieces in detail.
+
+::: {.light-only}
+![Every wall builds the next era: ten steps, each with the wall it hit and the step that answered it. Image: Albert Profe](/images/sysdesign/esa-every-wall-light.webp){#fig-esa-every-wall fig-alt="A vertical causal timeline of ten steps. 1 One server, app and database side by side; the wall: one machine, full or down. 2 Bigger server, more CPU, RAM and disk; the wall: price and hardware ceiling. 3 Load balancer, many identical app servers; the wall: the database is the bottleneck. 4 Caches and CDNs, keep copies close to the user; the wall: stale data, writes still slow. 5 Replicas and shards, copy and split the database; the wall: replica lag, cross-shard queries. 6 Queues and events, do slow work later; the wall: duplicates, eventual consistency. 7 Microservices, one service per business job; the wall: network failures, hard tracing. 8 Containers and cloud, package once, run on demand; the wall: orchestration and the bill. 9 Serving ML models, a model behind an API; the wall: drift, training/serving skew. 10 Serving LLMs, GPUs stream tokens; the wall: GPU memory and cost per token." .lightbox width="100%" fig-align="center"}
 :::
 
-# What this page will cover
+::: {.dark-only}
+![Every wall builds the next era: ten steps, each with the wall it hit and the step that answered it. Image: Albert Profe](/images/sysdesign/esa-every-wall-dark.webp){#fig-esa-every-wall-dark fig-alt="The same ten-step causal timeline, Every wall builds the next era, on a dark background, from one server to serving LLMs, each step beside the wall it hit." .lightbox width="100%" fig-align="center"}
+:::
 
-- A causal timeline: one server with the database beside it, bigger servers, many servers behind a load balancer, caches and CDNs, replicated and sharded databases, queues and events, microservices, containers and the cloud, serving ML models, serving LLMs.
-- An everyday analogy for each era, and the wall that each era hit.
-- A summary table of the eras.
-- A FAQ.
+The years are rough markers, not birthdays. Every era overlaps with the next, and all of them are still in use: many useful sites still run on one server, and that is often the right choice.
+
+# The 1990s: one server, a folder of pages
+
+The early web was a file server. A browser asked for a page, and the server read an HTML file from disk and sent it back. Pages were the same for everyone, so the work was small: find the file, send it.
+
+Soon sites wanted pages that depended on the request: a search result, a form, a shopping basket. The **Common Gateway Interface** (CGI) let the server start a small program for each request, which could read a file or a database and write HTML as its answer. Often the database sat on the same machine, beside the web server.
+
+::: {.callout-tip}
+# Everyday example
+
+A small bookshop where the owner stands at the counter, fetches each book from the shelf behind, and writes the receipt. It is simple and pleasant while there are a few customers. When a crowd arrives, everyone waits for the same person, and if the owner is ill, the shop is closed.
+:::
+
+**The limit left open:** one machine has a fixed capacity, and it is a single point of failure. Dynamic pages made each request more expensive, and the web server, the programs and the database all competed for the same CPU, memory and disk.
+
+# Era 1 — The three-tier monolith (late 1990s to 2000s)
+
+The answer was to separate the jobs. In a **three-tier** design, the **web tier** receives requests, the **application tier** holds the business logic, and the **data tier** is usually a **relational database** that keeps the data safe and consistent with transactions. The application itself was a **monolith**: one codebase, built and deployed as one unit, often with the web and application tiers on the same machine and the database on its own.
+
+This was a big step forward. The database could be tuned for storage, the application for logic, and each tier could be given its own hardware. Frameworks made it quick to build a complete application this way.
+
+::: {.callout-tip}
+# Everyday example
+
+The bookshop grows and hires. One person greets customers at the door, another finds the books and handles orders, and a stockroom keeper looks after the shelves and the ledger. Each person does one job well, but the shop is still one building, and the stockroom has only one door.
+:::
+
+**The limit left open:** when traffic grew, the usual answer was a bigger machine, which is [vertical scaling](vertical-versus-horizontal-scaling.qmd). Bigger machines cost more than proportionally, have a ceiling, and the single database and single application server are still single points of failure.
+
+# Era 2 — Scale out: many servers, caches and CDNs (2000s)
+
+Instead of one bigger machine, sites began to run **many ordinary servers** and put a [load balancer](load-balancing.qmd) in front of them. Any server could take any request, so capacity grew by adding servers, and one server could fail without taking the site down. This works best when the servers are [stateless](stateless-services.qmd): sessions and files move to a shared store, so the next request can land anywhere.
+
+Two more ideas took load off the servers. A [cache](caching.qmd) keeps the results of expensive work close at hand, in memory. A [content delivery network](content-delivery.qmd) keeps copies of images, scripts and pages in locations near the users, so distance stops being part of every wait, as [How a request travels](how-a-request-travels.qmd) shows.
+
+The database was helped too. Most web traffic reads much more than it writes, so **read replicas** ([replication](replication.qmd)) served reads while the primary handled writes.
+
+::: {.callout-tip}
+# Everyday example
+
+A library with one busy desk opens five desks, and a sign at the entrance sends each visitor to the next free one. Popular books are kept on a trolley by the door, so nobody walks to the stacks for them. Readers in other towns use a small branch library near home. The catalogue, though, is still one book that only the head librarian may update.
+:::
+
+**The limit left open:** the application tier could now grow freely, but the database was still mostly one machine for writes. As data and write traffic grew, that single primary became the narrow door, and replicas always lag a little behind it.
+
+# Era 3 — Split the data and the work (late 2000s to 2010s)
+
+When one database could no longer hold the data or absorb the writes, the data itself was split. [Sharding](sharding.qmd) puts different parts of the data on different machines, for example users A to M on one and N to Z on another, and [consistent hashing](consistent-hashing.qmd) makes it easier to add or remove machines without moving everything.
+
+Some workloads also fitted the relational model poorly, or needed to scale writes across many machines. **NoSQL** stores, such as key-value, document, wide-column and graph databases, traded some features, often joins or strong consistency across machines, for scale and flexible shapes. [SQL versus NoSQL](sql-versus-nosql.qmd) and [CAP and consistency](cap-and-consistency.qmd) explain those trade-offs.
+
+The other change was about time. Not every job has to finish while the user waits. [Message queues](message-queues.qmd) let a request hand slow work, such as sending email or resizing images, to workers that process it later, and absorb traffic spikes. [Pub/Sub and events](pubsub-and-events.qmd) and [batch and stream processing](batch-and-stream-processing.qmd) let many consumers react to what happened, as it happens or in large batches.
+
+::: {.callout-tip}
+# Everyday example
+
+A post office sorts letters into pigeonholes by district, and several clerks work at once, each on their own pigeonholes. Parcels that need special handling are put on a trolley and dealt with later, so the queue at the counter keeps moving.
+:::
+
+**The limit left open:** the system was now many moving parts, and the monolith that held all the code became hard for many teams to change and deploy together. Shards, replicas, queues and caches each had to be run, found and watched, and a failure in one part could spread to the others.
+
+# Era 4 — Services, containers and the cloud (2010s)
+
+Large applications were split into **services**, each owning one business capability and, often, its own data, talking through APIs. Teams could deploy their own service without waiting for the others. The cost is that a function call becomes a network call, and the system needs [service discovery and gateways](service-discovery-and-gateways.qmd), [timeouts and retries](timeouts-and-retries.qmd), and ways to keep data consistent across services, such as [sagas](sagas-and-distributed-transactions.qmd). [Monolith versus microservices](monolith-versus-microservices.qmd) weighs both sides, including the modular monolith as a middle way.
+
+**Containers** made each service a portable package with its dependencies, and **orchestrators** such as Kubernetes placed containers on machines, restarted them when they failed and added copies when load grew. Cloud providers made servers, databases and queues available on demand. [Observability](observability.qmd), with logs, metrics and traces, became necessary to see what a request did as it crossed many services.
+
+::: {.callout-tip}
+# Everyday example
+
+A large shop becomes a street of small specialist shops: a bakery, a bookshop, a pharmacy. Each runs on its own and can change its hours without asking the others. A customer who wants bread, a book and medicine now walks to three shops, and someone has to keep the street map up to date.
+:::
+
+**The limit left open:** these designs assume that a request is short, that servers are interchangeable and stateless, and that adding servers adds capacity in a simple way. Serving machine learning models, and later large language models, stretches each of those assumptions.
+
+::: {.light-only}
+![Three snapshots of the architecture: one server, the scaled web, and serving an LLM. Image: Albert Profe](/images/sysdesign/esa-three-snapshots-light.webp){#fig-esa-snapshots fig-alt="Three panels. A, One server: Users, then App, then Database. B, The scaled web: Users go to a CDN for static files, then to a load balancer, which sends requests to app server 1 and app server 2, grouped as any server, same connections; the app servers read a cache for hot reads, write to the primary DB, which copies to read replicas, and send slow jobs to a queue that workers process. C, Serving an LLM: Users go to an API gateway for auth and rate limits, then to an orchestrator that builds the prompt and asks a vector database to retrieve context (RAG); a model router queues and batches requests to GPU replica 1 and GPU replica 2, each holding weights and KV cache; tokens stream back to the user one by one." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Three snapshots of the architecture: one server, the scaled web, and serving an LLM. Image: Albert Profe](/images/sysdesign/esa-three-snapshots-dark.webp){#fig-esa-snapshots-dark fig-alt="The same three snapshots of the architecture on a dark background: one server, the scaled web with CDN, load balancer, cache, replicas, queue and workers, and serving an LLM with API gateway, orchestrator, vector database, model router and GPU replicas." .lightbox width="100%" fig-align="center"}
+:::
+
+# Era 5 — A model behind the request (2010s to 2020s)
+
+Machine learning added a new kind of component: a trained model that turns inputs into predictions. A model can be run in **batch**, scoring many records at once, or **online**, answering one request at a time behind an API. The online case looks like any other service, and it uses the same load balancers, caches and queues, but with new concerns.
+
+The model is an artefact with its own versions, separate from the code, so it needs a [model registry](../mlops/model-registry.qmd) and careful [deployment strategies](../mlops/deployment-strategies.qmd). Training and serving are different jobs, as [Training versus serving](../mlops/training-versus-serving.qmd) explains. Predictions can be grouped into small batches to use the hardware well, features can be cached, and a fallback answer keeps the service useful when the model is slow. [Lab#SD06-1: Design an ML prediction service end to end](sd06-1.qmd) works through these choices. Because the world changes, the model must also be watched after deployment, as in [Monitoring and drift](../mlops/monitoring-and-drift.qmd).
+
+::: {.callout-tip}
+# Everyday example
+
+A clinic adds a specialist who reads each patient's file and gives an assessment. The reception, the waiting room and the records stay the same, but the specialist is slower than a clerk, works best with a small stack of files at a time, and must be checked now and then to see that the assessments are still right.
+:::
+
+**The limit left open:** a prediction model reads its input once and returns one answer, so a request is still short and roughly alike. A large language model writes its answer one token at a time, and every request stays on the hardware for seconds.
+
+# Era 6 — Serving large language models (2020s)
+
+An LLM reads the prompt, then generates the answer token by token, and each new token depends on all the tokens before it. To avoid computing the past again for every token, the model keeps the keys and values of every token of every active request in GPU memory: the **KV cache**. This brings state back into the server, and it changes the design in several ways.
+
+- **Memory limits the batch.** The KV cache grows with the length of the context and the number of requests. When GPU memory is full, no new request can start.
+- **Requests are long and uneven.** A reply of 20 tokens and a reply of 400 tokens share the GPU. **Continuous batching** lets finished requests leave and waiting ones join at each step, instead of making short replies wait for long ones.
+- **Prompts repeat.** Many requests start with the same system prompt or document, so **prefix caching** reuses part of the work, and routing a request to the replica that already holds its prefix can save time. See [Load balancing for model serving](load-balancing-for-model-serving.qmd).
+- **Overload needs a gate.** **Admission control** queues or rejects requests when memory is full, and autoscaling must allow for GPU replicas that take time to start.
+
+[Lab#SD06-2: Design an LLM serving stack](sd06-2.qmd) builds each of these pieces in the browser, and [LLM and RAG serving](../rag/llm-and-rag-serving.qmd) and [LLM inference](../generative/llm-inference.qmd) explain the model side. Retrieval adds another stateful store, covered in [Vector databases at scale](vector-databases-at-scale.qmd).
+
+::: {.light-only}
+![A classic stateless web request compared with stateful LLM serving on a GPU. Image: Albert Profe](/images/sysdesign/esa-stateless-vs-llm-light.webp){#fig-esa-stateless-llm fig-alt="Two rows. Top row, classic stateless web request: Client sends a request to a Load balancer, then to any App server of several identical stateless servers, then to a Cache or database that holds the state, and a Response returns in milliseconds. Bottom row, stateful LLM serving: Client sends a prompt to a Router with admission control, then to a GPU replica chosen with prefix awareness, where prefill and decode run with continuous batching; the GPU replica reads and writes the KV cache in GPU memory, which grows with every token, and Tokens stream back over seconds. A note below: the classic rules still apply at the edge, but on the GPU the server holds state, requests last seconds, and memory decides the batch." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![A classic stateless web request compared with stateful LLM serving on a GPU. Image: Albert Profe](/images/sysdesign/esa-stateless-vs-llm-dark.webp){#fig-esa-stateless-llm-dark fig-alt="The same comparison on a dark background: a classic stateless web request through a load balancer, any stateless app server and a cache or database, against stateful LLM serving through a router with admission control and a GPU replica that reads and writes a growing KV cache in GPU memory." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.callout-tip}
+# Everyday example
+
+A ticket office answers each question in a few seconds and forgets it at once, so any clerk can serve anyone. A tutor helping with a long essay is different: the tutor keeps the essay in mind while writing, line by line, can help only a few students at once before the desk is full of papers, and a student who leaves early frees a place for the next.
+:::
+
+**The limit left open:** how to share GPU memory fairly across requests of very different lengths, how to route by cached prefixes without overloading one replica, and how to serve long reasoning traces, which hold the GPU for much longer, at a cost that stays reasonable.
+
+# What did not change
+
+Under every era, the same questions return. Where does the time go? Where is the state kept? What happens when one part fails? What happens when traffic doubles? The tools changed from one machine to load balancers, shards, queues, containers and GPUs, but a good design still starts from those questions, and from measuring before choosing, as [Latency and throughput](latency-and-throughput.qmd) and [Napkin math](napkin-math.qmd) show.
+
+Older ideas also stay useful. A single server is still right for many small applications, a monolith is still right for many teams, and a cache is still the simplest way to make a slow step fast.
+
+::: {.light-only}
+![The same story, told in a kitchen: one everyday analogy for each of the ten steps. Image: Albert Profe](/images/sysdesign/esa-kitchen-analogies-light.webp){#fig-esa-kitchen fig-alt="Ten cards, one everyday analogy for each step. 1 One server: a food stall with a single cook. 2 Bigger server: a bigger stove, still one cook. 3 Load balancer: a host sends guests to several cooks. 4 Caches and CDNs: popular dishes prepared in advance. 5 Replicas and shards: copied recipe books, pantry split A to M and N to Z. 6 Queues and events: order tickets waiting on the rail. 7 Microservices: a food court of specialist stalls. 8 Containers and cloud: identical food trucks, hired when busy. 9 Serving ML models: a sommelier trained on past orders. 10 Serving LLMs: a chef who invents each dish, bite by bite." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The same story, told in a kitchen: one everyday analogy for each of the ten steps. Image: Albert Profe](/images/sysdesign/esa-kitchen-analogies-dark.webp){#fig-esa-kitchen-dark fig-alt="The same ten kitchen analogies, The same story, told in a kitchen, on a dark background, from a food stall with a single cook to a chef who invents each dish bite by bite." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.light-only}
+![Seven stages of web and system architecture, each one answering a limit left by the era before. Image: Albert Profe](/images/sysdesign/esa-timeline-light.webp){#fig-esa-timeline fig-alt="A two-row timeline. Top row: 1990s, one server, static pages and CGI, database beside it; late 1990s to 2000s, the three-tier monolith, web, application and relational database; 2000s, scale out, load balancer, stateless servers, caches, CDNs and read replicas. Bottom row, right to left: late 2000s to 2010s, split the data and the work, sharding, NoSQL, queues and streams; 2010s, services and the cloud, microservices, containers and orchestration; 2010s to 2020s, serving models and LLMs, prediction services, GPU memory, batching and the KV cache. Under each arrow, the limit that era left open." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![Seven stages of web and system architecture, each one answering a limit left by the era before. Image: Albert Profe](/images/sysdesign/esa-timeline-dark.webp){#fig-esa-timeline-dark fig-alt="The same two-row timeline of seven stages of web and system architecture on a dark background, from one server in the 1990s to serving models and LLMs in the 2010s to 2020s, each arrow marked with the limit left open." .lightbox width="100%" fig-align="center"}
+:::
+
+# A short history in a table
+
+::: {.column-page-right}
+::: {tbl-colwidths="[14,22,32,32]"}
+
+| Years | Era | Key mechanism | Limit it left open |
+| ---: | --- | --- | --- |
+| 1990s | One server | Static files, then CGI, database beside the server | Fixed capacity; one point of failure |
+| Late 1990s to 2000s | Three-tier monolith | Web, application and relational database tiers | Scaling up has a ceiling and costs more |
+| 2000s | Scale out | Load balancer, stateless servers, caches, CDNs, read replicas | One database primary for writes |
+| Late 2000s to 2010s | Split the data and the work | Sharding, NoSQL, queues, streams | Many moving parts; a monolith hard to change |
+| 2010s | Services and the cloud | Microservices, containers, orchestration, observability | Assumes short, stateless, alike requests |
+| 2010s to 2020s | Serving ML models | Model as a versioned artefact, batching, feature cache, monitoring | One short answer per request |
+| 2020s | Serving LLMs | KV cache, continuous batching, prefix caching, admission control | Fair GPU memory, prefix routing, long reasoning traces |
+
+:::
+
+:::
+
+# FAQ
+
+**Does every system have to go through all these eras?**
+No. The eras describe what became possible and necessary as traffic, data and teams grew. A small application on one server, or a well-built monolith, is often the simplest design that works, and moving to the next era has a cost.
+
+**Is vertical scaling obsolete?**
+No. A bigger machine is simple and avoids distributed problems. It is often the first step, until its ceiling, its cost or the need for redundancy makes scaling out worth it. See [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd).
+
+**Why do caches and CDNs appear before sharding?**
+Because they are simpler. Most web traffic reads far more than it writes, so keeping copies of popular results in memory or near the users removes much of the load before the data itself has to be split.
+
+**Are microservices always better than a monolith?**
+No. They let teams deploy independently, but they turn function calls into network calls and add discovery, retries and distributed consistency. See [Monolith versus microservices](monolith-versus-microservices.qmd).
+
+**Why is an LLM server called stateful if stateless services are the rule?**
+The rule still holds at the edge: the router and the API can stay stateless, and the conversation history can live in a store. Inside the GPU, though, each active request keeps its KV cache, and that memory decides how many requests fit. The server is stateful for as long as the request runs.
+
+**Is serving an ML model the same as serving an LLM?**
+Not quite. A prediction model usually returns one answer per request, quickly. An LLM generates many tokens over seconds, keeps a growing KV cache, and mixes requests of very different lengths, which is why batching, caching and admission control work differently.
+
+**Where can I try some of this?**
+In the [System Design labs](labs.qmd), for example [Lab#SD02-1: Round robin versus least connections](sd02-1.qmd), [Lab#SD04-1: A message queue absorbing a traffic spike](sd04-1.qmd), [Lab#SD06-1](sd06-1.qmd) and [Lab#SD06-2](sd06-2.qmd), and in [Lab#OP05-1: A model life cycle end to end](../mlops/op05-1.qmd).
 
 # See also
 
 - [System Design](sysdesign-index.qmd)
+- [How a request travels](how-a-request-travels.qmd)
 - [Vertical versus horizontal scaling](vertical-versus-horizontal-scaling.qmd)
 - [Load balancing](load-balancing.qmd)
+- [Stateless services](stateless-services.qmd)
+- [Caching](caching.qmd)
+- [Content delivery](content-delivery.qmd)
+- [Replication](replication.qmd)
+- [Sharding](sharding.qmd)
+- [Message queues](message-queues.qmd)
+- [Monolith versus microservices](monolith-versus-microservices.qmd)
+- [Load balancing for model serving](load-balancing-for-model-serving.qmd)
+- [Training versus serving](../mlops/training-versus-serving.qmd)
+- [Packaging and containers for models](../mlops/packaging-and-containers.qmd)
+- [LLM and RAG serving](../rag/llm-and-rag-serving.qmd)
 - [The evolution of agentic programming](../aidev/evolution-of-agentic-programming.qmd)
+
+# Resources
+
+**On albertprofe.dev**
+
+- [System Design](https://albertprofe.dev/books/systemdesign.html){.external target="_blank"}: the book notes behind this section.
+- [Docker](https://albertprofe.dev/devops/devops-tools-docker.html){.external target="_blank"} and [Kubernetes k8s](https://albertprofe.dev/devops/devops-tools-k8s.html){.external target="_blank"}: packaging and running services.
+- [Spring Boot: Scaling](https://albertprofe.dev/springboot/boot-concepts-scaling.html){.external target="_blank"}: scaling a Spring Boot application.
+
+**Elsewhere**
+
+- Martin Kleppmann, *Designing Data-Intensive Applications*, O'Reilly, 2017. The reference book on replication, partitioning, consistency and streams.
+- Luiz André Barroso, Jimmy Clidaras and Urs Hölzle, *The Datacenter as a Computer*, Morgan & Claypool, 2013. [DOI: 10.2200/S00516ED2V01Y201306CAC024](https://doi.org/10.2200/S00516ED2V01Y201306CAC024){.external target="_blank"}.
+- Martin Fowler and James Lewis, [Microservices](https://martinfowler.com/articles/microservices.html){.external target="_blank"}, 2014.
+- Woosuk Kwon and colleagues, *Efficient Memory Management for Large Language Model Serving with PagedAttention*, 2023. [https://arxiv.org/abs/2309.06180](https://arxiv.org/abs/2309.06180){.external target="_blank"}.
+- [system-design-primer](https://github.com/donnemartin/system-design-primer){.external target="_blank"}, Donne Martin.
+- [Designed to Scale](https://designed-to-scale.vercel.app/){.external target="_blank"}, Dilum Sanjaya, the interactive course behind the chapters of this section.
+- The "limit then next era" shape of this timeline follows the same teaching pattern as the other evolution pages of this wiki, inspired by Amit Shekhar, *Evolution of LLM Architecture*, [Outcome School](https://outcomeschool.com/blog/evolution-of-llm-architecture){.external target="_blank"}.
