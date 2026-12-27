@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MNIST Neural Net Playground — Wiki-ML</title>
+  <meta name="description" content="Interactive in-browser MNIST neural network playground: watch weights and signals learn, inspect single neurons, step through backpropagation, and test on your own drawn digits." />
+  <link rel="icon" href="/images/home/favicon.ico" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("wikiml-mnist-theme");
+        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="back-link" href="/ann/neural-net-playground.html">← ANN: Neural Net Playground</a>
+      <div class="title-group">
+        <h1>MNIST Neural Net Playground</h1>
+        <span class="subtitle">30,000 train · 2,000 test · 100% in-browser</span>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="status-badge" class="status-badge loading">Loading MNIST…</span>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+        <span class="theme-icon-light" aria-hidden="true">☀</span>
+        <span class="theme-icon-dark" aria-hidden="true">☾</span>
+        <span id="theme-label">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="arch-bar" aria-label="Network architecture and hyperparameters">
+    <div class="arch-controls">
+      <label class="ctrl">
+        <span>Hidden layers</span>
+        <select id="ctrl-layers">
+          <option value="1">1</option>
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
+        </select>
+      </label>
+
+      <label class="ctrl">
+        <span>Neurons / layer</span>
+        <select id="ctrl-neurons">
+          <option value="4">4</option>
+          <option value="8">8</option>
+          <option value="16" selected>16</option>
+          <option value="32">32</option>
+        </select>
+      </label>
+
+      <label class="ctrl">
+        <span>Activation</span>
+        <select id="ctrl-activation">
+          <option value="sigmoid" selected>Sigmoid</option>
+          <option value="relu">ReLU</option>
+          <option value="tanh">Tanh</option>
+        </select>
+      </label>
+
+      <div class="ctrl">
+        <span>Learning rate</span>
+        <div class="stepper">
+          <button id="lr-dec" type="button" aria-label="Decrease learning rate">−</button>
+          <span id="lr-val" class="mono">0.30</span>
+          <button id="lr-inc" type="button" aria-label="Increase learning rate">+</button>
+        </div>
+      </div>
+
+      <div class="ctrl">
+        <span>Batch size</span>
+        <div class="stepper">
+          <button id="bs-dec" type="button" aria-label="Decrease batch size">−</button>
+          <span id="bs-val" class="mono">16</span>
+          <button id="bs-inc" type="button" aria-label="Increase batch size">+</button>
+        </div>
+      </div>
+
+      <button id="btn-reset" class="btn btn-secondary" type="button">Reset weights</button>
+    </div>
+
+    <div class="arch-summary">
+      <span id="arch-shape" class="mono arch-pill">784 → 16 → 16 → 10</span>
+      <span id="arch-params" class="mono param-pill">13,002 params</span>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Playground views">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="train" id="tab-btn-train">
+      1. Train
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="backprop" id="tab-btn-backprop">
+      2. Backprop
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="test" id="tab-btn-test">
+      3. Test
+    </button>
+  </nav>
+
+  <main class="main-wrap">
+    <!-- TAB 1: TRAIN -->
+    <section id="panel-train" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-train">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button id="btn-play" class="btn btn-primary" type="button" disabled>▶ Play</button>
+          <button id="btn-step" class="btn btn-secondary" type="button" disabled>Step (1 batch)</button>
+          <button id="btn-epoch" class="btn btn-accent" type="button" disabled>Train 1 Epoch</button>
+        </div>
+
+        <div class="toolbar-group">
+          <label class="inline-ctrl">
+            <span>Speed</span>
+            <select id="ctrl-speed">
+              <option value="slow">Slow</option>
+              <option value="medium" selected>Medium</option>
+              <option value="fast">Fast</option>
+              <option value="max">Max</option>
+            </select>
+          </label>
+
+          <div class="segmented" role="group" aria-label="Connection display mode">
+            <button id="mode-weights" class="seg-btn active" type="button">Weights</button>
+            <button id="mode-signals" class="seg-btn" type="button">Signals</button>
+          </div>
+
+          <label class="check-ctrl">
+            <input id="chk-numbers" type="checkbox" />
+            <span>Show numbers</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric-card">
+          <span class="metric-label">Epoch</span>
+          <span id="m-epoch" class="metric-value mono">0.00</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Examples</span>
+          <span id="m-examples" class="metric-value mono">0 / 30,000</span>
+        </div>
+        <div class="metric-card highlight">
+          <span class="metric-label">Test Accuracy</span>
+          <span id="m-test-acc" class="metric-value mono">—</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Test Loss</span>
+          <span id="m-test-loss" class="metric-value mono">—</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Train Loss</span>
+          <span id="m-train-loss" class="metric-value mono">—</span>
+        </div>
+      </div>
+
+      <div class="card network-card">
+        <div class="card-header">
+          <div>
+            <h2>Live Network Diagram</h2>
+            <p class="hint">Click any Hidden Layer 1 tile or neuron to open the Single-Neuron Inspector. Blue = positive, red = negative.</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="swatch pos"></i>Positive</span>
+            <span class="legend-item"><i class="swatch zero"></i>Zero</span>
+            <span class="legend-item"><i class="swatch neg"></i>Negative</span>
+          </div>
+        </div>
+        <div class="canvas-shell">
+          <canvas id="network-canvas" aria-label="Interactive neural network diagram"></canvas>
+        </div>
+      </div>
+
+      <div id="neuron-inspector" class="card inspector-card hidden" aria-live="polite">
+        <div class="card-header">
+          <div class="inspector-title-row">
+            <h2 id="insp-title">Single-Neuron Inspector · Hidden 1, Neuron #1</h2>
+            <div class="inspector-nav">
+              <button id="insp-prev" class="btn btn-sm btn-secondary" type="button">← Prev</button>
+              <button id="insp-next" class="btn btn-sm btn-secondary" type="button">Next →</button>
+              <button id="insp-close" class="btn btn-sm btn-secondary" type="button" aria-label="Close inspector">✕</button>
+            </div>
+          </div>
+        </div>
+        <div class="inspector-grid">
+          <div class="insp-tiles">
+            <div class="insp-tile-box">
+              <span class="insp-tile-label">Input x (28×28)</span>
+              <canvas id="insp-input" width="112" height="112"></canvas>
+            </div>
+            <span class="insp-op">×</span>
+            <div class="insp-tile-box">
+              <span class="insp-tile-label">Weights w (28×28)</span>
+              <canvas id="insp-weights" width="112" height="112"></canvas>
+            </div>
+            <span class="insp-op">=</span>
+            <div class="insp-tile-box">
+              <span class="insp-tile-label">Product w · x</span>
+              <canvas id="insp-product" width="112" height="112"></canvas>
+            </div>
+          </div>
+          <div class="insp-math">
+            <div class="math-row"><span>Weighted sum Σ(wᵢ·xᵢ)</span><strong id="insp-dot" class="mono">0.000</strong></div>
+            <div class="math-row"><span>Bias b</span><strong id="insp-bias" class="mono">0.000</strong></div>
+            <div class="math-row total"><span>Pre-activation z = Σ(w·x) + b</span><strong id="insp-z" class="mono">0.000</strong></div>
+            <div class="math-row accent"><span>Activation a = f(z)</span><strong id="insp-a" class="mono">0.000</strong></div>
+          </div>
+          <div class="insp-curve-box">
+            <span id="insp-curve-label" class="insp-tile-label">Sigmoid σ(z)</span>
+            <canvas id="insp-curve" width="220" height="130"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card chart-card">
+          <div class="card-header">
+            <h2>Cross-Entropy Loss</h2>
+            <div class="legend">
+              <span class="legend-item"><i class="line-swatch train"></i>Train</span>
+              <span class="legend-item"><i class="line-swatch test"></i>Test</span>
+            </div>
+          </div>
+          <canvas id="loss-chart"></canvas>
+        </div>
+        <div class="card chart-card">
+          <div class="card-header">
+            <h2>Accuracy (%)</h2>
+            <div class="legend">
+              <span class="legend-item"><i class="line-swatch train"></i>Train</span>
+              <span class="legend-item"><i class="line-swatch test"></i>Test</span>
+            </div>
+          </div>
+          <canvas id="acc-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: BACKPROP -->
+    <section id="panel-backprop" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-backprop">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button id="bp-prev" class="btn btn-secondary" type="button">← Previous</button>
+          <button id="bp-play" class="btn btn-primary" type="button">▶ Auto-step</button>
+          <button id="bp-next" class="btn btn-secondary" type="button">Next →</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="bp-new" class="btn btn-accent" type="button">New random example</button>
+        </div>
+      </div>
+
+      <div id="bp-steps-bar" class="bp-steps-bar" aria-label="Backpropagation steps"></div>
+
+      <div class="bp-layout">
+        <div class="card bp-diagram-card">
+          <div class="card-header">
+            <div>
+              <h2>Forward &amp; Backward Flow</h2>
+              <p id="bp-example-meta" class="hint">Training example · True digit: —</p>
+            </div>
+            <div class="legend">
+              <span class="legend-item"><i class="swatch fwd"></i>Forward</span>
+              <span class="legend-item"><i class="swatch loss"></i>Loss</span>
+              <span class="legend-item"><i class="swatch bwd"></i>Backward</span>
+            </div>
+          </div>
+          <div class="canvas-shell">
+            <canvas id="bp-canvas" aria-label="Backpropagation step diagram"></canvas>
+          </div>
+        </div>
+
+        <div class="card bp-info-card">
+          <div class="bp-step-badge" id="bp-step-badge">Step 1 of 9 · Forward</div>
+          <h2 id="bp-step-title">Input image</h2>
+          <p id="bp-step-desc" class="bp-desc"></p>
+          <div id="bp-step-formula" class="bp-formula mono"></div>
+          <div id="bp-step-numbers" class="bp-numbers"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TEST -->
+    <section id="panel-test" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-test">
+      <div class="test-top-grid">
+        <div class="card draw-card">
+          <div class="card-header">
+            <div>
+              <h2>Draw a digit (0–9)</h2>
+              <p class="hint">Use mouse, stylus, or finger. Auto-centered to MNIST 28×28 format.</p>
+            </div>
+            <button id="btn-clear-draw" class="btn btn-secondary btn-sm" type="button">Clear</button>
+          </div>
+          <div class="draw-stage">
+            <div class="draw-pad-wrap">
+              <canvas id="draw-canvas" width="280" height="280" aria-label="Digit drawing pad"></canvas>
+            </div>
+            <div class="draw-preview-col">
+              <span class="insp-tile-label">What the network sees (28×28)</span>
+              <canvas id="draw-preview" width="112" height="112"></canvas>
+              <p class="hint small">Centered by bounding box &amp; mass, just like MNIST preprocessing.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card pred-card">
+          <div class="card-header">
+            <div>
+              <h2>Live Prediction</h2>
+              <p id="test-source-label" class="hint">Draw a digit or click any test image below</p>
+            </div>
+            <div class="pred-hero">
+              <span id="pred-digit" class="pred-digit mono">—</span>
+              <span id="pred-conf" class="pred-conf mono">—</span>
+            </div>
+          </div>
+          <div id="pred-bars" class="pred-bars" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="card test-grid-card">
+        <div class="card-header">
+          <div>
+            <h2>Held-Out MNIST Test Set (2,000 unseen images)</h2>
+            <p id="test-grid-summary" class="hint">Click any digit to inspect its softmax probabilities.</p>
+          </div>
+          <div class="toolbar-group">
+            <button id="btn-shuffle-test" class="btn btn-secondary btn-sm" type="button">Shuffle 30</button>
+          </div>
+        </div>
+        <div id="test-grid" class="test-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Built for <a href="https://ml.albertprofe.dev">ml.albertprofe.dev</a> · Plain mini-batch SGD + Softmax + Cross-Entropy on real MNIST digits · Zero backend, zero external CDNs.</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
