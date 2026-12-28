@@ -1,24 +1,556 @@
 ---
 title: "Algorithms: K-Nearest neighbor"
-subtitle: "Draft"
-description: "K-nearest neighbours keeps every data point and classifies a new one by the labels of the points closest to it."
+description: "K-nearest neighbor classifies a new point by the labels of the k stored points closest to it: distance metrics, choosing k, feature scaling, regression, search cost and the curse of dimensionality, with a worked example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
 
 # Overview
 
-
-`K-Nearest neighbor` algorithms store all available data points and classify each new data point based on the data points that are closest to it, as measured by a distance function.
-
+`K-nearest neighbor` (k-NN) predicts the label of a new point by looking at the labels of the **k stored points closest to it**. For classification, the neighbours vote and the majority class wins; for regression, their target values are averaged. There is no equation to fit and no weights to learn: the "model" is the training data itself, kept exactly as it was given[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_k-nearest.svg){fig-alt="K-nearest neighbours diagram: a new point inside a circle takes the class of its nearest squares and triangles." .lightbox width=100% fig-align="center"}
 :::
 
+Think of moving to a new street. To guess whether a house is expensive, you look at the few houses nearest to it and see what they sold for. If most of the nearest houses are expensive, you guess expensive. You do not build a formula for the whole city; you trust the local neighbourhood. That is exactly what k-NN does.
 
+Three words will come back all the time:
+
+- **Query** ($q$): the new point whose label we want to predict.
+- **Distance** ($d$): how far two points are, usually the straight-line (Euclidean) distance.
+- **$k$**: how many neighbours vote. It is chosen by us, not learned.
+
+k-NN is the classic example of a **lazy**, or **instance-based**, learner. [Linear regression](algo-linear-regression.qmd) and [logistic regression](algo-logistic-regression.qmd) compress the data into a few weights during training and can then throw the data away. k-NN does almost nothing during training and does all the work when a prediction is asked for. The same idea of "look at the nearest stored examples" is behind nearest-neighbour search in vector databases and retrieval in [RAG](/rag/rag-retrieval.qmd).
+
+# Intuition: tell me who your neighbours are {#intuition}
+
+The assumption behind k-NN is simple and often true: **points that are close together tend to have the same label**. Houses on the same street have similar prices; emails with similar words tend to be both spam or both genuine; images with similar pixels often show the same digit.
+
+## Eager learners and lazy learners
+
+| | Eager learners (linear, logistic, trees, neural networks) | Lazy learner (k-NN) |
+| --- | --- | --- |
+| Training | Fits parameters: weights, splits, layers | Only stores the training examples |
+| What is kept | The parameters; the data can be discarded | All the training data |
+| Prediction cost | Cheap: evaluate a formula or follow a path | Higher: compare the query with stored points |
+| Shape of the boundary | Fixed by the model family (a line, axis-aligned cuts, …) | Any shape, built locally from the neighbours |
+| Adding new data | Usually needs retraining | Just store the new rows |
+
+Because the boundary is built locally, k-NN can follow curved and irregular class borders that a straight line cannot. The price is paid at prediction time, and in memory.
+
+## The algorithm
+
+To classify a query $q$:
+
+1. Compute the distance from $q$ to every stored point.
+2. Sort the points by distance and keep the $k$ nearest.
+3. Count the classes among those $k$ neighbours.
+4. Return the class with the most votes.
+
+For regression, step 3 and 4 become: average the target values of the $k$ neighbours.
+
+# Distance metrics {#distance-metrics}
+
+"Nearest" only makes sense once we say how distance is measured. For two points $\mathbf{x} = (x_1, \dots, x_d)$ and $\mathbf{z} = (z_1, \dots, z_d)$, the most common choices are members of one family, the **Minkowski distance** of order $p$:
+
+$$
+d_p(\mathbf{x}, \mathbf{z}) = \left(\sum_{j=1}^{d} \lvert x_j - z_j \rvert^{p}\right)^{1/p}
+$$
+
+| Metric | $p$ | Formula | Picture of "equal distance" | Use it when |
+| --- | --- | --- | --- | --- |
+| **Manhattan** ($L_1$) | 1 | $\sum_j \lvert x_j - z_j \rvert$ | a diamond | movement is along axes, as in a street grid; many features |
+| **Euclidean** ($L_2$) | 2 | $\sqrt{\sum_j (x_j - z_j)^2}$ | a circle | the default for numeric features |
+| **Chebyshev** ($L_\infty$) | $\infty$ | $\max_j \lvert x_j - z_j \rvert$ | a square | only the largest single difference matters |
+
+A fourth common choice is not a Minkowski distance: the **cosine distance**, $1 - \dfrac{\mathbf{x}^\top\mathbf{z}}{\lVert\mathbf{x}\rVert\,\lVert\mathbf{z}\rVert}$, compares the **direction** of two vectors and ignores their length. It is the usual choice for text and embedding vectors, where the length often reflects document size rather than meaning.
+
+::: {.light-only}
+![Points at the same distance from the centre for the Euclidean ($L_2$), Manhattan ($L_1$) and Chebyshev ($L_\infty$) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe](/images/algorithms/knn-distance-metrics-light.svg){.lightbox width=100% fig-align="center" fig-alt="Four panels. First: a circle of points at Euclidean distance 1 from the centre. Second: a diamond of points at Manhattan distance 1. Third: a square of points at Chebyshev distance 1. Fourth: a query star with neighbour P below it, d = 10.0 in raw units, and neighbour R to its right, d = 13.0 in raw units; a note says that in raw units P looks nearer, 10.0 < 13.0, while after standardising R is nearer, 0.88 < 1.67."}
+:::
+
+::: {.dark-only}
+![Points at the same distance from the centre for the Euclidean ($L_2$), Manhattan ($L_1$) and Chebyshev ($L_\infty$) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe](/images/algorithms/knn-distance-metrics-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same four panels on a dark background: a circle for Euclidean distance, a diamond for Manhattan distance, a square for Chebyshev distance, and a query with two neighbours whose order changes after standardising the features."}
+:::
+
+The last panel shows why the units of the features matter. Income is measured in thousands of euros and age in years, so a difference of 13 in income looks much larger than a difference of 10 in age. In raw units, neighbour P seems closer to the query; once each feature is divided by its spread, neighbour R is closer. The [feature scaling](#why-feature-scaling-is-mandatory) section returns to this.
+
+# Worked example by hand: 8 points {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote.](/images/algorithms/knn-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the K-nearest neighbor by hand diagram on a light background. A scatter of four class A circles on the lower left and four class B squares, one of them close to the query star at (3, 4), with lines from the star to its three nearest neighbours and a dashed circle of radius 2; beside it, step cards list the points and the distances."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote.](/images/algorithms/knn-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the K-nearest neighbor by hand diagram on a dark background. A scatter of class A circles and class B squares with a query star at (3, 4), lines to its three nearest neighbours and a dashed circle of radius 2, beside step cards listing the points and the distances."}
+:::
+
+The five steps on one screen. Click any card to spotlight it on the chart.
+:::
+
+Take 8 labelled points in the plane, 4 of class A and 4 of class B, and a query $q = (3, 4)$ whose class we want to predict. One class-B point, P5, lies very close to the query, on the side of the class-A group.
+
+**Step 1: plot the points and the query**
+
+| Point | $x_1$ | $x_2$ | Class |
+|:---:|:---:|:---:|:---:|
+| P1 | 1 | 2 | A |
+| P2 | 2 | 1 | A |
+| P3 | 1 | 4 | A |
+| P4 | 2 | 3 | A |
+| P5 | 4 | 4 | B |
+| P6 | 5 | 7 | B |
+| P7 | 7 | 6 | B |
+| P8 | 7 | 5 | B |
+| **query** | **3** | **4** | ? |
+
+**Step 2: measure the distance from the query to every point**
+
+With the Euclidean distance, $d = \sqrt{(x_1 - 3)^2 + (x_2 - 4)^2}$:
+
+| Point | Class | $\Delta x_1$ | $\Delta x_2$ | Euclidean $d$ | Manhattan $d$ |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| P1 | A | −2 | −2 | 2.828 | 4 |
+| P2 | A | −1 | −3 | 3.162 | 4 |
+| P3 | A | −2 | 0 | 2.000 | 2 |
+| P4 | A | −1 | −1 | 1.414 | 2 |
+| P5 | B | 1 | 0 | **1.000** | 1 |
+| P6 | B | 2 | 3 | 3.606 | 5 |
+| P7 | B | 4 | 2 | 4.472 | 6 |
+| P8 | B | 4 | 1 | 4.123 | 5 |
+
+For P4, for example, $d = \sqrt{(-1)^2 + (-1)^2} = \sqrt{2} = 1.414$.
+
+**Step 3: sort and keep the $k$ nearest**
+
+Sorted by Euclidean distance: P5 (1.000), P4 (1.414), P3 (2.000), P1 (2.828), P2 (3.162), P6 (3.606), P8 (4.123), P7 (4.472). With $k = 3$, the neighbours are **P5 (B), P4 (A) and P3 (A)**. They all lie inside, or on, the circle of radius 2.000 centred on the query.
+
+**Step 4: vote, by majority and by distance**
+
+- **Majority vote**: A has 2 votes, B has 1 vote, so the prediction is **A**.
+- **Distance-weighted vote**: each neighbour votes with weight $1/d$. Class A gets $1/1.414 + 1/2.000 = 0.707 + 0.500 = \mathbf{1.207}$; class B gets $1/1.000 = \mathbf{1.000}$. A still wins, but by less, because the single B neighbour is the closest point.
+
+**Step 5: change $k$**
+
+| $k$ | Neighbours (nearest first) | A | B | Majority | Weighted |
+|:---:|:---|:---:|:---:|:---:|:---:|
+| 1 | B | 0 | 1 | **B** | **B** |
+| 3 | B A A | 2 | 1 | A | A |
+| 5 | B A A A A | 4 | 1 | A | A |
+| 7 | B A A A A B B | 4 | 3 | A | A |
+
+With $k = 1$ the query copies its single nearest point, P5, and is labelled **B**. As soon as $k$ is 3 or more, the surrounding class-A points outvote that one close B point, and the prediction becomes **A**. This is the central trade-off of k-NN in miniature: $k = 1$ follows the nearest point even when it is noise, while a larger $k$ listens to the neighbourhood.
+
+Now do the same steps in Python. Edit the points, the `query` or `k`, and click **Run**.
+
+::: {.code-unit #ex-ml01-14 data-id="Ex#ML01-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">K-nearest neighbor by hand: distances, sorting and the vote in NumPy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">knn</span> <span class="code-unit-tag">distance</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#ML01-14](#ex-ml01-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# The 8 labelled points: coordinates (x1, x2) and class
+X = np.array([[1, 2], [2, 1], [1, 4], [2, 3],
+              [4, 4], [5, 7], [7, 6], [7, 5]], dtype=float)
+labels = np.array(["A", "A", "A", "A", "B", "B", "B", "B"])
+query = np.array([3.0, 4.0])
+k = 3
+
+# Step 2: distances from the query to every point
+diff = X - query
+euclid = np.sqrt((diff ** 2).sum(axis=1))
+manhattan = np.abs(diff).sum(axis=1)
+print("Step 2: distances from the query", query.tolist())
+print("  point  class  Euclidean  Manhattan")
+for i in range(len(X)):
+    print(f"  P{i+1:<4} {labels[i]:^5}  {euclid[i]:9.3f}  {manhattan[i]:9.0f}")
+
+# Step 3: sort by Euclidean distance and keep the k nearest
+order = np.argsort(euclid, kind="stable")
+print()
+print("Step 3: sorted by Euclidean distance, k =", k)
+for rank, i in enumerate(order, start=1):
+    mark = "<- neighbour" if rank <= k else ""
+    print(f"  {rank}. P{i+1} ({labels[i]})  d = {euclid[i]:.3f}  {mark}")
+near = order[:k]
+
+# Step 4: majority vote and distance-weighted vote
+print()
+print("Step 4: votes")
+for name in ("A", "B"):
+    votes = np.sum(labels[near] == name)
+    weighted = np.sum(1 / euclid[near] * (labels[near] == name))
+    print(f"  class {name}: {votes} votes, weighted {weighted:.3f}")
+
+# Step 5: the prediction for several values of k
+print()
+print("Step 5: changing k")
+for k in range(1, len(X) + 1):
+    near = order[:k]
+    counts = {name: int(np.sum(labels[near] == name)) for name in ("A", "B")}
+    if counts["A"] == counts["B"]:
+        pred = labels[near[0]] + " (tie)"
+    else:
+        pred = max(counts, key=counts.get)
+    print(f"  k = {k}: A {counts['A']}  B {counts['B']}  -> {pred}")
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has all five. Pick one with the pills, change $k$ or the distance, and the steps redo themselves.
+
+| Example | Points | Query | $k$ |
+|:---|:---|:---|:---|
+| 1. Fruit | apples (7, 3), (8, 3), (7, 2), (9, 4); oranges (12, 7), (13, 8), (12, 8), (14, 7) | (10, 5) | 3 |
+| 2. Films | romance (2, 8), (3, 7), (1, 9), (3, 9); action (8, 2), (7, 3), (9, 1), (8, 4) | (5, 5) | 3 |
+| 3. Houses | sold quickly (1, 1), (2, 2), (1, 3), (3, 1), (2, 4); sold slowly (5, 5), (6, 4), (5, 6), (7, 5), (6, 6) | (4, 3) | 5 |
+| 4. Noisy label | class A (2, 2), (3, 1), (1, 3), (2, 4); class B (3, 3), (6, 6), (7, 5), (6, 7) | (3.5, 3.5) | 1 |
+| 5. Plants | needs shade (1, 1), (2, 2), (1, 3), (3, 2); needs sun (5, 5), (6, 4), (4, 6), (6, 6) | (4, 3) | 3 |
+
+In example 4 the nearest point carries the wrong label, so $k = 1$ gives the wrong answer and a larger $k$ corrects it.
+
+::: {.callout-tip}
+## Your turn
+In example 5, which class do the neighbours give the plant at (4, 3) with Euclidean distance and $k = 3$? Choose **5 Plants** in the diagram, press the class you think, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](knn-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="knn-by-hand.html" title="K-nearest neighbor by hand: five steps on 8 labelled points and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Choosing k and the bias–variance tradeoff {#choosing-k}
+
+$k$ is the main knob of k-NN, and it controls the same **bias–variance tradeoff** as the polynomial degree in [linear regression](algo-linear-regression.qmd#extending-linear-regression), only in the opposite direction: **small $k$ means a flexible model, large $k$ means a rigid one**.
+
+- **$k = 1$**: every training point owns the region of space closest to it. The decision boundary is jagged and bends around single points, including mislabelled ones. The training error, measured on the training points themselves, is zero, because each point is its own nearest neighbour. This is **overfitting**: low bias, high variance.
+- **Moderate $k$**: the vote averages over several neighbours, so isolated noisy labels are outvoted and the boundary is smoother, while still following the shape of the classes.
+- **Very large $k$**: the neighbourhood grows until it covers much of the data. The prediction drifts towards the majority class everywhere, and local structure is lost. This is **underfitting**: high bias, low variance. At $k = n$, every query receives the majority class of the whole training set.
+
+::: {.light-only}
+![The same two-class data classified by k-NN with $k = 1$, $k = 5$ and $k = 15$: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe](/images/algorithms/knn-k-decision-boundaries-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three panels with the same scatter of class A dots on the lower left and class B squares on the upper right. k = 1: a jagged boundary with small islands around single points of the other class. k = 5: a smooth boundary that follows the overlap between the classes. k = 15: a smoother boundary that drifts towards the majority class."}
+:::
+
+::: {.dark-only}
+![The same two-class data classified by k-NN with $k = 1$, $k = 5$ and $k = 15$: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe](/images/algorithms/knn-k-decision-boundaries-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three panels on a dark background: k = 1 with a jagged boundary and small islands, k = 5 with a smooth boundary through the overlap, and k = 15 with a smoother boundary."}
+:::
+
+**How to choose $k$.** Never on the training error: for $k = 1$ it is always zero (or nearly zero). Use a validation set or [cross-validation](/evaluation/cross-validation-and-tuning.qmd): try odd values such as $1, 3, 5, \dots$, compute the validation accuracy for each, and keep the $k$ with the best score. A common starting point is $k \approx \sqrt{n}$, then search around it.
+
+**Odd $k$ and ties.** With two classes, an odd $k$ cannot give a tie in the majority vote. Ties can still happen with more classes, or with even $k$. Common rules are to prefer the class of the nearest neighbour, to prefer the class that is more frequent in the training data, or to use distance weighting, which usually breaks the tie.
+
+## Distance weighting
+
+In the plain vote every neighbour counts the same, even if one is right next to the query and another is at the edge of the neighbourhood. **Distance weighting** gives closer neighbours more influence, most often with weight $1/d$:
+
+$$
+\text{score}(c) = \sum_{i \,\in\, N_k(q)} \frac{1}{d(q, \mathbf{x}_i)}\,\mathbb{1}[y_i = c]
+$$
+
+where $N_k(q)$ is the set of the $k$ nearest neighbours. The class with the largest score wins. Weighting makes the prediction less sensitive to the exact value of $k$, because far neighbours inside a large neighbourhood count for little. If a stored point coincides with the query, $d = 0$, it is given the whole vote. In scikit-learn, `weights="distance"` switches weighting on.
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Click to add a point of the chosen class, drag points or the query star, and remove a point with shift-click or right-click. Move the $k$ slider, switch between Euclidean and Manhattan distance, and compare uniform and distance-weighted votes. The shaded regions show which class each spot of the plane would receive, the lines join the query to its $k$ nearest neighbours, and the dashed circle (or diamond, for Manhattan distance) marks the neighbourhood. The curve on the right shows the leave-one-out accuracy for each $k$.
+
+[Open full-screen ↗](knn-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="knn-interactive.html" title="Interactive k-nearest neighbor: points, query star, decision regions, k nearest neighbours and leave-one-out accuracy" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+Things to try: choose **Noisy label** and set $k = 1$ to see small islands of the wrong class around the mislabelled points, then raise $k$. Choose **Circle** to see a boundary that no straight line could draw. Switch to **Manhattan** and watch the region borders become more axis-aligned.
+
+# Why feature scaling is mandatory {#why-feature-scaling-is-mandatory}
+
+Distances add the differences of all features. If one feature is measured in thousands (income in euros) and another between 0 and 1 (a ratio), the first feature dominates the sum and the second is almost ignored. k-NN then behaves as if the small-scale feature did not exist.
+
+The usual fix is **standardisation**: replace each feature by its z-score,
+
+$$
+z_j = \frac{x_j - \mu_j}{s_j},
+$$
+
+where $\mu_j$ and $s_j$ are the mean and standard deviation of feature $j$ in the **training** data. After this, every feature has mean 0 and standard deviation 1, and each contributes on a similar scale. Min–max scaling to $[0, 1]$ is another common choice. See [feature engineering](/bigdata/feature-engineering.qmd#numbers-scaling).
+
+Two rules keep the evaluation honest. **Fit the scaler on the training data only**, then apply it to validation and test data; otherwise information from the test set leaks into training ([splits and leakage](/bigdata/splits-and-leakage.qmd)). And put the scaler and the classifier in one **pipeline**, so that cross-validation scales each fold with its own training part.
+
+The same issue appears with one-hot encoded categories and with features that are irrelevant: every feature adds to the distance, so useless features add noise to "nearest".
+
+# k-NN for regression and for classification {#regression-and-classification}
+
+The neighbour search is the same in both tasks; only the way the neighbours are combined changes.
+
+| | Classification | Regression |
+| --- | --- | --- |
+| Target | a class label | a number |
+| Combine neighbours | majority vote (or weighted vote) | average (or weighted average) of their targets |
+| Output | a label, optionally the share of votes as a probability | a number |
+| Typical error | accuracy, F1 | RMSE, MAE |
+| Shape of the prediction | piecewise constant regions | a piecewise constant surface, with steps at the borders between neighbourhoods |
+
+The weighted regression prediction is
+
+$$
+\hat{y}(q) = \frac{\sum_{i \,\in\, N_k(q)} w_i\, y_i}{\sum_{i \,\in\, N_k(q)} w_i}, \qquad w_i = 1 \text{ or } w_i = \frac{1}{d(q, \mathbf{x}_i)}.
+$$
+
+Because the prediction is an average of stored values, k-NN regression **cannot extrapolate**: outside the range of the training data, the nearest neighbours are the points at the edge, so the prediction flattens out. It is also a step function, not a smooth curve. A close relative is *locally weighted regression*, mentioned at the end of the [linear regression](algo-linear-regression.qmd) article, which fits a small weighted line to the neighbours instead of averaging them.
+
+The cell below writes both versions from scratch in NumPy and checks them against scikit-learn.
+
+::: {.code-unit #ex-ml01-15 data-id="Ex#ML01-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">k-NN classifier and regressor from scratch in NumPy, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">knn</span> <span class="code-unit-tag">from-scratch</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-15](#ex-ml01-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.preprocessing import StandardScaler
+
+class MyKNN:
+    """k-nearest neighbours from scratch: store the data, then vote or average."""
+    def __init__(self, k=5, task="classify", weights="uniform"):
+        self.k, self.task, self.weights = k, task, weights
+
+    def fit(self, X, y):
+        # "Training" is only storing the examples
+        self.X, self.y = np.asarray(X, float), np.asarray(y)
+        return self
+
+    def predict(self, Q):
+        Q = np.asarray(Q, float)
+        # distances from every query row to every stored row
+        d = np.sqrt(((Q[:, None, :] - self.X[None, :, :]) ** 2).sum(axis=2))
+        near = np.argsort(d, axis=1)[:, :self.k]
+        out = []
+        for qi, row in enumerate(near):
+            targets = self.y[row]
+            if self.weights == "distance":
+                w = 1 / np.maximum(d[qi, row], 1e-12)
+            else:
+                w = np.ones(self.k)
+            if self.task == "classify":
+                classes = np.unique(self.y)
+                score = [w[targets == c].sum() for c in classes]
+                out.append(classes[int(np.argmax(score))])
+            else:
+                out.append(np.sum(w * targets) / np.sum(w))
+        return np.array(out)
+
+# Classification: the iris flowers, scaled
+iris = load_iris()
+X_train, X_test, y_train, y_test = train_test_split(
+    iris.data, iris.target, test_size=0.3, random_state=0, stratify=iris.target)
+scaler = StandardScaler().fit(X_train)
+X_train_s, X_test_s = scaler.transform(X_train), scaler.transform(X_test)
+
+for k in (1, 5, 15):
+    mine = MyKNN(k=k).fit(X_train_s, y_train).predict(X_test_s)
+    lib = KNeighborsClassifier(n_neighbors=k).fit(X_train_s, y_train).predict(X_test_s)
+    print(f"classification k={k:2d}: from scratch accuracy {np.mean(mine == y_test):.3f},"
+          f" scikit-learn {np.mean(lib == y_test):.3f}, same predictions: {np.array_equal(mine, lib)}")
+
+# Regression: predict petal width from the other three measurements
+Xr_train, Xr_test = X_train_s[:, :3], X_test_s[:, :3]
+yr_train, yr_test = X_train[:, 3], X_test[:, 3]
+k = 7   # no ties at the border of the neighbourhood for this k
+mine = MyKNN(k=k, task="regress").fit(Xr_train, yr_train).predict(Xr_test)
+lib = KNeighborsRegressor(n_neighbors=k).fit(Xr_train, yr_train).predict(Xr_test)
+print()
+print(f"regression k={k}: from scratch RMSE", round(np.sqrt(np.mean((mine - yr_test) ** 2)), 3),
+      " scikit-learn RMSE", round(np.sqrt(np.mean((lib - yr_test) ** 2)), 3))
+print("same predictions:", np.allclose(mine, lib))
+print("first 5 predictions:", np.round(mine[:5], 2))
+print("first 5 real values: ", np.round(yr_test[:5], 2))
+```
+:::
+
+When the $k$-th and $(k+1)$-th neighbours are exactly the same distance away, which of them enters the neighbourhood depends on how ties are broken, so two correct implementations can disagree on a few rows. That is why the regression check uses $k = 7$.
+
+The next cell shows the effect of scaling and chooses $k$ by cross-validation.
+
+::: {.code-unit #ex-ml01-16 data-id="Ex#ML01-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn: feature scaling in a pipeline and choosing k by cross-validation</div>
+<div class="code-unit-tags"><span class="code-unit-tag">knn</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">scaling</span> <span class="code-unit-tag">cross-validation</span></div>
+</div>
+
+[Ex#ML01-16](#ex-ml01-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+# Two informative features on very different scales, plus noise features
+X, y = make_classification(n_samples=600, n_features=6, n_informative=2,
+                           n_redundant=0, random_state=3)
+X[:, 0] *= 1000   # e.g. income in euros
+X[:, 1] *= 0.01   # e.g. a ratio between 0 and 1
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, random_state=3, stratify=y)
+
+print("feature ranges (max - min):", np.round(X_train.max(0) - X_train.min(0), 2))
+
+raw = KNeighborsClassifier(n_neighbors=5).fit(X_train, y_train)
+scaled = make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=5)).fit(X_train, y_train)
+print("k = 5, raw features:    test accuracy", round(raw.score(X_test, y_test), 3))
+print("k = 5, scaled features: test accuracy", round(scaled.score(X_test, y_test), 3))
+
+# Choose k by 5-fold cross-validation on the training data
+print()
+print(" k   CV accuracy (scaled)")
+best_k, best_score = None, -1
+for k in range(1, 32, 2):
+    pipe = make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=k))
+    score = cross_val_score(pipe, X_train, y_train, cv=5).mean()
+    if score > best_score:
+        best_k, best_score = k, score
+    print(f"{k:2d}   {score:.3f}")
+final = make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=best_k)).fit(X_train, y_train)
+print()
+print("best k by cross-validation:", best_k, "-> test accuracy", round(final.score(X_test, y_test), 3))
+```
+:::
+
+# Computational cost and indexing {#computational-cost-and-indexing}
+
+Training is free, but each prediction must compare the query with stored points. With $n$ stored points and $d$ features, the straightforward **brute-force** search computes $n$ distances of cost $O(d)$ each, so $O(nd)$ per query, and then finds the $k$ smallest. For a few thousand points this is fine. For millions of points, or for many queries per second, it becomes the bottleneck.
+
+| Method | Idea | Good when | Weak when |
+| --- | --- | --- | --- |
+| **Brute force** | Compare with every stored point | Small or medium $n$; high $d$; exact answers | Large $n$ and many queries |
+| **KD-tree** | Split space by axis-aligned cuts, one feature at a time, and skip branches that cannot contain nearer points | Low dimension (roughly $d < 20$), exact answers | Many dimensions: almost every branch must be visited |
+| **Ball-tree** | Group points into nested balls and skip balls that are too far away | Low to medium dimension, exact answers | Very high dimension |
+| **Approximate search** (e.g. HNSW) | Build a graph of neighbours and walk it greedily towards the query | Millions of vectors, high dimension, a few missed neighbours are acceptable | Exact answers are required |
+
+In scikit-learn, `algorithm="auto"` chooses between brute force, KD-tree and ball-tree from the data[3].
+
+**Bridge to vector search and RAG.** Searching for the nearest stored vectors is the core operation of embedding search: a query text is turned into a vector, and the stored passages with the nearest vectors are retrieved. At that scale the vectors have hundreds of dimensions, where trees lose their advantage, so vector databases use **approximate nearest neighbour** indexes such as **HNSW** (Hierarchical Navigable Small World), which trade a small chance of missing a true neighbour for a large speed-up. The ideas are covered in [RAG retrieval](/rag/rag-retrieval.qmd) and [RAG indexing](/rag/rag-indexing.qmd).
+
+# The curse of dimensionality {#curse-of-dimensionality}
+
+k-NN relies on the query having neighbours that are genuinely **near**. As the number of features $d$ grows, this becomes harder, for two related reasons[2].
+
+- **Volume grows quickly.** To capture a fixed fraction of the data, the neighbourhood must cover a fixed fraction of the volume. In $d$ dimensions, a cube holding 10% of the volume needs a side of $0.1^{1/d}$ along each axis: about 0.10 in one dimension, 0.63 in five, and 0.95 in fifty. The "local" neighbourhood becomes almost the whole space.
+- **Distances become alike.** With many features, the distances from a query to the nearest and to the farthest points tend to become similar relative to their size, so "nearest" loses much of its meaning, especially when many features are noise.
+
+::: {.light-only}
+![Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as $k$ changes. Image: Albert Profe](/images/algorithms/knn-curse-of-dimensionality-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: as the dimension goes from 1 to 50, the median distance to the nearest neighbour rises from near 0 to about 1.6, and the side of a cube holding 10 percent of the volume rises quickly towards 1; a note says that in high dimensions even the nearest point is far away. Right: error rate against k from 1 to 59; the training error starts at 0 for k = 1 and rises, the validation error starts higher and falls, and a dashed line marks the best k near 21."}
+:::
+
+::: {.dark-only}
+![Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as $k$ changes. Image: Albert Profe](/images/algorithms/knn-curse-of-dimensionality-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background: the distance to the nearest neighbour growing with the dimension, and training and validation error against k, with the training error starting at 0 for k = 1 and the best k marked near 21."}
+:::
+
+The right panel shows the choice of $k$ on held-out data: the training error is 0 at $k = 1$ and rises as $k$ grows, while the validation error is higher at small $k$ and lowest at a moderate value.
+
+In practice, k-NN works best with a modest number of **informative** features. Remedies are to remove irrelevant features, to reduce dimension (for example with PCA), or to learn a representation in which closeness means similarity, which is what embeddings do.
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+| | |
+| --- | --- |
+| **Assumption** | Nearby points have similar labels, and distance reflects similarity. |
+| **Needs** | Scaled features; a modest number of informative features; enough stored examples to cover the space. |
+| **Strengths** | Simple to understand and to implement; no training phase; no assumption about the shape of the boundary; naturally handles several classes; new data is added by storing it. |
+| **Limits** | Slow prediction and large memory for big datasets; sensitive to feature scale and to irrelevant features; weak in high dimensions; sensitive to noisy labels when $k$ is small; regression cannot extrapolate. |
+
+**Imbalanced classes.** If one class is much more common, large neighbourhoods tend to be filled by that class. Distance weighting, a smaller $k$, or resampling can help; check recall for the rare class, not only accuracy ([classification metrics](/evaluation/classification-metrics.qmd)).
+
+**Probabilities.** The share of votes for a class is often used as a probability, but with small $k$ it can only take a few values ($0, 1/k, \dots, 1$), so it is a rough estimate.
+
+# FAQ
+
+**Why is k-NN called a lazy learner?**
+Because it does not build a model during training. It stores the examples and postpones all the computation until a prediction is requested.
+
+**Should $k$ be odd?**
+With two classes, an odd $k$ avoids ties in the majority vote. With more classes, ties are still possible and a tie-breaking rule is needed.
+
+**Do I need to scale my features?**
+Yes. Distances add the features together, so a feature with large units dominates unless the features are put on comparable scales.
+
+**Which distance should I use?**
+Euclidean is the usual default for numeric features. Manhattan can be more robust with many features, and cosine distance is common for text and embedding vectors. Compare them on validation data.
+
+**Why is the training accuracy 100% with $k = 1$?**
+Because each training point is its own nearest neighbour. This says nothing about new data, so $k$ must be chosen on validation data.
+
+**Is k-NN used in modern AI?**
+The classifier itself is mostly a baseline today, but nearest-neighbour search is central to embedding search and retrieval in RAG, usually with approximate indexes such as HNSW.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example ([Ex#ML01-14](#ex-ml01-14)), k-NN from scratch compared with scikit-learn ([Ex#ML01-15](#ex-ml01-15)), and scaling with cross-validation ([Ex#ML01-16](#ex-ml01-16)). Edit the data and run them again.
+:::
+
+- [Logistic regression](algo-logistic-regression.qmd): a linear classifier that learns weights instead of storing data.
+- [Support vector machines](algo-support-vector-machines.qmd): another classifier whose boundary depends on a few key points.
+- [Cross-validation and tuning](/evaluation/cross-validation-and-tuning.qmd): choosing $k$ on held-out data.
+- [Feature engineering](/bigdata/feature-engineering.qmd): scaling and selecting features.
+- [RAG retrieval](/rag/rag-retrieval.qmd): nearest-neighbour search over embeddings.
+- [k-means](algo-k-means.qmd): the other classic algorithm whose name contains $k$, for unlabelled data.
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict a label (vote) or a number (average) from the $k$ nearest stored points |
+| Learning | Lazy: store the training data, compute at prediction time |
+| Distance | Euclidean by default; Manhattan, Minkowski, Chebyshev, cosine |
+| Choose $k$ | On validation data or by cross-validation; small $k$ overfits, large $k$ underfits |
+| Votes | Uniform majority, or distance-weighted ($1/d$); odd $k$ avoids ties with two classes |
+| Scaling | Mandatory: features with large units dominate the distance |
+| Cost | $O(nd)$ per query by brute force; KD-tree, ball-tree, approximate indexes (HNSW) |
+| Watch out | Curse of dimensionality, irrelevant features, noisy labels, imbalanced classes |
+
+# References
+
+- [1] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 2, the bias–variance tradeoff, and chapter 4, *K-Nearest Neighbors*. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [2] Trevor Hastie, Robert Tibshirani and Jerome Friedman, *The Elements of Statistical Learning*, 2nd edition, Springer, 2009: section 2.5, nearest-neighbour methods, and section 13.3, the curse of dimensionality. [https://hastie.su.domains/ElemStatLearn/](https://hastie.su.domains/ElemStatLearn/){.external target="_blank"}
+- [3] scikit-learn documentation, *Nearest Neighbors*, and [`sklearn.neighbors.KNeighborsClassifier`](https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.KNeighborsClassifier.html){.external target="_blank"}. [https://scikit-learn.org/stable/modules/neighbors.html](https://scikit-learn.org/stable/modules/neighbors.html){.external target="_blank"}
+- [4] Yu. A. Malkov and D. A. Yashunin, *Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs*, IEEE Transactions on Pattern Analysis and Machine Intelligence, 42(4):824–836, 2020. [https://arxiv.org/abs/1603.09320](https://arxiv.org/abs/1603.09320){.external target="_blank"}
+- [5] T. Cover and P. Hart, *Nearest neighbor pattern classification*, IEEE Transactions on Information Theory, 13(1):21–27, 1967.

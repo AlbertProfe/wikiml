@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>K-nearest neighbor by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="K-nearest neighbor by hand in five steps: plot the labelled points and the query, measure the distances, sort and keep the k nearest, compare majority and distance-weighted votes, and see the effect of changing k, on 8 points and five small examples.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.ctl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.ctlLab{font-size:.84rem;color:var(--muted);font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:3px 9px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+#chart{cursor:crosshair}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>K-nearest neighbor by hand</h1>
+    <span class="sub">five steps: measure the distances, keep the <span class="mono">k</span> nearest, and let them vote</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div class="ctl">
+    <span class="ctlLab">neighbours k</span>
+    <div class="seg" id="kSeg" role="group" aria-label="Number of neighbours k"></div>
+    <span class="ctlLab">distance</span>
+    <div class="seg" id="mSeg" role="group" aria-label="Distance metric">
+      <button type="button" data-m="euclid">Euclidean</button><button type="button" data-m="manh">Manhattan</button>
+    </div>
+    <span class="hint">click the chart to move the query ★</span>
+  </div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The labelled points and the query <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it</span></h2>
+        <svg id="chart" viewBox="0 0 640 520" role="img" aria-label="Scatter of class A and class B points with a query star, lines to its k nearest neighbours and a circle through the k-th neighbour"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  // pts: [x, y, class] with class 0 = A, 1 = B
+  var PRESETS = [
+    { id: "main", name: "8 points", tag: "★", color: "--s1", k: 3,
+      pts: [[1,2,0],[2,1,0],[1,4,0],[2,3,0],[4,4,1],[5,7,1],[7,6,1],[7,5,1]], q: [3,4],
+      xLab: "feature x₁", yLab: "feature x₂", A: "class A", B: "class B", sub: "8 labelled points and one query at (3, 4)" },
+    { id: "fruit", name: "Fruit", tag: "1", color: "--s2", k: 3,
+      pts: [[7,3,0],[8,3,0],[7,2,0],[9,4,0],[12,7,1],[13,8,1],[12,8,1],[14,7,1]], q: [10,5],
+      xLab: "weight (tens of grams)", yLab: "sweetness score", A: "apple", B: "orange", sub: "Weight and sweetness → apple or orange?" },
+    { id: "films", name: "Films", tag: "2", color: "--s3", k: 3,
+      pts: [[2,8,0],[3,7,0],[1,9,0],[3,9,0],[8,2,1],[7,3,1],[9,1,1],[8,4,1]], q: [5,5],
+      xLab: "action scenes", yLab: "romantic scenes", A: "romance", B: "action", sub: "Action and romantic scenes → romance or action?" },
+    { id: "houses", name: "Houses", tag: "3", color: "--s4", k: 5,
+      pts: [[1,1,0],[2,2,0],[1,3,0],[3,1,0],[2,4,0],[5,5,1],[6,4,1],[5,6,1],[7,5,1],[6,6,1]], q: [4,3],
+      xLab: "distance to the centre (km)", yLab: "age of the house (tens of years)", A: "sold quickly", B: "sold slowly", sub: "Location and age → sold quickly or slowly?" },
+    { id: "noise", name: "Noisy label", tag: "4", color: "--s5", k: 1,
+      pts: [[2,2,0],[3,1,0],[1,3,0],[2,4,0],[3,3,1],[6,6,1],[7,5,1],[6,7,1]], q: [3.5,3.5],
+      xLab: "feature x₁", yLab: "feature x₂", A: "class A", B: "class B", sub: "One class-B point sits inside the class-A group" },
+    { id: "plants", name: "Plants", tag: "5", color: "--s3", k: 3, challenge: true,
+      pts: [[1,1,0],[2,2,0],[1,3,0],[3,2,0],[5,5,1],[6,4,1],[4,6,1],[6,6,1]], q: [4,3],
+      xLab: "sun (hours per day)", yLab: "waterings per week", A: "needs shade", B: "needs sun", sub: "Sun and water → needs shade or needs sun?" }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, k: 3, metric: "euclid", qx: 3, qy: 4, revealed: true, gk: "", fb: null };
+
+  function r2(v) { return Math.round(v * 100) / 100; }
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function fmt(v, d) { if (!isFinite(v)) return "∞"; var x = d === 2 ? r2(v) : r3(v); if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function dist(a, b, m) {
+    var dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
+    return m === "manh" ? dx + dy : Math.sqrt(dx * dx + dy * dy);
+  }
+  function cname(P, c) { return c === 0 ? P.A : P.B; }
+
+  function vote(rows, k, weighted) {
+    var s = rows.slice(0, k), w = [0, 0], cnt = [0, 0], tie = false;
+    s.forEach(function (r) {
+      cnt[r.c]++;
+      w[r.c] += weighted ? (r.d > 1e-12 ? 1 / r.d : 1e12) : 1;
+    });
+    var win;
+    if (Math.abs(w[0] - w[1]) < 1e-9) {
+      // tie: the class of the nearest neighbour among the tied classes
+      win = s[0].c; tie = true;
+    } else win = w[0] > w[1] ? 0 : 1;
+    return { cnt: cnt, w: w, win: win, tie: tie, kth: s[s.length - 1].d };
+  }
+
+  function calc() {
+    var P = PRESETS[S.p], q = [S.qx, S.qy];
+    var rows = P.pts.map(function (p, i) {
+      return { i: i + 1, x: p[0], y: p[1], c: p[2], dx: p[0] - q[0], dy: p[1] - q[1],
+               d: dist(p, q, S.metric), de: dist(p, q, "euclid"), dm: dist(p, q, "manh") };
+    });
+    var sorted = rows.slice().sort(function (a, b) { return a.d - b.d || a.i - b.i; });
+    sorted.forEach(function (r, j) { r.rank = j + 1; });
+    var k = Math.min(S.k, rows.length);
+    // tie at the boundary: the k-th and (k+1)-th distances equal but different classes
+    var boundaryTie = k < sorted.length && Math.abs(sorted[k - 1].d - sorted[k].d) < 1e-9;
+    return { P: P, q: q, rows: rows, sorted: sorted, k: k, n: rows.length,
+             uni: vote(sorted, k, false), wgt: vote(sorted, k, true), boundaryTie: boundaryTie };
+  }
+
+  // ---------- svg helpers ----------
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y, "font-size": 12, fill: "var(--muted)" };
+    for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+  function star(cx, cy, r) {
+    var p = [];
+    for (var i = 0; i < 10; i++) {
+      var rr = i % 2 ? r * 0.45 : r, a = -Math.PI / 2 + i * Math.PI / 5;
+      p.push((cx + rr * Math.cos(a)).toFixed(1) + "," + (cy + rr * Math.sin(a)).toFixed(1));
+    }
+    return p.join(" ");
+  }
+  var LABEL_OFF = {};
+  function classColor(c) { return c === 0 ? "var(--s1)" : "var(--s3)"; }
+
+  function drawPoint(svg, cx, cy, c, r, faded) {
+    var a = { "stroke-width": 2.2, opacity: faded ? 0.45 : 1 };
+    if (c === 0) { a.cx = cx; a.cy = cy; a.r = r; a.fill = "var(--s1)"; a.stroke = "var(--card)"; el("circle", a, svg); }
+    else { a.x = cx - r; a.y = cy - r; a.width = 2 * r; a.height = 2 * r; a.rx = 1.5; a.fill = "var(--card)"; a.stroke = "var(--s3)"; el("rect", a, svg); }
+  }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var P = C.P, f = S.focus;
+    var W = 640, H = 520, L = 52, R = 622, T = 18, B = 470;
+    var xs = P.pts.map(function (p) { return p[0]; }).concat([S.qx]);
+    var ys = P.pts.map(function (p) { return p[1]; }).concat([S.qy]);
+    var xmin = Math.min.apply(null, xs), xmax = Math.max.apply(null, xs);
+    var ymin = Math.min.apply(null, ys), ymax = Math.max.apply(null, ys);
+    var padx = Math.max(1, (xmax - xmin) * 0.15), pady = Math.max(1, (ymax - ymin) * 0.15);
+    xmin = Math.floor(xmin - padx); xmax = Math.ceil(xmax + padx);
+    ymin = Math.floor(ymin - pady); ymax = Math.ceil(ymax + pady);
+    // equal scale on both axes so circles look like circles
+    var sx = (R - L) / (xmax - xmin), sy = (B - T) / (ymax - ymin);
+    var s = Math.min(sx, sy);
+    var cx0 = (L + R) / 2, cy0 = (T + B) / 2, mx = (xmin + xmax) / 2, my = (ymin + ymax) / 2;
+    var X = function (v) { return cx0 + (v - mx) * s; };
+    var Y = function (v) { return cy0 - (v - my) * s; };
+    var vx0 = mx - (cx0 - L) / s, vx1 = mx + (R - cx0) / s, vy0 = my - (cy0 - T) / s, vy1 = my + (B - cy0) / s;
+
+    var stepX = Math.max(1, Math.ceil((vx1 - vx0) / 10)), stepY = Math.max(1, Math.ceil((vy1 - vy0) / 9));
+    for (var gx = Math.ceil(vx0); gx <= vx1; gx += stepX) {
+      el("line", { x1: X(gx), x2: X(gx), y1: T, y2: B, stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, X(gx), B + 18, String(gx), { "text-anchor": "middle" });
+    }
+    for (var gy = Math.ceil(vy0); gy <= vy1; gy += stepY) {
+      el("line", { x1: L, x2: R, y1: Y(gy), y2: Y(gy), stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, L - 8, Y(gy) + 4, String(gy), { "text-anchor": "end" });
+    }
+    el("rect", { x: L, y: T, width: R - L, height: B - T, fill: "none", stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, (L + R) / 2, H - 10, P.xLab, { "text-anchor": "middle", "font-size": 13 });
+    txt(svg, 15, (T + B) / 2, P.yLab, { "text-anchor": "middle", "font-size": 13, transform: "rotate(-90 15 " + (T + B) / 2 + ")" });
+
+    var clip = el("clipPath", { id: "clipPlot" }, el("defs", {}, svg));
+    el("rect", { x: L, y: T, width: R - L, height: B - T }, clip);
+
+    var qx = X(S.qx), qy = Y(S.qy);
+    var chosen = C.sorted.slice(0, C.k);
+    var inK = {}; chosen.forEach(function (r) { inK[r.i] = true; });
+
+    // step 2: all distance lines, faint
+    if (f === 2) {
+      var g2 = el("g", { "clip-path": "url(#clipPlot)" }, svg);
+      C.rows.forEach(function (r) {
+        el("line", { x1: qx, y1: qy, x2: X(r.x), y2: Y(r.y), stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "3 3", opacity: 0.8 }, g2);
+        var lx = (qx + X(r.x)) / 2, ly = (qy + Y(r.y)) / 2;
+        txt(g2, lx + 4, ly - 4, fmt(r.d, 2), { fill: "var(--fg)", "font-size": 11, "font-weight": 700 });
+      });
+    }
+
+    // radius circle / diamond through the k-th neighbour (steps 3, 4, 5 and default)
+    if (f !== 1 && f !== 2) {
+      var rk = chosen[chosen.length - 1].d;
+      var gr = el("g", { "clip-path": "url(#clipPlot)" }, svg);
+      if (S.metric === "manh") {
+        var pts = [[S.qx + rk, S.qy], [S.qx, S.qy + rk], [S.qx - rk, S.qy], [S.qx, S.qy - rk]].map(function (p) { return X(p[0]) + "," + Y(p[1]); }).join(" ");
+        el("polygon", { points: pts, fill: "var(--s2)", "fill-opacity": 0.08, stroke: "var(--s2)", "stroke-width": 1.8, "stroke-dasharray": "6 4" }, gr);
+      } else {
+        el("circle", { cx: qx, cy: qy, r: rk * s, fill: "var(--s2)", "fill-opacity": 0.08, stroke: "var(--s2)", "stroke-width": 1.8, "stroke-dasharray": "6 4" }, gr);
+      }
+      var lab = "radius " + fmt(rk, 2);
+      txt(gr, qx + rk * s * 0.72 + 6, qy - rk * s * 0.72 - 4, lab, { fill: "var(--s2)", "font-weight": 700, "font-size": 11.5, "text-anchor": "start" });
+    }
+
+    // lines to the k nearest (steps 3, 4, 5 and default)
+    if (f !== 1 && f !== 2) {
+      chosen.forEach(function (r) {
+        var wdt = f === 4 && C.wgt ? 1.2 + 3.2 * (1 / Math.max(r.d, 0.05)) / (1 / Math.max(chosen[0].d, 0.05)) : 2.2;
+        el("line", { x1: qx, y1: qy, x2: X(r.x), y2: Y(r.y), stroke: classColor(r.c), "stroke-width": wdt, opacity: 0.9 }, svg);
+      });
+    }
+
+    // points
+    C.rows.forEach(function (r) {
+      var faded = (f === 3 || f === 4 || f === 5 || f === 0) && !inK[r.i] && f !== 0 ? true : false;
+      if (f === 0) faded = false;
+      drawPoint(svg, X(r.x), Y(r.y), r.c, 7, faded);
+      if (inK[r.i] && f !== 1 && f !== 2) {
+        el("circle", { cx: X(r.x), cy: Y(r.y), r: 12, fill: "none", stroke: classColor(r.c), "stroke-width": 1.6, opacity: 0.9 }, svg);
+      }
+      var tag = "P" + r.i + (f === 3 || f === 5 ? " · #" + r.rank : "");
+      var off = LABEL_OFF[r.i] || [11, -9];
+      txt(svg, X(r.x) + off[0], Y(r.y) + off[1], tag, { fill: "var(--fg)", "font-size": 11, "font-weight": 600, opacity: faded ? 0.5 : 1 });
+    });
+
+    // query star
+    el("polygon", { points: star(qx, qy, 12), fill: "var(--guess)", stroke: "var(--card)", "stroke-width": 1.6 }, svg);
+    var win = C.uni.win;
+    var qlab = "★ (" + fmt(S.qx, 2) + ", " + fmt(S.qy, 2) + ")";
+    if (f === 0 || f === 4 || f === 5) qlab += " → " + cname(P, win);
+    txt(svg, qx - 6, qy - 22, qlab, { fill: "var(--fg)", "font-weight": 700, "font-size": 12, "text-anchor": "middle" });
+
+    svg._scale = { X: X, Y: Y, s: s };
+  }
+
+  function renderLegend(C) {
+    var P = C.P;
+    $("legend").innerHTML =
+      '<span><i style="background:var(--s1)"></i>' + esc(P.A) + '</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--s3);border-radius:2px"></i>' + esc(P.B) + '</span>' +
+      '<span><i style="background:var(--guess)"></i>query ★</span>' +
+      '<span><i class="ln" style="background:var(--s2)"></i>neighbourhood of the k nearest</span>';
+  }
+
+  // ---------- steps ----------
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+  function cls(c) { return c === 0 ? "p" : "n"; }
+
+  function renderSteps(C) {
+    var P = C.P, h, nA = 0;
+    C.rows.forEach(function (r) { if (r.c === 0) nA++; });
+    var mName = S.metric === "manh" ? "Manhattan" : "Euclidean";
+
+    // step 1
+    h = head(1, "Plot the points and the query", "q = (" + fmt(S.qx, 2) + ", " + fmt(S.qy, 2) + ")");
+    h += '<div class="bd"><div class="avgs"><span class="chip"><b>' + nA + '</b> ' + esc(P.A) + '</span><span class="chip"><b>' + (C.n - nA) + '</b> ' + esc(P.B) + '</span><span class="chip">query ★ <b>(' + fmt(S.qx, 2) + ', ' + fmt(S.qy, 2) + ')</b></span></div>';
+    h += '<table style="margin-top:6px"><thead><tr><th>point</th><th>x₁</th><th>x₂</th><th>class</th></tr></thead><tbody>';
+    C.rows.forEach(function (r) {
+      h += '<tr><td>P' + r.i + '</td><td>' + fmt(r.x, 2) + '</td><td>' + fmt(r.y, 2) + '</td><td class="' + cls(r.c) + '">' + esc(cname(P, r.c)) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">Nothing is learned yet: k-NN simply stores the labelled points. Click the chart to move the query.</div></div>';
+    $("st1").innerHTML = h;
+
+    // step 2
+    h = head(2, "Measure the distance to every point", S.metric === "manh" ? "d = |Δx₁| + |Δx₂|" : "d = √(Δx₁² + Δx₂²)");
+    h += '<div class="bd"><table><thead><tr><th>point</th><th>class</th><th>Δx₁</th><th>Δx₂</th><th>Euclidean</th><th>Manhattan</th></tr></thead><tbody>';
+    C.rows.forEach(function (r) {
+      h += '<tr><td>P' + r.i + '</td><td class="' + cls(r.c) + '">' + esc(cname(P, r.c)) + '</td><td>' + fmt(r.dx, 2) + '</td><td>' + fmt(r.dy, 2) + '</td><td' + (S.metric === "euclid" ? ' style="font-weight:800"' : '') + '>' + fmt(r.de) + '</td><td' + (S.metric === "manh" ? ' style="font-weight:800"' : '') + '>' + fmt(r.dm, 2) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">Current metric: <b>' + mName + '</b>. Δx₁ = x₁ − q₁ and Δx₂ = x₂ − q₂. Switch the metric above to see whether the order changes.</div></div>';
+    $("st2").innerHTML = h;
+
+    // step 3
+    h = head(3, "Sort and keep the k nearest", "k = " + C.k);
+    h += '<div class="bd"><table><thead><tr><th>rank</th><th>point</th><th>class</th><th>' + mName + ' d</th><th>kept?</th></tr></thead><tbody>';
+    C.sorted.forEach(function (r) {
+      var kept = r.rank <= C.k;
+      h += '<tr class="' + (kept ? "hl" : "") + '"><td>' + r.rank + '</td><td>P' + r.i + ' (' + fmt(r.x, 2) + ', ' + fmt(r.y, 2) + ')</td><td class="' + cls(r.c) + '">' + esc(cname(P, r.c)) + '</td><td>' + fmt(r.d) + '</td><td>' + (kept ? "✓ neighbour" : "") + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">The ' + C.k + ' nearest points are highlighted, circled on the chart and enclosed by the dashed ' + (S.metric === "manh" ? "diamond" : "circle") + ' of radius <b>' + fmt(C.uni.kth) + '</b>.' +
+      (C.boundaryTie ? ' <b>Tie at the border:</b> the k-th and the next point are equally far, so which one enters the neighbourhood depends on the order they are stored in.' : '') + '</div></div>';
+    $("st3").innerHTML = h;
+
+    // step 4
+    var u = C.uni, w = C.wgt;
+    h = head(4, "Vote: majority vs distance-weighted", "weight = 1 / d");
+    h += '<div class="bd"><table><thead><tr><th>neighbour</th><th>class</th><th>d</th><th>1/d</th></tr></thead><tbody>';
+    C.sorted.slice(0, C.k).forEach(function (r) {
+      h += '<tr><td>P' + r.i + '</td><td class="' + cls(r.c) + '">' + esc(cname(P, r.c)) + '</td><td>' + fmt(r.d) + '</td><td>' + fmt(r.d > 0 ? 1 / r.d : Infinity) + '</td></tr>';
+    });
+    h += '<tr class="sum"><td>votes</td><td></td><td>' + esc(P.A) + ': ' + u.cnt[0] + ' · ' + esc(P.B) + ': ' + u.cnt[1] + '</td><td>' + fmt(w.w[0]) + ' · ' + fmt(w.w[1]) + '</td></tr>';
+    h += '</tbody></table>';
+    h += '<div class="big">majority vote: <span class="v">' + esc(cname(P, u.win)) + '</span>' + (u.tie ? ' <span class="note">(tie, decided by the nearest neighbour)</span>' : '') + '</div>';
+    h += '<div class="big"><br>distance-weighted vote: <span class="v">' + esc(cname(P, w.win)) + '</span> <span class="mono">(' + fmt(w.w[0]) + ' vs ' + fmt(w.w[1]) + ')</span>' + (w.tie ? ' <span class="note">(tie)</span>' : '') + '</div>';
+    h += '<div class="note">Majority vote gives every neighbour one vote. Distance weighting gives closer neighbours a louder voice: on the chart, the lines are drawn thicker for closer neighbours.</div></div>';
+    $("st4").innerHTML = h;
+
+    // step 5
+    h = head(5, "Change k and watch the vote", "k = 1, 2, … " + C.n);
+    h += '<div class="bd"><table><thead><tr><th>k</th><th>neighbours (nearest first)</th><th>' + esc(P.A) + '</th><th>' + esc(P.B) + '</th><th>majority</th><th>weighted</th></tr></thead><tbody>';
+    for (var k = 1; k <= C.n; k++) {
+      var uu = vote(C.sorted, k, false), ww = vote(C.sorted, k, true);
+      var nb = C.sorted.slice(0, k).map(function (r) { return r.c === 0 ? "A" : "B"; }).join(" ");
+      h += '<tr class="' + (k === C.k ? "hl" : "") + '"><td>' + k + '</td><td class="mono">' + nb + '</td><td>' + uu.cnt[0] + '</td><td>' + uu.cnt[1] + '</td><td class="' + cls(uu.win) + '">' + esc(cname(P, uu.win)) + (uu.tie ? " (tie)" : "") + '</td><td class="' + cls(ww.win) + '">' + esc(cname(P, ww.win)) + (ww.tie ? " (tie)" : "") + '</td></tr>';
+    }
+    h += '</tbody></table><div class="note">A = ' + esc(P.A) + ', B = ' + esc(P.B) + '. The highlighted row is the current k. Small k follows the closest point, even if it is noise; large k averages over more points and can wash out local detail. Odd k avoids ties when there are two classes.</div></div>';
+    $("st5").innerHTML = h;
+  }
+
+  function challengeAnswer(C) {
+    // class predicted by majority vote with the preset's own k and Euclidean distance
+    var P = C.P, q = P.q;
+    var rows = P.pts.map(function (p, i) { return { i: i + 1, c: p[2], d: dist(p, q, "euclid") }; }).sort(function (a, b) { return a.d - b.d || a.i - b.i; });
+    return vote(rows, P.k, false);
+  }
+
+  function renderTurn(C) {
+    var P = C.P, box = $("turnBox");
+    if (!P.challenge) { box.innerHTML = ""; return; }
+    var h = '<div class="turn"><span class="t">Your turn</span><span>With Euclidean distance and k = ' + P.k + ', which class do the neighbours give the plant at (' + P.q[0] + ', ' + P.q[1] + ')?</span>' +
+      '<span class="guess"><button class="btn alt" data-g="0" type="button">' + esc(P.A) + '</button><button class="btn alt" data-g="1" type="button">' + esc(P.B) + '</button>' +
+      '<button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll("[data-g]"), function (b) {
+      b.addEventListener("click", function () {
+        var g = parseInt(b.getAttribute("data-g"), 10), fb = $("gFb"), ans = challengeAnswer(C);
+        S.gk = String(g);
+        if (g === ans.win) { fb.className = "fb ok"; fb.textContent = "Correct: " + ans.cnt[ans.win] + " of the " + P.k + " nearest are \u201c" + cname(P, ans.win) + "\u201d."; }
+        else { fb.className = "fb no"; fb.textContent = "Not yet. Sort the Euclidean distances and count the classes among the " + P.k + " nearest."; }
+      });
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    var P = C.P;
+    $("dataLine").innerHTML = '<span><b>' + esc(P.sub) + '</b></span><span>points: <b class="mono">' + C.n + '</b></span><span>query: <b class="mono">(' + fmt(S.qx, 2) + ', ' + fmt(S.qy, 2) + ')</b></span><span>k = <b class="mono">' + C.k + '</b></span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (P, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + P.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(P.name) + '<small>' + P.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function renderControls(C) {
+    var h = "";
+    for (var k = 1; k <= C.n; k++) h += '<button type="button" data-kk="' + k + '" class="' + (k === C.k ? "on" : "") + '">' + k + '</button>';
+    $("kSeg").innerHTML = h;
+    Array.prototype.forEach.call($("kSeg").querySelectorAll("button"), function (b) {
+      b.addEventListener("click", function () { S.k = parseInt(b.getAttribute("data-kk"), 10); render(); });
+    });
+    Array.prototype.forEach.call($("mSeg").querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-m") === S.metric);
+    });
+  }
+
+  function selectPreset(k) {
+    var P = PRESETS[k];
+    S.p = k; S.k = P.k; S.qx = P.q[0]; S.qy = P.q[1]; S.focus = 0; S.metric = "euclid";
+    S.revealed = !P.challenge; S.gk = "";
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderControls(C); renderData(C); renderTurn(C);
+    drawChart(C); renderLegend(C); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hide = PRESETS[S.p].challenge && !S.revealed;
+    for (var r = 1; r <= 5; r++) $("st" + r).style.opacity = hide ? 0.35 : 1;
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function () { S.focus = S.focus === k ? 0 : k; render(); });
+    })(s);
+  }
+  Array.prototype.forEach.call($("mSeg").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () { S.metric = b.getAttribute("data-m"); render(); });
+  });
+
+  $("chart").addEventListener("click", function (ev) {
+    var svg = $("chart"), sc = svg._scale; if (!sc) return;
+    var rect = svg.getBoundingClientRect();
+    var vx = (ev.clientX - rect.left) / rect.width * 640;
+    var vy = (ev.clientY - rect.top) / rect.height * 520;
+    // invert X and Y by sampling
+    var x0 = 0, y0 = 0;
+    var ux = (vx - sc.X(0)) / sc.s, uy = (sc.Y(0) - vy) / sc.s;
+    S.qx = Math.round(ux * 2) / 2; S.qy = Math.round(uy * 2) / 2;
+    render();
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  if (qs.get("reveal") === "0") { S.revealed = false; render(); }
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc };
+})();
+</script>
+</body>
+</html>
