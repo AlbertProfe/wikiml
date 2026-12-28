@@ -1,21 +1,579 @@
 ---
 title: "Algorithms: Logistic regression"
-subtitle: "Draft"
-description: "Logistic regression fits an S-shaped curve to the data to turn inputs into the probability of belonging to a class."
+description: "Logistic regression predicts the probability of a class by passing a weighted sum through the sigmoid: odds, log-loss, gradient descent, thresholds and a worked example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
 
 # Overview
 
-`Logistic regression` algorithms fit a continuous S-shaped curve to the data. Logistic regression is another popular type of regression analysis.
-
+`Logistic regression` predicts the probability that an example belongs to a class. It starts from the same weighted sum as [linear regression](algo-linear-regression.qmd), $z = \mathbf{w}^\top \mathbf{x} + b$, and then passes that sum through an S-shaped curve, the **sigmoid**, which squeezes any number into the range between 0 and 1. The weights are chosen to make the observed classes as probable as possible, which is the same as minimising the **log-loss**[1][2]. Despite its name, it is a **classification** algorithm, and it is one of the most widely used baselines for yes/no questions.
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_logistic.svg){fig-alt="Logistic regression diagram: an S-shaped sigmoid curve mapping an input to a probability between 0 and 1 over scattered points." .lightbox width=100% fig-align="center"}
 :::
+
+Think of an exam. You know how many hours each student studied, and whether each one passed or failed. A straight line through "passed = 1, failed = 0" can drift above 1 or below 0, which makes no sense as a chance of passing. Logistic regression draws an S instead: near 0 for students who studied little, near 1 for students who studied a lot, and a smooth climb in between. For a new student it answers "what is the probability of passing?", and, if you need a yes or no, "is that probability at least one half?"
+
+Three words will come back all the time:
+
+- **Feature** ($x$): what you know (hours studied, account age, tumour size).
+- **Class** ($y$): the answer, coded as $1$ (yes, positive) or $0$ (no, negative).
+- **Probability** ($p$): the model's estimate that $y = 1$, always between 0 and 1.
+
+The same model is also a **single neuron with a sigmoid activation**: a weighted sum plus a bias, passed through $\sigma$. A neural network stacks many of these, so logistic regression is the bridge between [linear regression](algo-linear-regression.qmd) and [ANN: Gradient](/ann/ann-gradient.qmd). The log-loss it minimises is the binary version of the cross-entropy used to train classifiers in deep learning ([Lab#FU02-4](/foundations/mlab02-4.qmd)).
+
+# Why linear regression fails for classification {#why-linear-regression-fails}
+
+Suppose we ignore the issue and fit a straight line to the 0/1 labels with least squares. Three things go wrong.
+
+1. **The predictions leave $[0, 1]$.** A line keeps going, so for small or large $x$ it predicts values below 0 or above 1. Those cannot be probabilities.
+2. **The errors are not well behaved.** Least squares assumes noise of roughly constant size. A 0/1 label can only miss by $0 - p$ or $1 - p$, so the spread of the errors changes with the prediction.
+3. **Distant points pull the boundary.** One class-0 point far to the right tilts the whole line, and the place where the line crosses 0.5, which acts as the decision boundary, moves with it. Points that were classified correctly can end up on the wrong side.
+
+::: {.light-only}
+![Left: a straight line fitted to yes/no answers leaves the $[0, 1]$ band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe](/images/algorithms/logistic-regression-line-vs-sigmoid-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: filled dots for class 0 along the bottom and open dots for class 1 along the top, a dashed straight line that rises above 1, and an orange straight line tilted down by a diamond-shaped class-0 point far to the right, with its 0.5 crossing moved to the right. Right: the same dots with a smooth S-shaped sigmoid curve rising from 0 to 1, a dashed horizontal line at probability 0.5 and a marked decision boundary where the curve crosses it; the far-away diamond stays at class 0."}
+:::
+
+::: {.dark-only}
+![Left: a straight line fitted to yes/no answers leaves the $[0, 1]$ band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe](/images/algorithms/logistic-regression-line-vs-sigmoid-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: filled dots for class 0 along the bottom and open dots for class 1 along the top, a dashed straight line that rises above 1, and a tilted straight line pulled down by a diamond-shaped class-0 point far to the right. Right: the same dots with a smooth S-shaped sigmoid curve rising from 0 to 1 and a marked decision boundary where the curve crosses probability 0.5."}
+:::
+
+The fix is not to change the weighted sum, but to **wrap it in a function that always returns a probability**. That function is the sigmoid.
+
+# Odds, log-odds and the sigmoid {#odds-log-odds-and-the-sigmoid}
+
+## From probability to log-odds
+
+A probability $p$ lives in $(0, 1)$. Two small changes turn it into a number that can be anything.
+
+- The **odds** are $p / (1 - p)$: how many times more likely "yes" is than "no". A probability of $0.8$ gives odds of $0.8 / 0.2 = 4$, written "4 to 1". Odds live in $(0, \infty)$.
+- The **log-odds**, or **logit**, is the logarithm of the odds, $\log\dfrac{p}{1-p}$. It lives in $(-\infty, \infty)$: negative when $p < 0.5$, zero when $p = 0.5$, positive when $p > 0.5$.
+
+Now the log-odds is a quantity a straight line can model without ever leaving its range:
+
+$$
+\log\frac{p}{1-p} = z = \mathbf{w}^\top \mathbf{x} + b
+$$
+
+This is why the model is called *logistic* regression: it is a linear regression on the log-odds.
+
+## The sigmoid turns the score back into a probability
+
+Solve the equation above for $p$ and you get the **sigmoid** (or logistic) function:
+
+$$
+p = \sigma(z) = \frac{1}{1 + e^{-z}}, \qquad z = \mathbf{w}^\top \mathbf{x} + b
+$$
+
+It has a few properties worth remembering:
+
+- $\sigma(0) = 0.5$: a score of zero means "even odds".
+- $\sigma(z) \to 1$ as $z \to \infty$ and $\sigma(z) \to 0$ as $z \to -\infty$.
+- It is symmetric: $\sigma(-z) = 1 - \sigma(z)$.
+- Its slope has a very simple form, $\sigma'(z) = \sigma(z)\,(1 - \sigma(z))$, largest at $z = 0$ (slope $0.25$) and almost flat far from zero. This is what makes the gradient below so tidy.
+
+**How to read a weight.** In linear regression, $w_j$ is the change in the prediction when feature $j$ grows by one unit. In logistic regression, $w_j$ is the change in the **log-odds**, so $e^{w_j}$ is the factor by which the **odds** are multiplied when feature $j$ grows by one unit, holding the other features fixed. If $w = 1.28$ for hours studied, each extra hour multiplies the odds of passing by $e^{1.28} \approx 3.6$. The effect on the probability itself is not constant: it is largest near the boundary and small where the curve is flat.
+
+# The model and maximum likelihood {#the-model-and-maximum-likelihood}
+
+The model says that each label is a coin flip whose chance of heads depends on the features:
+
+$$
+P(y = 1 \mid \mathbf{x}) = \sigma(\mathbf{w}^\top \mathbf{x} + b) = p, \qquad P(y = 0 \mid \mathbf{x}) = 1 - p
+$$
+
+Both cases fit in one expression, $P(y \mid \mathbf{x}) = p^{\,y}\,(1-p)^{1-y}$: when $y = 1$ it is $p$, when $y = 0$ it is $1 - p$.
+
+**Maximum likelihood estimation** (MLE) chooses the weights that make the observed labels as probable as possible. Assuming the rows are independent, the likelihood of the whole dataset is the product of the per-row probabilities. Products of many small numbers are awkward, so we take the logarithm, which turns the product into a sum, and minimise the **negative** log-likelihood[1][3]:
+
+$$
+\ell(\mathbf{w}, b) = -\sum_{i=1}^{n}\Big[y_i \log p_i + (1 - y_i)\log(1 - p_i)\Big], \qquad p_i = \sigma(\mathbf{w}^\top \mathbf{x}_i + b)
+$$
+
+Divided by $n$, this is the **log-loss**, also called **binary cross-entropy**. So "fit logistic regression by maximum likelihood" and "minimise the log-loss" are the same thing.
+
+# Worked example by hand: 8 students {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction.](/images/algorithms/logistic-regression-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Logistic regression by hand diagram on a light background. A plot of eight students, failed ones as filled dots at 0 and passed ones as open dots at 1, with a dashed straight-line fit, the fitted sigmoid, the decision boundary at 4.5 hours and the prediction at 6 hours, p = 0.873, passed, next to step cards with w = 1.282, b = −5.770 and a log-loss of 0.313."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction.](/images/algorithms/logistic-regression-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Logistic regression by hand diagram on a dark background. A plot of eight students, failed and passed, with a dashed straight-line fit, the fitted sigmoid, the decision boundary at 4.5 hours and the prediction at 6 hours, next to step cards with the fitted weights and the log-loss."}
+:::
+
+The five steps on one screen. Click any card to spotlight it on the chart.
+:::
+
+Unlike linear regression, logistic regression has **no closed-form formula** for its weights (see [how to fit it](#how-to-fit-it)). The fitted values below come from maximum likelihood, found by gradient descent; everything else in the five steps can be checked with a calculator.
+
+**Step 1: look at the yes / no data**
+
+Hours studied: 1, 2, 3, 4, 5, 6, 7, 8. Passed (1) or failed (0): 0, 0, 0, 1, 0, 1, 1, 1. Four students passed and four failed. The two classes overlap: the student with 4 hours passed, the one with 5 hours failed. A straight line fitted to these labels goes below 0 on the left and above 1 on the right.
+
+**Step 2: fit the sigmoid**
+
+The maximum-likelihood fit is $w = \mathbf{1.282}$ and $b = \mathbf{-5.770}$. The decision boundary is where $w x + b = 0$:
+
+$$
+x = -\frac{b}{w} = \frac{5.770}{1.282} = \mathbf{4.5} \text{ hours}
+$$
+
+Each extra hour multiplies the odds of passing by $e^{1.282} \approx \mathbf{3.6}$.
+
+**Step 3: turn each input into a probability**
+
+| Hours | $z = w x + b$ | $p = \sigma(z)$ | Odds $p/(1-p)$ |
+|:---:|:---:|:---:|:---:|
+| 1 | −4.488 | 0.011 | 0.01 |
+| 2 | −3.206 | 0.039 | 0.04 |
+| 3 | −1.923 | 0.127 | 0.15 |
+| 4 | −0.641 | 0.345 | 0.53 |
+| 5 | 0.641 | 0.655 | 1.90 |
+| 6 | 1.923 | 0.873 | 6.84 |
+| 7 | 3.206 | 0.961 | 24.67 |
+| 8 | 4.488 | 0.989 | 88.95 |
+
+**Step 4: score the fit with the log-loss**
+
+| Hours | Real $y$ | $p$ | Loss | Label at 0.5 |
+|:---:|:---:|:---:|:---:|:---:|
+| 1 | 0 | 0.011 | 0.011 | correct |
+| 2 | 0 | 0.039 | 0.040 | correct |
+| 3 | 0 | 0.127 | 0.136 | correct |
+| 4 | 1 | 0.345 | 1.064 | miss |
+| 5 | 0 | 0.655 | 1.064 | miss |
+| 6 | 1 | 0.873 | 0.136 | correct |
+| 7 | 1 | 0.961 | 0.040 | correct |
+| 8 | 1 | 0.989 | 0.011 | correct |
+
+The mean log-loss is $\mathbf{0.313}$, well below the $0.693$ of a model that always says 0.5. At the 0.5 threshold, 6 of the 8 students are classified correctly; the two students in the overlap are the misses.
+
+**Step 5: predict, then decide**
+
+For 6 hours: $z = 1.282 \times 6 - 5.770 = 1.922$, so $p = \sigma(1.922) = \mathbf{0.873}$. Since $0.873 \ge 0.5$, the predicted label is **passed**.
+
+Now do the same steps in Python. Edit `hours` and `passed`, or change `new_hours`, and click **Run**.
+
+::: {.code-unit #ex-ml01-5 data-id="Ex#ML01-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Logistic regression by hand: fit, probabilities, log-loss and a prediction</div>
+<div class="code-unit-tags"><span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">sigmoid</span> <span class="code-unit-tag">log-loss</span></div>
+</div>
+
+[Ex#ML01-5](#ex-ml01-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+
+# The 8 students: hours studied, and passed (1) or failed (0)
+hours = [1, 2, 3, 4, 5, 6, 7, 8]
+passed = [0, 0, 0, 1, 0, 1, 1, 1]
+n = len(hours)
+
+def sigmoid(z):
+    return 1 / (1 + math.exp(-z))
+
+# Step 1: look at the yes / no data
+print("Step 1: the data")
+print("  passed:", sum(passed), "  failed:", n - sum(passed))
+
+# Step 2: fit the sigmoid by maximum likelihood (gradient descent)
+w, b = 0.0, 0.0
+learning_rate = 0.3
+for step in range(5000):
+    grad_w, grad_b = 0.0, 0.0
+    for x, y in zip(hours, passed):
+        error = sigmoid(w * x + b) - y
+        grad_w += error * x
+        grad_b += error
+    w -= learning_rate * grad_w / n
+    b -= learning_rate * grad_b / n
+print("Step 2: the fitted sigmoid")
+print("  w =", round(w, 3), "  b =", round(b, 3))
+print("  boundary at", round(-b / w, 2), "hours")
+print("  one extra hour multiplies the odds by", round(math.exp(w), 2))
+
+# Step 3: turn each input into a probability
+print("Step 3: probabilities")
+print("  hours      z      p")
+for x in hours:
+    z = w * x + b
+    print(f"{x:7}  {z:5.3f}  {sigmoid(z):5.3f}")
+
+# Step 4: score the fit with the log-loss
+print("Step 4: log-loss")
+total, correct = 0.0, 0
+for x, y in zip(hours, passed):
+    p = sigmoid(w * x + b)
+    total += -(y * math.log(p) + (1 - y) * math.log(1 - p))
+    correct += (1 if p >= 0.5 else 0) == y
+print("  mean log-loss =", round(total / n, 3))
+print("  correct at 0.5:", correct, "/", n)
+
+# Step 5: predict, then decide
+new_hours = 6
+p = sigmoid(w * new_hours + b)
+print("Step 5: predict")
+print("  for", new_hours, "hours: p =", round(p, 3),
+      "->", "passed" if p >= 0.5 else "failed")
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has all five. Pick one with the pills, and the steps redo themselves.
+
+| Example | Data ($x$ → $y$) | Fitted sigmoid |
+|:---|:---|:---|
+| 1. Spam | 0–7 suspicious words → 0, 0, 0, 1, 0, 1, 1, 1 | $w = 1.282$, $b = -4.488$, boundary 3.5 words |
+| 2. Rain | 30, 40, …, 90 % humidity → 0, 0, 1, 0, 1, 1, 1 | $w = 0.125$, $b = -6.863$, boundary 54.9 % |
+| 3. Phone battery | 100, 90, …, 30 % left → 1, 1, 0, 1, 0, 0, 0, 0 | $w = 0.126$, $b = -9.488$, boundary 75.2 % |
+| 4. Delivery | 1–7 days before the deadline → 0, 0, 1, 0, 1, 1, 1 | $w = 1.251$, $b = -4.361$, boundary 3.5 days |
+| 5. Plant survives | 1–6 waterings per week → 0, 1, 0, 1, 1, 1 | $w = 1.145$, $b = -2.770$, boundary 2.4 waterings |
+
+Every example has some overlap between the classes, like real data. Example 3 is listed from high to low battery, so as the battery drops the chance of reaching home falls.
+
+::: {.callout-tip}
+## Your turn
+In example 5, what probability of surviving does the fitted sigmoid give for 3 waterings? Choose **5 Plant survives** in the diagram, type your answer and press **Check**, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](logistic-regression-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="logistic-regression-by-hand.html" title="Logistic regression by hand: five steps on 8 students and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Binary cross-entropy and its convexity {#binary-cross-entropy}
+
+The loss of one example depends on the true class:
+
+- if $y = 1$, the loss is $-\log p$: small when $p$ is near 1, and it grows without bound as $p$ approaches 0;
+- if $y = 0$, the loss is $-\log(1 - p)$: small when $p$ is near 0, and it grows without bound as $p$ approaches 1.
+
+::: {.light-only}
+![Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope $w$ moves is a smooth bowl with one minimum. Image: Albert Profe](/images/algorithms/logistic-regression-log-loss-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: loss against predicted probability p. The curve for true class 1, minus log p, falls from high values near p = 0 to zero at p = 1; the curve for true class 0, minus log of 1 minus p, rises from zero at p = 0 to high values near p = 1. A point near p = 0.05 is labelled confident and wrong, loss about 3.0, and a point near p = 0.9 is labelled confident and right, loss about 0.11. Right: a smooth U-shaped bowl of mean log-loss against the slope w, with the lowest point marked as the one global minimum and a point higher up marked as a worse model."}
+:::
+
+::: {.dark-only}
+![Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope $w$ moves is a smooth bowl with one minimum. Image: Albert Profe](/images/algorithms/logistic-regression-log-loss-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: the loss curves for true class 1 and true class 0 against the predicted probability p, with a confident and wrong point and a confident and right point marked. Right: a smooth U-shaped bowl of mean log-loss against the slope w with one global minimum."}
+:::
+
+**Why not squared error?** You could put the squared error $(y - p)^2$ on top of the sigmoid. It works sometimes, but it has two drawbacks. It comes from a Gaussian noise model, which does not fit 0/1 labels. And because the sigmoid is flat at its ends, a model that is **confident and wrong** gets a very small gradient, so learning almost stops exactly when it is most needed. The log-loss avoids both problems: it is the negative log-likelihood of the right noise model (a coin flip), and its gradient with respect to the score is simply $p - y$, which stays large when the model is confidently wrong[3].
+
+**One bowl, one minimum.** As a function of the weights, the log-loss is **convex**: a smooth bowl with a single lowest region and no local traps. So gradient descent, started anywhere, reaches the best fit. There is one exception: if the classes can be separated perfectly by a straight boundary, the likelihood keeps improving as the weights grow, the bowl has no bottom, and the weights drift towards infinity. [Regularisation](#regularisation-and-multiclass) gives the bowl a bottom again.
+
+# How to fit it: gradient descent, no closed form {#how-to-fit-it}
+
+## Why there is no normal equation
+
+For linear regression, setting the gradient of the squared error to zero gives a linear system, the normal equation, which can be solved directly. For logistic regression, the gradient of the log-loss is
+
+$$
+\frac{\partial \ell}{\partial w_j} = \sum_{i=1}^{n}\big(\sigma(\mathbf{w}^\top\mathbf{x}_i + b) - y_i\big)\,x_{ij}
+$$
+
+Setting this to zero gives equations in which the unknowns $\mathbf{w}$ sit **inside** the sigmoid. There is no algebraic rearrangement that isolates them, so there is no closed form. The weights are found by iteration instead. (Statisticians often use **Newton's method**, also called iteratively reweighted least squares, which uses the curvature as well as the slope and usually converges in a handful of steps[2].)
+
+## Gradient descent
+
+The good news is how simple the gradient is. Thanks to $\sigma'(z) = \sigma(z)(1 - \sigma(z))$, the sigmoid's slope cancels, and the gradient has the **same shape** as for linear regression: the prediction error, $p_i - y_i$, times the input. With the bias folded in as a column of ones, and averaging over the $n$ rows:
+
+$$
+\nabla L = \frac{1}{n} X^\top (\mathbf{p} - \mathbf{y}), \qquad \mathbf{w} \leftarrow \mathbf{w} - \alpha\,\nabla L
+$$
+
+$\alpha$ is the **learning rate**. Start with any weights (zeros are fine), compute the probabilities, compute the gradient, take a small step against it, and repeat. The step-by-step derivation is the same one used for a sigmoid neuron in [ANN: Gradient](/ann/ann-gradient.qmd), and the maths is in [calculus](/foundations/maths/maths-calculus.qmd) and [optimisation](/foundations/maths/maths-optimization.qmd).
+
+The cell below trains the 8-student model from scratch with NumPy and compares it with scikit-learn.
+
+::: {.code-unit #ex-ml01-6 data-id="Ex#ML01-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Gradient descent from scratch in NumPy, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-6](#ex-ml01-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+# The 8 students, one feature per column
+X = np.array([[1], [2], [3], [4], [5], [6], [7], [8]], dtype=float)
+y = np.array([0, 0, 0, 1, 0, 1, 1, 1], dtype=float)
+n = len(y)
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+def log_loss(p, y):
+    p = np.clip(p, 1e-12, 1 - 1e-12)
+    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+# Gradient descent on the log-loss, from w = 0 and b = 0
+w, b = np.zeros(1), 0.0
+learning_rate = 0.3
+for step in range(3001):
+    p = sigmoid(X @ w + b)
+    if step in (0, 1, 10, 100, 1000, 3000):
+        print(f"step {step:4d}   w = {w[0]:6.3f}   b = {b:6.3f}   log-loss = {log_loss(p, y):.4f}")
+    error = p - y
+    w -= learning_rate * (X.T @ error) / n
+    b -= learning_rate * error.mean()
+
+# scikit-learn, with the penalty switched off to match plain maximum likelihood
+model = LogisticRegression(penalty=None)
+model.fit(X, y)
+print()
+print("from scratch: w =", np.round(w, 3), " b =", round(b, 3))
+print("scikit-learn: w =", np.round(model.coef_[0], 3),
+      " b =", round(model.intercept_[0], 3))
+print("default scikit-learn adds an L2 penalty, which shrinks the weights:")
+shrunk = LogisticRegression().fit(X, y)
+print("default:      w =", np.round(shrunk.coef_[0], 3),
+      " b =", round(shrunk.intercept_[0], 3))
+```
+:::
+
+## Side by side with linear regression
+
+| | Linear regression | Logistic regression |
+| --- | --- | --- |
+| Predicts | a number $\hat{y} = \mathbf{w}^\top\mathbf{x} + b$ | a probability $p = \sigma(\mathbf{w}^\top\mathbf{x} + b)$ |
+| Target | continuous | class, 0 or 1 |
+| Loss | mean squared error | log-loss (binary cross-entropy) |
+| Comes from | Gaussian noise, maximum likelihood | Bernoulli (coin-flip) noise, maximum likelihood |
+| Shape of the loss | convex bowl | convex bowl (no bottom if the classes are perfectly separable) |
+| Closed form | yes: the normal equation | no: the weights sit inside the sigmoid |
+| Usual solver | QR / SVD least squares | gradient-based or Newton-type solvers |
+| Gradient | $\tfrac{2}{n}X^\top(\hat{\mathbf{y}} - \mathbf{y})$ | $\tfrac{1}{n}X^\top(\mathbf{p} - \mathbf{y})$ |
+| Weight means | change in the prediction per unit of $x$ | change in the log-odds per unit of $x$ |
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Click to add points and drag them to move them, set $w$ and $b$ yourself with the sliders, move the threshold $t$ and watch accuracy, precision and recall change, or press **Step** to watch gradient descent lower the log-loss one update at a time. Switch on **Straight-line fit** to compare with least squares, and try the **Separated** dataset to see the weights keep growing.
+
+[Open full-screen ↗](logistic-regression-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="logistic-regression-interactive.html" title="Interactive logistic regression: yes/no data, sigmoid, threshold, log-loss training curve and threshold metrics" style="width: 100%; height: 760px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Decision boundary and classification threshold {#decision-boundary-and-threshold}
+
+The model outputs a probability. To turn it into a label, choose a **threshold** $t$ and predict class 1 when $p \ge t$. The default is $t = 0.5$.
+
+With $t = 0.5$, the boundary is where $p = 0.5$, that is where the score is zero:
+
+$$
+\mathbf{w}^\top \mathbf{x} + b = 0
+$$
+
+Because this equation is linear in $\mathbf{x}$, the decision boundary is a **straight line** with two features, a plane with three, and a hyperplane in general. That is why plain logistic regression is called a **linear classifier**. With one feature, the boundary is a single point, $x = -b/w$.
+
+For another threshold, the boundary is where $\mathbf{w}^\top\mathbf{x} + b = \log\frac{t}{1-t}$, which is parallel to the 0.5 boundary but shifted. Lowering $t$ labels more examples as class 1: recall goes up and precision usually goes down. Raising $t$ does the opposite. The threshold is not learned; it is chosen afterwards, from the costs of the two kinds of mistake (see [ROC, PR and thresholds](/evaluation/roc-pr-and-thresholds.qmd)).
+
+If the boundary is not straight, add polynomial or interaction features, exactly as in [linear regression](algo-linear-regression.qmd#extending-linear-regression): the model stays linear in its weights, but the boundary in the original features can bend.
+
+# Evaluating a classifier {#evaluating-a-classifier}
+
+Compute the scores on data the model did not train on (see [Model evaluation](/evaluation/evaluation-index.qmd) and [splits and leakage](/bigdata/splits-and-leakage.qmd)). The predictions first fill a **confusion matrix**: true positives (TP), false positives (FP), true negatives (TN) and false negatives (FN).
+
+::: {.table-responsive}
+| Score | Formula | How to read it |
+| --- | --- | --- |
+| **Accuracy** | $\dfrac{TP + TN}{n}$ | The share of correct labels. Misleading when one class is rare: always predicting "not fraud" can be 99% accurate. |
+| **Precision** | $\dfrac{TP}{TP + FP}$ | Of the examples predicted positive, how many really are. |
+| **Recall** | $\dfrac{TP}{TP + FN}$ | Of the real positives, how many were found. |
+| **F1** | $\dfrac{2 \cdot \text{precision} \cdot \text{recall}}{\text{precision} + \text{recall}}$ | A single number that is high only when both precision and recall are high. |
+| **ROC-AUC** | area under the ROC curve | The chance that a random positive gets a higher score than a random negative. 0.5 is guessing, 1 is perfect. Does not depend on the threshold. |
+| **Log-loss** | $-\frac{1}{n}\sum\big[y_i\log p_i + (1-y_i)\log(1-p_i)\big]$ | Scores the probabilities themselves, not just the labels. Punishes confident mistakes. |
+:::
+
+::: {.light-only}
+![Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe](/images/algorithms/logistic-regression-threshold-roc-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: a histogram of predicted probabilities, class 0 bars going up and class 1 bars going down, with a dashed vertical line at threshold 0.3 and a solid vertical line at threshold 0.5; examples to the right of a line are predicted class 1. Right: an ROC curve rising steeply towards the top left corner and then along the top, above a dashed diagonal labelled random guessing, with points marked t = 0.5 and t = 0.3 and an AUC of about 0.98."}
+:::
+
+::: {.dark-only}
+![Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe](/images/algorithms/logistic-regression-threshold-roc-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: a histogram of predicted probabilities for class 0 and class 1, with thresholds at 0.3 and 0.5. Right: an ROC curve above the diagonal of random guessing, with points marked t = 0.5 and t = 0.3 and an AUC of about 0.98."}
+:::
+
+Accuracy, precision, recall and F1 depend on the threshold; ROC-AUC and log-loss look at the probabilities directly. A model can rank examples well (high ROC-AUC) and still give poorly calibrated probabilities (higher log-loss), so it helps to report both. The details are in [classification metrics](/evaluation/classification-metrics.qmd) and [ROC, PR and thresholds](/evaluation/roc-pr-and-thresholds.qmd).
+
+The cell below fits the model with scikit-learn, then looks at the confusion matrix, the usual scores and the effect of moving the threshold.
+
+::: {.code-unit #ex-ml01-7 data-id="Ex#ML01-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn: fit, evaluate and move the threshold</div>
+<div class="code-unit-tags"><span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">metrics</span> <span class="code-unit-tag">threshold</span></div>
+</div>
+
+[Ex#ML01-7](#ex-ml01-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score,
+                             log_loss, precision_score, recall_score,
+                             roc_auc_score)
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+# A small yes/no dataset with 4 features
+X, y = make_classification(n_samples=400, n_features=4, n_informative=3,
+                           n_redundant=0, class_sep=0.9, random_state=7)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, random_state=7, stratify=y)
+
+# Scale the features, then fit logistic regression
+model = make_pipeline(StandardScaler(), LogisticRegression())
+model.fit(X_train, y_train)
+
+proba = model.predict_proba(X_test)[:, 1]   # probability of class 1
+pred = model.predict(X_test)               # label at the 0.5 threshold
+
+print("Confusion matrix (rows = real, columns = predicted)")
+print(confusion_matrix(y_test, pred))
+print()
+print("accuracy :", round(accuracy_score(y_test, pred), 3))
+print("precision:", round(precision_score(y_test, pred), 3))
+print("recall   :", round(recall_score(y_test, pred), 3))
+print("F1       :", round(f1_score(y_test, pred), 3))
+print("ROC-AUC  :", round(roc_auc_score(y_test, proba), 3))
+print("log-loss :", round(log_loss(y_test, proba), 3))
+
+# Moving the threshold changes the labels, not the probabilities
+print()
+print("threshold  accuracy  precision  recall")
+for t in (0.3, 0.5, 0.7):
+    labels = (proba >= t).astype(int)
+    print(f"{t:9}  {accuracy_score(y_test, labels):8.3f}"
+          f"  {precision_score(y_test, labels):9.3f}"
+          f"  {recall_score(y_test, labels):6.3f}")
+```
+:::
+
+# Assumptions and limits you should know {#assumptions-and-limits-you-should-know}
+
+| Assumption | What it means | If it fails |
+| --- | --- | --- |
+| **Linear log-odds** | The log-odds is a weighted sum of the features. | A curved boundary is missed. Add polynomial or interaction terms, or use a non-linear model. |
+| **Independent rows** | The labels of different rows do not depend on each other. | Typical with repeated measures or time series. Uncertainty estimates are too optimistic. |
+| **Little multicollinearity** | Features are not near-copies of each other. | Weights become unstable and hard to interpret, as in linear regression. |
+| **Enough examples per class** | Each class has enough rows for its weights to settle. | Rare classes give large, unstable weights. |
+| **No perfect separation** | No straight boundary splits the classes without error. | Without regularisation the weights grow without bound. |
+
+**Perfect separation.** If a line can separate the classes perfectly, the model can always improve its likelihood by making the sigmoid steeper, so the weights keep growing. Predictions become 0 or 1, and the solver may warn that it did not converge. Regularisation, which scikit-learn applies by default, keeps the weights finite.
+
+**Outliers.** A point far away on the wrong side pulls the boundary, less violently than in least squares but still noticeably. Check such points before trusting the fit.
+
+**Probabilities are estimates.** Logistic regression gives calibrated probabilities when the model is right, but a probability of 0.9 does not guarantee that 90% of such cases are positive. Check calibration on validation data when the probabilities themselves are used.
+
+**Association is not causation.** As in linear regression, a weight describes an association in the data you have, holding the other features fixed.
+
+# Regularisation and multiclass extensions {#regularisation-and-multiclass}
+
+## Regularisation: penalise big weights
+
+As with [Ridge and Lasso](algo-linear-regression.qmd#extending-linear-regression), regularisation adds a penalty for large weights to the loss:
+
+$$
+L_{L2} = \ell(\mathbf{w}, b) + \frac{\lambda}{2}\lVert\mathbf{w}\rVert^2, \qquad L_{L1} = \ell(\mathbf{w}, b) + \lambda \lVert\mathbf{w}\rVert_1
+$$
+
+scikit-learn's `LogisticRegression` applies an **L2** penalty by default and controls it with `C`, which is the **inverse** of the penalty strength: $C = 1/\lambda$. A **smaller $C$** means **stronger** regularisation and smaller weights; a larger $C$ gets closer to plain maximum likelihood. L1 regularisation can set some weights exactly to zero, which is useful when many features are irrelevant[4]. As always, scale the features first, do not penalise the intercept, and choose $C$ on validation data.
+
+## More than two classes
+
+There are two common ways to handle $K > 2$ classes.
+
+- **One-vs-Rest** (OvR): train $K$ binary models, each separating one class from all the others. To classify a new example, pick the class whose model gives the highest score.
+- **Softmax regression** (multinomial logistic regression): one model with a weight vector per class, and the **softmax** turns the $K$ scores into probabilities that add up to 1:
+
+$$
+P(y = k \mid \mathbf{x}) = \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}, \qquad z_k = \mathbf{w}_k^\top \mathbf{x} + b_k
+$$
+
+For $K = 2$, softmax reduces to the sigmoid. Softmax with cross-entropy is also the output layer of most neural-network classifiers. In current scikit-learn, `LogisticRegression` uses the multinomial loss by default when there are more than two classes.
+
+# FAQ
+
+**Why is it called regression if it classifies?**
+Because it regresses the **log-odds** on the features with a linear model. The classification happens afterwards, when a threshold turns the probability into a label.
+
+**Why is there no normal equation?**
+Because setting the gradient to zero leaves the weights inside the sigmoid, and those equations cannot be solved algebraically. Iterative methods such as gradient descent or Newton's method find the minimum instead.
+
+**Do I need to scale my features?**
+Yes, in practice. Scaling helps gradient-based solvers converge, and it makes the regularisation penalty fair between features, since scikit-learn regularises by default.
+
+**Should the threshold always be 0.5?**
+No. 0.5 is a sensible default when the two kinds of mistake cost about the same and the classes are balanced. If missing a positive is costly, a lower threshold raises recall; if false alarms are costly, a higher threshold raises precision.
+
+**What if I have more than two classes?**
+Use One-vs-Rest or softmax (multinomial) logistic regression, described [above](#regularisation-and-multiclass).
+
+**When should I move on from logistic regression?**
+When the boundary is clearly not linear and extra features cannot fix it, or when there are complex interactions. [Support vector machines](algo-support-vector-machines.qmd), trees and ensembles ([random forest](algo-random-forest.qmd), [gradient boosting](algo-gradient-boosting.qmd)) and neural networks ([ANN](/ann/ann-index.qmd)) can learn more flexible boundaries. Keep logistic regression as the **baseline**: it is fast, gives probabilities and its weights can be read.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example ([Ex#ML01-5](#ex-ml01-5)), gradient descent from scratch compared with scikit-learn ([Ex#ML01-6](#ex-ml01-6)), and evaluation with thresholds ([Ex#ML01-7](#ex-ml01-7)). Edit the data and run them again.
+:::
+
+- [Linear regression](algo-linear-regression.qmd): the same weighted sum, for predicting a number.
+- [Lab#FU02-4: Cross-Entropy Loss](/foundations/mlab02-4.qmd): the loss that logistic regression minimises.
+- [Classification metrics](/evaluation/classification-metrics.qmd): accuracy, precision, recall and F1.
+- [ROC, PR and thresholds](/evaluation/roc-pr-and-thresholds.qmd): choosing an operating threshold.
+- [Naive Bayes](algo-naive-bayes.qmd): another probabilistic classifier.
+- Maths behind it: [linear algebra](/foundations/maths/maths-linear-algebra.qmd), [calculus](/foundations/maths/maths-calculus.qmd), [optimisation](/foundations/maths/maths-optimization.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict the probability of a class: $p = \sigma(\mathbf{w}^\top\mathbf{x} + b)$ |
+| Link | The log-odds is linear: $\log\frac{p}{1-p} = \mathbf{w}^\top\mathbf{x} + b$ |
+| Loss | Log-loss (binary cross-entropy), from maximum likelihood; a convex bowl |
+| Solve it | No closed form; gradient descent or Newton-type solvers |
+| Weight | $e^{w_j}$ multiplies the odds per unit of feature $j$ |
+| Decide | Label 1 when $p \ge t$ (default $t = 0.5$); the boundary is linear |
+| Evaluate | Accuracy, precision, recall, F1, ROC-AUC and log-loss on validation data |
+| Extend | L2/L1 regularisation ($C = 1/\lambda$); One-vs-Rest or softmax for multiclass |
+| Watch out | Perfect separation, rare classes, collinear features, and a threshold left at 0.5 without thinking |
+
+# References
+
+- [1] Andrew Ng, *CS229 lecture notes: supervised learning, logistic regression and Newton's method*, Stanford University. [https://cs229.stanford.edu/main_notes.pdf](https://cs229.stanford.edu/main_notes.pdf){.external target="_blank"}
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 4, *Classification*, logistic regression, multiple logistic regression and comparison with other classifiers. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] Christopher M. Bishop, *Pattern Recognition and Machine Learning*, Springer, 2006: chapter 4, *Linear Models for Classification*, sections on logistic regression, maximum likelihood and iteratively reweighted least squares.
+- [4] scikit-learn documentation, *Linear Models: Logistic regression*, and [`sklearn.linear_model.LogisticRegression`](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html){.external target="_blank"}. [https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression](https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression){.external target="_blank"}
