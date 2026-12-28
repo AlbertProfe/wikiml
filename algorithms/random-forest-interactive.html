@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Random forest playground · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive random forest playground: moons, circles and clusters, number of trees, max depth and features per split, one tree versus the forest vote, with training, out-of-bag and test accuracy.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--pt:#2780e3;--pt-stroke:#ffffff;--one:#ff7518;--fit:#9954bb;--res:#ff0039;--bnd:#9954bb;--thr:#2b9a3e;--star:#f0ad4e;--loss:#2780e3;--danger:#ff0039;--ok:#3fb618;--zone1:rgba(255,117,24,.08);--zone0:rgba(39,128,227,.08);color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--pt:#9ccfd8;--pt-stroke:#232136;--one:#f6c177;--fit:#c4a7e7;--res:#eb6f92;--bnd:#c4a7e7;--thr:#a6da95;--star:#f6c177;--loss:#9ccfd8;--danger:#eb6f92;--ok:#9ccfd8;--zone1:rgba(246,193,119,.08);--zone0:rgba(156,207,216,.08);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#cData{aspect-ratio:1.35/1;cursor:copy}
+#cLoss{aspect-ratio:2.3/1}
+#cThr{aspect-ratio:2.3/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+label.tg{display:inline-flex;gap:5px;align-items:center;font-size:.85rem;cursor:pointer;padding:2px 4px;border-radius:6px}
+label.tg input{accent-color:var(--accent);margin:0}
+.hint{color:var(--muted);font-size:.78rem}
+.controls{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:8px 16px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;min-width:66px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;font-size:.82rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.hide{display:none!important}
+.cm{display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;font-size:.82rem;margin-top:6px;text-align:center}
+.cm div{padding:3px 6px;border-radius:5px;background:var(--surface)}
+.cm .h{background:transparent;color:var(--muted);font-weight:600}
+.cm .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}
+@media (max-width:980px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+#cData{aspect-ratio:1.15/1;cursor:crosshair}
+#cTree{aspect-ratio:1.35/1}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px}
+.stats div{background:var(--surface);border-radius:6px;padding:5px 8px;font-size:.84rem;color:var(--muted)}
+.stats b{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.05rem;margin-top:2px;color:var(--fg)}
+.controls{grid-template-columns:auto repeat(3,minmax(0,1fr))}
+
+#cData{aspect-ratio:1.15/1;cursor:crosshair}
+#cCurve{aspect-ratio:2.4/1}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px}
+.stats div{background:var(--surface);border-radius:6px;padding:5px 8px;font-size:.84rem;color:var(--muted)}
+.stats b{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.05rem;margin-top:2px;color:var(--fg)}
+.controls{grid-template-columns:auto repeat(3,minmax(0,1fr))}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Random forest playground</h1>
+    <span class="sub">many bootstrap trees, each split chosen from a random subset of the features, combined by majority vote</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>trees</b><span id="rTrees">0</span></div>
+    <div class="pill"><b>showing</b><span id="rShow">forest vote</span></div>
+    <div class="pill"><b>train accuracy</b><span id="rTrain">–</span></div>
+    <div class="pill"><b>OOB accuracy</b><span id="rOob">–</span></div>
+    <div class="pill"><b>test accuracy</b><span id="rTest">–</span></div>
+    <div class="pill"><b>max features</b><span id="rFeat">1</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Feature space and decision regions <small class="hint">click: add a point of the selected class · click a point: switch its class · shift-click or right-click: remove</small></h2>
+        <canvas id="cData" aria-label="Two-dimensional points of class A and class B with the decision regions of the forest or of one tree"></canvas>
+        <div class="row">
+          <span class="hint">Add</span>
+          <div class="seg" id="cls">
+            <button type="button" data-c="0" class="on">Class A</button><button type="button" data-c="1">Class B</button>
+          </div>
+          <span class="hint">Dataset</span>
+          <div class="seg" id="presets">
+            <button type="button" data-p="moons" class="on">Moons</button><button type="button" data-p="circles">Circles</button><button type="button" data-p="clusters">Clusters</button>
+          </div>
+          <button class="ghost" id="bClear" type="button">Clear points</button>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Which model draws the regions <small class="hint">compare one tree of the forest with the vote of all trees</small></h2>
+        <div class="row">
+          <button class="btn alt" id="bPrev" type="button">‹ tree</button>
+          <div class="seg" id="view">
+            <button type="button" data-v="forest" class="on">Forest vote</button><button type="button" data-v="tree">One tree</button>
+          </div>
+          <button class="btn alt" id="bNext" type="button">tree ›</button>
+          <span class="hint" id="viewNote"></span>
+        </div>
+        <div class="stats">
+          <div>Training points<b id="sTrain">0</b></div>
+          <div>Test points<b id="sTest">0</b></div>
+          <div>Training accuracy<b id="sAccTr">–</b></div>
+          <div>Test accuracy<b id="sAccTe">–</b></div>
+          <div>OOB accuracy<b id="sOob">–</b></div>
+          <div>Rows with an OOB vote<b id="sOobN">–</b></div>
+        </div>
+        <div class="hint" style="margin-top:6px">Every fourth point is held out as a test point (dashed ring). The OOB accuracy uses only training points, each scored by the trees that did not draw it. A single tree is jagged; the vote smooths the boundary.</div>
+      </div>
+      <div class="card">
+        <h2>Accuracy as trees are added</h2>
+        <canvas id="cCurve" aria-label="Training, out-of-bag and test accuracy as the number of trees grows"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <div class="btns">
+      <button class="btn" id="bResample" type="button">Resample forest</button>
+    </div>
+    <div class="sl">
+      <div class="lab">trees (n_estimators)<span id="lTrees">15</span></div>
+      <input type="range" id="sTrees" min="1" max="50" step="1" value="15" aria-label="Number of trees">
+    </div>
+    <div class="sl">
+      <div class="lab">max depth<span id="lDepth">6</span></div>
+      <input type="range" id="sDepth" min="1" max="6" step="1" value="6" aria-label="Maximum depth">
+    </div>
+    <div class="sl">
+      <div class="lab">features per split (max_features)</div>
+      <div class="seg" id="mf">
+        <button type="button" data-m="1" class="on">1 (random)</button><button type="button" data-m="2">2 (both)</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var X0 = 0, X1 = 10, Y0 = 0, Y1 = 10;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(rng) {
+    var u = Math.max(1e-9, rng()), v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  function makePreset(name) {
+    var rng = mulberry32(name === "moons" ? 37 : name === "circles" ? 51 : 11);
+    var pts = [], n = 120;
+    for (var i = 0; i < n; i++) {
+      var x, y, c = i % 2;
+      if (name === "clusters") {
+        if (c === 0) { x = 3.2 + gauss(rng) * 1.3; y = 3.4 + gauss(rng) * 1.4; }
+        else { x = 6.8 + gauss(rng) * 1.3; y = 6.6 + gauss(rng) * 1.4; }
+        if (rng() < 0.08) c = 1 - c;
+      } else if (name === "circles") {
+        var a = rng() * 2 * Math.PI;
+        var r = c === 0 ? 1.6 + gauss(rng) * 0.35 : 3.7 + gauss(rng) * 0.4;
+        x = 5 + r * Math.cos(a); y = 5 + r * Math.sin(a);
+      } else {
+        var t = rng() * Math.PI;
+        if (c === 0) { x = 3.6 + 2.6 * Math.cos(t) + gauss(rng) * 0.5; y = 5.4 + 2.6 * Math.sin(t) + gauss(rng) * 0.5; }
+        else { x = 6.4 + 2.6 * Math.cos(t) + gauss(rng) * 0.5; y = 4.6 - 2.6 * Math.sin(t) + gauss(rng) * 0.5; }
+      }
+      pts.push({ x: clamp(x, 0.3, 9.7), y: clamp(y, 0.3, 9.7), c: c, test: (i % 4 === 3) });
+    }
+    return pts;
+  }
+
+  var S = { pts: makePreset("moons"), cls: 0, preset: "moons", trees: 15, depth: 6, mf: 1, seed: 7, view: "forest", which: 0, forest: [] };
+
+  function gini(rows) {
+    var n = rows.length; if (!n) return 0;
+    var k = 0; rows.forEach(function (r) { if (r.c === 1) k++; });
+    var p = k / n;
+    return 1 - p * p - (1 - p) * (1 - p);
+  }
+  function majority(rows) {
+    var k = 0; rows.forEach(function (r) { if (r.c === 1) k++; });
+    return k > rows.length - k ? 1 : 0;
+  }
+  function bestSplit(rows, rng) {
+    var feats = [0, 1];
+    if (S.mf === 1) feats = [rng() < 0.5 ? 0 : 1];
+    var n = rows.length, parent = gini(rows), best = null;
+    feats.forEach(function (f) {
+      var sorted = rows.slice().sort(function (a, b) { return f === 0 ? a.x - b.x : a.y - b.y; });
+      for (var i = 0; i < sorted.length - 1; i++) {
+        var v1 = f === 0 ? sorted[i].x : sorted[i].y;
+        var v2 = f === 0 ? sorted[i + 1].x : sorted[i + 1].y;
+        if (v1 === v2) continue;
+        var thr = (v1 + v2) / 2;
+        var L = [], R = [];
+        rows.forEach(function (r) { ((f === 0 ? r.x : r.y) <= thr ? L : R).push(r); });
+        var g = parent - (L.length * gini(L) + R.length * gini(R)) / n;
+        if (!best || g > best.gain + 1e-12) best = { f: f, thr: thr, gain: g, L: L, R: R };
+      }
+    });
+    // if the random feature gives no useful split, allow the other feature
+    if ((!best || best.gain <= 1e-12) && S.mf === 1) {
+      var save = S.mf; S.mf = 2;
+      best = bestSplit(rows, rng);
+      S.mf = save;
+    }
+    return best && best.gain > 1e-12 ? best : null;
+  }
+  function build(rows, depth, rng) {
+    var node = { leaf: true, pred: majority(rows), n: rows.length };
+    if (depth >= S.depth || rows.length < 2 || gini(rows) === 0) return node;
+    var b = bestSplit(rows, rng);
+    if (!b) return node;
+    node.leaf = false; node.f = b.f; node.thr = b.thr;
+    node.left = build(b.L, depth + 1, rng);
+    node.right = build(b.R, depth + 1, rng);
+    return node;
+  }
+  function predictTree(node, x, y) {
+    while (!node.leaf) node = (node.f === 0 ? x : y) <= node.thr ? node.left : node.right;
+    return node.pred;
+  }
+
+  function trainRows() { return S.pts.filter(function (p) { return !p.test; }); }
+  function testRows() { return S.pts.filter(function (p) { return p.test; }); }
+
+  function fitForest() {
+    var tr = trainRows();
+    S.forest = [];
+    if (!tr.length) return;
+    for (var b = 0; b < 50; b++) {
+      var rng = mulberry32(S.seed * 1000 + b * 17 + 3);
+      var bag = [], inbag = {};
+      for (var i = 0; i < tr.length; i++) {
+        var j = Math.floor(rng() * tr.length);
+        bag.push(tr[j]); inbag[j] = true;
+      }
+      var oob = [];
+      for (var k = 0; k < tr.length; k++) if (!inbag[k]) oob.push(k);
+      S.forest.push({ root: build(bag, 0, rng), oob: oob });
+    }
+    if (S.which >= S.trees) S.which = S.trees - 1;
+  }
+
+  function vote(x, y, count, skipTreeFor) {
+    var ones = 0, used = 0;
+    for (var b = 0; b < count; b++) {
+      var t = S.forest[b];
+      if (skipTreeFor !== undefined && t.oob.indexOf(skipTreeFor) < 0) continue;
+      ones += predictTree(t.root, x, y); used++;
+    }
+    if (!used) return null;
+    return { p: ones / used, label: ones / used > 0.5 ? 1 : 0 };
+  }
+  function currentPredict(x, y) {
+    if (!S.forest.length) return null;
+    if (S.view === "tree") return predictTree(S.forest[S.which].root, x, y);
+    var v = vote(x, y, S.trees);
+    return v ? v.label : null;
+  }
+  function accuracy(rows, fn) {
+    if (!rows.length) return null;
+    var ok = 0, n = 0;
+    rows.forEach(function (p, i) { var pr = fn(p, i); if (pr === null) return; n++; if (pr === p.c) ok++; });
+    return n ? ok / n : null;
+  }
+  function scores(count) {
+    var tr = trainRows(), te = testRows();
+    var train = accuracy(tr, function (p) { var v = vote(p.x, p.y, count); return v ? v.label : null; });
+    var test = accuracy(te, function (p) { var v = vote(p.x, p.y, count); return v ? v.label : null; });
+    var oobN = 0;
+    var oob = accuracy(tr, function (p, i) { var v = vote(p.x, p.y, count, i); if (v) oobN++; return v ? v.label : null; });
+    return { train: train, test: test, oob: oob, oobN: oobN, nTrain: tr.length };
+  }
+
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function pct(v) { return v === null || v === undefined ? "\u2013" : Math.round(v * 1000) / 10 + "%"; }
+  function fitCanvas(cv) {
+    var dpr = window.devicePixelRatio || 1;
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, w: w, h: h };
+  }
+  function hexA(hex, a) {
+    hex = hex.replace("#", "");
+    if (hex.length === 3) hex = hex.split("").map(function (c) { return c + c; }).join("");
+    var n = parseInt(hex, 16);
+    return "rgba(" + (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+  }
+
+  function drawData() {
+    var cv = $("cData"), g = fitCanvas(cv), ctx = g.ctx, w = g.w, h = g.h;
+    var L = 36, R = w - 10, T = 10, B = h - 30;
+    var X = function (v) { return L + (v - X0) / (X1 - X0) * (R - L); };
+    var Y = function (v) { return B - (v - Y0) / (Y1 - Y0) * (B - T); };
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = css("--card"); ctx.fillRect(0, 0, w, h);
+    if (S.forest.length) {
+      var nx = 110, ny = Math.round(110 * (B - T) / (R - L));
+      var cw = (R - L) / nx, ch = (B - T) / ny;
+      for (var i = 0; i < nx; i++) {
+        for (var j = 0; j < ny; j++) {
+          var x = X0 + (i + 0.5) / nx * (X1 - X0);
+          var y = Y1 - (j + 0.5) / ny * (Y1 - Y0);
+          var p1;
+          if (S.view === "tree") p1 = predictTree(S.forest[S.which].root, x, y);
+          else { var v = vote(x, y, S.trees); p1 = v ? v.p : 0.5; }
+          var col = p1 >= 0.5 ? css("--one") : css("--pt");
+          var strength = S.view === "tree" ? 0.18 : 0.06 + 0.26 * Math.abs(p1 - 0.5) * 2;
+          ctx.fillStyle = hexA(col, strength);
+          var px0 = Math.round(L + i * cw), px1 = Math.round(L + (i + 1) * cw);
+          var py0 = Math.round(T + j * ch), py1 = Math.round(T + (j + 1) * ch);
+          ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
+        }
+      }
+    }
+    ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+    ctx.strokeRect(L, T, R - L, B - T);
+    ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
+    for (var t = 0; t <= 10; t += 2) {
+      ctx.fillText(String(t), X(t), B + 14);
+      ctx.textAlign = "right"; ctx.fillText(String(t), L - 5, Y(t) + 4); ctx.textAlign = "center";
+    }
+    ctx.fillText("feature x\u2081", (L + R) / 2, h - 4);
+    ctx.save(); ctx.translate(12, (T + B) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("feature x\u2082", 0, 0); ctx.restore();
+    S.pts.forEach(function (p) {
+      var cx = X(p.x), cy = Y(p.y);
+      ctx.beginPath(); ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+      if (p.c === 1) { ctx.fillStyle = css("--card"); ctx.fill(); ctx.lineWidth = 2.2; ctx.strokeStyle = css("--one"); ctx.stroke(); }
+      else { ctx.fillStyle = css("--pt"); ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = css("--pt-stroke"); ctx.stroke(); }
+      if (p.test) {
+        ctx.beginPath(); ctx.arc(cx, cy, 8.2, 0, Math.PI * 2);
+        ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1.1; ctx.setLineDash([2, 2]); ctx.stroke(); ctx.setLineDash([]);
+      }
+    });
+    cv._map = { X: X, Y: Y, L: L, R: R, T: T, B: B };
+  }
+
+  function drawCurve() {
+    var cv = $("cCurve"), g = fitCanvas(cv), ctx = g.ctx, w = g.w, h = g.h;
+    var L = 40, R = w - 10, T = 12, B = h - 28;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = css("--card"); ctx.fillRect(0, 0, w, h);
+    var series = { train: [], oob: [], test: [] };
+    var maxB = 50;
+    for (var b = 1; b <= maxB; b++) {
+      var s = S.forest.length ? scores(b) : { train: null, oob: null, test: null };
+      series.train.push(s.train); series.oob.push(s.oob); series.test.push(s.test);
+    }
+    var X = function (b) { return L + (b - 1) / (maxB - 1) * (R - L); };
+    var Y = function (v) { return B - (v - 0.4) / 0.6 * (B - T); };
+    ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+    ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "right";
+    [0.4, 0.6, 0.8, 1.0].forEach(function (v) {
+      ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillText(Math.round(v * 100) + "%", L - 5, Y(v) + 4);
+    });
+    ctx.textAlign = "center";
+    [1, 10, 20, 30, 40, 50].forEach(function (b) { ctx.fillText(String(b), X(b), B + 15); });
+    ctx.fillText("trees", (L + R) / 2, h - 3);
+    function line(arr, color, dash) {
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      var started = false;
+      arr.forEach(function (v, i) {
+        if (v === null) return;
+        if (!started) { ctx.moveTo(X(i + 1), Y(Math.max(0.4, v))); started = true; }
+        else ctx.lineTo(X(i + 1), Y(Math.max(0.4, v)));
+      });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    line(series.train, css("--thr"));
+    line(series.oob, css("--fit"));
+    line(series.test, css("--one"));
+    // marker at current number of trees
+    ctx.strokeStyle = css("--muted"); ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(X(S.trees), T); ctx.lineTo(X(S.trees), B); ctx.stroke(); ctx.setLineDash([]);
+    var lx = R - 200, ly = B - 12;
+    [["train", css("--thr")], ["OOB", css("--fit")], ["test", css("--one")]].forEach(function (it, i) {
+      ctx.fillStyle = it[1]; ctx.fillRect(lx + i * 62, ly - 7, 14, 3);
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "left"; ctx.fillText(it[0], lx + 18 + i * 62, ly - 2);
+    });
+  }
+
+  function render() {
+    var sc = S.forest.length ? scores(S.trees) : { train: null, test: null, oob: null, oobN: 0, nTrain: trainRows().length };
+    $("rTrees").textContent = S.trees;
+    $("rShow").textContent = S.view === "tree" ? "tree " + (S.which + 1) : "forest vote";
+    $("rTrain").textContent = pct(sc.train);
+    $("rOob").textContent = pct(sc.oob);
+    $("rTest").textContent = pct(sc.test);
+    $("rFeat").textContent = S.mf === 1 ? "1" : "2";
+    $("sTrain").textContent = trainRows().length;
+    $("sTest").textContent = testRows().length;
+    $("sAccTr").textContent = pct(sc.train);
+    $("sAccTe").textContent = pct(sc.test);
+    $("sOob").textContent = pct(sc.oob);
+    $("sOobN").textContent = S.forest.length ? sc.oobN + " / " + sc.nTrain : "\u2013";
+    $("lTrees").textContent = S.trees;
+    $("lDepth").textContent = S.depth;
+    $("viewNote").textContent = S.view === "tree" ? "tree " + (S.which + 1) + " of " + S.trees + ", drawn on its own bootstrap sample" : "majority vote of " + S.trees + (S.trees === 1 ? " tree" : " trees");
+    $("bPrev").disabled = S.view !== "tree";
+    $("bNext").disabled = S.view !== "tree";
+    drawData(); drawCurve();
+  }
+  function refit() { fitForest(); render(); }
+
+  // ---------- controls ----------
+  $("sTrees").addEventListener("input", function (e) { S.trees = parseInt(e.target.value, 10); if (S.which >= S.trees) S.which = S.trees - 1; render(); });
+  $("sDepth").addEventListener("input", function (e) { S.depth = parseInt(e.target.value, 10); refit(); });
+  $("bResample").addEventListener("click", function () { S.seed++; refit(); });
+  Array.prototype.forEach.call($("mf").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.mf = parseInt(b.getAttribute("data-m"), 10);
+      Array.prototype.forEach.call($("mf").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+      refit();
+    });
+  });
+  Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.preset = b.getAttribute("data-p"); S.pts = makePreset(S.preset);
+      Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+      refit();
+    });
+  });
+  Array.prototype.forEach.call($("cls").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.cls = parseInt(b.getAttribute("data-c"), 10);
+      Array.prototype.forEach.call($("cls").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+    });
+  });
+  Array.prototype.forEach.call($("view").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.view = b.getAttribute("data-v");
+      Array.prototype.forEach.call($("view").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+      render();
+    });
+  });
+  $("bPrev").addEventListener("click", function () { S.which = (S.which + S.trees - 1) % S.trees; render(); });
+  $("bNext").addEventListener("click", function () { S.which = (S.which + 1) % S.trees; render(); });
+  $("bClear").addEventListener("click", function () { S.pts = []; refit(); });
+
+  (function () {
+    var cv = $("cData");
+    function pos(e) {
+      var r = cv.getBoundingClientRect(), m = cv._map;
+      var px = e.clientX - r.left, py = e.clientY - r.top;
+      return { px: px, py: py, x: X0 + (px - m.L) / (m.R - m.L) * (X1 - X0), y: Y0 + (m.B - py) / (m.B - m.T) * (Y1 - Y0) };
+    }
+    function hit(p) {
+      var m = cv._map, best = -1, bd = 11;
+      S.pts.forEach(function (q, i) {
+        var d = Math.hypot(m.X(q.x) - p.px, m.Y(q.y) - p.py);
+        if (d < bd) { bd = d; best = i; }
+      });
+      return best;
+    }
+    cv.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    cv.addEventListener("pointerdown", function (e) {
+      var p = pos(e);
+      if (p.x < X0 || p.x > X1 || p.y < Y0 || p.y > Y1) return;
+      var i = hit(p);
+      if (e.button === 2 || e.shiftKey) { if (i >= 0) S.pts.splice(i, 1); }
+      else if (i >= 0) S.pts[i].c = 1 - S.pts[i].c;
+      else S.pts.push({ x: p.x, y: p.y, c: S.cls, test: false });
+      refit();
+    });
+  })();
+
+  window.addEventListener("resize", function () { render(); });
+  var qs = new URLSearchParams(location.search);
+
+  fitForest();
+  // ---------- theme ----------
+  var qs = new URLSearchParams(location.search);
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  render();
+  window.__rf = { state: S, scores: scores };
+
+})();
+</script>
+</body>
+</html>

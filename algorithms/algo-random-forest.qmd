@@ -1,22 +1,645 @@
 ---
 title: "Algorithms: Random forest"
-subtitle: "Draft"
-description: "Random forests train many randomised decision trees and combine their votes into one more stable prediction."
+description: "A random forest trains many decision trees on bootstrap samples with random feature subsets and combines their votes: bagging, decorrelation, out-of-bag validation, feature importance and a worked example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
 
 # Overview
 
-
-`Random forest` algorithms are based on decision trees, but instead of creating one tree, they create a forest of trees and then randomize the trees in that forest. Then, they aggregate votes from different random formations of the decision trees to determine the final class of the test object.
+A `random forest` trains many [decision trees](algo-decision-tree.qmd), each on a slightly different view of the data, and lets them vote. Every tree is grown on a **bootstrap sample**: a new training set of the same size, drawn from the original rows **with replacement**. At every split, the tree may only choose among a **random subset of the features**. For a new example, a classification forest returns the class chosen by most trees, and a regression forest returns the average of the trees' predictions[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_random.svg){fig-alt="Random forest diagram: several decision trees trained on different features whose votes are combined into one prediction." .lightbox width=100% fig-align="center"}
 :::
 
+Think of a quiz show where one contestant answers alone, and then a hundred contestants answer and the majority wins. One contestant can be brilliant but has blind spots, and a single unlucky question can throw them off. If the contestants are reasonably good and make **different** mistakes, the majority is right far more often than any one of them. A random forest builds that crowd on purpose: each tree studies a different sample of the rows and is allowed to look at different features, so the trees disagree in their details, and the vote cancels much of that disagreement.
 
+Three ideas will come back all the time:
+
+- **Bootstrap sample**: $n$ rows drawn with replacement from the $n$ training rows. Some rows appear twice or more, and some do not appear at all.
+- **Out-of-bag (OOB) rows**: the rows left out of a tree's bootstrap sample. They act as a test set for that tree.
+- **Ensemble**: a model made of many models whose predictions are combined.
+
+Random forests were introduced by Leo Breiman in 2001[1], building on his earlier **bagging** (bootstrap aggregating, 1996)[3] and on the random-subspace idea of Ho (1998). They remain one of the strongest off-the-shelf methods for tabular data.
+
+# Why one decision tree is unstable {#why-one-tree-is-unstable}
+
+A deep decision tree can fit its training data almost perfectly: it keeps splitting until every leaf is pure. That flexibility is also its weakness.
+
+- **High variance.** Change a few training rows, or move one point slightly, and the first split may change. Every split below it then changes too, so the whole tree can look different.
+- **Jagged boundaries.** Each leaf is a rectangle, so the boundary is a staircase. A single noisy point can carve out a small island of its own class.
+- **Overfitting.** The tree memorises noise in the training rows, and its accuracy on new data is lower than its training accuracy.
+
+In the language of the bias–variance trade-off, a deep tree has **low bias** (it can represent complicated patterns) but **high variance** (it changes a lot from one sample to another). Averaging many such trees keeps the low bias and reduces the variance. This is the opposite of [gradient boosting](algo-gradient-boosting.qmd), which combines many shallow trees that each correct the mistakes of the previous ones.
+
+::: {.light-only}
+![Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe](/images/algorithms/random-forest-single-vs-ensemble-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three parts. Left: a scatter of two interleaving moon shapes, filled dots for one class and open dots for the other, with the blocky decision regions of one deep tree and several thin strips and islands. Middle: five small panels, each showing the regions of one bootstrap tree, all different and jagged. Right: the same scatter with the smoother regions of the vote of 200 trees."}
+:::
+
+::: {.dark-only}
+![Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe](/images/algorithms/random-forest-single-vs-ensemble-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three parts on a dark background. Left: two interleaving moon shapes with the blocky decision regions of one deep tree and small islands. Middle: five small panels with the different jagged regions of five bootstrap trees. Right: the smoother regions of the vote of 200 trees."}
+:::
+
+# Two sources of randomness {#two-sources-of-randomness}
+
+A random forest is random in two separate ways. Both exist to make the trees **different from each other**.
+
+## Bootstrap aggregating (bagging)
+
+For each tree $b = 1, \dots, B$:
+
+1. Draw a bootstrap sample: pick $n$ rows uniformly **with replacement** from the $n$ training rows.
+2. Grow a decision tree on that sample, usually deep, without pruning.
+
+To predict, let every tree vote (classification) or average the predictions (regression). Because each sample leaves out some rows and repeats others, each tree sees a slightly different dataset and learns slightly different splits.
+
+## Random feature subsampling
+
+Bagging alone has a limit. If one feature is much stronger than the others, almost every bootstrap tree picks it for the first split, and the trees end up very similar. Similar trees make similar mistakes, and averaging similar mistakes does not help much.
+
+So at **each split**, a random forest first draws a small random subset of the features and searches for the best split **only among those features**[1][2]. The size of the subset is `max_features`:
+
+| Task | Common default for `max_features` |
+| --- | --- |
+| Classification | $\sqrt{p}$, where $p$ is the number of features |
+| Regression | $p$ (all features) in scikit-learn; $p/3$ is the classic recommendation |
+
+With $p = 9$ features, a classification split considers only $\sqrt{9} = 3$ randomly chosen features. A strong feature is sometimes absent from the subset, so some trees split on other features first, and the forest becomes more diverse.
+
+::: {.light-only}
+![Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe](/images/algorithms/random-forest-bootstrap-oob-light.svg){.lightbox width=100% fig-align="center" fig-alt="Left: a row of eight numbered tiles, then three bootstrap samples for tree 1, tree 2 and tree 3, each with eight tiles where some numbers repeat with thick outlines, and small boxes listing the out-of-bag rows 3 and 7, 2, 5 and 6, and 1 and 4. Right: nine feature tiles, an arrow to three chosen features hours, sleep and club, and an arrow to the chosen split sleep greater than 6.5 hours."}
+:::
+
+::: {.dark-only}
+![Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe](/images/algorithms/random-forest-bootstrap-oob-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same diagram on a dark background. Left: eight numbered rows and three bootstrap samples with repeated rows outlined thickly and the out-of-bag rows of each tree. Right: nine features, three chosen at random, and the split chosen among them."}
+:::
+
+# Why decorrelating trees matters {#why-decorrelation}
+
+Suppose each tree has variance $\sigma^2$, and any two trees have correlation $\rho$. The variance of the **average** of $B$ trees is
+
+$$
+\operatorname{Var}\!\left(\frac{1}{B}\sum_{b=1}^{B} T_b\right) = \rho\,\sigma^2 + \frac{1-\rho}{B}\,\sigma^2
+$$
+
+Two readings follow[2]:
+
+- As $B$ grows, the second term $\frac{1-\rho}{B}\sigma^2$ shrinks towards 0. Adding trees reduces variance, and it never increases it.
+- The first term $\rho\,\sigma^2$ **does not shrink** with $B$. If the trees are strongly correlated ($\rho$ close to 1), averaging hardly helps, however many trees you add.
+
+This is why the random feature subsets matter: they lower $\rho$, the correlation between trees, and so lower the floor that averaging cannot go below. The price is a small increase in the bias of each tree, because a split chosen from fewer features is sometimes not the best possible split. In practice the drop in variance usually more than pays for it.
+
+The formula is exact for averages, so it describes regression forests directly. For classification by majority vote the same idea holds qualitatively: votes help most when the trees' errors are not the same errors.
+
+# Worked example by hand: 8 students {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy.](/images/algorithms/random-forest-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Random forest by hand diagram on a light background. Rows of numbered tiles show the eight students and three bootstrap samples with repeated rows outlined thickly and out-of-bag rows in small boxes, above three small trees. On the right, step cards list the original rows and the bootstrap samples."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy.](/images/algorithms/random-forest-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Random forest by hand diagram on a dark background. Numbered tiles show the eight students and three bootstrap samples with their out-of-bag rows, above three small trees, next to step cards with the original rows and the bootstrap samples."}
+:::
+
+The five steps on one screen. Click any card to spotlight it.
+:::
+
+Take 8 students. For each one we know the hours studied and whether attendance was low or high, and whether the student passed or failed. We build a tiny forest of **3 trees**, each of depth at most 2.
+
+| Student | Hours studied | Attendance | Result |
+|:---:|:---:|:---:|:---:|
+| 1 | 1 | low | failed |
+| 2 | 2 | high | failed |
+| 3 | 3 | low | failed |
+| 4 | 4 | high | passed |
+| 5 | 5 | low | failed |
+| 6 | 6 | high | passed |
+| 7 | 7 | low | passed |
+| 8 | 8 | high | passed |
+
+**Step 1: look at the rows**
+
+Four students passed and four failed. Students 4 and 5 are neighbours with different results, and student 7 passed with low attendance, so no single question separates the classes perfectly.
+
+**Step 2: draw three bootstrap samples**
+
+Each tree draws 8 rows with replacement. The rows it never draws are its out-of-bag rows.
+
+| Tree | Bootstrap sample (student numbers) | Different rows in the bag | Out-of-bag rows |
+|:---:|:---|:---:|:---:|
+| 1 | 1, 2, 2, 4, 5, 6, 6, 8 | 6 of 8 (75%) | 3, 7 |
+| 2 | 1, 3, 3, 4, 4, 7, 7, 8 | 5 of 8 (62.5%) | 2, 5, 6 |
+| 3 | 2, 3, 5, 5, 6, 7, 8, 8 | 6 of 8 (75%) | 1, 4 |
+
+**The 63.2% / 36.8% rule.** In one draw, a given row is missed with probability $1 - 1/n$. Over $n$ draws, the chance that it is never picked is
+
+$$
+\left(1 - \frac{1}{n}\right)^{n} \;\xrightarrow[n \to \infty]{}\; \frac{1}{e} \approx 0.368
+$$
+
+So for large $n$, about **36.8%** of the rows are out of bag for a given tree, and about **63.2%** of the distinct rows appear in its bag. With $n = 8$ the exact value is $(7/8)^8 \approx 34.4\%$, close to the limit.
+
+**Step 3: grow one small tree per sample**
+
+Each tree may only use its own random subset of features, and splits are chosen by the usual Gini decrease (see [Decision tree](algo-decision-tree.qmd#impurity)).
+
+| Tree | Features it may use | Rules |
+|:---:|:---|:---|
+| 1 | hours studied | hours $\le 3$: failed. Hours $> 3$ and hours $\le 5.5$: failed (students 4 and 5, one pass and one fail, a tie that goes to failed). Hours $> 5.5$: passed |
+| 2 | attendance | attendance low: failed. Attendance high: passed |
+| 3 | hours studied, attendance | hours $\le 5.5$: failed. Hours $> 5.5$: passed |
+
+**Step 4: vote on a new row**
+
+A new student studied **4 hours** with **high** attendance.
+
+| Tree | Path | Vote |
+|:---:|:---|:---|
+| 1 | hours $> 3$ and hours $\le 5.5$ | failed |
+| 2 | attendance high | passed |
+| 3 | hours $\le 5.5$ | failed |
+
+Two trees vote *failed* and one votes *passed*, so the forest predicts **failed**. The share of votes for *passed* is $1/3 \approx 0.33$, which the forest reports as its probability.
+
+**Step 5: out-of-bag accuracy**
+
+Each training row is predicted only by the trees for which it was out of bag.
+
+| Student | Real | OOB votes | OOB prediction |
+|:---:|:---:|:---|:---:|
+| 1 | failed | tree 3: failed | failed ✓ |
+| 2 | failed | tree 2: passed | passed ✗ |
+| 3 | failed | tree 1: failed | failed ✓ |
+| 4 | passed | tree 3: failed | failed ✗ |
+| 5 | failed | tree 2: failed | failed ✓ |
+| 6 | passed | tree 2: passed | passed ✓ |
+| 7 | passed | tree 1: passed | passed ✓ |
+| 8 | passed | never out of bag | – |
+
+The OOB accuracy is $5/7 \approx \mathbf{71.4\%}$. With only three trees this estimate is rough, and student 8 was never out of bag. With hundreds of trees, almost every row is out of bag for many trees.
+
+Now do the same steps in Python. Edit the bootstrap samples, or change the new student `query`, and click **Run**.
+
+::: {.code-unit #ex-ml01-20 data-id="Ex#ML01-20"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Random forest by hand: bootstrap samples, out-of-bag rows, three trees and a majority vote</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">bootstrap</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#ML01-20](#ex-ml01-20){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# The 8 students: hours studied, attendance (0 = low, 1 = high), passed (1) or failed (0)
+X = np.array([[1, 0], [2, 1], [3, 0], [4, 1], [5, 0], [6, 1], [7, 0], [8, 1]])
+y = np.array([0, 0, 0, 1, 0, 1, 1, 1])
+names = {0: "hours", 1: "attendance"}
+n = len(y)
+
+# The three bootstrap samples (student numbers) and the features each tree may use
+boots = {1: [1, 2, 2, 4, 5, 6, 6, 8],
+         2: [1, 3, 3, 4, 4, 7, 7, 8],
+         3: [2, 3, 5, 5, 6, 7, 8, 8]}
+feats = {1: [0], 2: [1], 3: [0, 1]}
+
+def gini(labels):
+    if len(labels) == 0:
+        return 0.0
+    p = labels.mean()
+    return 1 - p**2 - (1 - p)**2
+
+def majority(labels):
+    return 1 if labels.sum() > len(labels) / 2 else 0   # ties go to 0
+
+# A small tree of depth at most 2, choosing splits only among the allowed features
+def grow(Xb, yb, allowed, depth=0):
+    node = {"leaf": True, "pred": majority(yb)}
+    if depth >= 2 or len(yb) < 2 or gini(yb) == 0:
+        return node
+    best = None
+    for f in allowed:
+        vals = np.unique(Xb[:, f])
+        for a, b in zip(vals[:-1], vals[1:]):
+            t = (a + b) / 2
+            left = Xb[:, f] <= t
+            if left.all() or not left.any():
+                continue
+            gain = gini(yb) - (left.mean() * gini(yb[left]) + (~left).mean() * gini(yb[~left]))
+            if best is None or gain > best[0] + 1e-12:
+                best = (gain, f, t)
+    if best is None:
+        return node
+    _, f, t = best
+    left = Xb[:, f] <= t
+    return {"leaf": False, "f": f, "t": t,
+            "L": grow(Xb[left], yb[left], allowed, depth + 1),
+            "R": grow(Xb[~left], yb[~left], allowed, depth + 1)}
+
+def predict(node, x):
+    while not node["leaf"]:
+        node = node["L"] if x[node["f"]] <= node["t"] else node["R"]
+    return node["pred"]
+
+def rules(node, path=""):
+    if node["leaf"]:
+        return [path + ("passed" if node["pred"] else "failed")]
+    f, t = node["f"], node["t"]
+    if f == 1:
+        l, r = "attendance = low", "attendance = high"
+    else:
+        l, r = f"hours <= {t}", f"hours > {t}"
+    return rules(node["L"], path + l + " -> ") + rules(node["R"], path + r + " -> ")
+
+# Step 2: bootstrap samples and out-of-bag rows
+print("Step 2: bootstrap samples")
+trees, oobs = {}, {}
+for k, b in boots.items():
+    idx = np.array(b) - 1
+    oob = sorted(set(range(n)) - set(idx.tolist()))
+    oobs[k] = oob
+    trees[k] = grow(X[idx], y[idx], feats[k])
+    print(f"  tree {k}: sample {b}, in bag {len(set(b))}/{n}, out of bag {[o + 1 for o in oob]}")
+print(f"  chance a row is out of bag: (1 - 1/n)^n = {(1 - 1/n)**n:.3f}, limit 1/e = {np.exp(-1):.3f}")
+
+# Step 3: the trees
+print("Step 3: the trees")
+for k in trees:
+    print(f"  tree {k} (features: {', '.join(names[f] for f in feats[k])})")
+    for r in rules(trees[k]):
+        print("    ", r)
+
+# Step 4: vote on a new student
+query = np.array([4, 1])
+votes = [predict(trees[k], query) for k in trees]
+print("Step 4: new student, 4 hours, high attendance")
+print("  votes:", ["passed" if v else "failed" for v in votes])
+print("  forest:", "passed" if sum(votes) > len(votes) / 2 else "failed",
+      f"  P(passed) = {np.mean(votes):.2f}")
+
+# Step 5: out-of-bag accuracy
+print("Step 5: out-of-bag predictions")
+correct, scored = 0, 0
+for i in range(n):
+    vs = [predict(trees[k], X[i]) for k in trees if i in oobs[k]]
+    if not vs:
+        print(f"  student {i + 1}: never out of bag")
+        continue
+    pred = 1 if sum(vs) > len(vs) / 2 else 0
+    scored += 1
+    correct += pred == y[i]
+    print(f"  student {i + 1}: real {'passed' if y[i] else 'failed'}, OOB votes {vs} -> {'passed' if pred else 'failed'}")
+print(f"  OOB accuracy = {correct}/{scored} = {correct / scored:.3f}")
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has all five, plus a *Your turn* challenge. Pick one with the pills, and the steps redo themselves.
+
+| Example | Rows | Features | What changes |
+|:---|:---|:---|:---|
+| ★ 8 students | 8 | hours studied, attendance | the worked example above |
+| 1. Library visits | 8 | hours studied, library visits | different bootstrap samples |
+| 2. Loan approval | 8 | income score, credit | the trees use different feature subsets |
+| 3. Plant survives | 8 | hours of sun, watering | a noisier target |
+| 4. Spam filter | 8 | suspicious words, sender known | classes named spam / not spam |
+
+::: {.callout-tip}
+## Your turn
+Choose **Your turn** in the diagram. A new row has hours studied = 5 and attendance = high. What does the forest predict? Type your answer and press **Check**, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](random-forest-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="random-forest-by-hand.html" title="Random forest by hand: five steps on 8 students and small examples, with bootstrap samples, out-of-bag rows, three small trees and a majority vote" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Out-of-bag (OOB) validation {#out-of-bag-validation}
+
+Each tree is trained without about 36.8% of the rows. Those out-of-bag rows can test that tree, and combining these tests gives an estimate of the forest's error **without setting aside a separate validation set**[1].
+
+1. For each training row $i$, collect the trees for which row $i$ was out of bag.
+2. Combine only those trees: majority vote for classification, average for regression.
+3. Compare with the real answer $y_i$, and average over all rows that were out of bag at least once.
+
+With enough trees, almost every row is out of bag for about a third of the forest, so every row gets a prediction. The OOB error is usually close to the error measured by cross-validation, and it is computed for free during training. In scikit-learn, set `oob_score=True`.
+
+Two cautions:
+
+- With **few trees**, many rows are out of bag for only one or two trees, and the OOB estimate is noisy or pessimistic.
+- OOB estimates assume the rows are independent. For grouped or time-ordered data, use splits that respect the groups or the time order (see [splits and leakage](/bigdata/splits-and-leakage.qmd)).
+
+::: {.light-only}
+![Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe](/images/algorithms/random-forest-oob-convergence-light.svg){.lightbox width=100% fig-align="center" fig-alt="A line chart with the number of trees from 1 to 200 on the horizontal axis and error rate on the vertical axis. The out-of-bag error starts near 0.37, drops below 0.15 within about ten trees and then stays around 0.13 to 0.14. The test error stays around 0.08 to 0.11. A dashed horizontal line marks the test error of one deep tree near 0.11."}
+:::
+
+::: {.dark-only}
+![Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe](/images/algorithms/random-forest-oob-convergence-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same line chart on a dark background. The out-of-bag error starts high with few trees, drops quickly and levels off; the test error stays close to the dashed line of one deep tree's test error."}
+:::
+
+Unlike the depth of a single tree, the number of trees does not need to be tuned to avoid overfitting. Once the curves level off, more trees mostly make the predictions more stable, at the cost of more computation.
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Choose **Moons**, **Circles** or **Clusters**, click to add points, and move the **trees**, **max depth** and **features per split** controls. Switch between **Forest vote** and **One tree** to see how a single bootstrap tree is jagged while the vote is smoother, press **Resample forest** to draw new bootstrap samples, and watch the training, OOB and test accuracy as trees are added.
+
+[Open full-screen ↗](random-forest-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="random-forest-interactive.html" title="Interactive random forest playground: 2D points, decision regions of the forest or of one tree, and training, out-of-bag and test accuracy" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+The next cell builds a random forest from scratch: bootstrap samples, trees that see a random subset of features, majority vote and OOB accuracy. It compares the result with a single tree and with scikit-learn's `RandomForestClassifier`.
+
+::: {.code-unit #ex-ml01-21 data-id="Ex#ML01-21"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A random forest from scratch, compared with one tree and with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">bagging</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-21](#ex-ml01-21){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_moons
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+# Two noisy moons: a curved boundary that a single deep tree tends to overfit
+X, y = make_moons(n_samples=400, noise=0.30, random_state=3)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=1)
+n, p = X_train.shape
+rng = np.random.default_rng(0)
+
+class MyRandomForest:
+    def __init__(self, n_estimators=100, max_features=None, max_depth=None):
+        self.n_estimators = n_estimators
+        self.max_features = max_features or max(1, int(np.sqrt(p)))
+        self.max_depth = max_depth
+
+    def fit(self, X, y):
+        n = len(y)
+        self.trees, self.oob_rows = [], []
+        oob_votes = np.zeros((n, 2))
+        for _ in range(self.n_estimators):
+            # 1. bootstrap sample: n rows drawn with replacement
+            idx = rng.integers(0, n, n)
+            # 2. random feature subset for this tree
+            feats = rng.choice(X.shape[1], self.max_features, replace=False)
+            tree = DecisionTreeClassifier(max_depth=self.max_depth, random_state=int(rng.integers(1e9)))
+            tree.fit(X[idx][:, feats], y[idx])
+            self.trees.append((tree, feats))
+            # 3. rows not drawn are out of bag for this tree
+            oob = np.setdiff1d(np.arange(n), idx)
+            self.oob_rows.append(oob)
+            for i, votes in zip(oob, tree.predict(X[oob][:, feats])):
+                oob_votes[i, votes] += 1
+        seen = oob_votes.sum(axis=1) > 0
+        self.oob_score_ = (oob_votes[seen].argmax(axis=1) == y[seen]).mean()
+        return self
+
+    def score(self, X, y):
+        return (self.predict(X) == y).mean()
+
+    def predict(self, X):
+        votes = np.array([tree.predict(X[:, feats]) for tree, feats in self.trees])
+        return (votes.mean(axis=0) > 0.5).astype(int)
+
+mine = MyRandomForest(n_estimators=100).fit(X_train, y_train)
+single = DecisionTreeClassifier(random_state=0).fit(X_train, y_train)
+sk = RandomForestClassifier(n_estimators=100, oob_score=True, random_state=0).fit(X_train, y_train)
+
+print(f"{'model':28s} {'train':>7s} {'test':>7s} {'OOB':>7s}")
+print(f"{'one deep tree':28s} {single.score(X_train, y_train):7.3f} {single.score(X_test, y_test):7.3f} {'-':>7s}")
+print(f"{'my forest (100 trees)':28s} {mine.score(X_train, y_train):7.3f} {mine.score(X_test, y_test):7.3f} {mine.oob_score_:7.3f}")
+print(f"{'RandomForestClassifier':28s} {sk.score(X_train, y_train):7.3f} {sk.score(X_test, y_test):7.3f} {sk.oob_score_:7.3f}")
+print()
+print("max_features used by my forest:", mine.max_features, "of", p, "features")
+print("The single tree fits the training rows perfectly but generalises less well.")
+```
+:::
+
+Here the feature subset is drawn once per tree, which keeps the code short. scikit-learn draws a new subset **at every split**, which decorrelates the trees a little more.
+
+# Classification vs regression forests {#classification-vs-regression}
+
+The same forest works for both tasks. Only the trees and the way predictions are combined change.
+
+| | Classification forest | Regression forest |
+| --- | --- | --- |
+| Target | class label | number |
+| Tree | classification tree, splits by Gini or entropy | regression tree, splits by squared error |
+| Combine | majority vote, or average of class probabilities | average of the predicted values |
+| `max_features` default (scikit-learn) | $\sqrt{p}$ | $p$ (all features) |
+| OOB score | OOB accuracy | OOB $R^2$ |
+| Output range | class, or probabilities between 0 and 1 | between the smallest and largest training targets |
+
+A regression forest predicts by averaging, so it **cannot predict outside the range of the training targets**. It cannot extrapolate a trend beyond the data, unlike [linear regression](algo-linear-regression.qmd). Its prediction surface is a set of flat plateaus, smoother than one tree's but still piecewise constant.
+
+For classification, averaging the trees' **probabilities** (the class shares in their leaves) is usually preferred to a hard majority vote, and it is what scikit-learn's `predict_proba` does.
+
+# Feature importance {#feature-importance}
+
+A forest can rank features by how useful they were. There are two common measures, and they can disagree.
+
+## Mean decrease in impurity
+
+Every time a tree splits on a feature, the split lowers the impurity (Gini or squared error). Add up these decreases over all trees, weighted by the number of rows reaching each node, and normalise. This is `feature_importances_` in scikit-learn. It is fast, because it is computed during training.
+
+Its weakness is a **bias towards high-cardinality features**: features with many different values, such as continuous measurements or categories with many levels, offer more candidate split points, so they get picked more often even when they carry no information[4].
+
+## Permutation importance
+
+Measure the model's score on held-out data (or on OOB rows). Then **shuffle one feature's values** and measure the score again. If the score drops a lot, the model relied on that feature; if it barely changes, the feature was not useful. Repeat for each feature.
+
+Permutation importance is measured on the predictions, so it reflects what the fitted model actually uses. It is slower, and when two features are strongly correlated, shuffling one of them may barely hurt because the other still carries the information. Both importances then look small.
+
+Neither measure says that a feature **causes** the outcome. They say how much the fitted forest uses it.
+
+# Random forest vs decision tree vs gradient boosting {#comparison}
+
+| | Decision tree | Random forest | Gradient boosting |
+| --- | --- | --- | --- |
+| Idea | one tree of questions | many deep trees, trained independently, that vote | many shallow trees, each correcting the errors of the previous ones |
+| Trees | 1 | hundreds, in parallel | hundreds, in sequence |
+| Randomness | none (or random tie-breaking) | bootstrap samples and random feature subsets | optional row and feature subsampling |
+| Main effect | low bias, high variance | reduces variance by averaging | reduces bias step by step |
+| More trees | – | never hurts much; levels off | can overfit; needs early stopping |
+| Typical tuning | depth, leaf size, pruning | number of trees, `max_features`, leaf size | learning rate, number of trees, depth |
+| Built-in validation | no | out-of-bag score | no |
+| Interpretability | high: the tree can be read | lower: hundreds of trees; use feature importance | lower; use feature importance |
+| Speed | very fast | fast to train in parallel | slower, sequential |
+| Typical accuracy on tables | baseline | strong and robust | often the strongest, with careful tuning |
+
+# Hyperparameters and tuning {#hyperparameters}
+
+| Hyperparameter | What it controls | Usual advice |
+| --- | --- | --- |
+| `n_estimators` | number of trees | more is better or neutral, until the OOB or validation score levels off; 100–500 is common |
+| `max_features` | features considered at each split | $\sqrt{p}$ for classification; smaller values decorrelate more but weaken each tree |
+| `max_depth` | depth of each tree | unlimited by default; limiting it makes trees weaker and faster |
+| `min_samples_leaf` | smallest leaf | larger values smooth the trees and help with noisy data |
+| `max_samples` | size of each bootstrap sample | smaller samples give more diverse trees |
+| `bootstrap` | whether to sample with replacement | `True` by default; needed for OOB scores |
+| `class_weight` | weight of each class | `"balanced"` helps when one class is rare |
+| `random_state` | seed of the randomness | fix it to reproduce results |
+
+A sensible order: fix a large `n_estimators`, tune `max_features` and `min_samples_leaf` with the OOB score or cross-validation, then check on a held-out test set. Because more trees do not overfit, `n_estimators` is mostly a trade-off between stability and computation time.
+
+The cell below uses scikit-learn to follow the OOB error as trees are added, compare values of `max_features`, and compare impurity importance with permutation importance, including a random high-cardinality feature.
+
+::: {.code-unit #ex-ml01-22 data-id="Ex#ML01-22"}
+<div class="code-unit-meta">
+<div class="code-unit-name">OOB error vs number of trees, max_features, and impurity vs permutation importance</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">feature-importance</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-22](#ex-ml01-22){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import warnings
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
+from sklearn.model_selection import train_test_split
+
+# With one tree some rows are never out of bag; that warning is expected here
+warnings.filterwarnings("ignore", message=".*OOB.*")
+
+# 6 features: 3 informative, 1 redundant, 2 useless
+X, y = make_classification(n_samples=600, n_features=6, n_informative=3, n_redundant=1,
+                           n_repeated=0, random_state=4)
+# add a random feature with a different value in every row (high cardinality, no information)
+rng = np.random.default_rng(0)
+X = np.column_stack([X, rng.permutation(len(y)).astype(float)])
+names = [f"x{j}" for j in range(6)] + ["random id"]
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=1)
+
+# 1. OOB error as the number of trees grows
+print("trees   OOB error   test error")
+for B in [1, 5, 10, 25, 50, 100, 200]:
+    m = RandomForestClassifier(n_estimators=B, oob_score=True, bootstrap=True, random_state=0).fit(X_train, y_train)
+    print(f"{B:5d}   {1 - m.oob_score_:9.3f}   {1 - m.score(X_test, y_test):10.3f}")
+
+# 2. max_features: how many features each split may consider
+print()
+print("max_features   OOB accuracy   test accuracy")
+for mf in [1, 2, 3, "sqrt", None]:
+    m = RandomForestClassifier(n_estimators=200, max_features=mf, oob_score=True, random_state=0).fit(X_train, y_train)
+    label = "all" if mf is None else str(mf)
+    print(f"{label:>12s}   {m.oob_score_:12.3f}   {m.score(X_test, y_test):13.3f}")
+
+# 3. impurity importance vs permutation importance on the test set
+forest = RandomForestClassifier(n_estimators=300, oob_score=True, random_state=0).fit(X_train, y_train)
+perm = permutation_importance(forest, X_test, y_test, n_repeats=10, random_state=0)
+print()
+print(f"{'feature':10s} {'impurity':>9s} {'permutation':>12s}")
+for j in np.argsort(-forest.feature_importances_):
+    print(f"{names[j]:10s} {forest.feature_importances_[j]:9.3f} {perm.importances_mean[j]:12.3f}")
+print()
+print("The random id carries no information, but impurity importance can still rank it above useless real features.")
+```
+:::
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+Random forests make very few assumptions about the data. They do not need scaled features, linear relationships or normally distributed errors. Their limits come from how trees split and how votes are combined.
+
+| | Strengths | Limits |
+| --- | --- | --- |
+| **Accuracy** | strong default on tabular data, handles non-linear patterns and interactions | rarely the very best on large tabular problems, where tuned boosting often wins |
+| **Overfitting** | more trees do not overfit; robust to noise | very noisy labels still hurt; deep trees can memorise, but the vote softens it |
+| **Preparation** | no feature scaling, handles mixed ranges | categories usually need encoding; missing values need handling depending on the library |
+| **Validation** | out-of-bag score without a separate validation set | OOB needs `bootstrap=True` and enough trees |
+| **Interpretation** | feature importance rankings | individual predictions are hard to explain; impurity importance is biased to high-cardinality features |
+| **Output** | class probabilities from vote shares | regression forests cannot extrapolate beyond the training targets |
+| **Size** | trees train in parallel | hundreds of deep trees take more memory and prediction time than one tree or a linear model |
+
+**Extrapolation.** Like a single tree, a forest predicts with averages of training targets in leaves. For a regression problem where the target keeps growing beyond the observed range, a linear model or a model with a trend component is more suitable.
+
+**Very high dimensions.** With thousands of mostly irrelevant features, the random subset at each split may rarely contain a useful one. Smaller `max_features` is then not helpful; feature selection or boosting may work better.
+
+# FAQ
+
+**Why is it called a forest?**
+Because it is a collection of decision trees. Each tree is trained on its own bootstrap sample, and the forest's prediction is the vote or average of all the trees.
+
+**What is the difference between bagging and a random forest?**
+Bagging trains each tree on a bootstrap sample but lets every split consider all features. A random forest also restricts each split to a random subset of features, which decorrelates the trees.
+
+**Can a random forest overfit if I add too many trees?**
+Adding trees does not increase the variance term; the error levels off. Overfitting can still happen if each tree is too complex for very noisy data, which is controlled with `max_depth` or `min_samples_leaf`.
+
+**Do I need to scale the features?**
+No. Trees split on thresholds of one feature at a time, so the scale of a feature does not change the splits.
+
+**What does the OOB score replace?**
+It gives an estimate of the generalisation error from the training data alone, similar to cross-validation. A separate test set is still useful for the final report.
+
+**Why can impurity importance be misleading?**
+Because features with many possible split points, such as continuous features or identifiers, are more likely to be chosen, even if they are not informative. Permutation importance on held-out data is a useful check.
+
+**When should I use gradient boosting instead?**
+When you can afford careful tuning and want the best accuracy on tabular data. A random forest is easier to tune and harder to overfit, so it is a good first ensemble. See [Gradient boosting](algo-gradient-boosting.qmd).
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example by hand ([Ex#ML01-20](#ex-ml01-20)), a random forest from scratch compared with one tree and scikit-learn ([Ex#ML01-21](#ex-ml01-21)), and OOB error, `max_features` and feature importance ([Ex#ML01-22](#ex-ml01-22)). Edit the data and run them again.
+:::
+
+- [Decision tree](algo-decision-tree.qmd): the model each tree in the forest is made of.
+- [Gradient boosting](algo-gradient-boosting.qmd): another tree ensemble, built sequentially.
+- [K-nearest neighbor](algo-k-nearest-neighbor.qmd): a different non-linear classifier.
+- [Cross-validation and tuning](/evaluation/cross-validation-and-tuning.qmd): comparing models and choosing hyperparameters.
+- [Splits and leakage](/bigdata/splits-and-leakage.qmd): keeping validation honest.
+- Maths behind it: [probability](/foundations/maths/maths-probability.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Model | many decision trees, combined by majority vote (classification) or average (regression) |
+| Bagging | each tree is grown on a bootstrap sample of $n$ rows drawn with replacement |
+| Feature randomness | each split considers only `max_features` random features ($\sqrt{p}$ for classification) |
+| Why it works | averaging lowers variance; random features lower the correlation $\rho$ between trees |
+| OOB rule | about 36.8% of rows are out of bag for each tree, and 63.2% of distinct rows are in the bag |
+| Validation | OOB predictions use only the trees that did not train on the row |
+| More trees | the error falls and levels off; more trees do not overfit |
+| Importance | mean decrease in impurity (biased to high-cardinality features) or permutation importance |
+| Watch out | less interpretable than one tree, larger models, no extrapolation in regression |
+
+# References
+
+- [1] Leo Breiman, *Random Forests*, Machine Learning 45, 5–32, 2001. [https://doi.org/10.1023/A:1010933404324](https://doi.org/10.1023/A:1010933404324){.external target="_blank"}
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 8, *Tree-Based Methods*, bagging, random forests and boosting. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] Leo Breiman, *Bagging Predictors*, Machine Learning 24, 123–140, 1996. [https://doi.org/10.1007/BF00058655](https://doi.org/10.1007/BF00058655){.external target="_blank"}
+- [4] scikit-learn documentation, *Ensembles: Forests of randomized trees*, and [Permutation importance vs impurity importance](https://scikit-learn.org/stable/auto_examples/inspection/plot_permutation_importance.html){.external target="_blank"}. [https://scikit-learn.org/stable/modules/ensemble.html#forest](https://scikit-learn.org/stable/modules/ensemble.html#forest){.external target="_blank"}
