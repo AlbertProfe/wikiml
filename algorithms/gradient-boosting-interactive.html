@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gradient boosting, interactive · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive gradient boosting: choose or draw 1D data, set the number of trees, the learning rate and the tree depth, step through boosting rounds, and watch the ensemble, the residuals and the MSE loss.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#2b9a3e;--prev:#adb5bd;--res:#ff7518;--stump:#9954bb;--loss:#2780e3;--train:#6c757d;--mark:#e0003a;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#a6da95;--prev:#6e6a86;--res:#f6c177;--stump:#c4a7e7;--loss:#9ccfd8;--train:#908caa;--mark:#eb6f92;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#cData{aspect-ratio:1.45/1;cursor:copy}
+#cRes{aspect-ratio:2.3/1}
+#cLoss{aspect-ratio:2.3/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+label.tg{display:inline-flex;gap:5px;align-items:center;font-size:.85rem;cursor:pointer;padding:2px 4px;border-radius:6px}
+label.tg input{accent-color:var(--accent);margin:0}
+.hint{color:var(--muted);font-size:.78rem}
+.controls{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:8px 16px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;min-width:66px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;font-size:.82rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:4px}
+.legend i{display:inline-block;width:16px;height:4px;border-radius:2px;margin-right:5px;vertical-align:3px}
+.legend i.dot{width:10px;height:10px;border-radius:50%;vertical-align:-1px}
+@media (max-width:980px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Gradient boosting: grow the ensemble</h1>
+    <span class="sub">F<sub>m</sub>(x) = F<sub>m−1</sub>(x) + η · h<sub>m</sub>(x), each tree h<sub>m</sub> fitted to the residuals y − F<sub>m−1</sub></span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>trees m</b><span id="rM">0</span></div>
+    <div class="pill"><b>η</b><span id="rEta">0.30</span></div>
+    <div class="pill"><b>max depth</b><span id="rD">1</span></div>
+    <div class="pill"><b>points</b><span id="rN">0</span></div>
+    <div class="pill"><b>MSE at m</b><span id="rMse">–</span></div>
+    <div class="pill"><b>MSE at 0</b><span id="rMse0">–</span></div>
+    <div class="pill"><b>latest splits at x =</b><span id="rTree">–</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Data and ensemble F<sub>m</sub>(x) <small class="hint">click: add a point · drag: move · shift-click or right-click: remove</small></h2>
+        <canvas id="cData" aria-label="Data points with the current gradient boosting ensemble"></canvas>
+        <div class="row">
+          <span class="hint">Dataset</span>
+          <div class="seg" id="presets">
+            <button type="button" data-p="sine" class="on">Sine wave</button><button type="button" data-p="step">Step</button><button type="button" data-p="parabola">Noisy parabola</button><button type="button" data-p="custom">Your points</button>
+          </div>
+          <label class="tg"><input type="checkbox" id="tPrev" checked> Previous ensemble</label>
+          <label class="tg"><input type="checkbox" id="tRes" checked> Residual stems</label>
+        </div>
+        <div class="legend"><span><i class="dot" style="background:var(--pt)"></i>data</span><span><i style="background:var(--fit)"></i>ensemble Fₘ</span><span><i style="background:var(--prev)"></i>previous ensemble</span><span><i style="background:var(--res)"></i>residuals</span></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Residuals before the latest tree, and that tree <small class="hint">hₘ fitted to y − Fₘ₋₁</small></h2>
+        <canvas id="cRes" aria-label="Residuals and the latest tree fitted to them"></canvas>
+        <div class="legend"><span><i class="dot" style="background:var(--res)"></i>residuals y − Fₘ₋₁</span><span><i style="background:var(--stump)"></i>latest tree hₘ</span></div>
+      </div>
+      <div class="card">
+        <h2>MSE loss vs. boosting round</h2>
+        <canvas id="cLoss" aria-label="Mean squared error after each boosting round"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <div class="btns">
+      <button class="btn" id="bPlay" type="button">Play</button>
+      <button class="btn alt" id="bStep" type="button">Step</button>
+      <button class="btn alt" id="bReset" type="button">Reset</button>
+      <select id="sSpeed" aria-label="Speed" title="Rounds per second">
+        <option value="1">1 round/s</option>
+        <option value="3" selected>3 rounds/s</option>
+        <option value="8">8 rounds/s</option>
+      </select>
+    </div>
+    <div class="sl">
+      <div class="lab">trees M<span id="lM">10</span></div>
+      <input type="range" id="sM" min="0" max="50" step="1" value="10" aria-label="Number of trees">
+    </div>
+    <div class="sl">
+      <div class="lab">learning rate η<span id="lEta">0.30</span></div>
+      <input type="range" id="sEta" min="0.05" max="1" step="0.05" value="0.3" aria-label="Learning rate">
+    </div>
+    <div class="sl">
+      <div class="lab">max depth<span id="lD">1</span></div>
+      <input type="range" id="sD" min="1" max="3" step="1" value="1" aria-label="Maximum tree depth">
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search);
+
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function gauss(r) { var u = 0, v = 0; while (u === 0) u = r(); while (v === 0) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+  function makePreset(kind) {
+    var r = mulberry32(kind === "sine" ? 11 : kind === "step" ? 23 : 37), pts = [], i, x;
+    if (kind === "sine") {
+      for (i = 0; i < 60; i++) { x = i / 59 * 10; pts.push({ x: x, y: Math.sin(x * 0.9) * 2 + gauss(r) * 0.35 }); }
+    } else if (kind === "step") {
+      for (i = 0; i < 60; i++) { x = i / 59 * 10; var base = x < 3 ? -1 : (x < 6.5 ? 2 : 0.5); pts.push({ x: x, y: base + gauss(r) * 0.3 }); }
+    } else if (kind === "parabola") {
+      for (i = 0; i < 60; i++) { x = i / 59 * 10; pts.push({ x: x, y: 0.18 * (x - 5) * (x - 5) - 2 + gauss(r) * 0.45 }); }
+    } else {
+      pts = [{ x: 1, y: -1 }, { x: 2.5, y: 0.5 }, { x: 4, y: 2 }, { x: 6, y: 1 }, { x: 8, y: -0.5 }, { x: 9, y: -1.5 }];
+    }
+    return pts;
+  }
+
+  var S = { preset: "sine", pts: makePreset("sine"), M: 10, eta: 0.3, depth: 1, playing: false, timer: null, prev: true, res: true };
+
+  // ---------- regression tree (squared error) ----------
+  function sseOf(vals) { var m = 0, i; for (i = 0; i < vals.length; i++) m += vals[i]; m /= vals.length || 1; var s = 0; for (i = 0; i < vals.length; i++) s += (vals[i] - m) * (vals[i] - m); return s; }
+  function meanOf(vals) { var m = 0; for (var i = 0; i < vals.length; i++) m += vals[i]; return vals.length ? m / vals.length : 0; }
+
+  function buildTree(pts, target, depth) {
+    // pts sorted by x
+    function build(idx, d) {
+      var vals = idx.map(function (i) { return target[i]; });
+      var node = { value: meanOf(vals), leaf: true };
+      if (d <= 0 || idx.length < 2) return node;
+      var best = null;
+      for (var k = 1; k < idx.length; k++) {
+        if (pts[idx[k]].x === pts[idx[k - 1]].x) continue;
+        var L = vals.slice(0, k), R = vals.slice(k);
+        var s = sseOf(L) + sseOf(R);
+        if (!best || s < best.s - 1e-12) best = { s: s, k: k, thr: (pts[idx[k - 1]].x + pts[idx[k]].x) / 2 };
+      }
+      if (!best || best.s >= sseOf(vals) - 1e-12) return node;
+      node.leaf = false; node.thr = best.thr;
+      node.left = build(idx.slice(0, best.k), d - 1);
+      node.right = build(idx.slice(best.k), d - 1);
+      return node;
+    }
+    var idx = pts.map(function (_, i) { return i; });
+    return build(idx, depth);
+  }
+  function treePredict(node, x) {
+    while (!node.leaf) node = x <= node.thr ? node.left : node.right;
+    return node.value;
+  }
+  function treeSplits(node, out) {
+    if (node.leaf) return out;
+    treeSplits(node.left, out); out.push(node.thr); treeSplits(node.right, out); return out;
+  }
+
+  // ---------- boosting ----------
+  var model = null;
+  function train() {
+    var pts = S.pts.slice().sort(function (a, b) { return a.x - b.x; });
+    var n = pts.length;
+    var F0 = n ? meanOf(pts.map(function (p) { return p.y; })) : 0;
+    var F = pts.map(function () { return F0; });
+    var stages = [{ F: F.slice(), tree: null, resBefore: pts.map(function (p) { return p.y - F0; }) }];
+    var losses = [n ? meanOf(pts.map(function (p, i) { return (p.y - F[i]) * (p.y - F[i]); })) : 0];
+    for (var m = 1; m <= 50; m++) {
+      var res = pts.map(function (p, i) { return p.y - F[i]; });
+      var tree = n ? buildTree(pts, res, S.depth) : { value: 0, leaf: true };
+      F = F.map(function (f, i) { return f + S.eta * treePredict(tree, pts[i].x); });
+      stages.push({ F: F.slice(), tree: tree, resBefore: res });
+      losses.push(meanOf(pts.map(function (p, i) { return (p.y - F[i]) * (p.y - F[i]); })));
+    }
+    model = { pts: pts, F0: F0, stages: stages, losses: losses };
+  }
+  function ensembleAt(x, m) {
+    var v = model.F0;
+    for (var k = 1; k <= m; k++) v += S.eta * treePredict(model.stages[k].tree, x);
+    return v;
+  }
+
+  // ---------- drawing ----------
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function setup(c) {
+    var dpr = window.devicePixelRatio || 1;
+    var w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    var ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx: ctx, w: w, h: h };
+  }
+  function fmt(v, d) { d = d === undefined ? 2 : d; var s = (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)).toFixed(d); if (parseFloat(s) === 0) s = (0).toFixed(d); return s.replace("-", "−"); }
+  function ticks(lo, hi, count) {
+    var raw = (hi - lo) / count, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
+    var st = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag, out = [];
+    for (var v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6);
+    return out;
+  }
+  function ranges() {
+    var xs = S.pts.map(function (p) { return p.x; }), ys = S.pts.map(function (p) { return p.y; });
+    var xmin = 0, xmax = 10;
+    if (xs.length) { xmin = Math.min(0, Math.min.apply(null, xs) - 0.5); xmax = Math.max(10, Math.max.apply(null, xs) + 0.5); }
+    var ymin = ys.length ? Math.min.apply(null, ys) : -3, ymax = ys.length ? Math.max.apply(null, ys) : 3;
+    // include ensemble extremes
+    for (var m = 0; m <= S.M; m++) model.stages[m].F.forEach(function (v) { ymin = Math.min(ymin, v); ymax = Math.max(ymax, v); });
+    var pad = (ymax - ymin) * 0.12 || 1;
+    return { xmin: xmin, xmax: xmax, ymin: ymin - pad, ymax: ymax + pad };
+  }
+
+  function axes(g, L, R, T, B, rg, X, Y, xlabels) {
+    var ctx = g.ctx;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.lineWidth = 1;
+    ticks(rg.ymin, rg.ymax, 5).forEach(function (v) {
+      ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(fmt(v, 1), L - 6, Y(v));
+    });
+    ctx.strokeStyle = css("--axis"); ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke();
+    if (xlabels !== false) {
+      ticks(rg.xmin, rg.xmax, 6).forEach(function (v) {
+        ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillText(fmt(v, 0), X(v), B + 5);
+      });
+    }
+  }
+
+  function drawStepFn(ctx, fn, xmin, xmax, X, Y, splits, color, width, dash) {
+    // sample densely and at splits
+    var xs = [];
+    for (var i = 0; i <= 400; i++) xs.push(xmin + (xmax - xmin) * i / 400);
+    splits.forEach(function (s) { if (s > xmin && s < xmax) { xs.push(s - 1e-6); xs.push(s + 1e-6); } });
+    xs.sort(function (a, b) { return a - b; });
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    xs.forEach(function (x, i) { var px = X(x), py = Y(fn(x)); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+    ctx.stroke();
+    ctx.restore();
+  }
+  function allSplits(m) {
+    var out = [];
+    for (var k = 1; k <= m; k++) treeSplits(model.stages[k].tree, out);
+    return out;
+  }
+
+  var view = null;
+  function drawData() {
+    var c = $("cData"), g = setup(c), ctx = g.ctx;
+    var L = 44, R = g.w - 12, T = 12, B = g.h - 26;
+    var rg = ranges();
+    var X = function (v) { return L + (v - rg.xmin) / (rg.xmax - rg.xmin) * (R - L); };
+    var Y = function (v) { return B - (v - rg.ymin) / (rg.ymax - rg.ymin) * (B - T); };
+    view = { L: L, R: R, T: T, B: B, rg: rg, X: X, Y: Y };
+    axes(g, L, R, T, B, rg, X, Y);
+    var m = S.M;
+    ctx.save(); ctx.beginPath(); ctx.rect(L, T - 4, R - L, B - T + 8); ctx.clip();
+    if (S.res) {
+      ctx.strokeStyle = css("--res"); ctx.lineWidth = 1.4;
+      model.pts.forEach(function (p, i) {
+        ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(p.x), Y(model.stages[m].F[i])); ctx.stroke();
+      });
+    }
+    if (S.prev && m > 0) drawStepFn(ctx, function (x) { return ensembleAt(x, m - 1); }, rg.xmin, rg.xmax, X, Y, allSplits(m - 1), css("--prev"), 1.6, [6, 4]);
+    drawStepFn(ctx, function (x) { return ensembleAt(x, m); }, rg.xmin, rg.xmax, X, Y, allSplits(m), css("--fit"), 2.8);
+    model.pts.forEach(function (p) {
+      ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 5, 0, Math.PI * 2);
+      ctx.fillStyle = css("--pt"); ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = css("--pt-stroke"); ctx.stroke();
+    });
+    ctx.restore();
+    ctx.fillStyle = css("--fit"); ctx.font = "bold 12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(m === 0 ? "F₀ = mean = " + fmt(model.F0) : "ensemble F" + sub(m) + "  (" + m + (m === 1 ? " tree)" : " trees)"), L + 8, T + 2);
+  }
+  function sub(n) { return String(n).split("").map(function (d) { return "₀₁₂₃₄₅₆₇₈₉".charAt(+d); }).join(""); }
+
+  function drawRes() {
+    var c = $("cRes"), g = setup(c), ctx = g.ctx;
+    var L = 44, R = g.w - 12, T = 10, B = g.h - 22;
+    var m = Math.max(S.M, 1);
+    var st = model.stages[m];
+    var res = S.M === 0 ? model.stages[1].resBefore : st.resBefore;
+    var tree = S.M === 0 ? null : st.tree;
+    var rg0 = ranges();
+    var rmax = 1;
+    res.forEach(function (v) { rmax = Math.max(rmax, Math.abs(v)); });
+    rmax *= 1.25;
+    var rg = { xmin: rg0.xmin, xmax: rg0.xmax, ymin: -rmax, ymax: rmax };
+    var X = function (v) { return L + (v - rg.xmin) / (rg.xmax - rg.xmin) * (R - L); };
+    var Y = function (v) { return B - (v - rg.ymin) / (rg.ymax - rg.ymin) * (B - T); };
+    axes(g, L, R, T, B, rg, X, Y);
+    ctx.strokeStyle = css("--axis"); ctx.beginPath(); ctx.moveTo(L, Y(0)); ctx.lineTo(R, Y(0)); ctx.stroke();
+    ctx.strokeStyle = css("--res"); ctx.lineWidth = 1.4;
+    model.pts.forEach(function (p, i) {
+      ctx.beginPath(); ctx.moveTo(X(p.x), Y(0)); ctx.lineTo(X(p.x), Y(res[i])); ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(p.x), Y(res[i]), 3.6, 0, Math.PI * 2); ctx.fillStyle = css("--res"); ctx.fill();
+    });
+    if (tree) {
+      var sp = treeSplits(tree, []);
+      drawStepFn(ctx, function (x) { return treePredict(tree, x); }, rg.xmin, rg.xmax, X, Y, sp, css("--stump"), 2.6);
+    }
+    ctx.fillStyle = css("--muted"); ctx.font = "bold 11.5px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(S.M === 0 ? "no tree yet: residuals y − F₀ (press Step)" : "residuals y − F" + sub(S.M - 1) + "  and tree h" + sub(S.M), L + 8, T + 2);
+  }
+
+  function drawLoss() {
+    var c = $("cLoss"), g = setup(c), ctx = g.ctx;
+    var L = 48, R = g.w - 12, T = 10, B = g.h - 22;
+    var ymax = Math.max.apply(null, model.losses) * 1.1 || 1;
+    var X = function (v) { return L + v / 50 * (R - L); };
+    var Y = function (v) { return B - v / ymax * (B - T); };
+    ctx.font = "11px system-ui, sans-serif";
+    ticks(0, ymax, 4).forEach(function (v) {
+      ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(fmt(v, ymax < 1 ? 2 : 1), L - 6, Y(v));
+    });
+    [0, 10, 20, 30, 40, 50].forEach(function (v) {
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillText(String(v), X(v), B + 5);
+    });
+    ctx.strokeStyle = css("--axis"); ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke();
+    ctx.strokeStyle = css("--loss"); ctx.lineWidth = 2.4; ctx.beginPath();
+    model.losses.forEach(function (v, i) { if (i === 0) ctx.moveTo(X(i), Y(v)); else ctx.lineTo(X(i), Y(v)); });
+    ctx.stroke();
+    ctx.strokeStyle = css("--mark"); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(S.M), T); ctx.lineTo(X(S.M), B); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(X(S.M), Y(model.losses[S.M]), 5, 0, Math.PI * 2); ctx.fillStyle = css("--mark"); ctx.fill();
+    ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.textBaseline = "top";
+    ctx.fillText("MSE", R - 4, T + 2);
+  }
+
+  function renderReadout() {
+    $("rM").textContent = S.M;
+    $("rEta").textContent = fmt(S.eta);
+    $("rD").textContent = S.depth;
+    $("rN").textContent = S.pts.length;
+    $("rMse").textContent = fmt(model.losses[S.M], 3);
+    $("rMse0").textContent = fmt(model.losses[0], 3);
+    if (S.M === 0) $("rTree").textContent = "–";
+    else {
+      var t = model.stages[S.M].tree;
+      var sp = treeSplits(t, []);
+      $("rTree").textContent = sp.length ? sp.map(function (v) { return fmt(v, 1); }).join(", ") : "constant";
+    }
+    $("lM").textContent = S.M; $("lEta").textContent = fmt(S.eta); $("lD").textContent = S.depth;
+    $("sM").value = S.M;
+    $("bStep").disabled = S.M >= 50;
+  }
+
+  function render() {
+    train();
+    drawData(); drawRes(); drawLoss(); renderReadout();
+  }
+
+  // ---------- interaction ----------
+  function setM(m) { S.M = Math.max(0, Math.min(50, m)); render(); }
+  function stop() { S.playing = false; if (S.timer) clearInterval(S.timer); S.timer = null; $("bPlay").textContent = "Play"; }
+  function play() {
+    if (S.M >= 50) setM(0);
+    S.playing = true; $("bPlay").textContent = "Pause";
+    var speed = parseFloat($("sSpeed").value);
+    S.timer = setInterval(function () {
+      if (S.M >= 50) { stop(); return; }
+      setM(S.M + 1);
+    }, 1000 / speed);
+  }
+  $("bPlay").addEventListener("click", function () { if (S.playing) stop(); else play(); });
+  $("bStep").addEventListener("click", function () { stop(); setM(S.M + 1); });
+  $("bReset").addEventListener("click", function () { stop(); setM(0); });
+  $("sSpeed").addEventListener("change", function () { if (S.playing) { stop(); play(); } });
+  $("sM").addEventListener("input", function (e) { stop(); setM(parseInt(e.target.value, 10)); });
+  $("sEta").addEventListener("input", function (e) { S.eta = parseFloat(e.target.value); render(); });
+  $("sD").addEventListener("input", function (e) { S.depth = parseInt(e.target.value, 10); render(); });
+  $("tPrev").addEventListener("change", function (e) { S.prev = e.target.checked; render(); });
+  $("tRes").addEventListener("change", function (e) { S.res = e.target.checked; render(); });
+  Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      stop();
+      S.preset = b.getAttribute("data-p");
+      S.pts = S.preset === "custom" ? [] : makePreset(S.preset);
+      Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+      render();
+    });
+  });
+
+  // pointer: add, drag, remove
+  var drag = null;
+  function toData(ev) {
+    var c = $("cData"), rect = c.getBoundingClientRect();
+    var px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+    var v = view;
+    return { x: v.rg.xmin + (px - v.L) / (v.R - v.L) * (v.rg.xmax - v.rg.xmin), y: v.rg.ymin + (v.B - py) / (v.B - v.T) * (v.rg.ymax - v.rg.ymin), px: px, py: py };
+  }
+  function nearest(d) {
+    var best = -1, bd = 14;
+    S.pts.forEach(function (p, i) {
+      var dx = view.X(p.x) - d.px, dy = view.Y(p.y) - d.py, dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < bd) { bd = dist; best = i; }
+    });
+    return best;
+  }
+  function markCustom() {
+    S.preset = "custom";
+    Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (o) { o.classList.toggle("on", o.getAttribute("data-p") === "custom"); });
+  }
+  $("cData").addEventListener("pointerdown", function (ev) {
+    if (!view) return;
+    var d = toData(ev);
+    if (d.px < view.L || d.px > view.R || d.py < view.T - 6 || d.py > view.B + 6) return;
+    var i = nearest(d);
+    if (ev.shiftKey || ev.button === 2) {
+      if (i >= 0) { S.pts.splice(i, 1); markCustom(); render(); }
+      ev.preventDefault(); return;
+    }
+    if (i >= 0) { drag = i; $("cData").setPointerCapture(ev.pointerId); return; }
+    S.pts.push({ x: Math.round(d.x * 100) / 100, y: Math.round(d.y * 100) / 100 });
+    markCustom(); render();
+    drag = S.pts.length - 1;
+    try { $("cData").setPointerCapture(ev.pointerId); } catch (e) {}
+  });
+  $("cData").addEventListener("pointermove", function (ev) {
+    if (drag === null) return;
+    var d = toData(ev);
+    S.pts[drag] = { x: Math.round(Math.max(view.rg.xmin, Math.min(view.rg.xmax, d.x)) * 100) / 100, y: Math.round(d.y * 100) / 100 };
+    markCustom(); render();
+  });
+  function endDrag() { drag = null; }
+  $("cData").addEventListener("pointerup", endDrag);
+  $("cData").addEventListener("pointercancel", endDrag);
+  $("cData").addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+  window.addEventListener("resize", function () { render(); });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  var mq0 = parseInt(qs.get("m"), 10); if (mq0 >= 0 && mq0 <= 50) S.M = mq0;
+  render();
+  window.__gb = { state: S, model: function () { return model; } };
+})();
+</script>
+</body>
+</html>
