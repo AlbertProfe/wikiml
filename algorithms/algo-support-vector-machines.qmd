@@ -1,20 +1,629 @@
 ---
 title: "Algorithms: Support Vector Machines"
-subtitle: "Draft"
-description: "Support vector machines separate two classes with the hyperplane that leaves the widest possible margin between them."
+description: "Support vector machines separate two classes with the hyperplane that leaves the widest margin: support vectors, hard and soft margins, the parameter C, hinge loss, the kernel trick, scaling, SVR and multiclass, with a worked example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
 
 # Overview
 
-`Support Vector Machines` draw a hyperplane between the two closest data points. This marginalizes the classes and maximizes the distances between them to more clearly differentiate them.
-
+A `Support Vector Machine` (SVM) separates two classes with a straight boundary, a **hyperplane**, chosen so that the gap between the boundary and the nearest points of each class is as wide as possible. That gap is the **margin**, and the nearest points, the ones that hold the boundary in place, are the **support vectors**. With a **kernel**, the same idea draws curved boundaries without ever building the extra features that would make them straight[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_support.svg){fig-alt="Support vector machine diagram: two groups of points separated by a line with the widest possible margin band." .lightbox width=100% fig-align="center"}
 :::
+
+Think of two groups of houses on a map, and a road that must pass between them. Many roads would keep the groups apart, but some pass very close to a house. The SVM builds the **widest possible street** between the two groups, centred so that it touches the nearest houses on both sides. Those houses are the support vectors: if one of them moves, the street moves with it, while houses further away can move freely as long as they stay outside the street.
+
+Three words will come back all the time:
+
+- **Hyperplane**: the boundary, $\mathbf{w}^\top\mathbf{x} + b = 0$. A line with two features, a plane with three.
+- **Margin**: the width of the street, $2 / \lVert\mathbf{w}\rVert$.
+- **Support vectors**: the training points that lie on the edges of the street, or inside it.
+
+Like [logistic regression](algo-logistic-regression.qmd), a linear SVM is a linear classifier. The difference is the goal: logistic regression fits probabilities to all the points, while the SVM cares most about the points closest to the boundary. SVMs were among the strongest general-purpose classifiers before deep learning, and they are still a good choice for small and medium datasets with many features.
+
+# Intuition: the widest street between two classes {#intuition}
+
+When two classes can be separated by a straight line, infinitely many lines do the job. Some of them pass very close to the data, so a small change in a new point could put it on the wrong side. The SVM picks the line that stays **as far as possible from both classes**: the one in the middle of the widest street that fits between them[3].
+
+::: {.light-only}
+![Left: several dashed lines all separate the two classes, but some pass close to the points. Right: the SVM chooses the boundary in the middle of the widest street; the dashed gutters touch the circled support vectors, and the street is $2/\lVert\mathbf{w}\rVert$ wide. Image: Albert Profe](/images/algorithms/svm-maximum-margin-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: filled blue dots for class +1 on the left and open orange squares for class −1 on the right, with four dashed grey lines that all separate the two groups, and the question which one is best. Right: the same points with a solid boundary in the middle, two dashed parallel gutters labelled w·x + b = +1 and w·x + b = −1, a shaded band between the gutters, a double arrow across the band labelled margin width 2/‖w‖, and circles around the three support vectors that touch the gutters."}
+:::
+
+::: {.dark-only}
+![Left: several dashed lines all separate the two classes, but some pass close to the points. Right: the SVM chooses the boundary in the middle of the widest street; the dashed gutters touch the circled support vectors, and the street is $2/\lVert\mathbf{w}\rVert$ wide. Image: Albert Profe](/images/algorithms/svm-maximum-margin-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: class +1 dots and class −1 squares with four dashed lines that all separate them. Right: the maximum-margin boundary, its two dashed gutters, the shaded margin band, the margin width 2/‖w‖ and the circled support vectors."}
+:::
+
+This choice has a useful consequence: **only the points on the edges of the street matter**. Points far from the boundary can move without changing anything, as long as they do not enter the street. So the model is described by a small subset of the training data, the support vectors.
+
+# Hyperplanes, gutters and support vectors {#hyperplanes-gutters-and-support-vectors}
+
+Label the two classes $y_i = +1$ and $y_i = -1$. A hyperplane is defined by a weight vector $\mathbf{w}$ and an intercept $b$:
+
+$$
+f(\mathbf{x}) = \mathbf{w}^\top \mathbf{x} + b
+$$
+
+The **decision boundary** is where $f(\mathbf{x}) = 0$. The sign of $f$ gives the predicted class, $\hat{y} = \operatorname{sign}(f(\mathbf{x}))$, and $\lvert f(\mathbf{x}) \rvert$ grows as the point moves away from the boundary.
+
+The vector $\mathbf{w}$ is **perpendicular** to the boundary: it points from the negative side towards the positive side. The distance from a point $\mathbf{x}$ to the boundary is $\lvert \mathbf{w}^\top\mathbf{x} + b \rvert / \lVert\mathbf{w}\rVert$.
+
+**Fixing the scale.** The same boundary can be written with $2\mathbf{w}$ and $2b$, or with any other multiple. To remove this freedom, the SVM fixes the scale so that the closest points of each class satisfy
+
+$$
+\mathbf{w}^\top \mathbf{x} + b = +1 \quad \text{(positive side)}, \qquad \mathbf{w}^\top \mathbf{x} + b = -1 \quad \text{(negative side)}
+$$
+
+These two parallel lines are the **gutters**, the edges of the street. With this scale, every training point of a separable dataset satisfies one inequality:
+
+$$
+y_i\,(\mathbf{w}^\top \mathbf{x}_i + b) \ge 1
+$$
+
+**The margin.** The distance from the boundary to each gutter is $1/\lVert\mathbf{w}\rVert$, so the full width of the street is
+
+$$
+\text{margin} = \frac{2}{\lVert\mathbf{w}\rVert}
+$$
+
+Making the street as wide as possible is therefore the same as making $\lVert\mathbf{w}\rVert$ as small as possible. The **hard-margin** SVM solves
+
+$$
+\min_{\mathbf{w},\,b} \ \frac{1}{2}\lVert\mathbf{w}\rVert^2 \qquad \text{subject to} \qquad y_i\,(\mathbf{w}^\top\mathbf{x}_i + b) \ge 1 \ \text{ for all } i
+$$
+
+The points for which the constraint holds with equality, $y_i(\mathbf{w}^\top\mathbf{x}_i + b) = 1$, are the **support vectors**. They lie exactly on a gutter.
+
+# Worked example by hand: 8 points {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight points, the boundary and its gutters, the circled support vectors, the margin and the new point.](/images/algorithms/svm-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Support vector machine by hand diagram on a light background. A scatter of four class +1 circles on the left and four class −1 squares on the right, a vertical boundary at x₁ = 4, dashed gutters at x₁ = 3 and x₁ = 5, circles around the support vectors P4, N1 and N2, a green arrow labelled margin 2/‖w‖ = 2, and a star at (3.2, 5) predicted class +1, next to step cards listing the points and the values of w·x + b."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight points, the boundary and its gutters, the circled support vectors, the margin and the new point.](/images/algorithms/svm-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Support vector machine by hand diagram on a dark background. Class +1 circles and class −1 squares separated by a vertical boundary with dashed gutters, circled support vectors, the margin arrow and a star for the new point, next to step cards."}
+:::
+
+The five steps on one screen. Click any card to spotlight it on the chart.
+:::
+
+The eight points are small enough that the widest street can be found by looking at the picture, and every number can be checked with a calculator.
+
+| Point | $x_1$ | $x_2$ | Class $y$ |
+|:---:|:---:|:---:|:---:|
+| P1 | 1 | 3 | +1 |
+| P2 | 2 | 2 | +1 |
+| P3 | 2 | 4 | +1 |
+| P4 | 3 | 3 | +1 |
+| N1 | 5 | 2 | −1 |
+| N2 | 5 | 4 | −1 |
+| N3 | 6 | 3 | −1 |
+| N4 | 7 | 2 | −1 |
+
+**Step 1: plot the two classes**
+
+The four positive points are on the left, the four negative points on the right. The classes are coded $+1$ and $-1$ so that one inequality, $y_i(\mathbf{w}^\top\mathbf{x}_i + b) \ge 1$, covers both sides.
+
+**Step 2: find the support vectors and the normal $\mathbf{w}$**
+
+The nearest points of the two classes face each other across a vertical gap: P4 $= (3, 3)$ on the positive side, and N1 $= (5, 2)$ and N2 $= (5, 4)$ on the negative side. The shortest path between the classes runs horizontally, so the normal vector is horizontal, $\mathbf{w} = (w_1, 0)$, and the boundary is vertical.
+
+**Step 3: place the boundary and the gutters**
+
+The support vectors must satisfy $y_i(\mathbf{w}^\top\mathbf{x}_i + b) = 1$:
+
+$$
+\text{P4: } 3w_1 + b = +1, \qquad \text{N1: } 5w_1 + b = -1
+$$
+
+Subtract the first from the second: $2w_1 = -2$, so $w_1 = -1$ and $b = 1 - 3w_1 = 4$. Therefore
+
+$$
+\mathbf{w} = (-1,\ 0), \qquad b = 4, \qquad \text{boundary: } -x_1 + 4 = 0 \ \Rightarrow\ x_1 = 4
+$$
+
+The gutters are $-x_1 + 4 = +1$, that is $x_1 = 3$, and $-x_1 + 4 = -1$, that is $x_1 = 5$.
+
+| Point | $y$ | $\mathbf{w}^\top\mathbf{x} + b = 4 - x_1$ | $y(\mathbf{w}^\top\mathbf{x} + b)$ | Support vector? |
+|:---:|:---:|:---:|:---:|:---:|
+| P1 | +1 | 3 | 3 | no |
+| P2 | +1 | 2 | 2 | no |
+| P3 | +1 | 2 | 2 | no |
+| P4 | +1 | 1 | 1 | **yes** |
+| N1 | −1 | −1 | 1 | **yes** |
+| N2 | −1 | −1 | 1 | **yes** |
+| N3 | −1 | −2 | 2 | no |
+| N4 | −1 | −3 | 3 | no |
+
+**Step 4: measure the margin**
+
+$$
+\lVert\mathbf{w}\rVert = \sqrt{(-1)^2 + 0^2} = 1, \qquad \text{margin} = \frac{2}{\lVert\mathbf{w}\rVert} = \mathbf{2}
+$$
+
+The street runs from $x_1 = 3$ to $x_1 = 5$, which is indeed 2 units wide.
+
+**Step 5: classify a new point**
+
+For the new point $(3.2,\ 5)$: $f = -3.2 + 4 = \mathbf{0.8}$. The sign is positive, so the point is predicted **class +1**. It lies inside the street, but on the positive side of the boundary.
+
+Now check that moving P1 from $(1, 3)$ to $(1,\ 1.5)$ changes nothing: P1 is not a support vector and stays outside the street, so the widest street is still the same. Moving the support vector P4 from $(3, 3)$ to $(3.6,\ 3)$, closer to the other class, does change it: the new solution is $\mathbf{w} = (-1.429,\ 0)$, $b = 6.143$, with the boundary at $x_1 = 4.3$ and a narrower margin of $1.4$.
+
+Now do the same steps in Python. Edit the points or the new point `q`, and click **Run**.
+
+::: {.code-unit #ex-ml01-23 data-id="Ex#ML01-23"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Maximum-margin SVM by hand: w, b, the margin and the support vector constraints</div>
+<div class="code-unit-tags"><span class="code-unit-tag">svm</span> <span class="code-unit-tag">margin</span> <span class="code-unit-tag">support-vectors</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#ML01-23](#ex-ml01-23){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# The 8 points: coordinates (x1, x2) and class +1 or -1
+X = np.array([[1, 3], [2, 2], [2, 4], [3, 3],
+              [5, 2], [5, 4], [6, 3], [7, 2]], dtype=float)
+y = np.array([1, 1, 1, 1, -1, -1, -1, -1])
+names = ["P1", "P2", "P3", "P4", "N1", "N2", "N3", "N4"]
+
+# Step 2: the gap is vertical, so the normal is horizontal: w = (w1, 0)
+# Step 3: the support vectors P4 = (3, 3) and N1 = (5, 2) lie on the gutters
+#   3 w1 + b = +1
+#   5 w1 + b = -1
+A = np.array([[3, 1],
+              [5, 1]], dtype=float)
+rhs = np.array([1, -1], dtype=float)
+w1, b = np.linalg.solve(A, rhs)
+w = np.array([w1, 0.0])
+print("Step 3: w =", np.round(w, 3), "  b =", round(b, 3))
+print("  boundary: x1 =", round(-b / w1, 3))
+
+# Check every point: y (w·x + b) must be at least 1
+f = X @ w + b
+yf = y * f
+print("Step 3: check the constraints")
+print("  point   y    w·x+b    y(w·x+b)   support vector?")
+for name, yi, fi, yfi in zip(names, y, f, yf):
+    sv = "yes" if np.isclose(yfi, 1) else "no"
+    print(f"  {name:5} {yi:+d}   {fi:6.3f}   {yfi:6.3f}     {sv}")
+print("  all constraints satisfied:", bool(np.all(yf >= 1 - 1e-9)))
+
+# Step 4: the margin
+norm_w = np.linalg.norm(w)
+print("Step 4: margin")
+print("  ||w|| =", round(norm_w, 3), "  margin = 2/||w|| =", round(2 / norm_w, 3))
+
+# Step 5: classify a new point
+q = np.array([3.2, 5.0])
+fq = w @ q + b
+print("Step 5: new point", q)
+print("  w·q + b =", round(fq, 3), "-> class", "+1" if fq >= 0 else "-1")
+
+# Moving a non-support vector does not change the solution,
+# as long as it stays on its own side and outside the street
+X_moved = X.copy()
+X_moved[0] = [1, 1.5]          # P1 moves, still far from the street
+f_moved = X_moved @ w + b
+print("After moving P1 to (1, 1.5): still satisfied:",
+      bool(np.all(y * f_moved >= 1 - 1e-9)), "-> same boundary")
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has all five. Pick one with the pills, and the steps redo themselves. Use **Move a non-support vector** and **Move a support vector** to see which points hold the boundary.
+
+| Example | Points (class +1 · class −1) | Solution |
+|:---|:---|:---|
+| ★ 8 points | (1, 3), (2, 2), (2, 4), (3, 3) · (5, 2), (5, 4), (6, 3), (7, 2) | $\mathbf{w} = (-1, 0)$, $b = 4$, margin 2 |
+| 1. Diagonal | (1, 1), (0, 2), (2, 0), (0, 0) · (3, 3), (4, 2), (2, 4), (5, 5) | $\mathbf{w} = (-0.5, -0.5)$, $b = 2$, margin 2.828 |
+| 2. Fruit | (6, 3), (7, 2), (7, 4), (8, 3) · (10, 4), (11, 3), (11, 5), (12, 4) | $\mathbf{w} = (-0.8, -0.4)$, $b = 8.6$, margin 2.236 |
+| 3. Sensors | (2, 6), (3, 5), (3, 7), (4, 6) · (6, 2), (7, 1), (7, 3), (8, 2) | $\mathbf{w} = (-0.333, 0.333)$, $b = 0.333$, margin 4.243 |
+| 4. Plants | (1, 2), (2, 1), (2, 3), (3, 2) · (4, 5), (5, 4), (5, 6), (6, 5) | $\mathbf{w} = (-0.5, -0.5)$, $b = 3.5$, margin 2.828 |
+
+::: {.callout-tip}
+## Your turn
+In example 4, which class does the SVM give the plant at $(3.5,\ 3)$? Choose **Plants 4** in the diagram, press the class you think, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](svm-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="svm-by-hand.html" title="Support vector machine by hand: five steps on 8 points and four basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Hard margin vs soft margin: slack, C and hinge loss {#hard-margin-vs-soft-margin}
+
+The hard-margin SVM assumes that a straight boundary separates the classes perfectly. Real data rarely does: classes overlap, and a single mislabelled point or outlier can make perfect separation impossible, or force a very narrow street.
+
+The **soft-margin** SVM allows some points to enter the street, or even to cross the boundary. Each point gets a **slack variable** $\xi_i \ge 0$ that measures how far it violates its constraint, in units of the margin[1][4]:
+
+$$
+y_i\,(\mathbf{w}^\top\mathbf{x}_i + b) \ge 1 - \xi_i, \qquad \xi_i \ge 0
+$$
+
+- $\xi_i = 0$: the point is on or beyond its gutter, correctly placed.
+- $0 < \xi_i \le 1$: the point is inside the street, but still on the correct side.
+- $\xi_i > 1$: the point is on the wrong side of the boundary.
+
+The optimiser now balances a wide street against small slack:
+
+$$
+\min_{\mathbf{w},\,b,\,\boldsymbol{\xi}} \ \frac{1}{2}\lVert\mathbf{w}\rVert^2 + C\sum_{i=1}^{n}\xi_i
+$$
+
+**The parameter $C$** controls the balance:
+
+- **Small $C$** makes slack cheap. The street is wide, and several points may lie inside it or on the wrong side. The model is smoother and less sensitive to individual points.
+- **Large $C$** makes slack expensive. The street narrows and moves towards outliers so that fewer points violate the margin. With very large $C$, the soft margin behaves like the hard margin whenever the data are separable.
+
+::: {.light-only}
+![Left: with a small $C$, the street is wide and the outlier, a class −1 square that strayed towards class +1, is allowed a slack of $\xi = 1.5$. Middle: with a large $C$, the street is narrow and the boundary moves to put the outlier on its own gutter. Right: the hinge loss of one point compared with the logistic log-loss and the 0–1 loss. Image: Albert Profe](/images/algorithms/svm-soft-margin-c-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three panels. Left: class +1 dots and class −1 squares with a wide shaded margin, many circled support vectors, and a red segment from a stray class −1 square to its gutter labelled slack ξ = 1.50; margin 2/‖w‖ = 4.02, 10 support vectors. Middle: the same data with a very narrow margin, and the stray square now on its own gutter; margin 0.22, 3 support vectors. Right: loss against the margin score y·f: the hinge loss falls in a straight line and becomes zero at y·f = 1, the logistic log-loss is a smooth decreasing curve, and the 0–1 loss is a step that drops to zero at y·f = 0."}
+:::
+
+::: {.dark-only}
+![Left: with a small $C$, the street is wide and the outlier, a class −1 square that strayed towards class +1, is allowed a slack of $\xi = 1.5$. Middle: with a large $C$, the street is narrow and the boundary moves to put the outlier on its own gutter. Right: the hinge loss of one point compared with the logistic log-loss and the 0–1 loss. Image: Albert Profe](/images/algorithms/svm-soft-margin-c-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three panels on a dark background: a wide margin with slack for the outlier at small C, a narrow margin that chases the outlier at large C, and the hinge loss compared with the logistic log-loss and the 0–1 loss."}
+:::
+
+In the figure, the margin falls from $4.02$ to $0.22$ when $C$ goes from $0.05$ to $100$, and the number of support vectors drops from 10 to 3. The margin here is measured in the units of the scaled $f$, so a wider margin does not by itself mean a more accurate model: $C$ is chosen on validation data.
+
+## Hinge loss
+
+The slack of a point is exactly $\xi_i = \max\big(0,\ 1 - y_i f(\mathbf{x}_i)\big)$. Substituting it gives an equivalent problem without constraints, the **hinge loss** plus an L2 penalty:
+
+$$
+\min_{\mathbf{w},\,b} \ \frac{1}{2}\lVert\mathbf{w}\rVert^2 + C\sum_{i=1}^{n}\max\big(0,\ 1 - y_i\,(\mathbf{w}^\top\mathbf{x}_i + b)\big)
+$$
+
+The hinge loss is zero when the point is correctly classified and on or beyond its gutter, $y_i f(\mathbf{x}_i) \ge 1$. Between the gutter and the boundary it grows linearly, and on the wrong side it keeps growing. It is called *hinge* because it is flat on one side and rises on the other, like a door hinge.
+
+**Hinge loss vs logistic log-loss.** Both losses punish points on the wrong side, and both decrease as the point moves further onto the correct side. The differences:
+
+| | Hinge loss (SVM) | Log-loss (logistic regression) |
+| --- | --- | --- |
+| Formula | $\max(0,\ 1 - y f(\mathbf{x}))$, with $y \in \{-1, +1\}$ | $-\log \sigma(y f(\mathbf{x}))$, the binary cross-entropy |
+| Points well inside their own side | Loss exactly 0: they do not affect the fit | Loss small but never 0: every point has some influence |
+| Output | A score and a class, no probability | A calibrated probability |
+| Shape | Convex, with a kink at $y f = 1$ | Convex and smooth |
+
+Because well-classified points beyond the margin have zero hinge loss, the SVM solution depends only on the support vectors.
+
+## How it is solved
+
+The soft-margin problem is a convex quadratic optimisation problem. Its **dual** form is the one usually solved:
+
+$$
+\max_{\boldsymbol{\alpha}} \ \sum_{i=1}^{n}\alpha_i - \frac{1}{2}\sum_{i=1}^{n}\sum_{j=1}^{n}\alpha_i\alpha_j y_i y_j\,\mathbf{x}_i^\top\mathbf{x}_j \qquad \text{subject to} \qquad 0 \le \alpha_i \le C, \quad \sum_{i=1}^{n}\alpha_i y_i = 0
+$$
+
+Each training point gets a coefficient $\alpha_i$. Points with $\alpha_i = 0$ are not support vectors and play no role in the prediction. The weight vector is $\mathbf{w} = \sum_i \alpha_i y_i \mathbf{x}_i$, a weighted sum of the support vectors. Solvers such as **sequential minimal optimization** (SMO) update two coefficients at a time[5]. For large linear problems, subgradient or coordinate methods on the hinge loss are faster.
+
+The cell below trains a linear SVM from scratch with **subgradient descent** on this objective, and compares it with scikit-learn.
+
+::: {.code-unit #ex-ml01-24 data-id="Ex#ML01-24"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Linear SVM from scratch: subgradient descent on hinge loss + L2, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">svm</span> <span class="code-unit-tag">hinge-loss</span> <span class="code-unit-tag">subgradient-descent</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-24](#ex-ml01-24){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.svm import SVC, LinearSVC
+
+# Two overlapping groups of points, labelled +1 and -1
+rng = np.random.default_rng(3)
+X_pos = rng.normal([2.0, 2.5], 0.9, size=(30, 2))
+X_neg = rng.normal([4.0, 4.0], 0.9, size=(30, 2))
+X = np.vstack([X_pos, X_neg])
+y = np.array([1] * 30 + [-1] * 30)
+
+# The objective: (1/2)||w||² + C Σ max(0, 1 - y (w·x + b))
+C = 1.0
+
+def objective(w, b):
+    hinge = np.maximum(0, 1 - y * (X @ w + b))
+    return 0.5 * w @ w + C * hinge.sum()
+
+# Subgradient descent.
+# Where y f >= 1 the hinge is flat, so only the L2 term pushes: gradient = w.
+# Where y f < 1 the hinge also pushes: gradient = w - C y x (and -C y for b).
+w, b = np.zeros(2), 0.0
+for step in range(1, 20001):
+    lr = 0.01 / (1 + step / 2000)        # smaller steps as we get closer
+    margin_score = y * (X @ w + b)
+    violating = margin_score < 1           # points that are inside the street or wrong
+    grad_w = w - C * (X[violating].T @ y[violating])
+    grad_b = -C * y[violating].sum()
+    w -= lr * grad_w
+    b -= lr * grad_b
+    if step in (1, 100, 1000, 5000, 20000):
+        acc = np.mean(np.sign(X @ w + b) == y)
+        print(f"step {step:4d}   w = ({w[0]:6.3f}, {w[1]:6.3f})   b = {b:6.3f}"
+              f"   objective = {objective(w, b):7.3f}   accuracy = {acc:.3f}")
+
+print()
+print("from scratch:  w =", np.round(w, 3), " b =", round(b, 3),
+      " margin =", round(2 / np.linalg.norm(w), 3))
+
+# scikit-learn, same C. SVC solves the dual of the same hinge-loss problem,
+# so it should find almost the same w and b. LinearSVC uses its own solver.
+lin = LinearSVC(C=C, loss="hinge", dual=True, max_iter=20000, random_state=0).fit(X, y)
+svc = SVC(kernel="linear", C=C).fit(X, y)
+for name, m in (("LinearSVC:   ", lin), ("SVC(linear): ", svc)):
+    wm, bm = m.coef_[0], m.intercept_[0]
+    print(name, " w =", np.round(wm, 3), " b =", round(bm, 3),
+          " margin =", round(2 / np.linalg.norm(wm), 3),
+          " accuracy =", round(m.score(X, y), 3))
+print("SVC support vectors:", len(svc.support_))
+```
+:::
+
+# The kernel trick {#the-kernel-trick}
+
+A linear boundary cannot separate classes arranged in rings, moons or XOR patterns. One remedy is to add features, such as $x_1^2$, $x_2^2$ and $x_1 x_2$, and fit a linear SVM in that larger space. The boundary is linear there, but curved in the original space.
+
+The **kernel trick** does this without building the new features. In the dual problem above, the data appear only through **dot products** $\mathbf{x}_i^\top\mathbf{x}_j$. If we replace each dot product by a **kernel function** $K(\mathbf{x}_i, \mathbf{x}_j)$, the solver behaves as if the points had been mapped to a richer feature space $\phi(\mathbf{x})$, because $K(\mathbf{x}, \mathbf{z}) = \phi(\mathbf{x})^\top\phi(\mathbf{z})$. The mapping $\phi$ is never computed[2][6].
+
+::: {.light-only}
+![Left: concentric rings that no straight line can separate. Middle: an RBF kernel gives a circular boundary, with dashed gutters and circled support vectors. Right: lifting each point to the height $z = x_1^2 + x_2^2$ puts the outer ring above the inner ring, so a flat plane separates them; a kernel gets the same result from dot products, without building the lifted points. Image: Albert Profe](/images/algorithms/svm-kernel-trick-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three panels. Left: filled dots of class +1 form an inner ring and open squares of class −1 form an outer ring, with two dashed straight lines that each cut both classes. Middle: the same rings with a solid circular boundary between them, dashed circular gutters on each side and circles around the support vectors. Right: the points plotted with feature x₁ horizontally and height z = x₁² + x₂² vertically; the inner ring stays low, the outer ring is lifted high, and a horizontal line labelled separating plane z = 3.4 separates them."}
+:::
+
+::: {.dark-only}
+![Left: concentric rings that no straight line can separate. Middle: an RBF kernel gives a circular boundary, with dashed gutters and circled support vectors. Right: lifting each point to the height $z = x_1^2 + x_2^2$ puts the outer ring above the inner ring, so a flat plane separates them; a kernel gets the same result from dot products, without building the lifted points. Image: Albert Profe](/images/algorithms/svm-kernel-trick-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three panels on a dark background: rings that no straight line separates, a circular RBF boundary with gutters and support vectors, and the lifted points separated by a horizontal plane."}
+:::
+
+The prediction for a new point uses the same kernels:
+
+$$
+f(\mathbf{x}) = \sum_{i \in SV}\alpha_i y_i\,K(\mathbf{x}_i, \mathbf{x}) + b
+$$
+
+Common kernels:
+
+| Kernel | $K(\mathbf{x}, \mathbf{z})$ | Boundary | Parameters |
+| --- | --- | --- | --- |
+| **Linear** | $\mathbf{x}^\top\mathbf{z}$ | a straight line or hyperplane | $C$ |
+| **Polynomial** | $(\gamma\,\mathbf{x}^\top\mathbf{z} + r)^d$ | curved, polynomial shapes | $C$, $\gamma$, degree $d$, $r$ |
+| **RBF** (Gaussian) | $\exp(-\gamma\lVert\mathbf{x} - \mathbf{z}\rVert^2)$ | smooth curves of any shape | $C$, $\gamma$ |
+| **Sigmoid** | $\tanh(\gamma\,\mathbf{x}^\top\mathbf{z} + r)$ | similar to a neural-network unit | $C$, $\gamma$, $r$ |
+
+**What $\gamma$ controls.** In the RBF kernel, $\gamma$ sets how far the influence of one support vector reaches.
+
+- **Small $\gamma$**: each point influences a wide area, the boundary is smooth, and the model behaves more like a linear one.
+- **Large $\gamma$**: each point influences only its close neighbourhood, the boundary becomes wiggly and can wrap around single points, which risks overfitting.
+
+$C$ and $\gamma$ are usually tuned together, on a logarithmic grid, with cross-validation (see [cross-validation and tuning](/evaluation/cross-validation-and-tuning.qmd)).
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Click to add a point of the chosen class, drag points to move them, and remove a point with shift-click or right-click. Switch between the **Linear**, **RBF** and **Polynomial** kernels, and move the $C$ and $\gamma$ sliders. The solid line is the boundary $f = 0$, the dashed lines are the gutters $f = \pm 1$, and the circled points are the support vectors. The panel on the right lists the support vectors with their coefficients $\alpha_i$, and the bars show the hinge loss of each point.
+
+[Open full-screen ↗](svm-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="svm-interactive.html" title="Interactive support vector machine: points, linear, RBF and polynomial kernels, C and gamma sliders, decision boundary, margin gutters, support vectors and hinge loss" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+Things to try: choose **Outlier** with the linear kernel and move $C$ from small to large, to see the street narrow and turn towards the outlier. Choose **Circles** with the linear kernel, then switch to **RBF**: the straight line cannot separate the rings, the circular boundary can. With **RBF**, raise $\gamma$ and watch the boundary tighten around individual points, then lower it until it becomes almost straight.
+
+# Why feature scaling is mandatory {#why-feature-scaling-is-mandatory}
+
+The SVM measures distances and dot products between points. If one feature ranges from 0 to 100 000 (income) and another from 0 to 100 (age), the first feature dominates every distance, and the margin is measured almost only along it. The boundary then ignores the other features.
+
+- **Linear kernel**: the penalty $\lVert\mathbf{w}\rVert^2$ treats all weights equally only if the features are on similar scales.
+- **RBF kernel**: $\lVert\mathbf{x} - \mathbf{z}\rVert^2$ is a sum of squared differences, so large-scale features swamp the others.
+- **Polynomial kernel**: dot products are dominated by large-scale features in the same way.
+
+Standardise each feature to mean 0 and standard deviation 1, or rescale it to $[0, 1]$, and fit the scaler **on the training data only**, then apply it to validation and test data, to avoid leakage (see [splits and leakage](/bigdata/splits-and-leakage.qmd) and [feature engineering](/bigdata/feature-engineering.qmd)). In scikit-learn, a `Pipeline` keeps the scaler and the SVM together.
+
+The cell below compares linear and RBF kernels, tunes $C$ and $\gamma$, and counts the support vectors.
+
+::: {.code-unit #ex-ml01-25 data-id="Ex#ML01-25"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn: scaled linear vs RBF SVM, tuning C and gamma, counting support vectors</div>
+<div class="code-unit-tags"><span class="code-unit-tag">svm</span> <span class="code-unit-tag">rbf-kernel</span> <span class="code-unit-tag">scaling</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-25](#ex-ml01-25){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_moons
+from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+
+# Two interleaving half-moons: not separable by a straight line
+X, y = make_moons(n_samples=300, noise=0.25, random_state=4)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=4, stratify=y)
+
+# Scale the features, then fit the SVM
+linear = Pipeline([("scale", StandardScaler()),
+                   ("svm", SVC(kernel="linear", C=1.0))]).fit(X_train, y_train)
+rbf = Pipeline([("scale", StandardScaler()),
+                ("svm", SVC(kernel="rbf", C=1.0, gamma="scale"))]).fit(X_train, y_train)
+
+for name, model in (("linear kernel", linear), ("RBF kernel   ", rbf)):
+    sv = model.named_steps["svm"].support_
+    print(f"{name}  train accuracy = {model.score(X_train, y_train):.3f}"
+          f"   test accuracy = {model.score(X_test, y_test):.3f}"
+          f"   support vectors = {len(sv)}")
+
+# Without scaling, a feature on a large scale dominates the distances
+X_big = X_train.copy()
+X_big[:, 0] *= 1000          # pretend feature 1 is measured in much smaller units
+raw = SVC(kernel="rbf", C=1.0).fit(X_big, y_train)
+X_big_test = X_test.copy(); X_big_test[:, 0] *= 1000
+print("RBF without scaling, feature 1 × 1000: test accuracy =",
+      round(raw.score(X_big_test, y_test), 3))
+
+# Tune C and gamma together by 5-fold cross-validation on the training data
+grid = GridSearchCV(
+    Pipeline([("scale", StandardScaler()), ("svm", SVC(kernel="rbf"))]),
+    param_grid={"svm__C": [0.1, 1, 10, 100],
+                "svm__gamma": [0.01, 0.1, 1, 10]},
+    cv=5)
+grid.fit(X_train, y_train)
+print()
+print("best parameters:", grid.best_params_)
+print("best CV accuracy:", round(grid.best_score_, 3))
+print("test accuracy with the best parameters:", round(grid.score(X_test, y_test), 3))
+print("support vectors:", len(grid.best_estimator_.named_steps["svm"].support_))
+
+# Effect of gamma: small gamma is smooth, large gamma follows single points
+print()
+print("gamma   train accuracy   test accuracy   support vectors")
+for g in (0.01, 0.1, 1, 10, 100):
+    m = Pipeline([("scale", StandardScaler()),
+                  ("svm", SVC(kernel="rbf", C=1.0, gamma=g))]).fit(X_train, y_train)
+    print(f"{g:5}   {m.score(X_train, y_train):14.3f}   {m.score(X_test, y_test):13.3f}"
+          f"   {len(m.named_steps['svm'].support_):15d}")
+```
+:::
+
+# SVR and multiclass SVM {#svr-and-multiclass}
+
+## Support vector regression
+
+The same idea works for predicting a number. **Support vector regression** (SVR) fits a function that stays within a tube of width $\varepsilon$ around the targets. Points inside the tube cost nothing; only points outside it are penalised, by their distance to the tube. This is the $\varepsilon$-insensitive loss, the regression counterpart of the hinge loss:
+
+$$
+L_\varepsilon(y, f(\mathbf{x})) = \max\big(0,\ \lvert y - f(\mathbf{x}) \rvert - \varepsilon\big)
+$$
+
+As in classification, only the points on or outside the tube are support vectors, $C$ controls the penalty for errors, and kernels allow curved fits. In scikit-learn, use `SVR`.
+
+## More than two classes
+
+The SVM is defined for two classes. For $K > 2$ classes there are two common strategies.
+
+- **One-vs-One** (OvO): train one SVM for every pair of classes, $K(K-1)/2$ models in all. Each model votes for one of its two classes, and the class with the most votes wins. This is the strategy of `SVC` in scikit-learn.
+- **One-vs-Rest** (OvR): train $K$ models, each separating one class from all the others, and pick the class whose model gives the highest score. `LinearSVC` uses this strategy.
+
+One-vs-One trains more models, but each one sees only two classes and fewer points, which suits kernel SVMs whose cost grows quickly with the number of points.
+
+# SVM vs logistic regression vs random forest {#comparison}
+
+| | SVM | [Logistic regression](algo-logistic-regression.qmd) | [Random forest](algo-random-forest.qmd) |
+| --- | --- | --- | --- |
+| Boundary | Linear, or curved with a kernel | Linear in the features (curved with added features) | Axis-aligned steps, combined over many trees |
+| What decides the fit | The support vectors near the boundary | All points, through their probabilities | All points, through the splits of each tree |
+| Loss | Hinge loss + L2 penalty | Log-loss (+ L2/L1 penalty) | Impurity reduction at each split |
+| Main settings | $C$, kernel, $\gamma$, degree | $C$ (regularisation), penalty type | Number of trees, depth, features per split |
+| Output | Score and class; probabilities only by extra calibration | Calibrated probability | Share of trees voting for each class |
+| Feature scaling | Needed | Needed when regularised | Not needed |
+| Many features, few rows | Strong | Good baseline | Good, but may need many trees |
+| Large datasets | Kernel SVM becomes slow | Fast | Fast to moderate |
+| Interpretation | Support vectors and, for linear kernels, weights | Weights as changes in log-odds | Feature importances |
+
+A practical order is to start with logistic regression as the baseline, try a linear SVM when there are many features, and move to an RBF SVM or a tree ensemble when the boundary is clearly curved.
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+| Assumption or requirement | What it means | If it fails |
+| --- | --- | --- |
+| **Comparable feature scales** | Distances and dot products treat features fairly. | Large-scale features dominate. Standardise first. |
+| **A suitable kernel** | The kernel matches the shape of the boundary. | A linear kernel misses curved borders; a too flexible kernel overfits. |
+| **Reasonable $C$ and $\gamma$** | The balance between margin and errors fits the noise level. | Underfitting (too smooth) or overfitting (too wiggly). |
+| **Moderate number of rows** | Kernel SVMs compare points with each other. | Training becomes slow and memory-hungry for very large datasets. |
+
+**Strengths**
+
+- Effective in high-dimensional spaces, even when there are more features than rows, as in text classification.
+- The solution depends only on the support vectors, so it is compact.
+- Kernels give flexible boundaries while the optimisation stays convex, so there are no local minima.
+- The margin gives some robustness to small changes in the data.
+
+**Limits**
+
+- No probabilities by default. `SVC(probability=True)` adds them by Platt scaling, which needs extra cross-validation and is slower.
+- Kernel SVMs scale poorly to very large datasets; `LinearSVC` or `SGDClassifier(loss="hinge")` are better there.
+- Sensitive to feature scaling and to the choice of $C$ and $\gamma$.
+- Less interpretable than logistic regression or a single decision tree, especially with non-linear kernels.
+
+# FAQ
+
+**Why are they called support vectors?**
+Because the solution is supported by a few training points, the support vectors. Only they have $\alpha_i > 0$, and the weight vector is a weighted sum of them. The other points could be removed without changing the boundary, as long as they stay outside the street.
+
+**What is the difference between hard margin and soft margin?**
+The hard margin requires every point to be outside the street and on the correct side, which is only possible when the classes are perfectly separable. The soft margin allows violations, measured by slack variables $\xi_i$, and $C$ sets how costly they are.
+
+**Does a larger $C$ mean less regularisation?**
+Yes. $C$ multiplies the hinge loss, so a large $C$ penalises violations strongly and allows a narrower margin, while a small $C$ favours a wide margin. As in logistic regression, $C$ works in the opposite direction to the penalty strength $\lambda$.
+
+**Why does the SVM not give probabilities?**
+Because it optimises the margin and the hinge loss, which depend only on the side and distance of each point, not on a probability model. Scores can be turned into probabilities by calibration, but they are not probabilities by themselves.
+
+**Which kernel should I start with?**
+Start with the linear kernel, especially with many features. If it underfits, try the RBF kernel and tune $C$ and $\gamma$ by cross-validation. The polynomial kernel is useful when the boundary looks like a smooth curve of low degree.
+
+**Do I need to scale the features?**
+Yes. Distances and dot products are dominated by features with large scales, so standardise or normalise the features, fitting the scaler on the training data only.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example by hand ([Ex#ML01-23](#ex-ml01-23)), the linear SVM trained from scratch with subgradient descent ([Ex#ML01-24](#ex-ml01-24)), and kernels, scaling and tuning with scikit-learn ([Ex#ML01-25](#ex-ml01-25)). Edit the data and run them again.
+:::
+
+- [Logistic regression](algo-logistic-regression.qmd): the other classic linear classifier, with probabilities.
+- [K-nearest neighbor](algo-k-nearest-neighbor.qmd): another method based on distances between points.
+- [Random forest](algo-random-forest.qmd): a tree ensemble that handles curved boundaries without scaling.
+- [Cross-validation and tuning](/evaluation/cross-validation-and-tuning.qmd): choosing $C$ and $\gamma$.
+- [Classification metrics](/evaluation/classification-metrics.qmd): accuracy, precision, recall and F1.
+- Maths behind it: [linear algebra](/foundations/maths/maths-linear-algebra.qmd), [optimisation](/foundations/maths/maths-optimization.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Separate two classes with the boundary that leaves the widest margin |
+| Boundary | $\mathbf{w}^\top\mathbf{x} + b = 0$; predict $\operatorname{sign}(\mathbf{w}^\top\mathbf{x} + b)$ |
+| Gutters | $\mathbf{w}^\top\mathbf{x} + b = \pm 1$; support vectors lie on them |
+| Margin | $2/\lVert\mathbf{w}\rVert$; maximising it means minimising $\lVert\mathbf{w}\rVert^2$ |
+| Soft margin | Slack $\xi_i = \max(0, 1 - y_i f(\mathbf{x}_i))$; small $C$ wide street, large $C$ tight street |
+| Loss | Hinge loss + L2 penalty; zero for points beyond their gutter |
+| Kernels | Linear, polynomial, RBF; $\gamma$ sets how local the influence of each point is |
+| Scaling | Mandatory: distances and dot products depend on feature scales |
+| Extend | SVR with an $\varepsilon$-tube; One-vs-One or One-vs-Rest for multiclass |
+| Watch out | Unscaled features, untuned $C$ and $\gamma$, large datasets with kernel SVMs, expecting probabilities |
+
+# References
+
+- [1] Corinna Cortes and Vladimir Vapnik, *Support-vector networks*, Machine Learning, 20(3):273–297, 1995.
+- [2] Bernhard E. Boser, Isabelle M. Guyon and Vladimir N. Vapnik, *A training algorithm for optimal margin classifiers*, Proceedings of the Fifth Annual Workshop on Computational Learning Theory (COLT), 144–152, 1992.
+- [3] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 9, *Support Vector Machines*, maximal margin classifier, support vector classifiers and support vector machines. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [4] Christopher M. Bishop, *Pattern Recognition and Machine Learning*, Springer, 2006: chapter 7, *Sparse Kernel Machines*, maximum margin classifiers, soft margins and SVMs for regression.
+- [5] John C. Platt, *Sequential Minimal Optimization: A Fast Algorithm for Training Support Vector Machines*, Microsoft Research Technical Report MSR-TR-98-14, 1998.
+- [6] scikit-learn documentation, *Support Vector Machines*, and [`sklearn.svm.SVC`](https://scikit-learn.org/stable/modules/generated/sklearn.svm.SVC.html){.external target="_blank"}. [https://scikit-learn.org/stable/modules/svm.html](https://scikit-learn.org/stable/modules/svm.html){.external target="_blank"}

@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support vector machine by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Support vector machine by hand in five steps: plot the two classes, find the support vectors and the normal w, place the boundary and the gutters, measure the margin 2/‖w‖, and classify a new point, on 8 points and four small examples.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.ctl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.ctlLab{font-size:.84rem;color:var(--muted);font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:3px 9px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+#chart{cursor:crosshair}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Support vector machine by hand</h1>
+    <span class="sub">five steps: find the support vectors, place the widest street, and classify a new point</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div class="ctl">
+    <span class="ctlLab">move a point</span>
+    <div class="seg" id="mvSeg" role="group" aria-label="Move a point">
+      <button type="button" data-mv="orig" class="on">Original</button>
+      <button type="button" data-mv="non">Move a non-support vector</button>
+      <button type="button" data-mv="sv">Move a support vector</button>
+    </div>
+    <span class="hint">the moved point is drawn as a diamond</span>
+  </div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The two classes, the street and its gutters <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it</span></h2>
+        <svg id="chart" viewBox="0 0 640 520" role="img" aria-label="Scatter of class +1 and class −1 points with the maximum-margin boundary, its two dashed gutters, circled support vectors and a new point to classify"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  // ---------- solver: hard-margin linear SVM by SMO on the dual ----------
+  function solveLinear(pts) {
+    var n = pts.length, X = pts.map(function (p) { return [p[0], p[1]]; }), y = pts.map(function (p) { return p[2]; });
+    var K = [], i, j;
+    for (i = 0; i < n; i++) { K.push([]); for (j = 0; j < n; j++) K[i].push(X[i][0] * X[j][0] + X[i][1] * X[j][1]); }
+    var C = 1e6, a = new Array(n).fill(0), E = y.map(function (v) { return -v; }), b = 0;
+    var tol = 1e-5;
+    function takeStep(i1, i2) {
+      if (i1 === i2) return 0;
+      var a1 = a[i1], a2 = a[i2], y1 = y[i1], y2 = y[i2], E1 = E[i1], E2 = E[i2], s = y1 * y2, L, H;
+      if (y1 !== y2) { L = Math.max(0, a2 - a1); H = Math.min(C, C + a2 - a1); }
+      else { L = Math.max(0, a1 + a2 - C); H = Math.min(C, a1 + a2); }
+      if (L >= H - 1e-15) return 0;
+      var k11 = K[i1][i1], k12 = K[i1][i2], k22 = K[i2][i2], eta = k11 + k22 - 2 * k12;
+      if (!(eta > 0)) return 0;
+      var a2n = a2 + y2 * (E1 - E2) / eta;
+      if (a2n >= H) a2n = H; else if (a2n <= L) a2n = L;
+      if (Math.abs(a2n - a2) < 1e-10 * (a2n + a2 + 1e-10)) return 0;
+      var a1n = a1 + s * (a2 - a2n);
+      var b1 = b - E1 - y1 * (a1n - a1) * k11 - y2 * (a2n - a2) * k12;
+      var b2 = b - E2 - y1 * (a1n - a1) * k12 - y2 * (a2n - a2) * k22;
+      var bn = (a1n > 0 && a1n < C) ? b1 : ((a2n > 0 && a2n < C) ? b2 : (b1 + b2) / 2);
+      var da1 = a1n - a1, da2 = a2n - a2, db = bn - b;
+      for (var k = 0; k < n; k++) E[k] += y1 * da1 * K[i1][k] + y2 * da2 * K[i2][k] + db;
+      a[i1] = a1n; a[i2] = a2n; b = bn;
+      return 1;
+    }
+    function examine(i2) {
+      var r2 = E[i2] * y[i2], a2 = a[i2];
+      if ((r2 < -tol && a2 < C) || (r2 > tol && a2 > 0)) {
+        var i1 = -1, best = -1;
+        for (var k = 0; k < n; k++) if (a[k] > 0 && a[k] < C) { var d = Math.abs(E[k] - E[i2]); if (d > best) { best = d; i1 = k; } }
+        if (i1 >= 0 && takeStep(i1, i2)) return 1;
+        for (k = 0; k < n; k++) if (a[k] > 0 && a[k] < C && takeStep(k, i2)) return 1;
+        for (k = 0; k < n; k++) if (takeStep(k, i2)) return 1;
+      }
+      return 0;
+    }
+    var numChanged = 0, examineAll = true, it = 0;
+    while ((numChanged > 0 || examineAll) && it < 3000) {
+      numChanged = 0;
+      if (examineAll) { for (i = 0; i < n; i++) numChanged += examine(i); }
+      else { for (i = 0; i < n; i++) if (a[i] > 0 && a[i] < C) numChanged += examine(i); }
+      if (examineAll) examineAll = false; else if (numChanged === 0) examineAll = true;
+      it++;
+    }
+    var w = [0, 0];
+    for (i = 0; i < n; i++) { w[0] += a[i] * y[i] * X[i][0]; w[1] += a[i] * y[i] * X[i][1]; }
+    var free = [];
+    for (i = 0; i < n; i++) if (a[i] > 1e-6 && a[i] < C * (1 - 1e-6)) free.push(y[i] - (w[0] * X[i][0] + w[1] * X[i][1]));
+    if (free.length) b = free.reduce(function (p, q) { return p + q; }, 0) / free.length;
+    return { w: w, b: b, alpha: a };
+  }
+
+  // pts: [x1, x2, class] with class +1 or -1
+  var PRESETS = [
+    { id: "main", name: "8 points", tag: "★", color: "--s1",
+      pts: [[1,3,1],[2,2,1],[2,4,1],[3,3,1],[5,2,-1],[5,4,-1],[6,3,-1],[7,2,-1]],
+      q: [3.2, 5], non: [0, [1, 1.5]], sv: [3, [3.6, 3]],
+      xLab: "feature x₁", yLab: "feature x₂", A: "class +1", B: "class −1",
+      sub: "8 points, 4 in each class, separated by a vertical gap",
+      why: "The nearest points of the two classes face each other across a vertical gap: P4 = (3, 3) on the +1 side, and N1 = (5, 2), N2 = (5, 4) on the −1 side. The shortest path between the classes runs horizontally, so the normal vector is horizontal: w = (w₁, 0)." },
+    { id: "tilt", name: "Diagonal", tag: "1", color: "--s2",
+      pts: [[1,1,1],[0,2,1],[2,0,1],[0,0,1],[3,3,-1],[4,2,-1],[2,4,-1],[5,5,-1]],
+      q: [1.5, 1.5], non: [3, [0.5, 0.5]], sv: [0, [1.6, 1.6]],
+      xLab: "feature x₁", yLab: "feature x₂", A: "class +1", B: "class −1",
+      sub: "8 points separated by a diagonal gap",
+      why: "Here the two classes face each other along the diagonal. The shortest path from P1 = (1, 1) to N1 = (3, 3) goes up and to the right, so the normal vector points along (1, 1): w = (w₁, w₁)." },
+    { id: "fruit", name: "Fruit", tag: "2", color: "--s3",
+      pts: [[6,3,1],[7,2,1],[7,4,1],[8,3,1],[10,4,-1],[11,3,-1],[11,5,-1],[12,4,-1]],
+      q: [8.5, 3], non: [0, [6, 1.5]], sv: [3, [8.6, 3]],
+      xLab: "weight (tens of grams)", yLab: "sweetness score", A: "apple (+1)", B: "orange (−1)",
+      sub: "Weight and sweetness → apple (+1) or orange (−1)?",
+      why: "The apples sit to the lower left and the oranges to the upper right. The closest facing points are P4 = (8, 3) and N1 = (10, 4), so the normal leans along the direction from the oranges to the apples." },
+    { id: "sensor", name: "Sensors", tag: "3", color: "--s4",
+      pts: [[2,6,1],[3,5,1],[3,7,1],[4,6,1],[6,2,-1],[7,1,-1],[7,3,-1],[8,2,-1]],
+      q: [4.5, 5], non: [0, [1.5, 6.5]], sv: [3, [4.5, 5.5]],
+      xLab: "sensor A reading", yLab: "sensor B reading", A: "normal (+1)", B: "faulty (−1)",
+      sub: "Two sensor readings → normal (+1) or faulty (−1)?",
+      why: "The normal readings are at the top left, the faulty ones at the bottom right. The gap runs from bottom left to top right, so the normal of the boundary points the other way, along (−1, 1)." },
+    { id: "plant", name: "Plants", tag: "4", color: "--s5", challenge: true,
+      pts: [[1,2,1],[2,1,1],[2,3,1],[3,2,1],[4,5,-1],[5,4,-1],[5,6,-1],[6,5,-1]],
+      q: [3.5, 3], non: [0, [0.5, 2.5]], sv: [2, [2.6, 3.4]],
+      xLab: "sun (hours per day)", yLab: "waterings per week", A: "fern (+1)", B: "cactus (−1)",
+      sub: "Sun and water → fern (+1) or cactus (−1)?",
+      why: "The ferns are at the lower left and the cacti at the upper right. The closest facing points, such as P3 = (2, 3) and N1 = (4, 5), are joined by a diagonal path, so the normal points along (1, 1)." }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, mv: "orig", revealed: true, guess: null };
+
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function fmt(v, d) { if (!isFinite(v)) return "∞"; var m = Math.pow(10, d === undefined ? 3 : d); var x = Math.round(v * m) / m; if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function sgn(v) { return v < 0 ? "−" : "+"; }
+  function term(coef, sym, first) {
+    var c = r3(coef);
+    if (Math.abs(c) < 5e-4) return first ? "0" : "";
+    var mag = Math.abs(c) === 1 && sym ? "" : fmt(Math.abs(c));
+    if (first) return (c < 0 ? "−" : "") + mag + sym;
+    return " " + sgn(c) + " " + mag + sym;
+  }
+  function expr(w, b) { return term(w[0], "x₁", true) + term(w[1], "x₂", false) + term(b, "", false); }
+  function cname(P, c) { return c === 1 ? P.A : P.B; }
+
+  function currentPoints(P) {
+    var pts = P.pts.map(function (p, i) { return [p[0], p[1], p[2], i]; });
+    var moved = -1;
+    if (S.mv === "non") { pts[P.non[0]] = [P.non[1][0], P.non[1][1], pts[P.non[0]][2], P.non[0]]; moved = P.non[0]; }
+    if (S.mv === "sv") { pts[P.sv[0]] = [P.sv[1][0], P.sv[1][1], pts[P.sv[0]][2], P.sv[0]]; moved = P.sv[0]; }
+    return { pts: pts, moved: moved };
+  }
+
+  function calc() {
+    var P = PRESETS[S.p];
+    var cp = currentPoints(P);
+    var sol = solveLinear(cp.pts);
+    var base = solveLinear(P.pts.map(function (p) { return [p[0], p[1], p[2]]; }));
+    var w = sol.w, b = sol.b, nw = Math.hypot(w[0], w[1]);
+    var rows = cp.pts.map(function (p, i) {
+      var f = w[0] * p[0] + w[1] * p[1] + b;
+      var yf = p[2] * f;
+      return { i: i, name: (p[2] === 1 ? "P" : "N") + (cp.pts.slice(0, i + 1).filter(function (q) { return q[2] === p[2]; }).length),
+               x: p[0], y: p[1], c: p[2], f: f, yf: yf, sv: yf <= 1 + 1e-3, moved: i === cp.moved };
+    });
+    var q = P.q, fq = w[0] * q[0] + w[1] * q[1] + b;
+    var baseSV = P.pts.map(function (p) { var f = base.w[0] * p[0] + base.w[1] * p[1] + base.b; return p[2] * f <= 1 + 1e-3; });
+    return { P: P, pts: cp.pts, moved: cp.moved, w: w, b: b, nw: nw, margin: 2 / nw, rows: rows,
+             svs: rows.filter(function (r) { return r.sv; }), q: q, fq: fq, pred: fq >= 0 ? 1 : -1,
+             base: base, baseSV: baseSV, n: rows.length };
+  }
+
+  // ---------- svg helpers ----------
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y, "font-size": 12, fill: "var(--muted)" };
+    for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+  function star(cx, cy, r) {
+    var p = [];
+    for (var i = 0; i < 10; i++) {
+      var rr = i % 2 ? r * 0.45 : r, a = -Math.PI / 2 + i * Math.PI / 5;
+      p.push((cx + rr * Math.cos(a)).toFixed(1) + "," + (cy + rr * Math.sin(a)).toFixed(1));
+    }
+    return p.join(" ");
+  }
+  function drawPoint(svg, cx, cy, c, r, moved) {
+    if (moved) {
+      var d = r * 1.25;
+      el("polygon", { points: [cx + "," + (cy - d), (cx + d) + "," + cy, cx + "," + (cy + d), (cx - d) + "," + cy].join(" "),
+        fill: c === 1 ? "var(--s1)" : "var(--card)", stroke: c === 1 ? "var(--card)" : "var(--s3)", "stroke-width": 2.2 }, svg);
+      return;
+    }
+    if (c === 1) el("circle", { cx: cx, cy: cy, r: r, fill: "var(--s1)", stroke: "var(--card)", "stroke-width": 2 }, svg);
+    else el("rect", { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r, rx: 1.5, fill: "var(--card)", stroke: "var(--s3)", "stroke-width": 2.2 }, svg);
+  }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var P = C.P, f = S.focus, hide = P.challenge && !S.revealed;
+    var W = 640, H = 520, L = 52, R = 622, T = 18, B = 470;
+    var xs = C.pts.map(function (p) { return p[0]; }).concat([C.q[0], P.non[1][0], P.sv[1][0]]);
+    var ys = C.pts.map(function (p) { return p[1]; }).concat([C.q[1], P.non[1][1], P.sv[1][1]]);
+    P.pts.forEach(function (p) { xs.push(p[0]); ys.push(p[1]); });
+    var xmin = Math.min.apply(null, xs), xmax = Math.max.apply(null, xs);
+    var ymin = Math.min.apply(null, ys), ymax = Math.max.apply(null, ys);
+    xmin = Math.floor(xmin - Math.max(1, (xmax - xmin) * 0.18)); xmax = Math.ceil(xmax + Math.max(1, (xmax - xmin) * 0.18));
+    ymin = Math.floor(ymin - Math.max(1, (ymax - ymin) * 0.18)); ymax = Math.ceil(ymax + Math.max(1, (ymax - ymin) * 0.18));
+    var s = Math.min((R - L) / (xmax - xmin), (B - T) / (ymax - ymin));
+    var cx0 = (L + R) / 2, cy0 = (T + B) / 2, mx = (xmin + xmax) / 2, my = (ymin + ymax) / 2;
+    var X = function (v) { return cx0 + (v - mx) * s; };
+    var Y = function (v) { return cy0 - (v - my) * s; };
+    var vx0 = mx - (cx0 - L) / s, vx1 = mx + (R - cx0) / s, vy0 = my - (cy0 - T) / s, vy1 = my + (B - cy0) / s;
+    var stepX = Math.max(1, Math.ceil((vx1 - vx0) / 10)), stepY = Math.max(1, Math.ceil((vy1 - vy0) / 9));
+    for (var gx = Math.ceil(vx0); gx <= vx1; gx += stepX) {
+      el("line", { x1: X(gx), x2: X(gx), y1: T, y2: B, stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, X(gx), B + 18, String(gx).replace("-", "−"), { "text-anchor": "middle" });
+    }
+    for (var gy = Math.ceil(vy0); gy <= vy1; gy += stepY) {
+      el("line", { x1: L, x2: R, y1: Y(gy), y2: Y(gy), stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, L - 8, Y(gy) + 4, String(gy).replace("-", "−"), { "text-anchor": "end" });
+    }
+    el("rect", { x: L, y: T, width: R - L, height: B - T, fill: "none", stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, (L + R) / 2, H - 10, P.xLab, { "text-anchor": "middle", "font-size": 13 });
+    txt(svg, 15, (T + B) / 2, P.yLab, { "text-anchor": "middle", "font-size": 13, transform: "rotate(-90 15 " + (T + B) / 2 + ")" });
+    var clip = el("clipPath", { id: "clipPlot" }, el("defs", {}, svg));
+    el("rect", { x: L, y: T, width: R - L, height: B - T }, clip);
+    var g = el("g", { "clip-path": "url(#clipPlot)" }, svg);
+
+    var w = C.w, b = C.b;
+    function levelSeg(level) {
+      // intersections of w·x + b = level with the visible box
+      var pts = [], x, y;
+      [vy0, vy1].forEach(function (yy) { if (Math.abs(w[0]) > 1e-12) { x = (level - b - w[1] * yy) / w[0]; if (x >= vx0 - 1e-9 && x <= vx1 + 1e-9) pts.push([x, yy]); } });
+      [vx0, vx1].forEach(function (xx) { if (Math.abs(w[1]) > 1e-12) { y = (level - b - w[0] * xx) / w[1]; if (y >= vy0 - 1e-9 && y <= vy1 + 1e-9) pts.push([xx, y]); } });
+      return pts;
+    }
+    var showModel = !hide && f !== 1 && f !== 2;
+    if (!hide && f === 2) {
+      // candidate boundaries through the gap, to show that many lines separate
+      var seg = levelSeg(0);
+      if (seg.length >= 2) {
+        [-0.35, 0.35].forEach(function (ang) {
+          var x1 = seg[0][0], y1 = seg[0][1], x2 = seg[1][0], y2 = seg[1][1];
+          var mxp = (x1 + x2) / 2, myp = (y1 + y2) / 2;
+          var dx = x2 - x1, dy = y2 - y1, ca = Math.cos(ang), sa = Math.sin(ang);
+          var rx1 = mxp + (x1 - mxp) * ca - (y1 - myp) * sa, ry1 = myp + (x1 - mxp) * sa + (y1 - myp) * ca;
+          var rx2 = mxp + (x2 - mxp) * ca - (y2 - myp) * sa, ry2 = myp + (x2 - mxp) * sa + (y2 - myp) * ca;
+          var ex = rx2 - rx1, ey = ry2 - ry1;
+          el("line", { x1: X(rx1 - 3 * ex), y1: Y(ry1 - 3 * ey), x2: X(rx2 + 3 * ex), y2: Y(ry2 + 3 * ey), stroke: "var(--muted)", "stroke-width": 1.4, "stroke-dasharray": "5 4", opacity: 0.8 }, g);
+        });
+      }
+    }
+    if (showModel) {
+      // shaded classes and margin band
+      var corners = [[vx0, vy0], [vx1, vy0], [vx1, vy1], [vx0, vy1]];
+      function halfPlane(sign) {
+        // polygon of corners where sign * f >= 0, plus intersections
+        var out = [];
+        for (var i = 0; i < 4; i++) {
+          var a = corners[i], c = corners[(i + 1) % 4];
+          var fa = sign * (w[0] * a[0] + w[1] * a[1] + b), fc = sign * (w[0] * c[0] + w[1] * c[1] + b);
+          if (fa >= 0) out.push(a);
+          if ((fa >= 0) !== (fc >= 0)) { var t = fa / (fa - fc); out.push([a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])]); }
+        }
+        return out;
+      }
+      function poly(pts, fill, op) { if (pts.length >= 3) el("polygon", { points: pts.map(function (p) { return X(p[0]) + "," + Y(p[1]); }).join(" "), fill: fill, "fill-opacity": op }, g); }
+      poly(halfPlane(1), "var(--s1)", 0.08);
+      poly(halfPlane(-1), "var(--s3)", 0.08);
+      // margin band: between f = -1 and f = 1
+      var band = [];
+      var box = [[vx0, vy0], [vx1, vy0], [vx1, vy1], [vx0, vy1]];
+      function clipHalf(polyPts, fn) {
+        var out = [];
+        for (var i = 0; i < polyPts.length; i++) {
+          var a = polyPts[i], c = polyPts[(i + 1) % polyPts.length];
+          var fa = fn(a), fc = fn(c);
+          if (fa >= 0) out.push(a);
+          if ((fa >= 0) !== (fc >= 0)) { var t = fa / (fa - fc); out.push([a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])]); }
+        }
+        return out;
+      }
+      band = clipHalf(box, function (p) { return 1 - (w[0] * p[0] + w[1] * p[1] + b); });
+      band = clipHalf(band, function (p) { return 1 + (w[0] * p[0] + w[1] * p[1] + b); });
+      poly(band, "var(--s2)", 0.13);
+
+      [[1, "w·x + b = +1"], [-1, "w·x + b = −1"]].forEach(function (lv) {
+        var sg = levelSeg(lv[0]);
+        if (sg.length >= 2) el("line", { x1: X(sg[0][0]), y1: Y(sg[0][1]), x2: X(sg[1][0]), y2: Y(sg[1][1]), stroke: "var(--s2)", "stroke-width": 1.8, "stroke-dasharray": "7 5" }, g);
+      });
+      var s0 = levelSeg(0);
+      if (s0.length >= 2) el("line", { x1: X(s0[0][0]), y1: Y(s0[0][1]), x2: X(s0[1][0]), y2: Y(s0[1][1]), stroke: "var(--fg)", "stroke-width": 2.6 }, g);
+
+      // normal arrow from the boundary midpoint
+      if (s0.length >= 2 && (f === 0 || f === 3 || f === 4)) {
+        var m0 = [(s0[0][0] + s0[1][0]) / 2, (s0[0][1] + s0[1][1]) / 2];
+        var ux = w[0] / C.nw, uy = w[1] / C.nw;
+        var len = 1 / C.nw; // distance from boundary to gutter
+        var tipx = m0[0] + ux * len * 1.0, tipy = m0[1] + uy * len;
+        el("line", { x1: X(m0[0] - ux * len), y1: Y(m0[1] - uy * len), x2: X(m0[0] + ux * len), y2: Y(m0[1] + uy * len), stroke: "var(--s5)", "stroke-width": 2.4 }, g);
+        el("circle", { cx: X(m0[0] - ux * len), cy: Y(m0[1] - uy * len), r: 3, fill: "var(--s5)" }, g);
+        el("circle", { cx: X(m0[0] + ux * len), cy: Y(m0[1] + uy * len), r: 3, fill: "var(--s5)" }, g);
+        if (f === 4 || f === 0) {
+          var horiz = Math.abs(w[1]) < 1e-9;
+          txt(g, horiz ? X(m0[0]) : X(m0[0]) + 14, horiz ? Y(m0[1]) - 22 : Y(m0[1]) - 26, "margin 2/‖w‖ = " + fmt(C.margin), { fill: "var(--s5)", "font-weight": 700, "font-size": 12, "text-anchor": horiz ? "middle" : "start" });
+        }
+      }
+    }
+
+    // ghost of the original position of a moved point
+    if (C.moved >= 0) {
+      var op = P.pts[C.moved];
+      el("circle", { cx: X(op[0]), cy: Y(op[1]), r: 9, fill: "none", stroke: "var(--muted)", "stroke-width": 1.4, "stroke-dasharray": "3 3" }, svg);
+      el("line", { x1: X(op[0]), y1: Y(op[1]), x2: X(C.pts[C.moved][0]), y2: Y(C.pts[C.moved][1]), stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "3 3" }, svg);
+    }
+
+    // points
+    C.rows.forEach(function (r) {
+      var cx = X(r.x), cy = Y(r.y);
+      if (!hide && r.sv && f !== 1) el("circle", { cx: cx, cy: cy, r: 12.5, fill: "none", stroke: "var(--s4)", "stroke-width": 1.8 }, svg);
+      drawPoint(svg, cx, cy, r.c, 7, r.moved);
+      txt(svg, cx + 11, cy - 9, r.name + (r.moved ? " (moved)" : ""), { fill: "var(--fg)", "font-size": 11, "font-weight": 600 });
+    });
+
+    // new point
+    if (!hide && (f === 0 || f === 5)) {
+      var qx = X(C.q[0]), qy = Y(C.q[1]);
+      el("polygon", { points: star(qx, qy, 12), fill: "var(--guess)", stroke: "var(--card)", "stroke-width": 1.6 }, svg);
+      txt(svg, qx, qy - 17, "★ (" + fmt(C.q[0], 2) + ", " + fmt(C.q[1], 2) + ") → " + cname(P, C.pred), { fill: "var(--fg)", "font-weight": 700, "font-size": 12, "text-anchor": "middle" });
+    }
+  }
+
+  function renderLegend(C) {
+    var P = C.P;
+    $("legend").innerHTML =
+      '<span><i style="background:var(--s1)"></i>' + esc(P.A) + '</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--s3);border-radius:2px"></i>' + esc(P.B) + '</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--s4);border-radius:50%"></i>support vector</span>' +
+      '<span><i class="ln" style="background:var(--fg)"></i>boundary w·x + b = 0</span>' +
+      '<span><i class="ln" style="background:var(--s2)"></i>gutters ±1</span>' +
+      '<span><i style="background:var(--guess)"></i>new point ★</span>';
+  }
+
+  // ---------- steps ----------
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+  function renderSteps(C) {
+    var P = C.P, w = C.w, b = C.b, h;
+    var nPos = C.rows.filter(function (r) { return r.c === 1; }).length;
+
+    h = head(1, "Plot the two classes", "yᵢ ∈ {−1, +1}");
+    h += '<div class="bd"><table><thead><tr><th>point</th><th>x₁</th><th>x₂</th><th>class y</th></tr></thead><tbody>';
+    C.rows.forEach(function (r) {
+      h += '<tr' + (r.moved ? ' class="hl"' : '') + '><td>' + r.name + (r.moved ? " (moved)" : "") + '</td><td class="mono">' + fmt(r.x, 2) + '</td><td class="mono">' + fmt(r.y, 2) + '</td><td class="' + (r.c === 1 ? "p" : "n") + '">' + (r.c === 1 ? "+1" : "−1") + ' ' + esc(cname(P, r.c)) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">' + nPos + ' points of ' + esc(P.A) + ' and ' + (C.n - nPos) + ' of ' + esc(P.B) + '. The classes are coded +1 and −1, so that one inequality, yᵢ(w·xᵢ + b) ≥ 1, covers both sides.</div></div>';
+    $("st1").innerHTML = h;
+
+    h = head(2, "Find the support vectors and the normal w", "w ⊥ boundary");
+    h += '<div class="bd"><div class="note" style="margin-top:0">' + esc(P.why) + '</div>';
+    h += '<div class="big" style="margin-top:6px">normal direction: <span class="v mono">w = (' + fmt(w[0]) + ', ' + fmt(w[1]) + ')</span></div>';
+    h += '<div class="note">Many lines separate the classes (grey dashed). The SVM keeps the one whose normal points straight across the gap, and whose distance to the nearest points of both classes is the same. Those nearest points become the support vectors.</div></div>';
+    $("st2").innerHTML = h;
+
+    h = head(3, "Place the boundary and the gutters", "w·x + b = 0, ±1");
+    h += '<div class="bd"><div class="note" style="margin-top:0">Scale w and b so that the support vectors satisfy yᵢ(w·xᵢ + b) = 1. Then:</div>';
+    h += '<div class="big mono">boundary: ' + expr(w, b) + ' = 0</div>';
+    h += '<div class="big mono">gutters: ' + expr(w, b) + ' = +1 &nbsp;and&nbsp; −1</div>';
+    h += '<table><thead><tr><th>point</th><th>y</th><th>w·x + b</th><th>y(w·x + b)</th><th>support vector?</th></tr></thead><tbody>';
+    C.rows.forEach(function (r) {
+      h += '<tr' + (r.sv ? ' class="hl"' : '') + '><td>' + r.name + '</td><td>' + (r.c === 1 ? "+1" : "−1") + '</td><td class="mono">' + fmt(r.f) + '</td><td class="mono">' + fmt(r.yf) + '</td><td>' + (r.sv ? "yes, = 1" : "no, &gt; 1") + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">Support vectors (highlighted, circled on the chart) sit exactly on a gutter. Every other point is further away, with y(w·x + b) &gt; 1.</div></div>';
+    $("st3").innerHTML = h;
+
+    h = head(4, "Measure the margin", "2 / ‖w‖");
+    h += '<div class="bd"><div class="big mono">‖w‖ = √(' + fmt(w[0]) + '² + ' + fmt(w[1]) + '²) = <b>' + fmt(C.nw) + '</b></div>';
+    h += '<div class="big">margin width = 2 / ‖w‖ = 2 / ' + fmt(C.nw) + ' = <span class="v mono">' + fmt(C.margin) + '</span></div>';
+    h += '<div class="note">The margin is the full width of the street, from one gutter to the other. Each gutter is 1/‖w‖ away from the boundary, so the street is 2/‖w‖ wide. A smaller ‖w‖ means a wider street.</div></div>';
+    $("st4").innerHTML = h;
+
+    var movedTxt;
+    if (S.mv === "non") {
+      var same = Math.abs(C.base.w[0] - w[0]) < 1e-3 && Math.abs(C.base.w[1] - w[1]) < 1e-3 && Math.abs(C.base.b - b) < 1e-3;
+      movedTxt = same
+        ? "A non-support vector was moved, but it stayed outside the street. The support vectors did not change, so <b>the boundary, the gutters and the margin stay exactly the same</b>. The dashed circle marks where the point was."
+        : "A non-support vector was moved far enough to reach the street, so it has become a support vector and the boundary changed.";
+    } else if (S.mv === "sv") {
+      movedTxt = "A support vector was moved. Because the boundary rests on the support vectors, <b>the boundary moves with it</b>: now w = (" + fmt(w[0]) + ", " + fmt(w[1]) + "), b = " + fmt(b) + ", margin " + fmt(C.margin) + " (originally w = (" + fmt(C.base.w[0]) + ", " + fmt(C.base.w[1]) + "), b = " + fmt(C.base.b) + ", margin " + fmt(2 / Math.hypot(C.base.w[0], C.base.w[1])) + ").";
+    } else {
+      movedTxt = "Use <b>Move a point</b> above to see the difference: moving a non-support vector leaves the boundary where it is, while moving a support vector moves it.";
+    }
+    h = head(5, "Classify a new point, and see what moves the boundary", "sign(w·x + b)");
+    h += '<div class="bd"><div class="big mono">★ (' + fmt(C.q[0], 2) + ', ' + fmt(C.q[1], 2) + '): w·x + b = ' + fmt(C.fq) + '</div>';
+    h += '<div class="big">sign(' + fmt(C.fq) + ') = <span class="v">' + (C.pred === 1 ? "+1" : "−1") + '</span> → <span class="badge">' + esc(cname(P, C.pred)) + '</span></div>';
+    h += '<div class="note">' + movedTxt + '</div></div>';
+    $("st5").innerHTML = h;
+  }
+
+  function challengeAnswer() {
+    var P = PRESETS[S.p];
+    var sol = solveLinear(P.pts);
+    var f = sol.w[0] * P.q[0] + sol.w[1] * P.q[1] + sol.b;
+    return { f: f, pred: f >= 0 ? 1 : -1, margin: 2 / Math.hypot(sol.w[0], sol.w[1]) };
+  }
+
+  function renderTurn() {
+    var P = PRESETS[S.p], box = $("turnBox");
+    if (!P.challenge) { box.innerHTML = ""; return; }
+    var h = '<div class="turn"><span class="t">Your turn</span><span>For the plant at (' + P.q[0] + ', ' + P.q[1] + '), what is the sign of w·x + b, and which class does the SVM predict?</span>' +
+      '<span class="guess"><button class="btn alt" data-g="1" type="button">+1 · ' + esc(P.A) + '</button><button class="btn alt" data-g="-1" type="button">−1 · ' + esc(P.B) + '</button>' +
+      '<button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll("[data-g]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var g = parseInt(btn.getAttribute("data-g"), 10), fb = $("gFb"), ans = challengeAnswer();
+        if (g === ans.pred) { fb.className = "fb ok"; fb.textContent = "Correct: w·x + b = " + fmt(ans.f) + ", so the sign is " + (ans.pred === 1 ? "+1" : "−1") + ". Reveal the steps to check the margin, " + fmt(ans.margin) + "."; }
+        else { fb.className = "fb no"; fb.textContent = "Not yet. Work out w and b from the support vectors, then compute w·x + b at (" + P.q[0] + ", " + P.q[1] + ")."; }
+      });
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    var P = C.P;
+    $("dataLine").innerHTML = '<span><b>' + esc(P.sub) + '</b></span><span>points: <b class="mono">' + C.n + '</b></span>' +
+      '<span>support vectors: <b class="mono">' + C.svs.length + '</b></span><span>margin 2/‖w‖: <b class="mono">' + fmt(C.margin) + '</b></span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (P, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + P.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(P.name) + '<small>' + P.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function renderControls() {
+    Array.prototype.forEach.call($("mvSeg").querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-mv") === S.mv);
+    });
+  }
+
+  function selectPreset(k) {
+    var P = PRESETS[k];
+    S.p = k; S.focus = 0; S.mv = "orig"; S.revealed = !P.challenge;
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderControls(); renderData(C); renderTurn();
+    drawChart(C); renderLegend(C); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hide = PRESETS[S.p].challenge && !S.revealed;
+    ["st1", "st2", "st3", "st4", "st5", "chart", "legend", "dataLine"].forEach(function (id) { $(id).style.visibility = hide ? "hidden" : "visible"; });
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function () { S.focus = S.focus === k ? 0 : k; render(); });
+    })(s);
+  }
+  Array.prototype.forEach.call($("mvSeg").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () { S.mv = b.getAttribute("data-mv"); S.focus = 5; render(); });
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  if (qs.get("reveal") === "0") { S.revealed = false; render(); }
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc, presets: PRESETS };
+})();
+</script>
+</body>
+</html>
