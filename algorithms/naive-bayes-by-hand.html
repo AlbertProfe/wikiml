@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Naïve Bayes by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Naïve Bayes by hand in five steps on 8 short spam and ham messages: class priors, word counts, Laplace-smoothed likelihoods, log-probability scores for a new message, and the normalised posterior, with five small examples and a live chart.">
+<style>
+
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.msgs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.msgs .m{border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:.86rem;background:var(--surface)}
+.msgs .m b{display:block;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+.msgs .m.spam b{color:var(--neg)}.msgs .m.ham b{color:var(--pt)}
+.msgs .m span{display:block;line-height:1.35}
+.w{border-radius:4px;padding:0 3px}
+.w.in{background:var(--s3b);outline:1px solid var(--s3);font-weight:700}
+th.l,td.l{text-align:left}
+.bars{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.bar{display:grid;grid-template-columns:64px 1fr 64px;gap:8px;align-items:center;font-size:.88rem}
+.bar .tr{height:16px;border-radius:4px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.bar .fl{height:100%}
+.words{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
+.wb{border:2px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:3px 11px;font:inherit;font-size:.86rem;cursor:pointer}
+.wb.on{border-color:var(--s5);background:var(--s5b);font-weight:700}
+td.sp{color:var(--neg)}td.hm{color:var(--pt)}
+@media (max-width:560px){.msgs{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Naïve Bayes by hand</h1>
+    <span class="sub">five steps: <span class="mono">P(y | x) ∝ P(y) · Π P(w | y)</span>, with Laplace smoothing <span class="mono">α = 1</span></span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>From scores to probabilities <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it</span></h2>
+        <svg id="chart" viewBox="0 0 640 400" role="img" aria-label="Bar chart of the prior, the unnormalised posterior and the normalised posterior for spam and ham"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="card">
+        <h2>The 8 training messages</h2>
+        <div class="msgs" id="corpus"></div>
+        <div class="note">Highlighted words are the ones in the new message. A word counts once per message (Bernoulli Naïve Bayes).</div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  var CORPUS = [
+    ["spam", "win free prize"],
+    ["spam", "free offer prize now"],
+    ["spam", "win cash now"],
+    ["spam", "claim free prize"],
+    ["ham", "lunch meeting tomorrow"],
+    ["ham", "lunch tomorrow"],
+    ["ham", "meeting notes"],
+    ["ham", "project meeting lunch"]
+  ];
+  var VOCAB = [];
+  CORPUS.forEach(function (d) { d[1].split(" ").forEach(function (w) { if (VOCAB.indexOf(w) < 0) VOCAB.push(w); }); });
+  VOCAB.sort();
+  var ALPHA = 1;
+
+  var PRESETS = [
+    { id: "main", name: "8 messages", tag: "★", color: "--s1", msg: "free prize lunch" },
+    { id: "promo", name: "Win cash prize", tag: "1", color: "--s2", msg: "win cash prize" },
+    { id: "lunch", name: "Meeting lunch", tag: "2", color: "--s3", msg: "meeting lunch tomorrow" },
+    { id: "offer", name: "Offer now", tag: "3", color: "--s4", msg: "offer now" },
+    { id: "mixed", name: "Prize tomorrow", tag: "4", color: "--s5", msg: "prize tomorrow" },
+    { id: "claim", name: "Claim free lunch", tag: "5", color: "--s3", challenge: true, msg: "claim free lunch" }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, words: null, revealed: true, gp: "", fb: null };
+
+  function r3(v) { var x = Math.round(v * 1000) / 1000; if (x === 0) x = 0; return String(x); }
+  function r4(v) { var x = Math.round(v * 10000) / 10000; if (x === 0) x = 0; return String(x); }
+  function fmt(v, d) { var s = d === 4 ? r4(v) : r3(v); return s.replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function pct(v) { return (Math.round(v * 1000) / 10).toFixed(1) + "%"; }
+
+  function counts(c) {
+    var docs = CORPUS.filter(function (d) { return d[0] === c; });
+    var cnt = {};
+    VOCAB.forEach(function (w) { cnt[w] = 0; });
+    docs.forEach(function (d) {
+      var seen = {};
+      d[1].split(" ").forEach(function (w) { if (!seen[w]) { cnt[w]++; seen[w] = true; } });
+    });
+    return { n: docs.length, cnt: cnt, den: docs.length + ALPHA * VOCAB.length };
+  }
+
+  function calc() {
+    var P = PRESETS[S.p];
+    var words = S.words || P.msg.split(" ");
+    var M = { spam: counts("spam"), ham: counts("ham") };
+    var N = CORPUS.length;
+    var out = { P: P, words: words, M: M, N: N, cls: {} };
+    ["spam", "ham"].forEach(function (c) {
+      var prior = M[c].n / N;
+      var score = Math.log(prior), prod = prior, rows = [];
+      words.forEach(function (w) {
+        var p = (M[c].cnt[w] + ALPHA) / M[c].den;
+        rows.push({ w: w, k: M[c].cnt[w], p: p, lp: Math.log(p) });
+        score += Math.log(p); prod *= p;
+      });
+      out.cls[c] = { prior: prior, score: score, prod: prod, rows: rows };
+    });
+    var m = Math.max(out.cls.spam.score, out.cls.ham.score);
+    var es = Math.exp(out.cls.spam.score - m), eh = Math.exp(out.cls.ham.score - m);
+    out.post = { spam: es / (es + eh), ham: eh / (es + eh) };
+    return out;
+  }
+
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y }; for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var fg = cssVar("--fg"), muted = cssVar("--muted"), line = cssVar("--line"), grid = cssVar("--grid");
+    var spamC = cssVar("--neg"), hamC = cssVar("--pt"), acc = cssVar("--s5");
+    var groups = [
+      { t: "1 · prior P(y)", v: [C.cls.spam.prior, C.cls.ham.prior], step: 1, lab: function (v) { return fmt(v, 2 + 0); } },
+      { t: "3 · prior × likelihood", v: [C.cls.spam.prod, C.cls.ham.prod], step: 4, lab: function (v) { return v.toExponential(2).replace("e-", "e−"); } },
+      { t: "5 · posterior P(y | x)", v: [C.post.spam, C.post.ham], step: 5, lab: function (v) { return fmt(v); } }
+    ];
+    var W = 640, H = 400, top = 46, bot = 330, gw = W / 3;
+    groups.forEach(function (g, gi) {
+      var x0 = gi * gw, dim = S.focus && S.focus !== g.step && !(S.focus === 3 && g.step === 4) ? 0.3 : 1;
+      var grp = el("g", { opacity: dim }, svg);
+      txt(grp, x0 + gw / 2, 26, g.t, { "text-anchor": "middle", fill: fg, "font-size": 15, "font-weight": 700 });
+      el("line", { x1: x0 + 24, x2: x0 + gw - 24, y1: bot, y2: bot, stroke: line, "stroke-width": 1.2 }, grp);
+      var maxv = Math.max(g.v[0], g.v[1], 1e-12);
+      [0, 1].forEach(function (ci) {
+        var bw = 58, cx = x0 + gw / 2 + (ci === 0 ? -46 : 46);
+        var h = (g.v[ci] / maxv) * (bot - top - 30) * 0.92;
+        el("rect", { x: cx - bw / 2, y: bot - h, width: bw, height: Math.max(h, 1), rx: 4, fill: ci === 0 ? spamC : hamC }, grp);
+        txt(grp, cx, bot - h - 8, g.lab(g.v[ci]), { "text-anchor": "middle", fill: fg, "font-size": 14, "font-weight": 700 });
+        txt(grp, cx, bot + 22, ci === 0 ? "spam" : "ham", { "text-anchor": "middle", fill: ci === 0 ? spamC : hamC, "font-size": 14, "font-weight": 700 });
+      });
+      if (gi > 0) el("line", { x1: x0, x2: x0, y1: 14, y2: bot + 30, stroke: grid, "stroke-width": 1 }, svg);
+    });
+    var win = C.post.spam >= C.post.ham ? "spam" : "ham";
+    var msg = "“" + C.words.join(" ") + "”  →  " + (Math.abs(C.post.spam - 0.5) < 1e-9 ? "tie, P(spam | x) = 0.5" : win + ", P(" + win + " | x) = " + fmt(C.post[win]));
+    txt(svg, W / 2, 378, msg, { "text-anchor": "middle", fill: acc, "font-size": 16, "font-weight": 800 });
+  }
+
+  function renderLegend() {
+    $("legend").innerHTML = '<span><i style="background:var(--neg)"></i>spam</span><span><i style="background:var(--pt)"></i>ham</span>' +
+      '<span>Each panel is scaled to its own tallest bar, so compare spam with ham inside a panel.</span>';
+  }
+
+  function renderCorpus(C) {
+    var h = "";
+    ["spam", "ham"].forEach(function (c) {
+      h += '<div class="m ' + c + '"><b>' + c + '</b>';
+      CORPUS.filter(function (d) { return d[0] === c; }).forEach(function (d) {
+        h += "<span>" + d[1].split(" ").map(function (w) {
+          return '<span class="w' + (C.words.indexOf(w) >= 0 ? " in" : "") + '">' + esc(w) + "</span>";
+        }).join(" ") + "</span>";
+      });
+      h += "</div>";
+    });
+    $("corpus").innerHTML = h;
+  }
+
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+
+  function renderSteps(C) {
+    var M = C.M, h;
+    // step 1
+    h = head(1, "Count the classes: the priors", "P(y) = n<sub>y</sub> / n");
+    h += '<div class="bd"><div class="avgs">' +
+      '<span class="chip" style="--c:var(--neg);--cb:var(--s4b)">spam: <b>' + M.spam.n + '</b> of ' + C.N + ' → P(spam) = <b>' + fmt(C.cls.spam.prior, 2) + '</b></span>' +
+      '<span class="chip" style="--c:var(--pt);--cb:var(--s1b)">ham: <b>' + M.ham.n + '</b> of ' + C.N + ' → P(ham) = <b>' + fmt(C.cls.ham.prior, 2) + '</b></span></div>' +
+      '<div class="note">The prior is what we believe before reading the message: here, half the training messages are spam.</div></div>';
+    $("st1").innerHTML = h;
+
+    // step 2
+    h = head(2, "Count words and smooth", "P(w | y) = (k + α) / (n<sub>y</sub> + α·V)");
+    h += '<div class="bd"><table><thead><tr><th class="l">word</th><th>in spam</th><th>P(w | spam)</th><th>in ham</th><th>P(w | ham)</th></tr></thead><tbody>';
+    VOCAB.forEach(function (w) {
+      var inMsg = C.words.indexOf(w) >= 0;
+      h += '<tr class="' + (inMsg ? "hl" : "") + '"><td class="l">' + esc(w) + '</td><td>' + M.spam.cnt[w] + '</td><td class="sp mono">' + fmt((M.spam.cnt[w] + ALPHA) / M.spam.den, 4) +
+        '</td><td>' + M.ham.cnt[w] + '</td><td class="hm mono">' + fmt((M.ham.cnt[w] + ALPHA) / M.ham.den, 4) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">V = ' + VOCAB.length + ' words, α = 1, so the denominator is ' + M.spam.n + ' + 1 × ' + VOCAB.length + ' = <b>' + M.spam.den + '</b> for spam and <b>' + M.ham.den +
+      '</b> for ham. Words never seen in a class, such as “lunch” in spam, still get a small probability instead of 0. Highlighted rows are the words of the new message.</div></div>';
+    $("st2").innerHTML = h;
+
+    // step 3
+    h = head(3, "Look up the words of the new message", "P(w | y), one factor per word");
+    h += '<div class="words" id="wordBtns"></div>';
+    h += '<div class="bd"><table><thead><tr><th class="l">word</th><th>P(w | spam)</th><th>P(w | ham)</th><th>points to</th></tr></thead><tbody>';
+    C.words.forEach(function (w, i) {
+      var ps = C.cls.spam.rows[i].p, ph = C.cls.ham.rows[i].p;
+      h += '<tr><td class="l">' + esc(w) + '</td><td class="sp mono">' + fmt(ps, 4) + '</td><td class="hm mono">' + fmt(ph, 4) + '</td><td>' + (ps > ph ? "spam" : ps < ph ? "ham" : "neither") + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">Click a word above to add or remove it from the message. Words outside the vocabulary of ' + VOCAB.length + ' training words would be ignored.</div></div>';
+    $("st3").innerHTML = h;
+    var wb = "";
+    VOCAB.forEach(function (w) {
+      wb += '<button type="button" class="wb' + (C.words.indexOf(w) >= 0 ? " on" : "") + '" data-w="' + esc(w) + '">' + esc(w) + "</button>";
+    });
+    $("wordBtns").innerHTML = wb;
+    Array.prototype.forEach.call($("wordBtns").querySelectorAll(".wb"), function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var w = b.getAttribute("data-w");
+        var cur = (S.words || PRESETS[S.p].msg.split(" ")).slice();
+        var i = cur.indexOf(w);
+        if (i >= 0) cur.splice(i, 1); else cur.push(w);
+        if (!cur.length) return;
+        S.words = cur; render();
+      });
+    });
+
+    // step 4
+    h = head(4, "Add the log-probabilities", "score(y) = log P(y) + Σ log P(w | y)");
+    h += '<div class="bd"><table><thead><tr><th class="l">term</th><th>spam</th><th>ham</th></tr></thead><tbody>';
+    h += '<tr><td class="l">log P(y)</td><td class="sp mono">' + fmt(Math.log(C.cls.spam.prior), 4) + '</td><td class="hm mono">' + fmt(Math.log(C.cls.ham.prior), 4) + '</td></tr>';
+    C.words.forEach(function (w, i) {
+      h += '<tr><td class="l">log P(' + esc(w) + ' | y)</td><td class="sp mono">' + fmt(C.cls.spam.rows[i].lp, 4) + '</td><td class="hm mono">' + fmt(C.cls.ham.rows[i].lp, 4) + '</td></tr>';
+    });
+    h += '<tr class="sum"><td class="l">score</td><td class="sp mono">' + fmt(C.cls.spam.score, 4) + '</td><td class="hm mono">' + fmt(C.cls.ham.score, 4) + '</td></tr>';
+    h += '<tr><td class="l">e<sup>score</sup> (product)</td><td class="sp mono">' + C.cls.spam.prod.toExponential(3).replace("e-", "e−") + '</td><td class="hm mono">' + C.cls.ham.prod.toExponential(3).replace("e-", "e−") + '</td></tr>';
+    h += '</tbody></table><div class="note">Adding logs gives the same ranking as multiplying probabilities, and never underflows. The larger score wins: here <b>' +
+      (C.cls.spam.score > C.cls.ham.score ? "spam" : C.cls.spam.score < C.cls.ham.score ? "ham" : "a tie") + '</b>.</div></div>';
+    $("st4").innerHTML = h;
+
+    // step 5
+    var tot = C.cls.spam.prod + C.cls.ham.prod;
+    h = head(5, "Normalise to a posterior", "P(y | x) = prior × likelihood / P(x)");
+    h += '<div class="bd"><div class="big mono">P(spam | x) = ' + C.cls.spam.prod.toExponential(3).replace("e-", "e−") + ' / (' + C.cls.spam.prod.toExponential(3).replace("e-", "e−") + ' + ' +
+      C.cls.ham.prod.toExponential(3).replace("e-", "e−") + ') = <span class="v">' + fmt(C.post.spam, 4) + '</span></div>' +
+      '<div class="bars"><div class="bar"><span>spam</span><div class="tr"><div class="fl" style="width:' + (C.post.spam * 100) + '%;background:var(--neg)"></div></div><span class="mono">' + pct(C.post.spam) + '</span></div>' +
+      '<div class="bar"><span>ham</span><div class="tr"><div class="fl" style="width:' + (C.post.ham * 100) + '%;background:var(--pt)"></div></div><span class="mono">' + pct(C.post.ham) + '</span></div></div>' +
+      '<div style="margin-top:8px"><span class="badge" style="--c:' + (C.post.spam > C.post.ham ? "var(--neg)" : C.post.spam < C.post.ham ? "var(--pt)" : "var(--s3)") + ';--cb:var(--surface)">predicted: ' +
+      (C.post.spam > C.post.ham ? "spam" : C.post.spam < C.post.ham ? "ham" : "tie") + '</span></div>' +
+      '<div class="note">Dividing by the total turns the two unnormalised scores into probabilities that add up to 1. Total = ' + tot.toExponential(3).replace("e-", "e−") + '.</div></div>';
+    $("st5").innerHTML = h;
+  }
+
+  function renderTurn(C) {
+    var P = C.P, box = $("turnBox");
+    if (!P.challenge) { box.innerHTML = ""; return; }
+    var h = '<div class="turn"><span class="t">Your turn</span><span>For the message “' + esc(P.msg) + '”, what is P(spam | x)?</span>' +
+      '<span class="guess"><label>P(spam | x) = <input type="number" id="gP" step="0.01" min="0" max="1" value="' + esc(S.gp) + '"></label>' +
+      '<button class="btn" id="gCheck" type="button">Check</button><button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    box.innerHTML = h;
+    $("gP").addEventListener("input", function (e) { S.gp = e.target.value; });
+    $("gCheck").addEventListener("click", function () {
+      var v = parseFloat($("gP").value), fb = $("gFb");
+      var saved = S.words; S.words = P.msg.split(" ");
+      var truth = calc().post.spam; S.words = saved;
+      if (isNaN(v)) { fb.className = "fb mid"; fb.textContent = "Type a probability first."; return; }
+      if (Math.abs(v - truth) <= 0.02) { fb.className = "fb ok"; fb.textContent = "Correct: P(spam | x) ≈ " + fmt(truth) + "."; }
+      else { fb.className = "fb no"; fb.textContent = "Not yet. Look up the three words in step 2, add the logs with the prior, then normalise."; }
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    $("dataLine").innerHTML = '<span>New message: <b class="mono">“' + esc(C.words.join(" ")) + '”</b></span><span>Training: <b>' + C.M.spam.n + '</b> spam, <b>' + C.M.ham.n + '</b> ham</span><span>Vocabulary: <b>' + VOCAB.length + '</b> words</span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (P, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + P.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(P.name) + '<small>' + P.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function selectPreset(k) {
+    S.p = k; S.words = null; S.focus = 0; S.fb = null; S.revealed = !PRESETS[k].challenge; S.gp = "";
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderData(C); renderTurn(C); renderCorpus(C);
+    drawChart(C); renderLegend(); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hidden = PRESETS[S.p].challenge && !S.revealed;
+    for (var r = 1; r <= 5; r++) $("st" + r).style.opacity = hidden ? 0.12 : 1;
+    $("chart").style.opacity = hidden ? 0.12 : 1;
+    $("corpus").style.opacity = hidden ? 0.35 : 1;
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function () { S.focus = S.focus === k ? 0 : k; render(); });
+    })(s);
+  }
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  if (qs.get("reveal") === "0") { S.revealed = false; render(); }
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc };
+})();
+</script>
+</body>
+</html>

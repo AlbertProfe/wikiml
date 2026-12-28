@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Naïve Bayes playground · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive Naïve Bayes playground: toggle words in a message or drag points of two classes in a 2D Gaussian mode, change the Laplace smoothing alpha and the class prior, and watch per-word log-odds and the posterior probabilities update live.">
+<style>
+
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.modes{display:flex;gap:8px;flex-wrap:wrap}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px 18px}
+.ctl label{display:flex;flex-direction:column;gap:3px;font-size:.86rem;color:var(--muted)}
+.ctl label b{color:var(--fg)}
+.words{display:flex;flex-wrap:wrap;gap:6px}
+.wb{border:2px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:4px 12px;font:inherit;font-size:.88rem;cursor:pointer}
+.wb.on{border-color:var(--s3);background:var(--s3b);font-weight:700}
+.bars{display:flex;flex-direction:column;gap:8px}
+.bar{display:grid;grid-template-columns:58px 1fr 62px;gap:8px;align-items:center;font-size:.9rem}
+.bar .tr{height:20px;border-radius:5px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.bar .fl{height:100%;transition:width .15s}
+.contrib{display:grid;grid-template-columns:84px 1fr 70px;gap:6px;align-items:center;font-size:.84rem;margin:3px 0}
+.contrib .tr{position:relative;height:14px;background:var(--surface);border:1px solid var(--line);border-radius:4px}
+.contrib .mid{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--axis)}
+.contrib .fl{position:absolute;top:1px;bottom:1px;border-radius:3px}
+.rowbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+svg.drag{touch-action:none;cursor:crosshair}
+td.sp{color:var(--neg)}td.hm{color:var(--pt)}
+th.l,td.l{text-align:left}
+.verdict{font-size:1.15rem;font-weight:800}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Naïve Bayes playground</h1>
+    <span class="sub">toggle words, change <span class="mono">α</span> and the prior, and watch <span class="mono">P(spam | x)</span> move</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="modes" role="tablist" aria-label="Mode">
+    <button class="pp on" id="modeWords" type="button" style="--c:var(--s1)">Words: spam or ham</button>
+    <button class="pp" id="modeGauss" type="button" style="--c:var(--s2)">2D Gaussian</button>
+  </div>
+
+  <div id="wordsMode">
+    <div class="grid">
+      <div class="col">
+        <div class="card">
+          <h2>Build a message <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click words to add or remove them</span></h2>
+          <div class="words" id="wordBtns"></div>
+          <div class="data" id="msgLine" style="margin-top:8px"></div>
+        </div>
+        <div class="card">
+          <h2>Settings</h2>
+          <div class="ctl">
+            <label>Laplace smoothing α = <b class="mono" id="alphaVal">1</b>
+              <input type="range" id="alpha" min="0" max="5" step="0.1" value="1"></label>
+            <label>Prior P(spam) = <b class="mono" id="priorVal">0.50</b>
+              <input type="range" id="prior" min="0.05" max="0.95" step="0.01" value="0.5"></label>
+          </div>
+          <div class="rowbtns" style="margin-top:8px">
+            <button class="ghost" id="resetWords" type="button">Reset message</button>
+            <button class="ghost" id="resetSet" type="button">Reset α and prior</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Posterior</h2>
+          <div class="bars" id="postBars"></div>
+          <div class="verdict" id="verdict" style="margin-top:8px"></div>
+          <div class="note" id="scoreNote"></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h2>Per-word evidence: log P(w | spam) − log P(w | ham)</h2>
+          <div id="contribs"></div>
+          <div class="legend"><span><i class="ln" style="background:var(--neg)"></i>pushes towards spam</span><span><i class="ln" style="background:var(--pt)"></i>pushes towards ham</span></div>
+        </div>
+        <div class="card">
+          <h2>Word likelihoods with the current α</h2>
+          <div style="overflow:visible">
+          <table id="likTable"></table>
+          </div>
+          <div class="note">Bernoulli Naïve Bayes on the 8 training messages of the by-hand diagram: a word counts once per message. At α = 0 a word never seen in a class has probability 0.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="gaussMode" class="hide">
+    <div class="grid">
+      <div class="col">
+        <div class="card">
+          <h2>Two classes in 2D <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">drag a point to move it · click empty space to add a point of the selected class · drag the star to classify it</span></h2>
+          <svg id="gchart" class="drag" viewBox="0 0 640 440" role="img" aria-label="Scatter plot of two Gaussian classes with the Naïve Bayes decision boundary and a query point"></svg>
+          <div class="legend" id="glegend"></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h2>Controls</h2>
+          <div class="rowbtns">
+            <button class="pp on" id="addA" type="button" style="--c:var(--pt)">Add class A</button>
+            <button class="pp" id="addB" type="button" style="--c:var(--neg)">Add class B</button>
+            <button class="ghost" id="greset" type="button">Reset points</button>
+          </div>
+          <div class="ctl" style="margin-top:8px">
+            <label>Prior P(A) = <b class="mono" id="gpriorVal">0.50</b>
+              <input type="range" id="gprior" min="0.05" max="0.95" step="0.01" value="0.5"></label>
+          </div>
+          <label style="display:flex;gap:6px;align-items:center;margin-top:8px;font-size:.88rem"><input type="checkbox" id="showEll" checked> show one-standard-deviation ellipses</label>
+        </div>
+        <div class="card">
+          <h2>Learned Gaussians</h2>
+          <table id="gtable"></table>
+          <div class="note">Each class gets its own mean and variance per feature. Naïve Bayes treats the two features as independent given the class, so each ellipse is aligned with the axes.</div>
+        </div>
+        <div class="card">
+          <h2>The star: posterior</h2>
+          <div class="bars" id="gbars"></div>
+          <div class="verdict" id="gverdict" style="margin-top:8px"></div>
+          <div class="note" id="gnote"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+  var qs = new URLSearchParams(location.search);
+
+  var CORPUS = [
+    ["spam", "win free prize"], ["spam", "free offer prize now"], ["spam", "win cash now"], ["spam", "claim free prize"],
+    ["ham", "lunch meeting tomorrow"], ["ham", "lunch tomorrow"], ["ham", "meeting notes"], ["ham", "project meeting lunch"]
+  ];
+  var VOCAB = [];
+  CORPUS.forEach(function (d) { d[1].split(" ").forEach(function (w) { if (VOCAB.indexOf(w) < 0) VOCAB.push(w); }); });
+  VOCAB.sort();
+  var DEFAULT_MSG = ["free", "prize", "lunch"];
+
+  var S = { mode: "words", words: DEFAULT_MSG.slice(), alpha: 1, prior: 0.5,
+            addClass: "A", gprior: 0.5, ell: true, pts: null, star: [0.2, -0.1], drag: null };
+
+  function fmt(v, d) { var m = Math.pow(10, d == null ? 3 : d); var x = Math.round(v * m) / m; if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function pct(v) { return (Math.round(v * 1000) / 10).toFixed(1) + "%"; }
+  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+  function txt(parent, x, y, s, attrs) { var a = { x: x, y: y }; for (var k in (attrs || {})) a[k] = attrs[k]; var t = el("text", a, parent); t.textContent = s; return t; }
+
+  // ---------------- words mode ----------------
+  function docCounts(c) {
+    var docs = CORPUS.filter(function (d) { return d[0] === c; });
+    var cnt = {}; VOCAB.forEach(function (w) { cnt[w] = 0; });
+    docs.forEach(function (d) { var seen = {}; d[1].split(" ").forEach(function (w) { if (!seen[w]) { cnt[w]++; seen[w] = true; } }); });
+    return { n: docs.length, cnt: cnt };
+  }
+  var DS = docCounts("spam"), DH = docCounts("ham");
+
+  function like(D, w, a) {
+    var den = D.n + a * VOCAB.length;
+    if (den === 0) return 0;
+    return (D.cnt[w] + a) / den;
+  }
+  function safeLog(p) { return p > 0 ? Math.log(p) : -Infinity; }
+
+  function wordCalc() {
+    var a = S.alpha;
+    var ls = Math.log(S.prior), lh = Math.log(1 - S.prior);
+    var contrib = [];
+    S.words.forEach(function (w) {
+      var ps = like(DS, w, a), ph = like(DH, w, a);
+      ls += safeLog(ps); lh += safeLog(ph);
+      contrib.push({ w: w, ps: ps, ph: ph, d: safeLog(ps) - safeLog(ph) });
+    });
+    var post;
+    if (ls === -Infinity && lh === -Infinity) post = null;
+    else if (ls === -Infinity) post = 0;
+    else if (lh === -Infinity) post = 1;
+    else { var m = Math.max(ls, lh); var es = Math.exp(ls - m), eh = Math.exp(lh - m); post = es / (es + eh); }
+    return { ls: ls, lh: lh, post: post, contrib: contrib };
+  }
+
+  function renderWords() {
+    var h = "";
+    VOCAB.forEach(function (w) { h += '<button type="button" class="wb' + (S.words.indexOf(w) >= 0 ? " on" : "") + '" data-w="' + w + '">' + w + "</button>"; });
+    $("wordBtns").innerHTML = h;
+    Array.prototype.forEach.call($("wordBtns").querySelectorAll(".wb"), function (b) {
+      b.addEventListener("click", function () {
+        var w = b.getAttribute("data-w"), i = S.words.indexOf(w);
+        if (i >= 0) S.words.splice(i, 1); else S.words.push(w);
+        render();
+      });
+    });
+    $("msgLine").innerHTML = S.words.length ? '<span>Message: <b class="mono">“' + esc(S.words.join(" ")) + '”</b></span>' : "<span>Message: <b>empty</b> (only the prior counts)</span>";
+    $("alphaVal").textContent = fmt(S.alpha, 1);
+    $("priorVal").textContent = S.prior.toFixed(2);
+
+    var C = wordCalc();
+    var ps = C.post;
+    if (ps === null) {
+      $("postBars").innerHTML = '<div class="note">Both classes give probability 0 to this message (a word never seen in either... unlikely here), so the posterior is undefined.</div>';
+    } else {
+      $("postBars").innerHTML =
+        '<div class="bar"><span>spam</span><div class="tr"><div class="fl" style="width:' + ps * 100 + '%;background:var(--neg)"></div></div><span class="mono">' + pct(ps) + "</span></div>" +
+        '<div class="bar"><span>ham</span><div class="tr"><div class="fl" style="width:' + (1 - ps) * 100 + '%;background:var(--pt)"></div></div><span class="mono">' + pct(1 - ps) + "</span></div>";
+    }
+    var v = $("verdict");
+    if (ps === null) { v.textContent = ""; }
+    else if (Math.abs(ps - 0.5) < 1e-9) { v.textContent = "Tie: P(spam | x) = 50%"; v.style.color = "var(--s3)"; }
+    else if (ps > 0.5) { v.textContent = "Predicted: spam"; v.style.color = "var(--neg)"; }
+    else { v.textContent = "Predicted: ham"; v.style.color = "var(--pt)"; }
+    var f = function (x) { return x === -Infinity ? "−∞" : fmt(x, 3); };
+    $("scoreNote").textContent = "log-scores: spam " + f(C.ls) + ", ham " + f(C.lh) + ". With α = 0, one word never seen in a class sends that class's score to −∞.";
+
+    // contributions
+    var mx = 0.5;
+    C.contrib.forEach(function (c) { if (isFinite(c.d)) mx = Math.max(mx, Math.abs(c.d)); });
+    var priorD = Math.log(S.prior) - Math.log(1 - S.prior);
+    mx = Math.max(mx, Math.abs(priorD));
+    var ch = "";
+    function row(name, d) {
+      var wpc = isFinite(d) ? Math.abs(d) / mx * 50 : 50;
+      var left = d >= 0 ? 50 : 50 - wpc;
+      var col = d >= 0 ? "var(--neg)" : "var(--pt)";
+      var lab = d === Infinity ? "+∞" : d === -Infinity ? "−∞" : (d > 0 ? "+" : "") + fmt(d, 2);
+      return '<div class="contrib"><span>' + esc(name) + '</span><div class="tr"><div class="mid"></div><div class="fl" style="left:' + left + "%;width:" + wpc + "%;background:" + col + '"></div></div><span class="mono" style="text-align:right">' + lab + "</span></div>";
+    }
+    ch += row("prior", priorD);
+    C.contrib.forEach(function (c) { ch += row(c.w, c.d); });
+    if (!C.contrib.length) ch += '<div class="note">Add words to see how much each one pushes the decision.</div>';
+    $("contribs").innerHTML = ch;
+
+    var t = '<thead><tr><th class="l">word</th><th>spam docs</th><th>P(w | spam)</th><th>ham docs</th><th>P(w | ham)</th></tr></thead><tbody>';
+    VOCAB.forEach(function (w) {
+      var on = S.words.indexOf(w) >= 0;
+      t += '<tr class="' + (on ? "hl" : "") + '"><td class="l">' + w + "</td><td>" + DS.cnt[w] + '</td><td class="sp mono">' + fmt(like(DS, w, S.alpha), 4) + "</td><td>" + DH.cnt[w] + '</td><td class="hm mono">' + fmt(like(DH, w, S.alpha), 4) + "</td></tr>";
+    });
+    $("likTable").innerHTML = t + "</tbody>";
+  }
+
+  $("alpha").addEventListener("input", function (e) { S.alpha = parseFloat(e.target.value); render(); });
+  $("prior").addEventListener("input", function (e) { S.prior = parseFloat(e.target.value); render(); });
+  $("resetWords").addEventListener("click", function () { S.words = DEFAULT_MSG.slice(); render(); });
+  $("resetSet").addEventListener("click", function () { S.alpha = 1; S.prior = 0.5; $("alpha").value = 1; $("prior").value = 0.5; render(); });
+
+  // ---------------- gaussian mode ----------------
+  function defaultPts() {
+    var seed = 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    function gauss() { var u = 1 - rnd(), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+    var pts = [];
+    for (var i = 0; i < 22; i++) pts.push({ c: "A", x: -1.2 + gauss() * 1.0, y: 0.6 + gauss() * 0.9 });
+    for (var j = 0; j < 22; j++) pts.push({ c: "B", x: 1.4 + gauss() * 1.1, y: -0.8 + gauss() * 1.0 });
+    return pts;
+  }
+  S.pts = defaultPts();
+
+  var GX = { xmin: -5, xmax: 5.5, ymin: -4.5, ymax: 4.5, L: 46, R: 624, T: 16, B: 404 };
+  function sx(x) { return GX.L + (x - GX.xmin) / (GX.xmax - GX.xmin) * (GX.R - GX.L); }
+  function sy(y) { return GX.B - (y - GX.ymin) / (GX.ymax - GX.ymin) * (GX.B - GX.T); }
+  function ix(px) { return GX.xmin + (px - GX.L) / (GX.R - GX.L) * (GX.xmax - GX.xmin); }
+  function iy(py) { return GX.ymin + (GX.B - py) / (GX.B - GX.T) * (GX.ymax - GX.ymin); }
+
+  function stats(c) {
+    var p = S.pts.filter(function (q) { return q.c === c; });
+    var n = p.length;
+    if (!n) return null;
+    var mx = 0, my = 0;
+    p.forEach(function (q) { mx += q.x; my += q.y; });
+    mx /= n; my /= n;
+    var vx = 0, vy = 0;
+    p.forEach(function (q) { vx += (q.x - mx) * (q.x - mx); vy += (q.y - my) * (q.y - my); });
+    vx = Math.max(vx / n, 0.05); vy = Math.max(vy / n, 0.05);
+    return { n: n, mx: mx, my: my, vx: vx, vy: vy };
+  }
+  function lg(v, m, vr) { return -0.5 * Math.log(2 * Math.PI * vr) - (v - m) * (v - m) / (2 * vr); }
+  function gpost(x, y) {
+    var A = stats("A"), B = stats("B");
+    if (!A || !B) return null;
+    var la = Math.log(S.gprior) + lg(x, A.mx, A.vx) + lg(y, A.my, A.vy);
+    var lb = Math.log(1 - S.gprior) + lg(x, B.mx, B.vx) + lg(y, B.my, B.vy);
+    var m = Math.max(la, lb), ea = Math.exp(la - m), eb = Math.exp(lb - m);
+    return { A: A, B: B, pa: ea / (ea + eb), la: la, lb: lb };
+  }
+
+  function drawGauss() {
+    var svg = $("gchart"); svg.innerHTML = "";
+    var fg = cssVar("--fg"), muted = cssVar("--muted"), line = cssVar("--line"), grid = cssVar("--grid");
+    var cA = cssVar("--pt"), cB = cssVar("--neg"), star = cssVar("--s2"), bg = cssVar("--card");
+    el("rect", { x: GX.L, y: GX.T, width: GX.R - GX.L, height: GX.B - GX.T, fill: bg, stroke: line }, svg);
+    for (var gx = -4; gx <= 4; gx += 2) { el("line", { x1: sx(gx), x2: sx(gx), y1: GX.T, y2: GX.B, stroke: grid }, svg); txt(svg, sx(gx), GX.B + 18, String(gx).replace("-", "−"), { "text-anchor": "middle", fill: muted, "font-size": 12 }); }
+    for (var gy = -4; gy <= 4; gy += 2) { el("line", { x1: GX.L, x2: GX.R, y1: sy(gy), y2: sy(gy), stroke: grid }, svg); txt(svg, GX.L - 8, sy(gy) + 4, String(gy).replace("-", "−"), { "text-anchor": "end", fill: muted, "font-size": 12 }); }
+    txt(svg, (GX.L + GX.R) / 2, GX.B + 34, "feature 1", { "text-anchor": "middle", fill: muted, "font-size": 13 });
+    txt(svg, 14, (GX.T + GX.B) / 2, "feature 2", { "text-anchor": "middle", fill: muted, "font-size": 13, transform: "rotate(-90 14 " + (GX.T + GX.B) / 2 + ")" });
+
+    var G = gpost(S.star[0], S.star[1]);
+    if (G) {
+      // background shading by posterior, coarse grid
+      var nx = 44, ny = 34;
+      var cw = (GX.R - GX.L) / nx, chh = (GX.B - GX.T) / ny;
+      for (var i = 0; i < nx; i++) for (var j = 0; j < ny; j++) {
+        var px = GX.L + (i + 0.5) * cw, py = GX.T + (j + 0.5) * chh;
+        var r = gpost(ix(px), iy(py));
+        var pa = r.pa;
+        el("rect", { x: GX.L + i * cw, y: GX.T + j * chh, width: cw + 0.5, height: chh + 0.5, fill: pa >= 0.5 ? cA : cB, opacity: 0.06 + 0.16 * Math.abs(pa - 0.5) * 2 }, svg);
+      }
+      // boundary: marching along rows where pa crosses 0.5, draw small segments
+      var segs = [];
+      var steps = 90;
+      for (var a = 0; a <= steps; a++) {
+        var yy = GX.ymin + (GX.ymax - GX.ymin) * a / steps;
+        var prev = null;
+        for (var b = 0; b <= steps * 2; b++) {
+          var xx = GX.xmin + (GX.xmax - GX.xmin) * b / (steps * 2);
+          var d = gpost(xx, yy).la - gpost(xx, yy).lb;
+          if (prev !== null && ((prev.d < 0) !== (d < 0))) {
+            var t = prev.d / (prev.d - d);
+            segs.push([prev.x + t * (xx - prev.x), yy]);
+          }
+          prev = { x: xx, d: d };
+        }
+      }
+      segs.forEach(function (s) { el("circle", { cx: sx(s[0]), cy: sy(s[1]), r: 1.6, fill: fg }, svg); });
+
+      if (S.ell) {
+        [["A", G.A, cA], ["B", G.B, cB]].forEach(function (e) {
+          var st = e[1];
+          el("ellipse", { cx: sx(st.mx), cy: sy(st.my), rx: Math.sqrt(st.vx) / (GX.xmax - GX.xmin) * (GX.R - GX.L), ry: Math.sqrt(st.vy) / (GX.ymax - GX.ymin) * (GX.B - GX.T),
+            fill: "none", stroke: e[2], "stroke-width": 2, "stroke-dasharray": "6 4" }, svg);
+          el("circle", { cx: sx(st.mx), cy: sy(st.my), r: 4, fill: e[2], stroke: bg, "stroke-width": 1.5 }, svg);
+        });
+      }
+    }
+    S.pts.forEach(function (q, k) {
+      if (q.c === "A") el("circle", { cx: sx(q.x), cy: sy(q.y), r: 6, fill: cA, stroke: bg, "stroke-width": 1.4, "data-k": k, style: "cursor:grab" }, svg);
+      else el("rect", { x: sx(q.x) - 5.5, y: sy(q.y) - 5.5, width: 11, height: 11, fill: cB, stroke: bg, "stroke-width": 1.4, "data-k": k, style: "cursor:grab" }, svg);
+    });
+    // star
+    var cx = sx(S.star[0]), cy = sy(S.star[1]), R1 = 13, R2 = 6, pts = [];
+    for (var s = 0; s < 10; s++) { var ang = -Math.PI / 2 + s * Math.PI / 5, rr = s % 2 ? R2 : R1; pts.push((cx + rr * Math.cos(ang)) + "," + (cy + rr * Math.sin(ang))); }
+    el("polygon", { points: pts.join(" "), fill: star, stroke: bg, "stroke-width": 1.5, id: "starPt", style: "cursor:grab" }, svg);
+  }
+
+  function renderGauss() {
+    drawGauss();
+    $("gpriorVal").textContent = S.gprior.toFixed(2);
+    var G = gpost(S.star[0], S.star[1]);
+    $("glegend").innerHTML = '<span><i style="background:var(--pt)"></i>class A</span><span><i style="background:var(--neg);border-radius:2px"></i>class B</span><span><i style="background:var(--s2)"></i>star: the point to classify</span><span>shaded regions: predicted class; darker means more confident</span>';
+    if (!G) { $("gtable").innerHTML = "<tr><td>Add at least one point of each class.</td></tr>"; return; }
+    function row(name, st) { return "<tr><td class='l'>" + name + "</td><td>" + st.n + "</td><td class='mono'>" + fmt(st.mx, 2) + "</td><td class='mono'>" + fmt(st.vx, 2) + "</td><td class='mono'>" + fmt(st.my, 2) + "</td><td class='mono'>" + fmt(st.vy, 2) + "</td></tr>"; }
+    $("gtable").innerHTML = "<thead><tr><th class='l'>class</th><th>points</th><th>mean f1</th><th>var f1</th><th>mean f2</th><th>var f2</th></tr></thead><tbody>" + row("A", G.A) + row("B", G.B) + "</tbody>";
+    $("gbars").innerHTML =
+      '<div class="bar"><span>class A</span><div class="tr"><div class="fl" style="width:' + G.pa * 100 + '%;background:var(--pt)"></div></div><span class="mono">' + pct(G.pa) + "</span></div>" +
+      '<div class="bar"><span>class B</span><div class="tr"><div class="fl" style="width:' + (1 - G.pa) * 100 + '%;background:var(--neg)"></div></div><span class="mono">' + pct(1 - G.pa) + "</span></div>";
+    var v = $("gverdict");
+    v.textContent = "Predicted: class " + (G.pa >= 0.5 ? "A" : "B");
+    v.style.color = G.pa >= 0.5 ? "var(--pt)" : "var(--neg)";
+    $("gnote").textContent = "Star at (" + fmt(S.star[0], 2) + ", " + fmt(S.star[1], 2) + "). The posterior multiplies the prior by the two Gaussian densities, one per feature.";
+  }
+
+  function svgPoint(ev) {
+    var svg = $("gchart"), rect = svg.getBoundingClientRect();
+    return { px: (ev.clientX - rect.left) / rect.width * 640, py: (ev.clientY - rect.top) / rect.height * 440 };
+  }
+  $("gchart").addEventListener("pointerdown", function (ev) {
+    var p = svgPoint(ev);
+    var best = -1, bd = 14;
+    S.pts.forEach(function (q, k) { var d = Math.hypot(sx(q.x) - p.px, sy(q.y) - p.py); if (d < bd) { bd = d; best = k; } });
+    var ds = Math.hypot(sx(S.star[0]) - p.px, sy(S.star[1]) - p.py);
+    if (ds < 16 && ds <= bd) { S.drag = { star: true }; }
+    else if (best >= 0) { S.drag = { k: best }; }
+    else {
+      if (p.px < GX.L || p.px > GX.R || p.py < GX.T || p.py > GX.B) return;
+      S.pts.push({ c: S.addClass, x: ix(p.px), y: iy(p.py) });
+      S.drag = { k: S.pts.length - 1 };
+    }
+    try { $("gchart").setPointerCapture(ev.pointerId); } catch (e) {}
+    render();
+  });
+  $("gchart").addEventListener("pointermove", function (ev) {
+    if (!S.drag) return;
+    var p = svgPoint(ev);
+    var x = Math.max(GX.xmin, Math.min(GX.xmax, ix(p.px))), y = Math.max(GX.ymin, Math.min(GX.ymax, iy(p.py)));
+    if (S.drag.star) S.star = [x, y]; else { S.pts[S.drag.k].x = x; S.pts[S.drag.k].y = y; }
+    render();
+  });
+  function endDrag() { S.drag = null; }
+  $("gchart").addEventListener("pointerup", endDrag);
+  $("gchart").addEventListener("pointercancel", endDrag);
+
+  function setAdd(c) { S.addClass = c; $("addA").classList.toggle("on", c === "A"); $("addB").classList.toggle("on", c === "B"); }
+  $("addA").addEventListener("click", function () { setAdd("A"); });
+  $("addB").addEventListener("click", function () { setAdd("B"); });
+  $("greset").addEventListener("click", function () { S.pts = defaultPts(); S.star = [0.2, -0.1]; S.gprior = 0.5; $("gprior").value = 0.5; render(); });
+  $("gprior").addEventListener("input", function (e) { S.gprior = parseFloat(e.target.value); render(); });
+  $("showEll").addEventListener("change", function (e) { S.ell = e.target.checked; render(); });
+
+  function setMode(m) {
+    S.mode = m;
+    $("wordsMode").classList.toggle("hide", m !== "words");
+    $("gaussMode").classList.toggle("hide", m !== "gauss");
+    $("modeWords").classList.toggle("on", m === "words");
+    $("modeGauss").classList.toggle("on", m === "gauss");
+    render();
+  }
+  $("modeWords").addEventListener("click", function () { setMode("words"); });
+  $("modeGauss").addEventListener("click", function () { setMode("gauss"); });
+
+  function render() {
+    if (S.mode === "words") renderWords(); else renderGauss();
+  }
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  if (qs.get("mode") === "gauss") setMode("gauss"); else render();
+  window.__nb = { state: S, wordCalc: wordCalc, gpost: gpost };
+})();
+</script>
+</body>
+</html>

@@ -1,21 +1,645 @@
 ---
 title: "Algorithms: Naïve Bayes"
-subtitle: "Draft"
-description: "Naïve Bayes calculates the probability that an event will occur from related evidence, assuming the features are independent."
+description: "Naïve Bayes classifies by Bayes' theorem, assuming the features are independent given the class: priors, likelihoods, Laplace smoothing, log-probabilities and a worked spam example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
-
 
 # Overview
 
-
-`Naïve Bayes` algorithms calculate the probability that an event will occur, based on the occurrence of a related event.
+`Naïve Bayes` predicts the probability that an example belongs to a class by turning **Bayes' theorem** around. Instead of learning directly how the class depends on the features, it learns how the features look inside each class, and then asks: *which class makes the observed features most probable?* The "naïve" part is an assumption: given the class, the features are treated as **independent**, so the probability of a whole example is just the product of the probabilities of its features[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_naive.svg){fig-alt="Naive Bayes diagram: points of two classes, a dark cluster in the centre surrounded by lighter points." .lightbox width=100% fig-align="center"}
 :::
+
+Think of a doctor. Before any test, the doctor knows how common a disease is in the population: that is the **prior**. Then a test result arrives. Some results are common in sick patients and rare in healthy ones, so the result changes the doctor's belief. Bayes' theorem is the rule for updating the belief, and the updated belief is the **posterior**. A spam filter does the same with words: "free" and "prize" are common in spam and rare in ordinary mail, so a message that contains them becomes more likely to be spam.
+
+Three words will come back all the time:
+
+- **Prior** $P(y)$: how common each class is, before looking at the features.
+- **Likelihood** $P(\mathbf{x} \mid y)$: how probable the features are inside each class.
+- **Posterior** $P(y \mid \mathbf{x})$: how probable each class is, after seeing the features.
+
+Naïve Bayes is a **generative** classifier: it models how the data of each class is generated, $P(\mathbf{x} \mid y)$, while [logistic regression](algo-logistic-regression.qmd) is **discriminative** and models $P(y \mid \mathbf{x})$ directly. It is fast to train, works well with little data, and is a classic baseline for text classification.
+
+# Bayes' theorem, from intuition to formula {#bayes-theorem}
+
+## Two ways to read a joint probability
+
+The probability that an example has features $\mathbf{x}$ **and** class $y$ can be split in two ways:
+
+$$
+P(\mathbf{x}, y) = P(y \mid \mathbf{x})\,P(\mathbf{x}) = P(\mathbf{x} \mid y)\,P(y)
+$$
+
+Set the two right-hand sides equal and divide by $P(\mathbf{x})$. This gives **Bayes' theorem**:
+
+$$
+P(y \mid \mathbf{x}) = \frac{P(\mathbf{x} \mid y)\,P(y)}{P(\mathbf{x})}
+$$
+
+Each part has a name:
+
+| Part | Name | Question it answers |
+| --- | --- | --- |
+| $P(y)$ | prior | How common is this class in general? |
+| $P(\mathbf{x} \mid y)$ | likelihood | If the class were $y$, how probable would these features be? |
+| $P(\mathbf{x})$ | evidence | How probable are these features overall, across all classes? |
+| $P(y \mid \mathbf{x})$ | posterior | After seeing the features, how probable is this class? |
+
+## The evidence is only a normaliser
+
+The evidence does not depend on the class. It is the sum of the numerator over all classes:
+
+$$
+P(\mathbf{x}) = \sum_{k} P(\mathbf{x} \mid y = k)\,P(y = k)
+$$
+
+So for classification we only need to compare the numerators, and then divide by their total so that the posteriors add up to 1:
+
+$$
+\hat{y} = \arg\max_{y}\; P(\mathbf{x} \mid y)\,P(y)
+$$
+
+::: {.light-only}
+![Bayes' theorem on the message "free prize lunch". The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe](/images/algorithms/naive-bayes-bayes-update-light.svg){.lightbox width=100% fig-align="center" fig-alt="Four bar charts side by side. Panel 1, prior: spam and ham bars of equal height, 0.50 each. Panel 2, likelihood: a tall spam bar at 0.00391 and a short ham bar at 0.00098. Panel 3, prior times likelihood: spam 0.00195 and ham 0.00049. Panel 4, posterior: spam 0.80 and ham 0.20. Multiplication and division signs sit between the panels."}
+:::
+
+::: {.dark-only}
+![Bayes' theorem on the message "free prize lunch". The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe](/images/algorithms/naive-bayes-bayes-update-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same four bar charts on a dark background. Panel 1, prior: spam and ham bars of equal height, 0.50 each. Panel 2, likelihood: a tall spam bar and a short ham bar. Panel 3, prior times likelihood: the unnormalised posterior. Panel 4, posterior: spam 0.80 and ham 0.20."}
+:::
+
+Read the figure from left to right. The prior starts balanced. The words of the message are about four times more typical of spam than of ham, so the product tips towards spam. Normalising turns the two small products into probabilities, 80% and 20%.
+
+# The "naïve" conditional independence assumption {#naive-assumption}
+
+With many features, the likelihood $P(\mathbf{x} \mid y) = P(x_1, x_2, \dots, x_d \mid y)$ is hard to estimate: it needs a probability for every combination of feature values. The naïve assumption says that, **once the class is known**, each feature carries its own information independently of the others:
+
+$$
+P(x_1, x_2, \dots, x_d \mid y) = \prod_{j=1}^{d} P(x_j \mid y)
+$$
+
+The classifier becomes
+
+$$
+P(y \mid \mathbf{x}) \propto P(y) \prod_{j=1}^{d} P(x_j \mid y)
+$$
+
+The assumption is rarely true. In email, "free" and "prize" often appear together, and in medical data, height and weight are related. So the product **counts the same evidence more than once**, and the posterior is pushed towards 0 or 1 more strongly than it should be. Naïve Bayes probabilities are often **overconfident**.
+
+Why does it still classify well? Because the predicted class only depends on **which** posterior is largest, not on its exact value. Even when the probabilities are too extreme, the ranking of the classes is often right. This is why Naïve Bayes can be a poor probability estimator and a good classifier at the same time[3].
+
+# Worked example by hand: spam or ham {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for "free prize lunch".](/images/algorithms/naive-bayes-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Naïve Bayes by hand diagram on a light background. A bar chart compares spam and ham for the prior, the prior times likelihood and the posterior, ending at 0.8 spam and 0.2 ham, next to step cards with the priors 0.5, a table of word counts and smoothed likelihoods, and the scores −6.238 for spam and −7.625 for ham."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for "free prize lunch".](/images/algorithms/naive-bayes-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Naïve Bayes by hand diagram on a dark background. A bar chart compares spam and ham for the prior, the prior times likelihood and the posterior, next to step cards with the priors, the table of word counts and smoothed likelihoods, and the log-probability scores."}
+:::
+
+The five steps on one screen. Click any card to spotlight it on the chart.
+:::
+
+We use **Bernoulli** Naïve Bayes here: each word is a yes/no feature, present or absent in the message. The training set has 8 short messages, and the vocabulary has $V = 12$ different words.
+
+| # | Class | Message |
+|:---:|:---:|:---|
+| 1 | spam | win free prize |
+| 2 | spam | free offer prize now |
+| 3 | spam | win cash now |
+| 4 | spam | claim free prize |
+| 5 | ham | lunch meeting tomorrow |
+| 6 | ham | lunch tomorrow |
+| 7 | ham | meeting notes |
+| 8 | ham | project meeting lunch |
+
+**New message:** "free prize lunch".
+
+**Step 1: count the classes, the priors**
+
+There are 4 spam and 4 ham messages, so
+
+$$
+P(\text{spam}) = \frac{4}{8} = 0.5, \qquad P(\text{ham}) = \frac{4}{8} = 0.5
+$$
+
+**Step 2: count words and smooth**
+
+For each word, count in how many messages of each class it appears. With Laplace smoothing $\alpha = 1$ (explained [below](#zero-frequency-and-smoothing)):
+
+$$
+P(w \mid y) = \frac{k_{w,y} + \alpha}{n_y + \alpha V} = \frac{k_{w,y} + 1}{4 + 12} = \frac{k_{w,y} + 1}{16}
+$$
+
+| Word | In spam | $P(w \mid \text{spam})$ | In ham | $P(w \mid \text{ham})$ |
+|:---|:---:|:---:|:---:|:---:|
+| free | 3 | 0.2500 | 0 | 0.0625 |
+| prize | 3 | 0.2500 | 0 | 0.0625 |
+| lunch | 0 | 0.0625 | 3 | 0.2500 |
+| win | 2 | 0.1875 | 0 | 0.0625 |
+| now | 2 | 0.1875 | 0 | 0.0625 |
+| tomorrow | 0 | 0.0625 | 2 | 0.1875 |
+| meeting | 0 | 0.0625 | 3 | 0.2500 |
+
+"Lunch" never appears in spam, yet smoothing gives it $1/16 = 0.0625$ instead of 0.
+
+**Step 3: look up the words of the new message**
+
+| Word | $P(w \mid \text{spam})$ | $P(w \mid \text{ham})$ | Points to |
+|:---|:---:|:---:|:---:|
+| free | 0.2500 | 0.0625 | spam |
+| prize | 0.2500 | 0.0625 | spam |
+| lunch | 0.0625 | 0.2500 | ham |
+
+**Step 4: add the log-probabilities**
+
+| Term | Spam | Ham |
+|:---|:---:|:---:|
+| $\log P(y)$ | −0.6931 | −0.6931 |
+| $\log P(\text{free} \mid y)$ | −1.3863 | −2.7726 |
+| $\log P(\text{prize} \mid y)$ | −1.3863 | −2.7726 |
+| $\log P(\text{lunch} \mid y)$ | −2.7726 | −1.3863 |
+| **Score** | **−6.2383** | **−7.6246** |
+| $e^{\text{score}}$ (product) | $1.953 \times 10^{-3}$ | $4.883 \times 10^{-4}$ |
+
+**Step 5: normalise to a posterior**
+
+$$
+P(\text{spam} \mid x) = \frac{1.953 \times 10^{-3}}{1.953 \times 10^{-3} + 4.883 \times 10^{-4}} = \frac{1.953}{2.441} = \mathbf{0.80}
+$$
+
+So $P(\text{ham} \mid x) = 0.20$, and the message is classified as **spam**. Two spam words outweigh one ham word.
+
+Now do the same steps in Python. Edit `new_message`, or add a message to `corpus`, and click **Run**.
+
+::: {.code-unit #ex-ml01-17 data-id="Ex#ML01-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Naïve Bayes by hand: priors, smoothed likelihoods, log-scores and the posterior</div>
+<div class="code-unit-tags"><span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">laplace-smoothing</span> <span class="code-unit-tag">spam</span></div>
+</div>
+
+[Ex#ML01-17](#ex-ml01-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+from collections import Counter
+
+# The 8 training messages: label and text
+corpus = [
+    ("spam", "win free prize"),
+    ("spam", "free offer prize now"),
+    ("spam", "win cash now"),
+    ("spam", "claim free prize"),
+    ("ham", "lunch meeting tomorrow"),
+    ("ham", "lunch tomorrow"),
+    ("ham", "meeting notes"),
+    ("ham", "project meeting lunch"),
+]
+new_message = "free prize lunch"
+alpha = 1.0   # Laplace smoothing
+
+vocab = sorted({w for _, m in corpus for w in m.split()})
+V = len(vocab)
+
+# Step 1: class priors
+n = len(corpus)
+priors = {c: sum(1 for label, _ in corpus if label == c) / n for c in ("spam", "ham")}
+print("Step 1: priors")
+for c in priors:
+    print(f"  P({c}) = {priors[c]:.3f}")
+
+# Step 2: in how many messages of each class does each word appear?
+docs = {c: [set(m.split()) for label, m in corpus if label == c] for c in priors}
+counts = {c: Counter(w for d in docs[c] for w in d) for c in priors}
+
+def likelihood(word, c):
+    return (counts[c][word] + alpha) / (len(docs[c]) + alpha * V)
+
+print("\nStep 2: Laplace-smoothed likelihoods (alpha =", alpha, ", V =", V, ")")
+print(f"  {'word':10s} {'spam':>6s} {'P(w|spam)':>10s} {'ham':>5s} {'P(w|ham)':>9s}")
+for w in vocab:
+    print(f"  {w:10s} {counts['spam'][w]:6d} {likelihood(w, 'spam'):10.4f}"
+          f" {counts['ham'][w]:5d} {likelihood(w, 'ham'):9.4f}")
+
+# Steps 3 and 4: look up the words of the new message and add the logs
+words = list(dict.fromkeys(new_message.split()))
+scores = {}
+print("\nSteps 3-4: scores for", repr(new_message))
+for c in priors:
+    score = math.log(priors[c])
+    print(f"  {c}: log P({c}) = {math.log(priors[c]):.4f}")
+    for w in words:
+        p = likelihood(w, c)
+        score += math.log(p)
+        print(f"    log P({w} | {c}) = {math.log(p):.4f}")
+    scores[c] = score
+    print(f"    score({c}) = {score:.4f}   product = {math.exp(score):.3e}")
+
+# Step 5: normalise with the log-sum-exp trick
+m = max(scores.values())
+total = sum(math.exp(s - m) for s in scores.values())
+posterior = {c: math.exp(scores[c] - m) / total for c in scores}
+print("\nStep 5: posterior")
+for c in posterior:
+    print(f"  P({c} | message) = {posterior[c]:.4f}")
+print("  predicted:", max(posterior, key=posterior.get))
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has all five. Pick one with the pills, and the steps redo themselves. You can also click words in step 3 to change the message.
+
+| Example | New message | $P(\text{spam} \mid x)$ | Predicted |
+|:---|:---|:---:|:---:|
+| 1. Win cash prize | "win cash prize" | 0.960 | spam |
+| 2. Meeting lunch | "meeting lunch tomorrow" | 0.020 | ham |
+| 3. Offer now | "offer now" | 0.857 | spam |
+| 4. Prize tomorrow | "prize tomorrow" | 0.571 | spam |
+| 5. Claim free lunch | "claim free lunch" | ? | ? |
+
+Example 4 is close: "prize" points to spam and "tomorrow" to ham, so the posterior stays near one half.
+
+::: {.callout-tip}
+## Your turn
+In example 5, what is $P(\text{spam} \mid x)$ for the message "claim free lunch"? Choose **Claim free lunch 5** in the diagram, type your answer and press **Check**, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](naive-bayes-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="naive-bayes-by-hand.html" title="Naïve Bayes by hand: five steps on 8 spam and ham messages and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Zero frequencies, Laplace smoothing and log-probabilities {#zero-frequency-and-smoothing}
+
+## The zero-frequency problem
+
+Without smoothing, a word likelihood is just a fraction of counts, $k_{w,y} / n_y$. If a word never appears in the training messages of a class, that fraction is **0**. Because the likelihood is a product, one zero makes the **whole product 0**, whatever the other words say. A single unseen word would rule out a class completely, which is far too strong: not seeing a word in four messages does not mean it can never appear.
+
+## Laplace and additive smoothing
+
+**Additive smoothing** adds a small count $\alpha$ to every word:
+
+$$
+P(w \mid y) = \frac{k_{w,y} + \alpha}{n_y + \alpha V}
+$$
+
+The denominator adds $\alpha$ once for each of the $V$ words in the vocabulary, so the probabilities still behave properly. With $\alpha = 1$ this is called **Laplace smoothing**. A smaller $\alpha$, such as 0.1, is called **Lidstone smoothing**: it moves the estimates less away from the raw counts. A larger $\alpha$ pulls every word probability towards $1/V$, which makes the classes look more alike. In scikit-learn, `alpha` controls this, and `alpha=0` switches smoothing off.
+
+## Log-probabilities avoid underflow
+
+Each likelihood is smaller than 1, so multiplying hundreds of them gives a number so small that a computer stores it as **0**: this is **underflow**. The cure is to work with logarithms, which turn products into sums:
+
+$$
+\log P(y \mid \mathbf{x}) = \log P(y) + \sum_{j=1}^{d} \log P(x_j \mid y) - \log P(\mathbf{x})
+$$
+
+Sums of logs stay in a comfortable range, and because the logarithm is increasing, the class with the largest log-score is the class with the largest posterior. To recover probabilities, subtract the largest score before exponentiating (the **log-sum-exp** trick), as in [Ex#ML01-17](#ex-ml01-17).
+
+::: {.light-only}
+![Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, "lunch" and "meeting", never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe](/images/algorithms/naive-bayes-laplace-smoothing-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: grouped bars of P(word given spam) for free, prize, win, lunch and meeting, with three bars per word for alpha 0, 0.1 and 1; the alpha 0 bars for lunch and meeting are zero and marked with an arrow saying the product becomes 0. Right: on a log scale, the product of probabilities falls steeply and flattens at the underflow level, while the sum of log-probabilities, on a second axis, decreases in a straight line."}
+:::
+
+::: {.dark-only}
+![Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, "lunch" and "meeting", never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe](/images/algorithms/naive-bayes-laplace-smoothing-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: grouped bars of word likelihoods in spam for alpha 0, 0.1 and 1, with zero bars for words never seen in spam when alpha is 0. Right: the product of many probabilities falls to the underflow level, while the sum of log-probabilities decreases steadily."}
+:::
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. In **Words** mode, click words to build a message, move the Laplace smoothing $\alpha$ between 0 and 5, and change the prior $P(\text{spam})$. The bars on the right show how much each word pushes towards spam or ham, and the posterior updates at once. Set $\alpha = 0$ and add a word that one class never used, to see that class drop to 0. In **2D Gaussian** mode, drag the points of two classes, add new points, move the star to classify it, and change the prior $P(A)$ to watch the decision boundary move.
+
+[Open full-screen ↗](naive-bayes-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="naive-bayes-interactive.html" title="Interactive Naïve Bayes playground: word toggles, Laplace smoothing, class prior, per-word log-odds and a 2D Gaussian mode with draggable points" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# The three main variants {#variants}
+
+The variants differ only in how they model the likelihood $P(x_j \mid y)$. The Bayes rule, the priors and the product stay the same.
+
+| | Gaussian | Multinomial | Bernoulli |
+| --- | --- | --- | --- |
+| Features | continuous numbers | counts, such as word counts | yes/no, such as word present or absent |
+| Likelihood | Gaussian density with the class mean and variance | probability of each count from class word frequencies | probability that the feature is 1 or 0 |
+| Absent words | not applicable | ignored | counted as evidence (the "absent" probability) |
+| Typical use | numeric tables, sensor data | documents, bag-of-words counts | short texts, binary features |
+| Smoothing | small variance added (`var_smoothing`) | additive `alpha` | additive `alpha` |
+| scikit-learn | `GaussianNB` | `MultinomialNB`, `ComplementNB` | `BernoulliNB` |
+
+## Gaussian Naïve Bayes
+
+For a continuous feature, assume that inside each class the values follow a bell curve:
+
+$$
+P(x_j \mid y) = \frac{1}{\sqrt{2\pi\sigma_{y,j}^2}} \exp\!\left(-\frac{(x_j - \mu_{y,j})^2}{2\sigma_{y,j}^2}\right)
+$$
+
+Training only estimates, for each class and feature, the mean $\mu_{y,j}$ and the variance $\sigma_{y,j}^2$. Because the variances may differ between classes, the decision boundary can be curved.
+
+::: {.light-only}
+![Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe](/images/algorithms/naive-bayes-gaussian-distributions-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three panels. Left: two bell curves over feature 1, class A centred left and class B centred right, with a dashed vertical line for a new point and dots where it meets each curve. Middle: two bell curves over feature 2, class B centred left and class A centred right, with the new point marked. Right: a scatter plot of class A circles and class B squares with a curved decision boundary between them and the new point marked with a star."}
+:::
+
+::: {.dark-only}
+![Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe](/images/algorithms/naive-bayes-gaussian-distributions-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three panels on a dark background. Two panels show bell curves of the class-conditional densities for two features, and the third shows the two classes in the plane with a curved decision boundary and a new point marked with a star."}
+:::
+
+## Multinomial and Bernoulli Naïve Bayes
+
+**Multinomial** Naïve Bayes uses word **counts**. For a class $y$, the probability of word $w$ is its share of all word occurrences in that class, with smoothing:
+
+$$
+P(w \mid y) = \frac{N_{w,y} + \alpha}{N_y + \alpha V}
+$$
+
+and a message contributes $\log P(w \mid y)$ once for each occurrence of $w$.
+
+**Bernoulli** Naïve Bayes uses word **presence**. It also multiplies in a factor for every vocabulary word that is **absent**, so a missing word can be evidence too. For short texts this often works well; for long documents, counts usually carry more information.
+
+The cell below writes both Multinomial and Gaussian Naïve Bayes from scratch in NumPy and checks them against scikit-learn. Training is only counting, or computing means and variances, so there is no iterative optimisation.
+
+::: {.code-unit #ex-ml01-18 data-id="Ex#ML01-18"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Multinomial and Gaussian Naïve Bayes from scratch in NumPy, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-18](#ex-ml01-18){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.naive_bayes import GaussianNB, MultinomialNB
+
+# ---------- Multinomial Naive Bayes on word counts ----------
+vocab = ["free", "prize", "win", "lunch", "meeting"]
+# rows: counts of each word in a message
+X = np.array([
+    [1, 1, 1, 0, 0],   # spam
+    [1, 1, 0, 0, 0],   # spam
+    [0, 0, 1, 0, 0],   # spam
+    [1, 1, 0, 0, 0],   # spam
+    [0, 0, 0, 1, 1],   # ham
+    [0, 0, 0, 1, 0],   # ham
+    [0, 0, 0, 0, 1],   # ham
+    [0, 0, 0, 1, 1],   # ham
+])
+y = np.array([1, 1, 1, 1, 0, 0, 0, 0])   # 1 = spam, 0 = ham
+
+class MyMultinomialNB:
+    def fit(self, X, y, alpha=1.0):
+        self.classes = np.unique(y)
+        self.alpha = alpha
+        self.log_prior, self.log_likelihood = {}, {}
+        for c in self.classes:
+            Xc = X[y == c]
+            self.log_prior[c] = np.log(len(Xc) / len(X))
+            word_counts = Xc.sum(axis=0)
+            smoothed = (word_counts + alpha) / (word_counts.sum() + alpha * X.shape[1])
+            self.log_likelihood[c] = np.log(smoothed)
+        return self
+
+    def joint_log_likelihood(self, X):
+        return np.array([self.log_prior[c] + X @ self.log_likelihood[c] for c in self.classes]).T
+
+    def predict_proba(self, X):
+        jll = self.joint_log_likelihood(X)
+        jll = jll - jll.max(axis=1, keepdims=True)   # stable softmax
+        p = np.exp(jll)
+        return p / p.sum(axis=1, keepdims=True)
+
+mine = MyMultinomialNB().fit(X, y)
+sk = MultinomialNB(alpha=1.0).fit(X, y)
+new = np.array([[1, 1, 0, 1, 0],    # free prize lunch
+                [0, 0, 0, 1, 1]])   # lunch meeting
+print("Multinomial: vocabulary", vocab)
+print("  ours        P(spam):", np.round(mine.predict_proba(new)[:, 1], 4))
+print("  sklearn     P(spam):", np.round(sk.predict_proba(new)[:, 1], 4))
+print("  same log-likelihoods:", np.allclose(mine.log_likelihood[1], sk.feature_log_prob_[1]))
+
+# ---------- Gaussian Naive Bayes on two numeric features ----------
+rng = np.random.default_rng(0)
+A = rng.normal([-1.2, 0.6], [1.0, 0.9], size=(60, 2))
+B = rng.normal([1.4, -0.8], [1.1, 1.0], size=(60, 2))
+Xg = np.vstack([A, B])
+yg = np.array([0] * 60 + [1] * 60)
+
+class MyGaussianNB:
+    def fit(self, X, y):
+        self.classes = np.unique(y)
+        self.prior = {c: np.mean(y == c) for c in self.classes}
+        self.mean = {c: X[y == c].mean(axis=0) for c in self.classes}
+        self.var = {c: X[y == c].var(axis=0) + 1e-9 for c in self.classes}
+        return self
+
+    def predict_proba(self, X):
+        cols = []
+        for c in self.classes:
+            log_density = -0.5 * np.sum(np.log(2 * np.pi * self.var[c]) + (X - self.mean[c]) ** 2 / self.var[c], axis=1)
+            cols.append(np.log(self.prior[c]) + log_density)
+        jll = np.array(cols).T
+        jll -= jll.max(axis=1, keepdims=True)
+        p = np.exp(jll)
+        return p / p.sum(axis=1, keepdims=True)
+
+g_mine = MyGaussianNB().fit(Xg, yg)
+g_sk = GaussianNB().fit(Xg, yg)
+queries = np.array([[0.2, -0.1], [-2.0, 1.0], [3.0, -2.0]])
+print("\nGaussian: query points", queries.tolist())
+print("  ours    P(class B):", np.round(g_mine.predict_proba(queries)[:, 1], 4))
+print("  sklearn P(class B):", np.round(g_sk.predict_proba(queries)[:, 1], 4))
+print("  same predictions on all data:", np.array_equal(g_mine.predict_proba(Xg).argmax(1), g_sk.predict(Xg)))
+print("  accuracy:", round(np.mean(g_sk.predict(Xg) == yg), 3))
+```
+:::
+
+# Generative vs discriminative models {#generative-vs-discriminative}
+
+A **generative** classifier learns how each class produces its features, $P(\mathbf{x} \mid y)$ and $P(y)$, and uses Bayes' theorem to get $P(y \mid \mathbf{x})$. A **discriminative** classifier learns the boundary or the posterior $P(y \mid \mathbf{x})$ directly. Naïve Bayes is generative; [logistic regression](algo-logistic-regression.qmd) is discriminative.
+
+Interestingly, with the naïve assumption, the log-posterior odds of Naïve Bayes are a **linear** function of the features, just like logistic regression:
+
+$$
+\log \frac{P(y = 1 \mid \mathbf{x})}{P(y = 0 \mid \mathbf{x})} = \log \frac{P(y = 1)}{P(y = 0)} + \sum_{j=1}^{d} \log \frac{P(x_j \mid y = 1)}{P(x_j \mid y = 0)}
+$$
+
+Each word adds its own **log-odds contribution**, which is what the bars in the [playground](#interactive-playground) show. The difference is how the weights are found: Naïve Bayes estimates them from counts inside each class, logistic regression fits them to separate the classes.
+
+| | Naïve Bayes | Logistic regression |
+| --- | --- | --- |
+| Type | generative: models $P(\mathbf{x} \mid y)$ | discriminative: models $P(y \mid \mathbf{x})$ |
+| Training | count, or compute means and variances; one pass | iterative optimisation of the log-loss |
+| Boundary | linear in the log-odds (curved for Gaussian with different variances) | linear in the features |
+| Small data | often works well | needs more data to settle |
+| Correlated features | counts shared evidence twice | shares the weight between them |
+| Probabilities | often overconfident | usually better calibrated |
+| Large data | reaches its limit sooner | usually reaches lower error[3] |
+
+A well-known result is that Naïve Bayes can reach its best error with fewer examples, while logistic regression tends to do better once there is plenty of data[3].
+
+# A text classification pipeline {#text-pipeline}
+
+In practice, text is turned into counts with `CountVectorizer`, which builds the vocabulary and counts words, and then classified with `MultinomialNB`. A `Pipeline` keeps the two steps together, so the vocabulary is learned on the training data only (see [splits and leakage](/bigdata/splits-and-leakage.qmd)).
+
+The cell compares several values of `alpha`. Accuracy measures the labels; **log-loss** and the **Brier score** measure the probabilities, so they show how confident the model is (see [classification metrics](/evaluation/classification-metrics.qmd)).
+
+::: {.code-unit #ex-ml01-19 data-id="Ex#ML01-19"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn text pipeline: CountVectorizer and MultinomialNB, testing alpha</div>
+<div class="code-unit-tags"><span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">text-classification</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">calibration</span></div>
+</div>
+
+[Ex#ML01-19](#ex-ml01-19){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
+from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.pipeline import make_pipeline
+
+# A small labelled collection of messages (1 = spam, 0 = ham)
+spam = [
+    "win a free prize now", "claim your free prize", "free offer claim cash",
+    "win cash now", "exclusive offer win free cash", "prize winner claim now",
+    "free credit offer today", "urgent win money now", "claim free gift offer",
+    "cash prize free entry", "winner of a free prize", "offer ends now claim",
+]
+ham = [
+    "lunch meeting tomorrow", "see you at lunch", "meeting notes attached",
+    "project meeting tomorrow at lunch", "can we meet tomorrow", "notes from the meeting",
+    "lunch with the project team", "see the attached notes", "tomorrow works for me",
+    "team lunch on friday", "meeting moved to friday", "attached the project plan",
+]
+texts = spam + ham
+labels = np.array([1] * len(spam) + [0] * len(ham))
+
+X_train, X_test, y_train, y_test = train_test_split(
+    texts, labels, test_size=0.33, random_state=3, stratify=labels)
+
+print("messages:", len(texts), " train:", len(X_train), " test:", len(X_test))
+print()
+print("alpha   accuracy   log-loss   Brier   mean confidence")
+for alpha in (0.01, 0.1, 1.0, 5.0):
+    model = make_pipeline(CountVectorizer(), MultinomialNB(alpha=alpha))
+    model.fit(X_train, y_train)
+    proba = model.predict_proba(X_test)[:, 1]
+    pred = model.predict(X_test)
+    confidence = np.mean(np.maximum(proba, 1 - proba))
+    print(f"{alpha:5}   {accuracy_score(y_test, pred):8.3f}   {log_loss(y_test, proba, labels=[0, 1]):8.3f}"
+          f"   {brier_score_loss(y_test, proba):5.3f}   {confidence:15.3f}")
+
+# Look at the words that most separate spam from ham
+model = make_pipeline(CountVectorizer(), MultinomialNB(alpha=1.0)).fit(texts, labels)
+vec, nb = model.named_steps["countvectorizer"], model.named_steps["multinomialnb"]
+names = vec.get_feature_names_out()
+log_odds = nb.feature_log_prob_[1] - nb.feature_log_prob_[0]
+order = np.argsort(log_odds)
+print("\nmost ham-like words: ", ", ".join(names[order[:5]]))
+print("most spam-like words:", ", ".join(names[order[::-1][:5]]))
+
+for msg in ["free prize for lunch", "meeting tomorrow"]:
+    p = model.predict_proba([msg])[0, 1]
+    print(f"\n{msg!r}: P(spam) = {p:.3f}")
+```
+:::
+
+On this small, easy collection every `alpha` gets the labels right, but the probabilities change: small `alpha` gives very confident probabilities, and large `alpha` makes them less extreme. Choose `alpha` on validation data, for example with [cross-validation](/evaluation/cross-validation-and-tuning.qmd).
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+| Assumption | What it means | If it fails |
+| --- | --- | --- |
+| **Conditional independence** | Given the class, features do not depend on each other. | Shared evidence is counted twice; probabilities become overconfident. Labels are often still right. |
+| **Right likelihood model** | Gaussian features are bell-shaped; text follows the count model. | Skewed or multi-modal numeric features are poorly described by one Gaussian. Try transforming them, or another model. |
+| **Representative priors** | Class frequencies in training match the real use. | Rare classes are under-predicted. Set the priors explicitly (`priors` in scikit-learn). |
+| **Known vocabulary** | New examples use words seen in training. | Unknown words are ignored by the vectoriser; smoothing handles words unseen in one class. |
+
+**Strengths.** Training is very fast and needs one pass over the data. It works with little data and with many features, handles many classes naturally, and the per-word contributions are easy to read.
+
+**Limits.** The independence assumption is strong, and probabilities are often close to 0 or 1. It cannot learn interactions between features. For numeric data, the Gaussian assumption may not fit.
+
+**Correlated features.** If two features are copies of each other, Naïve Bayes counts the same evidence twice. Removing duplicates or combining related features helps.
+
+# FAQ
+
+**Why is it called "naïve"?**
+Because it assumes that features are independent given the class, which is rarely true. The name describes the assumption, not the quality of the classifier.
+
+**Why does it work if the assumption is wrong?**
+Because classification only needs the largest posterior. The probabilities may be too extreme, but the class with the highest score is often still the right one.
+
+**What does Laplace smoothing do?**
+It adds $\alpha$ to every count, so a word never seen in a class gets a small probability instead of 0, and no single word can make a class impossible.
+
+**Why use log-probabilities?**
+Because multiplying many small probabilities underflows to 0 in floating-point arithmetic. Sums of logarithms stay in range and give the same ranking of classes.
+
+**Which variant should I use?**
+Gaussian for continuous features, Multinomial for counts such as bag-of-words, and Bernoulli for yes/no features or short texts.
+
+**Naïve Bayes or logistic regression?**
+Naïve Bayes is faster to train and often better with very little data. Logistic regression usually gives better calibrated probabilities and lower error with more data. Both are good baselines.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example ([Ex#ML01-17](#ex-ml01-17)), Multinomial and Gaussian Naïve Bayes from scratch compared with scikit-learn ([Ex#ML01-18](#ex-ml01-18)), and the text pipeline with different `alpha` values ([Ex#ML01-19](#ex-ml01-19)). Edit the messages and run them again.
+:::
+
+- [Logistic regression](algo-logistic-regression.qmd): the discriminative classifier with the same linear log-odds.
+- [K-nearest neighbor](algo-k-nearest-neighbor.qmd): another simple classifier, based on distances.
+- [Probability](/foundations/maths/maths-probability.qmd): conditional probability and Bayes' theorem.
+- [Classification metrics](/evaluation/classification-metrics.qmd): accuracy, precision, recall and F1.
+- [Splits and leakage](/bigdata/splits-and-leakage.qmd): learning the vocabulary on training data only.
+- Maths behind it: [linear algebra](/foundations/maths/maths-linear-algebra.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict the class posterior $P(y \mid \mathbf{x})$ with Bayes' theorem |
+| Rule | $P(y \mid \mathbf{x}) \propto P(y) \prod_j P(x_j \mid y)$ |
+| Naïve assumption | Features are independent given the class |
+| Training | Count classes and features, or compute means and variances; no iteration |
+| Zero frequency | An unseen word makes the product 0; additive smoothing $\alpha$ fixes it |
+| Numbers | Add log-probabilities to avoid underflow |
+| Variants | Gaussian (continuous), Multinomial (counts), Bernoulli (yes/no) |
+| Compare | Generative, unlike discriminative logistic regression; same linear log-odds form |
+| Watch out | Overconfident probabilities, correlated features, unsuitable Gaussian fits |
+
+# References
+
+- [1] Christopher M. Bishop, *Pattern Recognition and Machine Learning*, Springer, 2006: chapter 2, *Probability Distributions*, and the discussion of Bayes' theorem and naïve Bayes assumptions.
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 4, *Classification*, section on Naïve Bayes. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] Andrew Y. Ng and Michael I. Jordan, *On Discriminative vs. Generative Classifiers: A comparison of logistic regression and naive Bayes*, Advances in Neural Information Processing Systems 14, 2001. [https://ai.stanford.edu/~ang/papers/nips01-discriminativegenerative.pdf](https://ai.stanford.edu/~ang/papers/nips01-discriminativegenerative.pdf){.external target="_blank"}
+- [4] scikit-learn documentation, *Naïve Bayes*, and [`sklearn.naive_bayes`](https://scikit-learn.org/stable/modules/naive_bayes.html){.external target="_blank"}. [https://scikit-learn.org/stable/modules/naive_bayes.html](https://scikit-learn.org/stable/modules/naive_bayes.html){.external target="_blank"}
+- [5] Christopher D. Manning, Prabhakar Raghavan and Hinrich Schütze, *Introduction to Information Retrieval*, Cambridge University Press, 2008: chapter 13, *Text classification and Naive Bayes*. [https://nlp.stanford.edu/IR-book/](https://nlp.stanford.edu/IR-book/){.external target="_blank"}
