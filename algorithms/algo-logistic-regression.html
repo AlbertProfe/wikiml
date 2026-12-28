@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Logistic regression fits an S-shaped curve to the data to turn inputs into the probability of belonging to a class.">
+<meta name="description" content="Logistic regression predicts the probability of a class by passing a weighted sum through the sigmoid: odds, log-loss, gradient descent, thresholds and a worked example.">
 
 <title>Algorithms: Logistic regression – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,37 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#why-linear-regression-fails" id="toc-why-linear-regression-fails" class="nav-link" data-scroll-target="#why-linear-regression-fails">Why linear regression fails for classification</a></li>
+  <li><a href="#odds-log-odds-and-the-sigmoid" id="toc-odds-log-odds-and-the-sigmoid" class="nav-link" data-scroll-target="#odds-log-odds-and-the-sigmoid">Odds, log-odds and the sigmoid</a>
+  <ul>
+  <li><a href="#from-probability-to-log-odds" id="toc-from-probability-to-log-odds" class="nav-link" data-scroll-target="#from-probability-to-log-odds">From probability to log-odds</a></li>
+  <li><a href="#the-sigmoid-turns-the-score-back-into-a-probability" id="toc-the-sigmoid-turns-the-score-back-into-a-probability" class="nav-link" data-scroll-target="#the-sigmoid-turns-the-score-back-into-a-probability">The sigmoid turns the score back into a probability</a></li>
+  </ul></li>
+  <li><a href="#the-model-and-maximum-likelihood" id="toc-the-model-and-maximum-likelihood" class="nav-link" data-scroll-target="#the-model-and-maximum-likelihood">The model and maximum likelihood</a></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: 8 students</a>
+  <ul>
+  <li><a href="#five-basic-examples" id="toc-five-basic-examples" class="nav-link" data-scroll-target="#five-basic-examples">Five basic examples to try</a></li>
+  </ul></li>
+  <li><a href="#binary-cross-entropy" id="toc-binary-cross-entropy" class="nav-link" data-scroll-target="#binary-cross-entropy">Binary cross-entropy and its convexity</a></li>
+  <li><a href="#how-to-fit-it" id="toc-how-to-fit-it" class="nav-link" data-scroll-target="#how-to-fit-it">How to fit it: gradient descent, no closed form</a>
+  <ul>
+  <li><a href="#why-there-is-no-normal-equation" id="toc-why-there-is-no-normal-equation" class="nav-link" data-scroll-target="#why-there-is-no-normal-equation">Why there is no normal equation</a></li>
+  <li><a href="#gradient-descent" id="toc-gradient-descent" class="nav-link" data-scroll-target="#gradient-descent">Gradient descent</a></li>
+  <li><a href="#side-by-side-with-linear-regression" id="toc-side-by-side-with-linear-regression" class="nav-link" data-scroll-target="#side-by-side-with-linear-regression">Side by side with linear regression</a></li>
+  </ul></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#decision-boundary-and-threshold" id="toc-decision-boundary-and-threshold" class="nav-link" data-scroll-target="#decision-boundary-and-threshold">Decision boundary and classification threshold</a></li>
+  <li><a href="#evaluating-a-classifier" id="toc-evaluating-a-classifier" class="nav-link" data-scroll-target="#evaluating-a-classifier">Evaluating a classifier</a></li>
+  <li><a href="#assumptions-and-limits-you-should-know" id="toc-assumptions-and-limits-you-should-know" class="nav-link" data-scroll-target="#assumptions-and-limits-you-should-know">Assumptions and limits you should know</a></li>
+  <li><a href="#regularisation-and-multiclass" id="toc-regularisation-and-multiclass" class="nav-link" data-scroll-target="#regularisation-and-multiclass">Regularisation and multiclass extensions</a>
+  <ul>
+  <li><a href="#regularisation-penalise-big-weights" id="toc-regularisation-penalise-big-weights" class="nav-link" data-scroll-target="#regularisation-penalise-big-weights">Regularisation: penalise big weights</a></li>
+  <li><a href="#more-than-two-classes" id="toc-more-than-two-classes" class="nav-link" data-scroll-target="#more-than-two-classes">More than two classes</a></li>
+  </ul></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1806,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-logistic-regression.html">Algorithms: Logistic regression</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: Logistic regression</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    Logistic regression fits an S-shaped curve to the data to turn inputs into the probability of belonging to a class.
+    Logistic regression predicts the probability of a class by passing a weighted sum through the sigmoid: odds, log-loss, gradient descent, thresholds and a worked example.
   </div>
 </div>
 
@@ -1760,24 +1827,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>Logistic regression</code> algorithms fit a continuous S-shaped curve to the data. Logistic regression is another popular type of regression analysis.</p>
-
-
+<p><code>Logistic regression</code> predicts the probability that an example belongs to a class. It starts from the same weighted sum as <a href="../algorithms/algo-linear-regression.html">linear regression</a>, <span class="math inline">\(z = \mathbf{w}^\top \mathbf{x} + b\)</span>, and then passes that sum through an S-shaped curve, the <strong>sigmoid</strong>, which squeezes any number into the range between 0 and 1. The weights are chosen to make the observed classes as probable as possible, which is the same as minimising the <strong>log-loss</strong>[1][2]. Despite its name, it is a <strong>classification</strong> algorithm, and it is one of the most widely used baselines for yes/no questions.</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1837,1763 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_logistic.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_logistic.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Logistic regression diagram: an S-shaped sigmoid curve mapping an input to a probability between 0 and 1 over scattered points."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of an exam. You know how many hours each student studied, and whether each one passed or failed. A straight line through “passed = 1, failed = 0” can drift above 1 or below 0, which makes no sense as a chance of passing. Logistic regression draws an S instead: near 0 for students who studied little, near 1 for students who studied a lot, and a smooth climb in between. For a new student it answers “what is the probability of passing?”, and, if you need a yes or no, “is that probability at least one half?”</p>
+<p>Three words will come back all the time:</p>
+<ul>
+<li><strong>Feature</strong> (<span class="math inline">\(x\)</span>): what you know (hours studied, account age, tumour size).</li>
+<li><strong>Class</strong> (<span class="math inline">\(y\)</span>): the answer, coded as <span class="math inline">\(1\)</span> (yes, positive) or <span class="math inline">\(0\)</span> (no, negative).</li>
+<li><strong>Probability</strong> (<span class="math inline">\(p\)</span>): the model’s estimate that <span class="math inline">\(y = 1\)</span>, always between 0 and 1.</li>
+</ul>
+<p>The same model is also a <strong>single neuron with a sigmoid activation</strong>: a weighted sum plus a bias, passed through <span class="math inline">\(\sigma\)</span>. A neural network stacks many of these, so logistic regression is the bridge between <a href="../algorithms/algo-linear-regression.html">linear regression</a> and <a href="../ann/ann-gradient.html">ANN: Gradient</a>. The log-loss it minimises is the binary version of the cross-entropy used to train classifiers in deep learning (<a href="../foundations/mlab02-4.html">Lab#FU02-4</a>).</p>
+</section>
+<section id="why-linear-regression-fails" class="level1">
+<h1>Why linear regression fails for classification</h1>
+<p>Suppose we ignore the issue and fit a straight line to the 0/1 labels with least squares. Three things go wrong.</p>
+<ol type="1">
+<li><strong>The predictions leave <span class="math inline">\([0, 1]\)</span>.</strong> A line keeps going, so for small or large <span class="math inline">\(x\)</span> it predicts values below 0 or above 1. Those cannot be probabilities.</li>
+<li><strong>The errors are not well behaved.</strong> Least squares assumes noise of roughly constant size. A 0/1 label can only miss by <span class="math inline">\(0 - p\)</span> or <span class="math inline">\(1 - p\)</span>, so the spread of the errors changes with the prediction.</li>
+<li><strong>Distant points pull the boundary.</strong> One class-0 point far to the right tilts the whole line, and the place where the line crosses 0.5, which acts as the decision boundary, moves with it. Points that were classified correctly can end up on the wrong side.</li>
+</ol>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-line-vs-sigmoid-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Left: a straight line fitted to yes/no answers leaves the [0, 1] band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-line-vs-sigmoid-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: filled dots for class 0 along the bottom and open dots for class 1 along the top, a dashed straight line that rises above 1, and an orange straight line tilted down by a diamond-shaped class-0 point far to the right, with its 0.5 crossing moved to the right. Right: the same dots with a smooth S-shaped sigmoid curve rising from 0 to 1, a dashed horizontal line at probability 0.5 and a marked decision boundary where the curve crosses it; the far-away diamond stays at class 0."></a></p>
+</figure>
+</div>
+<figcaption>Left: a straight line fitted to yes/no answers leaves the <span class="math inline">\([0, 1]\)</span> band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-line-vs-sigmoid-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Left: a straight line fitted to yes/no answers leaves the [0, 1] band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-line-vs-sigmoid-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left: filled dots for class 0 along the bottom and open dots for class 1 along the top, a dashed straight line that rises above 1, and a tilted straight line pulled down by a diamond-shaped class-0 point far to the right. Right: the same dots with a smooth S-shaped sigmoid curve rising from 0 to 1 and a marked decision boundary where the curve crosses probability 0.5."></a></p>
+</figure>
+</div>
+<figcaption>Left: a straight line fitted to yes/no answers leaves the <span class="math inline">\([0, 1]\)</span> band, and one far-away class-0 point tilts it so that the boundary moves. Right: the sigmoid fitted to the same answers stays between 0 and 1 and crosses 0.5 at the decision boundary. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>The fix is not to change the weighted sum, but to <strong>wrap it in a function that always returns a probability</strong>. That function is the sigmoid.</p>
+</section>
+<section id="odds-log-odds-and-the-sigmoid" class="level1">
+<h1>Odds, log-odds and the sigmoid</h1>
+<section id="from-probability-to-log-odds" class="level2">
+<h2 class="anchored" data-anchor-id="from-probability-to-log-odds">From probability to log-odds</h2>
+<p>A probability <span class="math inline">\(p\)</span> lives in <span class="math inline">\((0, 1)\)</span>. Two small changes turn it into a number that can be anything.</p>
+<ul>
+<li>The <strong>odds</strong> are <span class="math inline">\(p / (1 - p)\)</span>: how many times more likely “yes” is than “no”. A probability of <span class="math inline">\(0.8\)</span> gives odds of <span class="math inline">\(0.8 / 0.2 = 4\)</span>, written “4 to 1”. Odds live in <span class="math inline">\((0, \infty)\)</span>.</li>
+<li>The <strong>log-odds</strong>, or <strong>logit</strong>, is the logarithm of the odds, <span class="math inline">\(\log\dfrac{p}{1-p}\)</span>. It lives in <span class="math inline">\((-\infty, \infty)\)</span>: negative when <span class="math inline">\(p &lt; 0.5\)</span>, zero when <span class="math inline">\(p = 0.5\)</span>, positive when <span class="math inline">\(p &gt; 0.5\)</span>.</li>
+</ul>
+<p>Now the log-odds is a quantity a straight line can model without ever leaving its range:</p>
+<p><span class="math display">\[
+\log\frac{p}{1-p} = z = \mathbf{w}^\top \mathbf{x} + b
+\]</span></p>
+<p>This is why the model is called <em>logistic</em> regression: it is a linear regression on the log-odds.</p>
+</section>
+<section id="the-sigmoid-turns-the-score-back-into-a-probability" class="level2">
+<h2 class="anchored" data-anchor-id="the-sigmoid-turns-the-score-back-into-a-probability">The sigmoid turns the score back into a probability</h2>
+<p>Solve the equation above for <span class="math inline">\(p\)</span> and you get the <strong>sigmoid</strong> (or logistic) function:</p>
+<p><span class="math display">\[
+p = \sigma(z) = \frac{1}{1 + e^{-z}}, \qquad z = \mathbf{w}^\top \mathbf{x} + b
+\]</span></p>
+<p>It has a few properties worth remembering:</p>
+<ul>
+<li><span class="math inline">\(\sigma(0) = 0.5\)</span>: a score of zero means “even odds”.</li>
+<li><span class="math inline">\(\sigma(z) \to 1\)</span> as <span class="math inline">\(z \to \infty\)</span> and <span class="math inline">\(\sigma(z) \to 0\)</span> as <span class="math inline">\(z \to -\infty\)</span>.</li>
+<li>It is symmetric: <span class="math inline">\(\sigma(-z) = 1 - \sigma(z)\)</span>.</li>
+<li>Its slope has a very simple form, <span class="math inline">\(\sigma'(z) = \sigma(z)\,(1 - \sigma(z))\)</span>, largest at <span class="math inline">\(z = 0\)</span> (slope <span class="math inline">\(0.25\)</span>) and almost flat far from zero. This is what makes the gradient below so tidy.</li>
+</ul>
+<p><strong>How to read a weight.</strong> In linear regression, <span class="math inline">\(w_j\)</span> is the change in the prediction when feature <span class="math inline">\(j\)</span> grows by one unit. In logistic regression, <span class="math inline">\(w_j\)</span> is the change in the <strong>log-odds</strong>, so <span class="math inline">\(e^{w_j}\)</span> is the factor by which the <strong>odds</strong> are multiplied when feature <span class="math inline">\(j\)</span> grows by one unit, holding the other features fixed. If <span class="math inline">\(w = 1.28\)</span> for hours studied, each extra hour multiplies the odds of passing by <span class="math inline">\(e^{1.28} \approx 3.6\)</span>. The effect on the probability itself is not constant: it is largest near the boundary and small where the curve is flat.</p>
+</section>
+</section>
+<section id="the-model-and-maximum-likelihood" class="level1">
+<h1>The model and maximum likelihood</h1>
+<p>The model says that each label is a coin flip whose chance of heads depends on the features:</p>
+<p><span class="math display">\[
+P(y = 1 \mid \mathbf{x}) = \sigma(\mathbf{w}^\top \mathbf{x} + b) = p, \qquad P(y = 0 \mid \mathbf{x}) = 1 - p
+\]</span></p>
+<p>Both cases fit in one expression, <span class="math inline">\(P(y \mid \mathbf{x}) = p^{\,y}\,(1-p)^{1-y}\)</span>: when <span class="math inline">\(y = 1\)</span> it is <span class="math inline">\(p\)</span>, when <span class="math inline">\(y = 0\)</span> it is <span class="math inline">\(1 - p\)</span>.</p>
+<p><strong>Maximum likelihood estimation</strong> (MLE) chooses the weights that make the observed labels as probable as possible. Assuming the rows are independent, the likelihood of the whole dataset is the product of the per-row probabilities. Products of many small numbers are awkward, so we take the logarithm, which turns the product into a sum, and minimise the <strong>negative</strong> log-likelihood[1][3]:</p>
+<p><span class="math display">\[
+\ell(\mathbf{w}, b) = -\sum_{i=1}^{n}\Big[y_i \log p_i + (1 - y_i)\log(1 - p_i)\Big], \qquad p_i = \sigma(\mathbf{w}^\top \mathbf{x}_i + b)
+\]</span></p>
+<p>Divided by <span class="math inline">\(n\)</span>, this is the <strong>log-loss</strong>, also called <strong>binary cross-entropy</strong>. So “fit logistic regression by maximum likelihood” and “minimise the log-loss” are the same thing.</p>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: 8 students</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction."><img src="../images/algorithms/logistic-regression-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Logistic regression by hand diagram on a light background. A plot of eight students, failed ones as filled dots at 0 and passed ones as open dots at 1, with a dashed straight-line fit, the fitted sigmoid, the decision boundary at 4.5 hours and the prediction at 6 hours, p = 0.873, passed, next to step cards with w = 1.282, b = −5.770 and a log-loss of 0.313."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction."><img src="../images/algorithms/logistic-regression-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Logistic regression by hand diagram on a dark background. A plot of eight students, failed and passed, with a dashed straight-line fit, the fitted sigmoid, the decision boundary at 4.5 hours and the prediction at 6 hours, next to step cards with the fitted weights and the log-loss."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the straight-line fit, the fitted sigmoid, the probabilities, the log-loss and the prediction.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it on the chart.</p>
+</div></div><p>Unlike linear regression, logistic regression has <strong>no closed-form formula</strong> for its weights (see <a href="#how-to-fit-it">how to fit it</a>). The fitted values below come from maximum likelihood, found by gradient descent; everything else in the five steps can be checked with a calculator.</p>
+<p><strong>Step 1: look at the yes / no data</strong></p>
+<p>Hours studied: 1, 2, 3, 4, 5, 6, 7, 8. Passed (1) or failed (0): 0, 0, 0, 1, 0, 1, 1, 1. Four students passed and four failed. The two classes overlap: the student with 4 hours passed, the one with 5 hours failed. A straight line fitted to these labels goes below 0 on the left and above 1 on the right.</p>
+<p><strong>Step 2: fit the sigmoid</strong></p>
+<p>The maximum-likelihood fit is <span class="math inline">\(w = \mathbf{1.282}\)</span> and <span class="math inline">\(b = \mathbf{-5.770}\)</span>. The decision boundary is where <span class="math inline">\(w x + b = 0\)</span>:</p>
+<p><span class="math display">\[
+x = -\frac{b}{w} = \frac{5.770}{1.282} = \mathbf{4.5} \text{ hours}
+\]</span></p>
+<p>Each extra hour multiplies the odds of passing by <span class="math inline">\(e^{1.282} \approx \mathbf{3.6}\)</span>.</p>
+<p><strong>Step 3: turn each input into a probability</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Hours</th>
+<th style="text-align: center;"><span class="math inline">\(z = w x + b\)</span></th>
+<th style="text-align: center;"><span class="math inline">\(p = \sigma(z)\)</span></th>
+<th style="text-align: center;">Odds <span class="math inline">\(p/(1-p)\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">−4.488</td>
+<td style="text-align: center;">0.011</td>
+<td style="text-align: center;">0.01</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">−3.206</td>
+<td style="text-align: center;">0.039</td>
+<td style="text-align: center;">0.04</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">−1.923</td>
+<td style="text-align: center;">0.127</td>
+<td style="text-align: center;">0.15</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">−0.641</td>
+<td style="text-align: center;">0.345</td>
+<td style="text-align: center;">0.53</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">0.641</td>
+<td style="text-align: center;">0.655</td>
+<td style="text-align: center;">1.90</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">1.923</td>
+<td style="text-align: center;">0.873</td>
+<td style="text-align: center;">6.84</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">3.206</td>
+<td style="text-align: center;">0.961</td>
+<td style="text-align: center;">24.67</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">4.488</td>
+<td style="text-align: center;">0.989</td>
+<td style="text-align: center;">88.95</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 4: score the fit with the log-loss</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Hours</th>
+<th style="text-align: center;">Real <span class="math inline">\(y\)</span></th>
+<th style="text-align: center;"><span class="math inline">\(p\)</span></th>
+<th style="text-align: center;">Loss</th>
+<th style="text-align: center;">Label at 0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.011</td>
+<td style="text-align: center;">0.011</td>
+<td style="text-align: center;">correct</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.039</td>
+<td style="text-align: center;">0.040</td>
+<td style="text-align: center;">correct</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.127</td>
+<td style="text-align: center;">0.136</td>
+<td style="text-align: center;">correct</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0.345</td>
+<td style="text-align: center;">1.064</td>
+<td style="text-align: center;">miss</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.655</td>
+<td style="text-align: center;">1.064</td>
+<td style="text-align: center;">miss</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0.873</td>
+<td style="text-align: center;">0.136</td>
+<td style="text-align: center;">correct</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0.961</td>
+<td style="text-align: center;">0.040</td>
+<td style="text-align: center;">correct</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0.989</td>
+<td style="text-align: center;">0.011</td>
+<td style="text-align: center;">correct</td>
+</tr>
+</tbody>
+</table>
+<p>The mean log-loss is <span class="math inline">\(\mathbf{0.313}\)</span>, well below the <span class="math inline">\(0.693\)</span> of a model that always says 0.5. At the 0.5 threshold, 6 of the 8 students are classified correctly; the two students in the overlap are the misses.</p>
+<p><strong>Step 5: predict, then decide</strong></p>
+<p>For 6 hours: <span class="math inline">\(z = 1.282 \times 6 - 5.770 = 1.922\)</span>, so <span class="math inline">\(p = \sigma(1.922) = \mathbf{0.873}\)</span>. Since <span class="math inline">\(0.873 \ge 0.5\)</span>, the predicted label is <strong>passed</strong>.</p>
+<p>Now do the same steps in Python. Edit <code>hours</code> and <code>passed</code>, or change <code>new_hours</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-5" class="code-unit" data-id="Ex#ML01-5">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Logistic regression by hand: fit, probabilities, log-loss and a prediction
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">sigmoid</span> <span class="code-unit-tag">log-loss</span>
+</div>
+</div>
+<p><a href="#ex-ml01-5" class="code-unit-id">Ex#ML01-5</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGhcblxuIyBUaGUgOCBzdHVkZW50czogaG91cnMgc3R1ZGllZCwgYW5kIHBhc3NlZCAoMSkgb3IgZmFpbGVkICgwKVxuaG91cnMgPSBbMSwgMiwgMywgNCwgNSwgNiwgNywgOF1cbnBhc3NlZCA9IFswLCAwLCAwLCAxLCAwLCAxLCAxLCAxXVxubiA9IGxlbihob3VycylcblxuZGVmIHNpZ21vaWQoeik6XG4gICAgcmV0dXJuIDEgLyAoMSArIG1hdGguZXhwKC16KSlcblxuIyBTdGVwIDE6IGxvb2sgYXQgdGhlIHllcyAvIG5vIGRhdGFcbnByaW50KFwiU3RlcCAxOiB0aGUgZGF0YVwiKVxucHJpbnQoXCIgIHBhc3NlZDpcIiwgc3VtKHBhc3NlZCksIFwiICBmYWlsZWQ6XCIsIG4gLSBzdW0ocGFzc2VkKSlcblxuIyBTdGVwIDI6IGZpdCB0aGUgc2lnbW9pZCBieSBtYXhpbXVtIGxpa2VsaWhvb2QgKGdyYWRpZW50IGRlc2NlbnQpXG53LCBiID0gMC4wLCAwLjBcbmxlYXJuaW5nX3JhdGUgPSAwLjNcbmZvciBzdGVwIGluIHJhbmdlKDUwMDApOlxuICAgIGdyYWRfdywgZ3JhZF9iID0gMC4wLCAwLjBcbiAgICBmb3IgeCwgeSBpbiB6aXAoaG91cnMsIHBhc3NlZCk6XG4gICAgICAgIGVycm9yID0gc2lnbW9pZCh3ICogeCArIGIpIC0geVxuICAgICAgICBncmFkX3cgKz0gZXJyb3IgKiB4XG4gICAgICAgIGdyYWRfYiArPSBlcnJvclxuICAgIHcgLT0gbGVhcm5pbmdfcmF0ZSAqIGdyYWRfdyAvIG5cbiAgICBiIC09IGxlYXJuaW5nX3JhdGUgKiBncmFkX2IgLyBuXG5wcmludChcIlN0ZXAgMjogdGhlIGZpdHRlZCBzaWdtb2lkXCIpXG5wcmludChcIiAgdyA9XCIsIHJvdW5kKHcsIDMpLCBcIiAgYiA9XCIsIHJvdW5kKGIsIDMpKVxucHJpbnQoXCIgIGJvdW5kYXJ5IGF0XCIsIHJvdW5kKC1iIC8gdywgMiksIFwiaG91cnNcIilcbnByaW50KFwiICBvbmUgZXh0cmEgaG91ciBtdWx0aXBsaWVzIHRoZSBvZGRzIGJ5XCIsIHJvdW5kKG1hdGguZXhwKHcpLCAyKSlcblxuIyBTdGVwIDM6IHR1cm4gZWFjaCBpbnB1dCBpbnRvIGEgcHJvYmFiaWxpdHlcbnByaW50KFwiU3RlcCAzOiBwcm9iYWJpbGl0aWVzXCIpXG5wcmludChcIiAgaG91cnMgICAgICB6ICAgICAgcFwiKVxuZm9yIHggaW4gaG91cnM6XG4gICAgeiA9IHcgKiB4ICsgYlxuICAgIHByaW50KGZcInt4Ojd9ICB7ejo1LjNmfSAge3NpZ21vaWQoeik6NS4zZn1cIilcblxuIyBTdGVwIDQ6IHNjb3JlIHRoZSBmaXQgd2l0aCB0aGUgbG9nLWxvc3NcbnByaW50KFwiU3RlcCA0OiBsb2ctbG9zc1wiKVxudG90YWwsIGNvcnJlY3QgPSAwLjAsIDBcbmZvciB4LCB5IGluIHppcChob3VycywgcGFzc2VkKTpcbiAgICBwID0gc2lnbW9pZCh3ICogeCArIGIpXG4gICAgdG90YWwgKz0gLSh5ICogbWF0aC5sb2cocCkgKyAoMSAtIHkpICogbWF0aC5sb2coMSAtIHApKVxuICAgIGNvcnJlY3QgKz0gKDEgaWYgcCA+PSAwLjUgZWxzZSAwKSA9PSB5XG5wcmludChcIiAgbWVhbiBsb2ctbG9zcyA9XCIsIHJvdW5kKHRvdGFsIC8gbiwgMykpXG5wcmludChcIiAgY29ycmVjdCBhdCAwLjU6XCIsIGNvcnJlY3QsIFwiL1wiLCBuKVxuXG4jIFN0ZXAgNTogcHJlZGljdCwgdGhlbiBkZWNpZGVcbm5ld19ob3VycyA9IDZcbnAgPSBzaWdtb2lkKHcgKiBuZXdfaG91cnMgKyBiKVxucHJpbnQoXCJTdGVwIDU6IHByZWRpY3RcIilcbnByaW50KFwiICBmb3JcIiwgbmV3X2hvdXJzLCBcImhvdXJzOiBwID1cIiwgcm91bmQocCwgMyksXG4gICAgICBcIi0+XCIsIFwicGFzc2VkXCIgaWYgcCA+PSAwLjUgZWxzZSBcImZhaWxlZFwiKSJ9
+</script>
+</div>
+</div>
+<section id="five-basic-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="five-basic-examples">Five basic examples to try</h2>
+<p>The diagram below has all five. Pick one with the pills, and the steps redo themselves.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">Data (<span class="math inline">\(x\)</span> → <span class="math inline">\(y\)</span>)</th>
+<th style="text-align: left;">Fitted sigmoid</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1. Spam</td>
+<td style="text-align: left;">0–7 suspicious words → 0, 0, 0, 1, 0, 1, 1, 1</td>
+<td style="text-align: left;"><span class="math inline">\(w = 1.282\)</span>, <span class="math inline">\(b = -4.488\)</span>, boundary 3.5 words</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2. Rain</td>
+<td style="text-align: left;">30, 40, …, 90 % humidity → 0, 0, 1, 0, 1, 1, 1</td>
+<td style="text-align: left;"><span class="math inline">\(w = 0.125\)</span>, <span class="math inline">\(b = -6.863\)</span>, boundary 54.9 %</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3. Phone battery</td>
+<td style="text-align: left;">100, 90, …, 30 % left → 1, 1, 0, 1, 0, 0, 0, 0</td>
+<td style="text-align: left;"><span class="math inline">\(w = 0.126\)</span>, <span class="math inline">\(b = -9.488\)</span>, boundary 75.2 %</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4. Delivery</td>
+<td style="text-align: left;">1–7 days before the deadline → 0, 0, 1, 0, 1, 1, 1</td>
+<td style="text-align: left;"><span class="math inline">\(w = 1.251\)</span>, <span class="math inline">\(b = -4.361\)</span>, boundary 3.5 days</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5. Plant survives</td>
+<td style="text-align: left;">1–6 waterings per week → 0, 1, 0, 1, 1, 1</td>
+<td style="text-align: left;"><span class="math inline">\(w = 1.145\)</span>, <span class="math inline">\(b = -2.770\)</span>, boundary 2.4 waterings</td>
+</tr>
+</tbody>
+</table>
+<p>Every example has some overlap between the classes, like real data. Example 3 is listed from high to low battery, so as the battery drops the chance of reaching home falls.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>In example 5, what probability of surviving does the fitted sigmoid give for 3 waterings? Choose <strong>5 Plant survives</strong> in the diagram, type your answer and press <strong>Check</strong>, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="logistic-regression-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="logistic-regression-by-hand.html" title="Logistic regression by hand: five steps on 8 students and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="binary-cross-entropy" class="level1">
+<h1>Binary cross-entropy and its convexity</h1>
+<p>The loss of one example depends on the true class:</p>
+<ul>
+<li>if <span class="math inline">\(y = 1\)</span>, the loss is <span class="math inline">\(-\log p\)</span>: small when <span class="math inline">\(p\)</span> is near 1, and it grows without bound as <span class="math inline">\(p\)</span> approaches 0;</li>
+<li>if <span class="math inline">\(y = 0\)</span>, the loss is <span class="math inline">\(-\log(1 - p)\)</span>: small when <span class="math inline">\(p\)</span> is near 0, and it grows without bound as <span class="math inline">\(p\)</span> approaches 1.</li>
+</ul>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-log-loss-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope w moves is a smooth bowl with one minimum. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-log-loss-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: loss against predicted probability p. The curve for true class 1, minus log p, falls from high values near p = 0 to zero at p = 1; the curve for true class 0, minus log of 1 minus p, rises from zero at p = 0 to high values near p = 1. A point near p = 0.05 is labelled confident and wrong, loss about 3.0, and a point near p = 0.9 is labelled confident and right, loss about 0.11. Right: a smooth U-shaped bowl of mean log-loss against the slope w, with the lowest point marked as the one global minimum and a point higher up marked as a worse model."></a></p>
+</figure>
+</div>
+<figcaption>Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope <span class="math inline">\(w\)</span> moves is a smooth bowl with one minimum. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-log-loss-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope w moves is a smooth bowl with one minimum. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-log-loss-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left: the loss curves for true class 1 and true class 0 against the predicted probability p, with a confident and wrong point and a confident and right point marked. Right: a smooth U-shaped bowl of mean log-loss against the slope w with one global minimum."></a></p>
+</figure>
+</div>
+<figcaption>Left: the loss of one prediction. A confident and correct probability costs almost nothing, while a confident and wrong one is punished more and more heavily. Right: the mean log-loss as the slope <span class="math inline">\(w\)</span> moves is a smooth bowl with one minimum. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p><strong>Why not squared error?</strong> You could put the squared error <span class="math inline">\((y - p)^2\)</span> on top of the sigmoid. It works sometimes, but it has two drawbacks. It comes from a Gaussian noise model, which does not fit 0/1 labels. And because the sigmoid is flat at its ends, a model that is <strong>confident and wrong</strong> gets a very small gradient, so learning almost stops exactly when it is most needed. The log-loss avoids both problems: it is the negative log-likelihood of the right noise model (a coin flip), and its gradient with respect to the score is simply <span class="math inline">\(p - y\)</span>, which stays large when the model is confidently wrong[3].</p>
+<p><strong>One bowl, one minimum.</strong> As a function of the weights, the log-loss is <strong>convex</strong>: a smooth bowl with a single lowest region and no local traps. So gradient descent, started anywhere, reaches the best fit. There is one exception: if the classes can be separated perfectly by a straight boundary, the likelihood keeps improving as the weights grow, the bowl has no bottom, and the weights drift towards infinity. <a href="#regularisation-and-multiclass">Regularisation</a> gives the bowl a bottom again.</p>
+</section>
+<section id="how-to-fit-it" class="level1">
+<h1>How to fit it: gradient descent, no closed form</h1>
+<section id="why-there-is-no-normal-equation" class="level2">
+<h2 class="anchored" data-anchor-id="why-there-is-no-normal-equation">Why there is no normal equation</h2>
+<p>For linear regression, setting the gradient of the squared error to zero gives a linear system, the normal equation, which can be solved directly. For logistic regression, the gradient of the log-loss is</p>
+<p><span class="math display">\[
+\frac{\partial \ell}{\partial w_j} = \sum_{i=1}^{n}\big(\sigma(\mathbf{w}^\top\mathbf{x}_i + b) - y_i\big)\,x_{ij}
+\]</span></p>
+<p>Setting this to zero gives equations in which the unknowns <span class="math inline">\(\mathbf{w}\)</span> sit <strong>inside</strong> the sigmoid. There is no algebraic rearrangement that isolates them, so there is no closed form. The weights are found by iteration instead. (Statisticians often use <strong>Newton’s method</strong>, also called iteratively reweighted least squares, which uses the curvature as well as the slope and usually converges in a handful of steps[2].)</p>
+</section>
+<section id="gradient-descent" class="level2">
+<h2 class="anchored" data-anchor-id="gradient-descent">Gradient descent</h2>
+<p>The good news is how simple the gradient is. Thanks to <span class="math inline">\(\sigma'(z) = \sigma(z)(1 - \sigma(z))\)</span>, the sigmoid’s slope cancels, and the gradient has the <strong>same shape</strong> as for linear regression: the prediction error, <span class="math inline">\(p_i - y_i\)</span>, times the input. With the bias folded in as a column of ones, and averaging over the <span class="math inline">\(n\)</span> rows:</p>
+<p><span class="math display">\[
+\nabla L = \frac{1}{n} X^\top (\mathbf{p} - \mathbf{y}), \qquad \mathbf{w} \leftarrow \mathbf{w} - \alpha\,\nabla L
+\]</span></p>
+<p><span class="math inline">\(\alpha\)</span> is the <strong>learning rate</strong>. Start with any weights (zeros are fine), compute the probabilities, compute the gradient, take a small step against it, and repeat. The step-by-step derivation is the same one used for a sigmoid neuron in <a href="../ann/ann-gradient.html">ANN: Gradient</a>, and the maths is in <a href="../foundations/maths/maths-calculus.html">calculus</a> and <a href="../foundations/maths/maths-optimization.html">optimisation</a>.</p>
+<p>The cell below trains the 8-student model from scratch with NumPy and compares it with scikit-learn.</p>
+<div id="ex-ml01-6" class="code-unit" data-id="Ex#ML01-6">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Gradient descent from scratch in NumPy, compared with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">gradient-descent</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-6" class="code-unit-id">Ex#ML01-6</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4ubGluZWFyX21vZGVsIGltcG9ydCBMb2dpc3RpY1JlZ3Jlc3Npb25cblxuIyBUaGUgOCBzdHVkZW50cywgb25lIGZlYXR1cmUgcGVyIGNvbHVtblxuWCA9IG5wLmFycmF5KFtbMV0sIFsyXSwgWzNdLCBbNF0sIFs1XSwgWzZdLCBbN10sIFs4XV0sIGR0eXBlPWZsb2F0KVxueSA9IG5wLmFycmF5KFswLCAwLCAwLCAxLCAwLCAxLCAxLCAxXSwgZHR5cGU9ZmxvYXQpXG5uID0gbGVuKHkpXG5cbmRlZiBzaWdtb2lkKHopOlxuICAgIHJldHVybiAxIC8gKDEgKyBucC5leHAoLXopKVxuXG5kZWYgbG9nX2xvc3MocCwgeSk6XG4gICAgcCA9IG5wLmNsaXAocCwgMWUtMTIsIDEgLSAxZS0xMilcbiAgICByZXR1cm4gLW5wLm1lYW4oeSAqIG5wLmxvZyhwKSArICgxIC0geSkgKiBucC5sb2coMSAtIHApKVxuXG4jIEdyYWRpZW50IGRlc2NlbnQgb24gdGhlIGxvZy1sb3NzLCBmcm9tIHcgPSAwIGFuZCBiID0gMFxudywgYiA9IG5wLnplcm9zKDEpLCAwLjBcbmxlYXJuaW5nX3JhdGUgPSAwLjNcbmZvciBzdGVwIGluIHJhbmdlKDMwMDEpOlxuICAgIHAgPSBzaWdtb2lkKFggQCB3ICsgYilcbiAgICBpZiBzdGVwIGluICgwLCAxLCAxMCwgMTAwLCAxMDAwLCAzMDAwKTpcbiAgICAgICAgcHJpbnQoZlwic3RlcCB7c3RlcDo0ZH0gICB3ID0ge3dbMF06Ni4zZn0gICBiID0ge2I6Ni4zZn0gICBsb2ctbG9zcyA9IHtsb2dfbG9zcyhwLCB5KTouNGZ9XCIpXG4gICAgZXJyb3IgPSBwIC0geVxuICAgIHcgLT0gbGVhcm5pbmdfcmF0ZSAqIChYLlQgQCBlcnJvcikgLyBuXG4gICAgYiAtPSBsZWFybmluZ19yYXRlICogZXJyb3IubWVhbigpXG5cbiMgc2Npa2l0LWxlYXJuLCB3aXRoIHRoZSBwZW5hbHR5IHN3aXRjaGVkIG9mZiB0byBtYXRjaCBwbGFpbiBtYXhpbXVtIGxpa2VsaWhvb2Rcbm1vZGVsID0gTG9naXN0aWNSZWdyZXNzaW9uKHBlbmFsdHk9Tm9uZSlcbm1vZGVsLmZpdChYLCB5KVxucHJpbnQoKVxucHJpbnQoXCJmcm9tIHNjcmF0Y2g6IHcgPVwiLCBucC5yb3VuZCh3LCAzKSwgXCIgYiA9XCIsIHJvdW5kKGIsIDMpKVxucHJpbnQoXCJzY2lraXQtbGVhcm46IHcgPVwiLCBucC5yb3VuZChtb2RlbC5jb2VmX1swXSwgMyksXG4gICAgICBcIiBiID1cIiwgcm91bmQobW9kZWwuaW50ZXJjZXB0X1swXSwgMykpXG5wcmludChcImRlZmF1bHQgc2Npa2l0LWxlYXJuIGFkZHMgYW4gTDIgcGVuYWx0eSwgd2hpY2ggc2hyaW5rcyB0aGUgd2VpZ2h0czpcIilcbnNocnVuayA9IExvZ2lzdGljUmVncmVzc2lvbigpLmZpdChYLCB5KVxucHJpbnQoXCJkZWZhdWx0OiAgICAgIHcgPVwiLCBucC5yb3VuZChzaHJ1bmsuY29lZl9bMF0sIDMpLFxuICAgICAgXCIgYiA9XCIsIHJvdW5kKHNocnVuay5pbnRlcmNlcHRfWzBdLCAzKSkifQ==
+</script>
+</div>
+</div>
+</section>
+<section id="side-by-side-with-linear-regression" class="level2">
+<h2 class="anchored" data-anchor-id="side-by-side-with-linear-regression">Side by side with linear regression</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Linear regression</th>
+<th>Logistic regression</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Predicts</td>
+<td>a number <span class="math inline">\(\hat{y} = \mathbf{w}^\top\mathbf{x} + b\)</span></td>
+<td>a probability <span class="math inline">\(p = \sigma(\mathbf{w}^\top\mathbf{x} + b)\)</span></td>
+</tr>
+<tr class="even">
+<td>Target</td>
+<td>continuous</td>
+<td>class, 0 or 1</td>
+</tr>
+<tr class="odd">
+<td>Loss</td>
+<td>mean squared error</td>
+<td>log-loss (binary cross-entropy)</td>
+</tr>
+<tr class="even">
+<td>Comes from</td>
+<td>Gaussian noise, maximum likelihood</td>
+<td>Bernoulli (coin-flip) noise, maximum likelihood</td>
+</tr>
+<tr class="odd">
+<td>Shape of the loss</td>
+<td>convex bowl</td>
+<td>convex bowl (no bottom if the classes are perfectly separable)</td>
+</tr>
+<tr class="even">
+<td>Closed form</td>
+<td>yes: the normal equation</td>
+<td>no: the weights sit inside the sigmoid</td>
+</tr>
+<tr class="odd">
+<td>Usual solver</td>
+<td>QR / SVD least squares</td>
+<td>gradient-based or Newton-type solvers</td>
+</tr>
+<tr class="even">
+<td>Gradient</td>
+<td><span class="math inline">\(\tfrac{2}{n}X^\top(\hat{\mathbf{y}} - \mathbf{y})\)</span></td>
+<td><span class="math inline">\(\tfrac{1}{n}X^\top(\mathbf{p} - \mathbf{y})\)</span></td>
+</tr>
+<tr class="odd">
+<td>Weight means</td>
+<td>change in the prediction per unit of <span class="math inline">\(x\)</span></td>
+<td>change in the log-odds per unit of <span class="math inline">\(x\)</span></td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. Click to add points and drag them to move them, set <span class="math inline">\(w\)</span> and <span class="math inline">\(b\)</span> yourself with the sliders, move the threshold <span class="math inline">\(t\)</span> and watch accuracy, precision and recall change, or press <strong>Step</strong> to watch gradient descent lower the log-loss one update at a time. Switch on <strong>Straight-line fit</strong> to compare with least squares, and try the <strong>Separated</strong> dataset to see the weights keep growing.</p>
+<p><a href="logistic-regression-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="logistic-regression-interactive.html" title="Interactive logistic regression: yes/no data, sigmoid, threshold, log-loss training curve and threshold metrics" style="width: 100%; height: 760px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+<section id="decision-boundary-and-threshold" class="level1">
+<h1>Decision boundary and classification threshold</h1>
+<p>The model outputs a probability. To turn it into a label, choose a <strong>threshold</strong> <span class="math inline">\(t\)</span> and predict class 1 when <span class="math inline">\(p \ge t\)</span>. The default is <span class="math inline">\(t = 0.5\)</span>.</p>
+<p>With <span class="math inline">\(t = 0.5\)</span>, the boundary is where <span class="math inline">\(p = 0.5\)</span>, that is where the score is zero:</p>
+<p><span class="math display">\[
+\mathbf{w}^\top \mathbf{x} + b = 0
+\]</span></p>
+<p>Because this equation is linear in <span class="math inline">\(\mathbf{x}\)</span>, the decision boundary is a <strong>straight line</strong> with two features, a plane with three, and a hyperplane in general. That is why plain logistic regression is called a <strong>linear classifier</strong>. With one feature, the boundary is a single point, <span class="math inline">\(x = -b/w\)</span>.</p>
+<p>For another threshold, the boundary is where <span class="math inline">\(\mathbf{w}^\top\mathbf{x} + b = \log\frac{t}{1-t}\)</span>, which is parallel to the 0.5 boundary but shifted. Lowering <span class="math inline">\(t\)</span> labels more examples as class 1: recall goes up and precision usually goes down. Raising <span class="math inline">\(t\)</span> does the opposite. The threshold is not learned; it is chosen afterwards, from the costs of the two kinds of mistake (see <a href="../evaluation/roc-pr-and-thresholds.html">ROC, PR and thresholds</a>).</p>
+<p>If the boundary is not straight, add polynomial or interaction features, exactly as in <a href="../algorithms/algo-linear-regression.html#extending-linear-regression">linear regression</a>: the model stays linear in its weights, but the boundary in the original features can bend.</p>
+</section>
+<section id="evaluating-a-classifier" class="level1">
+<h1>Evaluating a classifier</h1>
+<p>Compute the scores on data the model did not train on (see <a href="../evaluation/evaluation-index.html">Model evaluation</a> and <a href="../bigdata/splits-and-leakage.html">splits and leakage</a>). The predictions first fill a <strong>confusion matrix</strong>: true positives (TP), false positives (FP), true negatives (TN) and false negatives (FN).</p>
+<div class="table-responsive">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Score</th>
+<th>Formula</th>
+<th>How to read it</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Accuracy</strong></td>
+<td><span class="math inline">\(\dfrac{TP + TN}{n}\)</span></td>
+<td>The share of correct labels. Misleading when one class is rare: always predicting “not fraud” can be 99% accurate.</td>
+</tr>
+<tr class="even">
+<td><strong>Precision</strong></td>
+<td><span class="math inline">\(\dfrac{TP}{TP + FP}\)</span></td>
+<td>Of the examples predicted positive, how many really are.</td>
+</tr>
+<tr class="odd">
+<td><strong>Recall</strong></td>
+<td><span class="math inline">\(\dfrac{TP}{TP + FN}\)</span></td>
+<td>Of the real positives, how many were found.</td>
+</tr>
+<tr class="even">
+<td><strong>F1</strong></td>
+<td><span class="math inline">\(\dfrac{2 \cdot \text{precision} \cdot \text{recall}}{\text{precision} + \text{recall}}\)</span></td>
+<td>A single number that is high only when both precision and recall are high.</td>
+</tr>
+<tr class="odd">
+<td><strong>ROC-AUC</strong></td>
+<td>area under the ROC curve</td>
+<td>The chance that a random positive gets a higher score than a random negative. 0.5 is guessing, 1 is perfect. Does not depend on the threshold.</td>
+</tr>
+<tr class="even">
+<td><strong>Log-loss</strong></td>
+<td><span class="math inline">\(-\frac{1}{n}\sum\big[y_i\log p_i + (1-y_i)\log(1-p_i)\big]\)</span></td>
+<td>Scores the probabilities themselves, not just the labels. Punishes confident mistakes.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-threshold-roc-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-threshold-roc-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: a histogram of predicted probabilities, class 0 bars going up and class 1 bars going down, with a dashed vertical line at threshold 0.3 and a solid vertical line at threshold 0.5; examples to the right of a line are predicted class 1. Right: an ROC curve rising steeply towards the top left corner and then along the top, above a dashed diagonal labelled random guessing, with points marked t = 0.5 and t = 0.3 and an AUC of about 0.98."></a></p>
+</figure>
+</div>
+<figcaption>Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/logistic-regression-threshold-roc-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe"><img src="../images/algorithms/logistic-regression-threshold-roc-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left: a histogram of predicted probabilities for class 0 and class 1, with thresholds at 0.3 and 0.5. Right: an ROC curve above the diagonal of random guessing, with points marked t = 0.5 and t = 0.3 and an AUC of about 0.98."></a></p>
+</figure>
+</div>
+<figcaption>Left: predicted probabilities of class-0 and class-1 examples, with two thresholds. Right: the ROC curve traces the true positive rate against the false positive rate as the threshold moves through every value. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>Accuracy, precision, recall and F1 depend on the threshold; ROC-AUC and log-loss look at the probabilities directly. A model can rank examples well (high ROC-AUC) and still give poorly calibrated probabilities (higher log-loss), so it helps to report both. The details are in <a href="../evaluation/classification-metrics.html">classification metrics</a> and <a href="../evaluation/roc-pr-and-thresholds.html">ROC, PR and thresholds</a>.</p>
+<p>The cell below fits the model with scikit-learn, then looks at the confusion matrix, the usual scores and the effect of moving the threshold.</p>
+<div id="ex-ml01-7" class="code-unit" data-id="Ex#ML01-7">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+scikit-learn: fit, evaluate and move the threshold
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">logistic-regression</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">metrics</span> <span class="code-unit-tag">threshold</span>
+</div>
+</div>
+<p><a href="#ex-ml01-7" class="code-unit-id">Ex#ML01-7</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IG1ha2VfY2xhc3NpZmljYXRpb25cbmZyb20gc2tsZWFybi5saW5lYXJfbW9kZWwgaW1wb3J0IExvZ2lzdGljUmVncmVzc2lvblxuZnJvbSBza2xlYXJuLm1ldHJpY3MgaW1wb3J0IChhY2N1cmFjeV9zY29yZSwgY29uZnVzaW9uX21hdHJpeCwgZjFfc2NvcmUsXG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgIGxvZ19sb3NzLCBwcmVjaXNpb25fc2NvcmUsIHJlY2FsbF9zY29yZSxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgcm9jX2F1Y19zY29yZSlcbmZyb20gc2tsZWFybi5tb2RlbF9zZWxlY3Rpb24gaW1wb3J0IHRyYWluX3Rlc3Rfc3BsaXRcbmZyb20gc2tsZWFybi5waXBlbGluZSBpbXBvcnQgbWFrZV9waXBlbGluZVxuZnJvbSBza2xlYXJuLnByZXByb2Nlc3NpbmcgaW1wb3J0IFN0YW5kYXJkU2NhbGVyXG5cbiMgQSBzbWFsbCB5ZXMvbm8gZGF0YXNldCB3aXRoIDQgZmVhdHVyZXNcblgsIHkgPSBtYWtlX2NsYXNzaWZpY2F0aW9uKG5fc2FtcGxlcz00MDAsIG5fZmVhdHVyZXM9NCwgbl9pbmZvcm1hdGl2ZT0zLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgbl9yZWR1bmRhbnQ9MCwgY2xhc3Nfc2VwPTAuOSwgcmFuZG9tX3N0YXRlPTcpXG5YX3RyYWluLCBYX3Rlc3QsIHlfdHJhaW4sIHlfdGVzdCA9IHRyYWluX3Rlc3Rfc3BsaXQoXG4gICAgWCwgeSwgdGVzdF9zaXplPTAuMjUsIHJhbmRvbV9zdGF0ZT03LCBzdHJhdGlmeT15KVxuXG4jIFNjYWxlIHRoZSBmZWF0dXJlcywgdGhlbiBmaXQgbG9naXN0aWMgcmVncmVzc2lvblxubW9kZWwgPSBtYWtlX3BpcGVsaW5lKFN0YW5kYXJkU2NhbGVyKCksIExvZ2lzdGljUmVncmVzc2lvbigpKVxubW9kZWwuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG5cbnByb2JhID0gbW9kZWwucHJlZGljdF9wcm9iYShYX3Rlc3QpWzosIDFdICAgIyBwcm9iYWJpbGl0eSBvZiBjbGFzcyAxXG5wcmVkID0gbW9kZWwucHJlZGljdChYX3Rlc3QpICAgICAgICAgICAgICAgIyBsYWJlbCBhdCB0aGUgMC41IHRocmVzaG9sZFxuXG5wcmludChcIkNvbmZ1c2lvbiBtYXRyaXggKHJvd3MgPSByZWFsLCBjb2x1bW5zID0gcHJlZGljdGVkKVwiKVxucHJpbnQoY29uZnVzaW9uX21hdHJpeCh5X3Rlc3QsIHByZWQpKVxucHJpbnQoKVxucHJpbnQoXCJhY2N1cmFjeSA6XCIsIHJvdW5kKGFjY3VyYWN5X3Njb3JlKHlfdGVzdCwgcHJlZCksIDMpKVxucHJpbnQoXCJwcmVjaXNpb246XCIsIHJvdW5kKHByZWNpc2lvbl9zY29yZSh5X3Rlc3QsIHByZWQpLCAzKSlcbnByaW50KFwicmVjYWxsICAgOlwiLCByb3VuZChyZWNhbGxfc2NvcmUoeV90ZXN0LCBwcmVkKSwgMykpXG5wcmludChcIkYxICAgICAgIDpcIiwgcm91bmQoZjFfc2NvcmUoeV90ZXN0LCBwcmVkKSwgMykpXG5wcmludChcIlJPQy1BVUMgIDpcIiwgcm91bmQocm9jX2F1Y19zY29yZSh5X3Rlc3QsIHByb2JhKSwgMykpXG5wcmludChcImxvZy1sb3NzIDpcIiwgcm91bmQobG9nX2xvc3MoeV90ZXN0LCBwcm9iYSksIDMpKVxuXG4jIE1vdmluZyB0aGUgdGhyZXNob2xkIGNoYW5nZXMgdGhlIGxhYmVscywgbm90IHRoZSBwcm9iYWJpbGl0aWVzXG5wcmludCgpXG5wcmludChcInRocmVzaG9sZCAgYWNjdXJhY3kgIHByZWNpc2lvbiAgcmVjYWxsXCIpXG5mb3IgdCBpbiAoMC4zLCAwLjUsIDAuNyk6XG4gICAgbGFiZWxzID0gKHByb2JhID49IHQpLmFzdHlwZShpbnQpXG4gICAgcHJpbnQoZlwie3Q6OX0gIHthY2N1cmFjeV9zY29yZSh5X3Rlc3QsIGxhYmVscyk6OC4zZn1cIlxuICAgICAgICAgIGZcIiAge3ByZWNpc2lvbl9zY29yZSh5X3Rlc3QsIGxhYmVscyk6OS4zZn1cIlxuICAgICAgICAgIGZcIiAge3JlY2FsbF9zY29yZSh5X3Rlc3QsIGxhYmVscyk6Ni4zZn1cIikifQ==
+</script>
+</div>
+</div>
+</section>
+<section id="assumptions-and-limits-you-should-know" class="level1">
+<h1>Assumptions and limits you should know</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Assumption</th>
+<th>What it means</th>
+<th>If it fails</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Linear log-odds</strong></td>
+<td>The log-odds is a weighted sum of the features.</td>
+<td>A curved boundary is missed. Add polynomial or interaction terms, or use a non-linear model.</td>
+</tr>
+<tr class="even">
+<td><strong>Independent rows</strong></td>
+<td>The labels of different rows do not depend on each other.</td>
+<td>Typical with repeated measures or time series. Uncertainty estimates are too optimistic.</td>
+</tr>
+<tr class="odd">
+<td><strong>Little multicollinearity</strong></td>
+<td>Features are not near-copies of each other.</td>
+<td>Weights become unstable and hard to interpret, as in linear regression.</td>
+</tr>
+<tr class="even">
+<td><strong>Enough examples per class</strong></td>
+<td>Each class has enough rows for its weights to settle.</td>
+<td>Rare classes give large, unstable weights.</td>
+</tr>
+<tr class="odd">
+<td><strong>No perfect separation</strong></td>
+<td>No straight boundary splits the classes without error.</td>
+<td>Without regularisation the weights grow without bound.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Perfect separation.</strong> If a line can separate the classes perfectly, the model can always improve its likelihood by making the sigmoid steeper, so the weights keep growing. Predictions become 0 or 1, and the solver may warn that it did not converge. Regularisation, which scikit-learn applies by default, keeps the weights finite.</p>
+<p><strong>Outliers.</strong> A point far away on the wrong side pulls the boundary, less violently than in least squares but still noticeably. Check such points before trusting the fit.</p>
+<p><strong>Probabilities are estimates.</strong> Logistic regression gives calibrated probabilities when the model is right, but a probability of 0.9 does not guarantee that 90% of such cases are positive. Check calibration on validation data when the probabilities themselves are used.</p>
+<p><strong>Association is not causation.</strong> As in linear regression, a weight describes an association in the data you have, holding the other features fixed.</p>
+</section>
+<section id="regularisation-and-multiclass" class="level1">
+<h1>Regularisation and multiclass extensions</h1>
+<section id="regularisation-penalise-big-weights" class="level2">
+<h2 class="anchored" data-anchor-id="regularisation-penalise-big-weights">Regularisation: penalise big weights</h2>
+<p>As with <a href="../algorithms/algo-linear-regression.html#extending-linear-regression">Ridge and Lasso</a>, regularisation adds a penalty for large weights to the loss:</p>
+<p><span class="math display">\[
+L_{L2} = \ell(\mathbf{w}, b) + \frac{\lambda}{2}\lVert\mathbf{w}\rVert^2, \qquad L_{L1} = \ell(\mathbf{w}, b) + \lambda \lVert\mathbf{w}\rVert_1
+\]</span></p>
+<p>scikit-learn’s <code>LogisticRegression</code> applies an <strong>L2</strong> penalty by default and controls it with <code>C</code>, which is the <strong>inverse</strong> of the penalty strength: <span class="math inline">\(C = 1/\lambda\)</span>. A <strong>smaller <span class="math inline">\(C\)</span></strong> means <strong>stronger</strong> regularisation and smaller weights; a larger <span class="math inline">\(C\)</span> gets closer to plain maximum likelihood. L1 regularisation can set some weights exactly to zero, which is useful when many features are irrelevant[4]. As always, scale the features first, do not penalise the intercept, and choose <span class="math inline">\(C\)</span> on validation data.</p>
+</section>
+<section id="more-than-two-classes" class="level2">
+<h2 class="anchored" data-anchor-id="more-than-two-classes">More than two classes</h2>
+<p>There are two common ways to handle <span class="math inline">\(K &gt; 2\)</span> classes.</p>
+<ul>
+<li><strong>One-vs-Rest</strong> (OvR): train <span class="math inline">\(K\)</span> binary models, each separating one class from all the others. To classify a new example, pick the class whose model gives the highest score.</li>
+<li><strong>Softmax regression</strong> (multinomial logistic regression): one model with a weight vector per class, and the <strong>softmax</strong> turns the <span class="math inline">\(K\)</span> scores into probabilities that add up to 1:</li>
+</ul>
+<p><span class="math display">\[
+P(y = k \mid \mathbf{x}) = \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}, \qquad z_k = \mathbf{w}_k^\top \mathbf{x} + b_k
+\]</span></p>
+<p>For <span class="math inline">\(K = 2\)</span>, softmax reduces to the sigmoid. Softmax with cross-entropy is also the output layer of most neural-network classifiers. In current scikit-learn, <code>LogisticRegression</code> uses the multinomial loss by default when there are more than two classes.</p>
+</section>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Why is it called regression if it classifies?</strong> Because it regresses the <strong>log-odds</strong> on the features with a linear model. The classification happens afterwards, when a threshold turns the probability into a label.</p>
+<p><strong>Why is there no normal equation?</strong> Because setting the gradient to zero leaves the weights inside the sigmoid, and those equations cannot be solved algebraically. Iterative methods such as gradient descent or Newton’s method find the minimum instead.</p>
+<p><strong>Do I need to scale my features?</strong> Yes, in practice. Scaling helps gradient-based solvers converge, and it makes the regularisation penalty fair between features, since scikit-learn regularises by default.</p>
+<p><strong>Should the threshold always be 0.5?</strong> No.&nbsp;0.5 is a sensible default when the two kinds of mistake cost about the same and the classes are balanced. If missing a positive is costly, a lower threshold raises recall; if false alarms are costly, a higher threshold raises precision.</p>
+<p><strong>What if I have more than two classes?</strong> Use One-vs-Rest or softmax (multinomial) logistic regression, described <a href="#regularisation-and-multiclass">above</a>.</p>
+<p><strong>When should I move on from logistic regression?</strong> When the boundary is clearly not linear and extra features cannot fix it, or when there are complex interactions. <a href="../algorithms/algo-support-vector-machines.html">Support vector machines</a>, trees and ensembles (<a href="../algorithms/algo-random-forest.html">random forest</a>, <a href="../algorithms/algo-gradient-boosting.html">gradient boosting</a>) and neural networks (<a href="../ann/ann-index.html">ANN</a>) can learn more flexible boundaries. Keep logistic regression as the <strong>baseline</strong>: it is fast, gives probabilities and its weights can be read.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example (<a href="#ex-ml01-5">Ex#ML01-5</a>), gradient descent from scratch compared with scikit-learn (<a href="#ex-ml01-6">Ex#ML01-6</a>), and evaluation with thresholds (<a href="#ex-ml01-7">Ex#ML01-7</a>). Edit the data and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-linear-regression.html">Linear regression</a>: the same weighted sum, for predicting a number.</li>
+<li><a href="../foundations/mlab02-4.html">Lab#FU02-4: Cross-Entropy Loss</a>: the loss that logistic regression minimises.</li>
+<li><a href="../evaluation/classification-metrics.html">Classification metrics</a>: accuracy, precision, recall and F1.</li>
+<li><a href="../evaluation/roc-pr-and-thresholds.html">ROC, PR and thresholds</a>: choosing an operating threshold.</li>
+<li><a href="../algorithms/algo-naive-bayes.html">Naive Bayes</a>: another probabilistic classifier.</li>
+<li>Maths behind it: <a href="../foundations/maths/maths-linear-algebra.html">linear algebra</a>, <a href="../foundations/maths/maths-calculus.html">calculus</a>, <a href="../foundations/maths/maths-optimization.html">optimisation</a> and <a href="../foundations/maths/maths-symbols.html">symbols</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Predict the probability of a class: <span class="math inline">\(p = \sigma(\mathbf{w}^\top\mathbf{x} + b)\)</span></td>
+</tr>
+<tr class="even">
+<td>Link</td>
+<td>The log-odds is linear: <span class="math inline">\(\log\frac{p}{1-p} = \mathbf{w}^\top\mathbf{x} + b\)</span></td>
+</tr>
+<tr class="odd">
+<td>Loss</td>
+<td>Log-loss (binary cross-entropy), from maximum likelihood; a convex bowl</td>
+</tr>
+<tr class="even">
+<td>Solve it</td>
+<td>No closed form; gradient descent or Newton-type solvers</td>
+</tr>
+<tr class="odd">
+<td>Weight</td>
+<td><span class="math inline">\(e^{w_j}\)</span> multiplies the odds per unit of feature <span class="math inline">\(j\)</span></td>
+</tr>
+<tr class="even">
+<td>Decide</td>
+<td>Label 1 when <span class="math inline">\(p \ge t\)</span> (default <span class="math inline">\(t = 0.5\)</span>); the boundary is linear</td>
+</tr>
+<tr class="odd">
+<td>Evaluate</td>
+<td>Accuracy, precision, recall, F1, ROC-AUC and log-loss on validation data</td>
+</tr>
+<tr class="even">
+<td>Extend</td>
+<td>L2/L1 regularisation (<span class="math inline">\(C = 1/\lambda\)</span>); One-vs-Rest or softmax for multiclass</td>
+</tr>
+<tr class="odd">
+<td>Watch out</td>
+<td>Perfect separation, rare classes, collinear features, and a threshold left at 0.5 without thinking</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Andrew Ng, <em>CS229 lecture notes: supervised learning, logistic regression and Newton’s method</em>, Stanford University. <a href="https://cs229.stanford.edu/main_notes.pdf" class="external" target="_blank">https://cs229.stanford.edu/main_notes.pdf</a></li>
+<li>[2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 4, <em>Classification</em>, logistic regression, multiple logistic regression and comparison with other classifiers. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[3] Christopher M. Bishop, <em>Pattern Recognition and Machine Learning</em>, Springer, 2006: chapter 4, <em>Linear Models for Classification</em>, sections on logistic regression, maximum likelihood and iteratively reweighted least squares.</li>
+<li>[4] scikit-learn documentation, <em>Linear Models: Logistic regression</em>, and <a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html" class="external" target="_blank"><code>sklearn.linear_model.LogisticRegression</code></a>. <a href="https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression" class="external" target="_blank">https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression</a></li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {

@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Random forests train many randomised decision trees and combine their votes into one more stable prediction.">
+<meta name="description" content="A random forest trains many decision trees on bootstrap samples with random feature subsets and combines their votes: bagging, decorrelation, out-of-bag validation, feature importance and a worked example.">
 
 <title>Algorithms: Random forest – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,32 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#why-one-tree-is-unstable" id="toc-why-one-tree-is-unstable" class="nav-link" data-scroll-target="#why-one-tree-is-unstable">Why one decision tree is unstable</a></li>
+  <li><a href="#two-sources-of-randomness" id="toc-two-sources-of-randomness" class="nav-link" data-scroll-target="#two-sources-of-randomness">Two sources of randomness</a>
+  <ul>
+  <li><a href="#bootstrap-aggregating-bagging" id="toc-bootstrap-aggregating-bagging" class="nav-link" data-scroll-target="#bootstrap-aggregating-bagging">Bootstrap aggregating (bagging)</a></li>
+  <li><a href="#random-feature-subsampling" id="toc-random-feature-subsampling" class="nav-link" data-scroll-target="#random-feature-subsampling">Random feature subsampling</a></li>
+  </ul></li>
+  <li><a href="#why-decorrelation" id="toc-why-decorrelation" class="nav-link" data-scroll-target="#why-decorrelation">Why decorrelating trees matters</a></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: 8 students</a>
+  <ul>
+  <li><a href="#five-basic-examples" id="toc-five-basic-examples" class="nav-link" data-scroll-target="#five-basic-examples">Five basic examples to try</a></li>
+  </ul></li>
+  <li><a href="#out-of-bag-validation" id="toc-out-of-bag-validation" class="nav-link" data-scroll-target="#out-of-bag-validation">Out-of-bag (OOB) validation</a></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#classification-vs-regression" id="toc-classification-vs-regression" class="nav-link" data-scroll-target="#classification-vs-regression">Classification vs regression forests</a></li>
+  <li><a href="#feature-importance" id="toc-feature-importance" class="nav-link" data-scroll-target="#feature-importance">Feature importance</a>
+  <ul>
+  <li><a href="#mean-decrease-in-impurity" id="toc-mean-decrease-in-impurity" class="nav-link" data-scroll-target="#mean-decrease-in-impurity">Mean decrease in impurity</a></li>
+  <li><a href="#permutation-importance" id="toc-permutation-importance" class="nav-link" data-scroll-target="#permutation-importance">Permutation importance</a></li>
+  </ul></li>
+  <li><a href="#comparison" id="toc-comparison" class="nav-link" data-scroll-target="#comparison">Random forest vs decision tree vs gradient boosting</a></li>
+  <li><a href="#hyperparameters" id="toc-hyperparameters" class="nav-link" data-scroll-target="#hyperparameters">Hyperparameters and tuning</a></li>
+  <li><a href="#assumptions-strengths-and-limits" id="toc-assumptions-strengths-and-limits" class="nav-link" data-scroll-target="#assumptions-strengths-and-limits">Assumptions, strengths and limits</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1801,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-random-forest.html">Algorithms: Random forest</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: Random forest</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    Random forests train many randomised decision trees and combine their votes into one more stable prediction.
+    A random forest trains many decision trees on bootstrap samples with random feature subsets and combines their votes: bagging, decorrelation, out-of-bag validation, feature importance and a worked example.
   </div>
 </div>
 
@@ -1760,24 +1822,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>Random forest</code> algorithms are based on decision trees, but instead of creating one tree, they create a forest of trees and then randomize the trees in that forest. Then, they aggregate votes from different random formations of the decision trees to determine the final class of the test object.</p>
-
-
+<p>A <code>random forest</code> trains many <a href="../algorithms/algo-decision-tree.html">decision trees</a>, each on a slightly different view of the data, and lets them vote. Every tree is grown on a <strong>bootstrap sample</strong>: a new training set of the same size, drawn from the original rows <strong>with replacement</strong>. At every split, the tree may only choose among a <strong>random subset of the features</strong>. For a new example, a classification forest returns the class chosen by most trees, and a regression forest returns the average of the trees’ predictions[1][2].</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1832,1923 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_random.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_random.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Random forest diagram: several decision trees trained on different features whose votes are combined into one prediction."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of a quiz show where one contestant answers alone, and then a hundred contestants answer and the majority wins. One contestant can be brilliant but has blind spots, and a single unlucky question can throw them off. If the contestants are reasonably good and make <strong>different</strong> mistakes, the majority is right far more often than any one of them. A random forest builds that crowd on purpose: each tree studies a different sample of the rows and is allowed to look at different features, so the trees disagree in their details, and the vote cancels much of that disagreement.</p>
+<p>Three ideas will come back all the time:</p>
+<ul>
+<li><strong>Bootstrap sample</strong>: <span class="math inline">\(n\)</span> rows drawn with replacement from the <span class="math inline">\(n\)</span> training rows. Some rows appear twice or more, and some do not appear at all.</li>
+<li><strong>Out-of-bag (OOB) rows</strong>: the rows left out of a tree’s bootstrap sample. They act as a test set for that tree.</li>
+<li><strong>Ensemble</strong>: a model made of many models whose predictions are combined.</li>
+</ul>
+<p>Random forests were introduced by Leo Breiman in 2001[1], building on his earlier <strong>bagging</strong> (bootstrap aggregating, 1996)[3] and on the random-subspace idea of Ho (1998). They remain one of the strongest off-the-shelf methods for tabular data.</p>
+</section>
+<section id="why-one-tree-is-unstable" class="level1">
+<h1>Why one decision tree is unstable</h1>
+<p>A deep decision tree can fit its training data almost perfectly: it keeps splitting until every leaf is pure. That flexibility is also its weakness.</p>
+<ul>
+<li><strong>High variance.</strong> Change a few training rows, or move one point slightly, and the first split may change. Every split below it then changes too, so the whole tree can look different.</li>
+<li><strong>Jagged boundaries.</strong> Each leaf is a rectangle, so the boundary is a staircase. A single noisy point can carve out a small island of its own class.</li>
+<li><strong>Overfitting.</strong> The tree memorises noise in the training rows, and its accuracy on new data is lower than its training accuracy.</li>
+</ul>
+<p>In the language of the bias–variance trade-off, a deep tree has <strong>low bias</strong> (it can represent complicated patterns) but <strong>high variance</strong> (it changes a lot from one sample to another). Averaging many such trees keeps the low bias and reduces the variance. This is the opposite of <a href="../algorithms/algo-gradient-boosting.html">gradient boosting</a>, which combines many shallow trees that each correct the mistakes of the previous ones.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-single-vs-ensemble-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe"><img src="../images/algorithms/random-forest-single-vs-ensemble-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Three parts. Left: a scatter of two interleaving moon shapes, filled dots for one class and open dots for the other, with the blocky decision regions of one deep tree and several thin strips and islands. Middle: five small panels, each showing the regions of one bootstrap tree, all different and jagged. Right: the same scatter with the smoother regions of the vote of 200 trees."></a></p>
+</figure>
+</div>
+<figcaption>Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-single-vs-ensemble-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe"><img src="../images/algorithms/random-forest-single-vs-ensemble-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same three parts on a dark background. Left: two interleaving moon shapes with the blocky decision regions of one deep tree and small islands. Middle: five small panels with the different jagged regions of five bootstrap trees. Right: the smoother regions of the vote of 200 trees."></a></p>
+</figure>
+</div>
+<figcaption>Left: one deep decision tree on two noisy moons draws a jagged boundary with small islands around noisy points. Middle: five trees of a random forest, each grown on its own bootstrap sample, each with its own jagged boundary. Right: the majority vote of 200 trees gives a smoother boundary with fewer islands. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+<section id="two-sources-of-randomness" class="level1">
+<h1>Two sources of randomness</h1>
+<p>A random forest is random in two separate ways. Both exist to make the trees <strong>different from each other</strong>.</p>
+<section id="bootstrap-aggregating-bagging" class="level2">
+<h2 class="anchored" data-anchor-id="bootstrap-aggregating-bagging">Bootstrap aggregating (bagging)</h2>
+<p>For each tree <span class="math inline">\(b = 1, \dots, B\)</span>:</p>
+<ol type="1">
+<li>Draw a bootstrap sample: pick <span class="math inline">\(n\)</span> rows uniformly <strong>with replacement</strong> from the <span class="math inline">\(n\)</span> training rows.</li>
+<li>Grow a decision tree on that sample, usually deep, without pruning.</li>
+</ol>
+<p>To predict, let every tree vote (classification) or average the predictions (regression). Because each sample leaves out some rows and repeats others, each tree sees a slightly different dataset and learns slightly different splits.</p>
+</section>
+<section id="random-feature-subsampling" class="level2">
+<h2 class="anchored" data-anchor-id="random-feature-subsampling">Random feature subsampling</h2>
+<p>Bagging alone has a limit. If one feature is much stronger than the others, almost every bootstrap tree picks it for the first split, and the trees end up very similar. Similar trees make similar mistakes, and averaging similar mistakes does not help much.</p>
+<p>So at <strong>each split</strong>, a random forest first draws a small random subset of the features and searches for the best split <strong>only among those features</strong>[1][2]. The size of the subset is <code>max_features</code>:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Task</th>
+<th>Common default for <code>max_features</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Classification</td>
+<td><span class="math inline">\(\sqrt{p}\)</span>, where <span class="math inline">\(p\)</span> is the number of features</td>
+</tr>
+<tr class="even">
+<td>Regression</td>
+<td><span class="math inline">\(p\)</span> (all features) in scikit-learn; <span class="math inline">\(p/3\)</span> is the classic recommendation</td>
+</tr>
+</tbody>
+</table>
+<p>With <span class="math inline">\(p = 9\)</span> features, a classification split considers only <span class="math inline">\(\sqrt{9} = 3\)</span> randomly chosen features. A strong feature is sometimes absent from the subset, so some trees split on other features first, and the forest becomes more diverse.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-bootstrap-oob-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe"><img src="../images/algorithms/random-forest-bootstrap-oob-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Left: a row of eight numbered tiles, then three bootstrap samples for tree 1, tree 2 and tree 3, each with eight tiles where some numbers repeat with thick outlines, and small boxes listing the out-of-bag rows 3 and 7, 2, 5 and 6, and 1 and 4. Right: nine feature tiles, an arrow to three chosen features hours, sleep and club, and an arrow to the chosen split sleep greater than 6.5 hours."></a></p>
+</figure>
+</div>
+<figcaption>Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-bootstrap-oob-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe"><img src="../images/algorithms/random-forest-bootstrap-oob-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same diagram on a dark background. Left: eight numbered rows and three bootstrap samples with repeated rows outlined thickly and the out-of-bag rows of each tree. Right: nine features, three chosen at random, and the split chosen among them."></a></p>
+</figure>
+</div>
+<figcaption>Left: three bootstrap samples drawn with replacement from 8 rows. Repeated rows have a thick outline, and the rows never drawn for a tree are its out-of-bag rows. Right: at each split, 3 of 9 features are chosen at random, and the best split is chosen only among them. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+</section>
+<section id="why-decorrelation" class="level1">
+<h1>Why decorrelating trees matters</h1>
+<p>Suppose each tree has variance <span class="math inline">\(\sigma^2\)</span>, and any two trees have correlation <span class="math inline">\(\rho\)</span>. The variance of the <strong>average</strong> of <span class="math inline">\(B\)</span> trees is</p>
+<p><span class="math display">\[
+\operatorname{Var}\!\left(\frac{1}{B}\sum_{b=1}^{B} T_b\right) = \rho\,\sigma^2 + \frac{1-\rho}{B}\,\sigma^2
+\]</span></p>
+<p>Two readings follow[2]:</p>
+<ul>
+<li>As <span class="math inline">\(B\)</span> grows, the second term <span class="math inline">\(\frac{1-\rho}{B}\sigma^2\)</span> shrinks towards 0. Adding trees reduces variance, and it never increases it.</li>
+<li>The first term <span class="math inline">\(\rho\,\sigma^2\)</span> <strong>does not shrink</strong> with <span class="math inline">\(B\)</span>. If the trees are strongly correlated (<span class="math inline">\(\rho\)</span> close to 1), averaging hardly helps, however many trees you add.</li>
+</ul>
+<p>This is why the random feature subsets matter: they lower <span class="math inline">\(\rho\)</span>, the correlation between trees, and so lower the floor that averaging cannot go below. The price is a small increase in the bias of each tree, because a split chosen from fewer features is sometimes not the best possible split. In practice the drop in variance usually more than pays for it.</p>
+<p>The formula is exact for averages, so it describes regression forests directly. For classification by majority vote the same idea holds qualitatively: votes help most when the trees’ errors are not the same errors.</p>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: 8 students</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy."><img src="../images/algorithms/random-forest-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Random forest by hand diagram on a light background. Rows of numbered tiles show the eight students and three bootstrap samples with repeated rows outlined thickly and out-of-bag rows in small boxes, above three small trees. On the right, step cards list the original rows and the bootstrap samples."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy."><img src="../images/algorithms/random-forest-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Random forest by hand diagram on a dark background. Numbered tiles show the eight students and three bootstrap samples with their out-of-bag rows, above three small trees, next to step cards with the original rows and the bootstrap samples."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the three bootstrap samples with their out-of-bag rows, the three small trees, the majority vote and the out-of-bag accuracy.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it.</p>
+</div></div><p>Take 8 students. For each one we know the hours studied and whether attendance was low or high, and whether the student passed or failed. We build a tiny forest of <strong>3 trees</strong>, each of depth at most 2.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Student</th>
+<th style="text-align: center;">Hours studied</th>
+<th style="text-align: center;">Attendance</th>
+<th style="text-align: center;">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 1: look at the rows</strong></p>
+<p>Four students passed and four failed. Students 4 and 5 are neighbours with different results, and student 7 passed with low attendance, so no single question separates the classes perfectly.</p>
+<p><strong>Step 2: draw three bootstrap samples</strong></p>
+<p>Each tree draws 8 rows with replacement. The rows it never draws are its out-of-bag rows.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 26%">
+<col style="width: 21%">
+<col style="width: 26%">
+<col style="width: 26%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: center;">Tree</th>
+<th style="text-align: left;">Bootstrap sample (student numbers)</th>
+<th style="text-align: center;">Different rows in the bag</th>
+<th style="text-align: center;">Out-of-bag rows</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">1, 2, 2, 4, 5, 6, 6, 8</td>
+<td style="text-align: center;">6 of 8 (75%)</td>
+<td style="text-align: center;">3, 7</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: left;">1, 3, 3, 4, 4, 7, 7, 8</td>
+<td style="text-align: center;">5 of 8 (62.5%)</td>
+<td style="text-align: center;">2, 5, 6</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: left;">2, 3, 5, 5, 6, 7, 8, 8</td>
+<td style="text-align: center;">6 of 8 (75%)</td>
+<td style="text-align: center;">1, 4</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The 63.2% / 36.8% rule.</strong> In one draw, a given row is missed with probability <span class="math inline">\(1 - 1/n\)</span>. Over <span class="math inline">\(n\)</span> draws, the chance that it is never picked is</p>
+<p><span class="math display">\[
+\left(1 - \frac{1}{n}\right)^{n} \;\xrightarrow[n \to \infty]{}\; \frac{1}{e} \approx 0.368
+\]</span></p>
+<p>So for large <span class="math inline">\(n\)</span>, about <strong>36.8%</strong> of the rows are out of bag for a given tree, and about <strong>63.2%</strong> of the distinct rows appear in its bag. With <span class="math inline">\(n = 8\)</span> the exact value is <span class="math inline">\((7/8)^8 \approx 34.4\%\)</span>, close to the limit.</p>
+<p><strong>Step 3: grow one small tree per sample</strong></p>
+<p>Each tree may only use its own random subset of features, and splits are chosen by the usual Gini decrease (see <a href="../algorithms/algo-decision-tree.html#impurity">Decision tree</a>).</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 38%">
+<col style="width: 30%">
+<col style="width: 30%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: center;">Tree</th>
+<th style="text-align: left;">Features it may use</th>
+<th style="text-align: left;">Rules</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">hours studied</td>
+<td style="text-align: left;">hours <span class="math inline">\(\le 3\)</span>: failed. Hours <span class="math inline">\(&gt; 3\)</span> and hours <span class="math inline">\(\le 5.5\)</span>: failed (students 4 and 5, one pass and one fail, a tie that goes to failed). Hours <span class="math inline">\(&gt; 5.5\)</span>: passed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: left;">attendance</td>
+<td style="text-align: left;">attendance low: failed. Attendance high: passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: left;">hours studied, attendance</td>
+<td style="text-align: left;">hours <span class="math inline">\(\le 5.5\)</span>: failed. Hours <span class="math inline">\(&gt; 5.5\)</span>: passed</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 4: vote on a new row</strong></p>
+<p>A new student studied <strong>4 hours</strong> with <strong>high</strong> attendance.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Tree</th>
+<th style="text-align: left;">Path</th>
+<th style="text-align: left;">Vote</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">hours <span class="math inline">\(&gt; 3\)</span> and hours <span class="math inline">\(\le 5.5\)</span></td>
+<td style="text-align: left;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: left;">attendance high</td>
+<td style="text-align: left;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: left;">hours <span class="math inline">\(\le 5.5\)</span></td>
+<td style="text-align: left;">failed</td>
+</tr>
+</tbody>
+</table>
+<p>Two trees vote <em>failed</em> and one votes <em>passed</em>, so the forest predicts <strong>failed</strong>. The share of votes for <em>passed</em> is <span class="math inline">\(1/3 \approx 0.33\)</span>, which the forest reports as its probability.</p>
+<p><strong>Step 5: out-of-bag accuracy</strong></p>
+<p>Each training row is predicted only by the trees for which it was out of bag.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Student</th>
+<th style="text-align: center;">Real</th>
+<th style="text-align: left;">OOB votes</th>
+<th style="text-align: center;">OOB prediction</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">failed</td>
+<td style="text-align: left;">tree 3: failed</td>
+<td style="text-align: center;">failed ✓</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">failed</td>
+<td style="text-align: left;">tree 2: passed</td>
+<td style="text-align: center;">passed ✗</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">failed</td>
+<td style="text-align: left;">tree 1: failed</td>
+<td style="text-align: center;">failed ✓</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">passed</td>
+<td style="text-align: left;">tree 3: failed</td>
+<td style="text-align: center;">failed ✗</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">failed</td>
+<td style="text-align: left;">tree 2: failed</td>
+<td style="text-align: center;">failed ✓</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">passed</td>
+<td style="text-align: left;">tree 2: passed</td>
+<td style="text-align: center;">passed ✓</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">passed</td>
+<td style="text-align: left;">tree 1: passed</td>
+<td style="text-align: center;">passed ✓</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">passed</td>
+<td style="text-align: left;">never out of bag</td>
+<td style="text-align: center;">–</td>
+</tr>
+</tbody>
+</table>
+<p>The OOB accuracy is <span class="math inline">\(5/7 \approx \mathbf{71.4\%}\)</span>. With only three trees this estimate is rough, and student 8 was never out of bag. With hundreds of trees, almost every row is out of bag for many trees.</p>
+<p>Now do the same steps in Python. Edit the bootstrap samples, or change the new student <code>query</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-20" class="code-unit" data-id="Ex#ML01-20">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Random forest by hand: bootstrap samples, out-of-bag rows, three trees and a majority vote
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">bootstrap</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">numpy</span>
+</div>
+</div>
+<p><a href="#ex-ml01-20" class="code-unit-id">Ex#ML01-20</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5cbiMgVGhlIDggc3R1ZGVudHM6IGhvdXJzIHN0dWRpZWQsIGF0dGVuZGFuY2UgKDAgPSBsb3csIDEgPSBoaWdoKSwgcGFzc2VkICgxKSBvciBmYWlsZWQgKDApXG5YID0gbnAuYXJyYXkoW1sxLCAwXSwgWzIsIDFdLCBbMywgMF0sIFs0LCAxXSwgWzUsIDBdLCBbNiwgMV0sIFs3LCAwXSwgWzgsIDFdXSlcbnkgPSBucC5hcnJheShbMCwgMCwgMCwgMSwgMCwgMSwgMSwgMV0pXG5uYW1lcyA9IHswOiBcImhvdXJzXCIsIDE6IFwiYXR0ZW5kYW5jZVwifVxubiA9IGxlbih5KVxuXG4jIFRoZSB0aHJlZSBib290c3RyYXAgc2FtcGxlcyAoc3R1ZGVudCBudW1iZXJzKSBhbmQgdGhlIGZlYXR1cmVzIGVhY2ggdHJlZSBtYXkgdXNlXG5ib290cyA9IHsxOiBbMSwgMiwgMiwgNCwgNSwgNiwgNiwgOF0sXG4gICAgICAgICAyOiBbMSwgMywgMywgNCwgNCwgNywgNywgOF0sXG4gICAgICAgICAzOiBbMiwgMywgNSwgNSwgNiwgNywgOCwgOF19XG5mZWF0cyA9IHsxOiBbMF0sIDI6IFsxXSwgMzogWzAsIDFdfVxuXG5kZWYgZ2luaShsYWJlbHMpOlxuICAgIGlmIGxlbihsYWJlbHMpID09IDA6XG4gICAgICAgIHJldHVybiAwLjBcbiAgICBwID0gbGFiZWxzLm1lYW4oKVxuICAgIHJldHVybiAxIC0gcCoqMiAtICgxIC0gcCkqKjJcblxuZGVmIG1ham9yaXR5KGxhYmVscyk6XG4gICAgcmV0dXJuIDEgaWYgbGFiZWxzLnN1bSgpID4gbGVuKGxhYmVscykgLyAyIGVsc2UgMCAgICMgdGllcyBnbyB0byAwXG5cbiMgQSBzbWFsbCB0cmVlIG9mIGRlcHRoIGF0IG1vc3QgMiwgY2hvb3Npbmcgc3BsaXRzIG9ubHkgYW1vbmcgdGhlIGFsbG93ZWQgZmVhdHVyZXNcbmRlZiBncm93KFhiLCB5YiwgYWxsb3dlZCwgZGVwdGg9MCk6XG4gICAgbm9kZSA9IHtcImxlYWZcIjogVHJ1ZSwgXCJwcmVkXCI6IG1ham9yaXR5KHliKX1cbiAgICBpZiBkZXB0aCA+PSAyIG9yIGxlbih5YikgPCAyIG9yIGdpbmkoeWIpID09IDA6XG4gICAgICAgIHJldHVybiBub2RlXG4gICAgYmVzdCA9IE5vbmVcbiAgICBmb3IgZiBpbiBhbGxvd2VkOlxuICAgICAgICB2YWxzID0gbnAudW5pcXVlKFhiWzosIGZdKVxuICAgICAgICBmb3IgYSwgYiBpbiB6aXAodmFsc1s6LTFdLCB2YWxzWzE6XSk6XG4gICAgICAgICAgICB0ID0gKGEgKyBiKSAvIDJcbiAgICAgICAgICAgIGxlZnQgPSBYYls6LCBmXSA8PSB0XG4gICAgICAgICAgICBpZiBsZWZ0LmFsbCgpIG9yIG5vdCBsZWZ0LmFueSgpOlxuICAgICAgICAgICAgICAgIGNvbnRpbnVlXG4gICAgICAgICAgICBnYWluID0gZ2luaSh5YikgLSAobGVmdC5tZWFuKCkgKiBnaW5pKHliW2xlZnRdKSArICh+bGVmdCkubWVhbigpICogZ2luaSh5Ylt+bGVmdF0pKVxuICAgICAgICAgICAgaWYgYmVzdCBpcyBOb25lIG9yIGdhaW4gPiBiZXN0WzBdICsgMWUtMTI6XG4gICAgICAgICAgICAgICAgYmVzdCA9IChnYWluLCBmLCB0KVxuICAgIGlmIGJlc3QgaXMgTm9uZTpcbiAgICAgICAgcmV0dXJuIG5vZGVcbiAgICBfLCBmLCB0ID0gYmVzdFxuICAgIGxlZnQgPSBYYls6LCBmXSA8PSB0XG4gICAgcmV0dXJuIHtcImxlYWZcIjogRmFsc2UsIFwiZlwiOiBmLCBcInRcIjogdCxcbiAgICAgICAgICAgIFwiTFwiOiBncm93KFhiW2xlZnRdLCB5YltsZWZ0XSwgYWxsb3dlZCwgZGVwdGggKyAxKSxcbiAgICAgICAgICAgIFwiUlwiOiBncm93KFhiW35sZWZ0XSwgeWJbfmxlZnRdLCBhbGxvd2VkLCBkZXB0aCArIDEpfVxuXG5kZWYgcHJlZGljdChub2RlLCB4KTpcbiAgICB3aGlsZSBub3Qgbm9kZVtcImxlYWZcIl06XG4gICAgICAgIG5vZGUgPSBub2RlW1wiTFwiXSBpZiB4W25vZGVbXCJmXCJdXSA8PSBub2RlW1widFwiXSBlbHNlIG5vZGVbXCJSXCJdXG4gICAgcmV0dXJuIG5vZGVbXCJwcmVkXCJdXG5cbmRlZiBydWxlcyhub2RlLCBwYXRoPVwiXCIpOlxuICAgIGlmIG5vZGVbXCJsZWFmXCJdOlxuICAgICAgICByZXR1cm4gW3BhdGggKyAoXCJwYXNzZWRcIiBpZiBub2RlW1wicHJlZFwiXSBlbHNlIFwiZmFpbGVkXCIpXVxuICAgIGYsIHQgPSBub2RlW1wiZlwiXSwgbm9kZVtcInRcIl1cbiAgICBpZiBmID09IDE6XG4gICAgICAgIGwsIHIgPSBcImF0dGVuZGFuY2UgPSBsb3dcIiwgXCJhdHRlbmRhbmNlID0gaGlnaFwiXG4gICAgZWxzZTpcbiAgICAgICAgbCwgciA9IGZcImhvdXJzIDw9IHt0fVwiLCBmXCJob3VycyA+IHt0fVwiXG4gICAgcmV0dXJuIHJ1bGVzKG5vZGVbXCJMXCJdLCBwYXRoICsgbCArIFwiIC0+IFwiKSArIHJ1bGVzKG5vZGVbXCJSXCJdLCBwYXRoICsgciArIFwiIC0+IFwiKVxuXG4jIFN0ZXAgMjogYm9vdHN0cmFwIHNhbXBsZXMgYW5kIG91dC1vZi1iYWcgcm93c1xucHJpbnQoXCJTdGVwIDI6IGJvb3RzdHJhcCBzYW1wbGVzXCIpXG50cmVlcywgb29icyA9IHt9LCB7fVxuZm9yIGssIGIgaW4gYm9vdHMuaXRlbXMoKTpcbiAgICBpZHggPSBucC5hcnJheShiKSAtIDFcbiAgICBvb2IgPSBzb3J0ZWQoc2V0KHJhbmdlKG4pKSAtIHNldChpZHgudG9saXN0KCkpKVxuICAgIG9vYnNba10gPSBvb2JcbiAgICB0cmVlc1trXSA9IGdyb3coWFtpZHhdLCB5W2lkeF0sIGZlYXRzW2tdKVxuICAgIHByaW50KGZcIiAgdHJlZSB7a306IHNhbXBsZSB7Yn0sIGluIGJhZyB7bGVuKHNldChiKSl9L3tufSwgb3V0IG9mIGJhZyB7W28gKyAxIGZvciBvIGluIG9vYl19XCIpXG5wcmludChmXCIgIGNoYW5jZSBhIHJvdyBpcyBvdXQgb2YgYmFnOiAoMSAtIDEvbilebiA9IHsoMSAtIDEvbikqKm46LjNmfSwgbGltaXQgMS9lID0ge25wLmV4cCgtMSk6LjNmfVwiKVxuXG4jIFN0ZXAgMzogdGhlIHRyZWVzXG5wcmludChcIlN0ZXAgMzogdGhlIHRyZWVzXCIpXG5mb3IgayBpbiB0cmVlczpcbiAgICBwcmludChmXCIgIHRyZWUge2t9IChmZWF0dXJlczogeycsICcuam9pbihuYW1lc1tmXSBmb3IgZiBpbiBmZWF0c1trXSl9KVwiKVxuICAgIGZvciByIGluIHJ1bGVzKHRyZWVzW2tdKTpcbiAgICAgICAgcHJpbnQoXCIgICAgXCIsIHIpXG5cbiMgU3RlcCA0OiB2b3RlIG9uIGEgbmV3IHN0dWRlbnRcbnF1ZXJ5ID0gbnAuYXJyYXkoWzQsIDFdKVxudm90ZXMgPSBbcHJlZGljdCh0cmVlc1trXSwgcXVlcnkpIGZvciBrIGluIHRyZWVzXVxucHJpbnQoXCJTdGVwIDQ6IG5ldyBzdHVkZW50LCA0IGhvdXJzLCBoaWdoIGF0dGVuZGFuY2VcIilcbnByaW50KFwiICB2b3RlczpcIiwgW1wicGFzc2VkXCIgaWYgdiBlbHNlIFwiZmFpbGVkXCIgZm9yIHYgaW4gdm90ZXNdKVxucHJpbnQoXCIgIGZvcmVzdDpcIiwgXCJwYXNzZWRcIiBpZiBzdW0odm90ZXMpID4gbGVuKHZvdGVzKSAvIDIgZWxzZSBcImZhaWxlZFwiLFxuICAgICAgZlwiICBQKHBhc3NlZCkgPSB7bnAubWVhbih2b3Rlcyk6LjJmfVwiKVxuXG4jIFN0ZXAgNTogb3V0LW9mLWJhZyBhY2N1cmFjeVxucHJpbnQoXCJTdGVwIDU6IG91dC1vZi1iYWcgcHJlZGljdGlvbnNcIilcbmNvcnJlY3QsIHNjb3JlZCA9IDAsIDBcbmZvciBpIGluIHJhbmdlKG4pOlxuICAgIHZzID0gW3ByZWRpY3QodHJlZXNba10sIFhbaV0pIGZvciBrIGluIHRyZWVzIGlmIGkgaW4gb29ic1trXV1cbiAgICBpZiBub3QgdnM6XG4gICAgICAgIHByaW50KGZcIiAgc3R1ZGVudCB7aSArIDF9OiBuZXZlciBvdXQgb2YgYmFnXCIpXG4gICAgICAgIGNvbnRpbnVlXG4gICAgcHJlZCA9IDEgaWYgc3VtKHZzKSA+IGxlbih2cykgLyAyIGVsc2UgMFxuICAgIHNjb3JlZCArPSAxXG4gICAgY29ycmVjdCArPSBwcmVkID09IHlbaV1cbiAgICBwcmludChmXCIgIHN0dWRlbnQge2kgKyAxfTogcmVhbCB7J3Bhc3NlZCcgaWYgeVtpXSBlbHNlICdmYWlsZWQnfSwgT09CIHZvdGVzIHt2c30gLT4geydwYXNzZWQnIGlmIHByZWQgZWxzZSAnZmFpbGVkJ31cIilcbnByaW50KGZcIiAgT09CIGFjY3VyYWN5ID0ge2NvcnJlY3R9L3tzY29yZWR9ID0ge2NvcnJlY3QgLyBzY29yZWQ6LjNmfVwiKSJ9
+</script>
+</div>
+</div>
+<section id="five-basic-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="five-basic-examples">Five basic examples to try</h2>
+<p>The diagram below has all five, plus a <em>Your turn</em> challenge. Pick one with the pills, and the steps redo themselves.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">Rows</th>
+<th style="text-align: left;">Features</th>
+<th style="text-align: left;">What changes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">★ 8 students</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">hours studied, attendance</td>
+<td style="text-align: left;">the worked example above</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1. Library visits</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">hours studied, library visits</td>
+<td style="text-align: left;">different bootstrap samples</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2. Loan approval</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">income score, credit</td>
+<td style="text-align: left;">the trees use different feature subsets</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3. Plant survives</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">hours of sun, watering</td>
+<td style="text-align: left;">a noisier target</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4. Spam filter</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">suspicious words, sender known</td>
+<td style="text-align: left;">classes named spam / not spam</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Choose <strong>Your turn</strong> in the diagram. A new row has hours studied = 5 and attendance = high. What does the forest predict? Type your answer and press <strong>Check</strong>, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="random-forest-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="random-forest-by-hand.html" title="Random forest by hand: five steps on 8 students and small examples, with bootstrap samples, out-of-bag rows, three small trees and a majority vote" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="out-of-bag-validation" class="level1">
+<h1>Out-of-bag (OOB) validation</h1>
+<p>Each tree is trained without about 36.8% of the rows. Those out-of-bag rows can test that tree, and combining these tests gives an estimate of the forest’s error <strong>without setting aside a separate validation set</strong>[1].</p>
+<ol type="1">
+<li>For each training row <span class="math inline">\(i\)</span>, collect the trees for which row <span class="math inline">\(i\)</span> was out of bag.</li>
+<li>Combine only those trees: majority vote for classification, average for regression.</li>
+<li>Compare with the real answer <span class="math inline">\(y_i\)</span>, and average over all rows that were out of bag at least once.</li>
+</ol>
+<p>With enough trees, almost every row is out of bag for about a third of the forest, so every row gets a prediction. The OOB error is usually close to the error measured by cross-validation, and it is computed for free during training. In scikit-learn, set <code>oob_score=True</code>.</p>
+<p>Two cautions:</p>
+<ul>
+<li>With <strong>few trees</strong>, many rows are out of bag for only one or two trees, and the OOB estimate is noisy or pessimistic.</li>
+<li>OOB estimates assume the rows are independent. For grouped or time-ordered data, use splits that respect the groups or the time order (see <a href="../bigdata/splits-and-leakage.html">splits and leakage</a>).</li>
+</ul>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-oob-convergence-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe"><img src="../images/algorithms/random-forest-oob-convergence-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A line chart with the number of trees from 1 to 200 on the horizontal axis and error rate on the vertical axis. The out-of-bag error starts near 0.37, drops below 0.15 within about ten trees and then stays around 0.13 to 0.14. The test error stays around 0.08 to 0.11. A dashed horizontal line marks the test error of one deep tree near 0.11."></a></p>
+</figure>
+</div>
+<figcaption>Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/random-forest-oob-convergence-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe"><img src="../images/algorithms/random-forest-oob-convergence-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same line chart on a dark background. The out-of-bag error starts high with few trees, drops quickly and levels off; the test error stays close to the dashed line of one deep tree's test error."></a></p>
+</figure>
+</div>
+<figcaption>Out-of-bag error and test error of a random forest as the number of trees grows from 1 to 200. Both fall quickly and then level off: adding more trees reduces variance and does not overfit. The dashed line is the test error of one deep tree. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>Unlike the depth of a single tree, the number of trees does not need to be tuned to avoid overfitting. Once the curves level off, more trees mostly make the predictions more stable, at the cost of more computation.</p>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. Choose <strong>Moons</strong>, <strong>Circles</strong> or <strong>Clusters</strong>, click to add points, and move the <strong>trees</strong>, <strong>max depth</strong> and <strong>features per split</strong> controls. Switch between <strong>Forest vote</strong> and <strong>One tree</strong> to see how a single bootstrap tree is jagged while the vote is smoother, press <strong>Resample forest</strong> to draw new bootstrap samples, and watch the training, OOB and test accuracy as trees are added.</p>
+<p><a href="random-forest-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="random-forest-interactive.html" title="Interactive random forest playground: 2D points, decision regions of the forest or of one tree, and training, out-of-bag and test accuracy" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+<p>The next cell builds a random forest from scratch: bootstrap samples, trees that see a random subset of features, majority vote and OOB accuracy. It compares the result with a single tree and with scikit-learn’s <code>RandomForestClassifier</code>.</p>
+<div id="ex-ml01-21" class="code-unit" data-id="Ex#ML01-21">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+A random forest from scratch, compared with one tree and with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">bagging</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-21" class="code-unit-id">Ex#ML01-21</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IG1ha2VfbW9vbnNcbmZyb20gc2tsZWFybi5lbnNlbWJsZSBpbXBvcnQgUmFuZG9tRm9yZXN0Q2xhc3NpZmllclxuZnJvbSBza2xlYXJuLm1vZGVsX3NlbGVjdGlvbiBpbXBvcnQgdHJhaW5fdGVzdF9zcGxpdFxuZnJvbSBza2xlYXJuLnRyZWUgaW1wb3J0IERlY2lzaW9uVHJlZUNsYXNzaWZpZXJcblxuIyBUd28gbm9pc3kgbW9vbnM6IGEgY3VydmVkIGJvdW5kYXJ5IHRoYXQgYSBzaW5nbGUgZGVlcCB0cmVlIHRlbmRzIHRvIG92ZXJmaXRcblgsIHkgPSBtYWtlX21vb25zKG5fc2FtcGxlcz00MDAsIG5vaXNlPTAuMzAsIHJhbmRvbV9zdGF0ZT0zKVxuWF90cmFpbiwgWF90ZXN0LCB5X3RyYWluLCB5X3Rlc3QgPSB0cmFpbl90ZXN0X3NwbGl0KFgsIHksIHRlc3Rfc2l6ZT0wLjMsIHJhbmRvbV9zdGF0ZT0xKVxubiwgcCA9IFhfdHJhaW4uc2hhcGVcbnJuZyA9IG5wLnJhbmRvbS5kZWZhdWx0X3JuZygwKVxuXG5jbGFzcyBNeVJhbmRvbUZvcmVzdDpcbiAgICBkZWYgX19pbml0X18oc2VsZiwgbl9lc3RpbWF0b3JzPTEwMCwgbWF4X2ZlYXR1cmVzPU5vbmUsIG1heF9kZXB0aD1Ob25lKTpcbiAgICAgICAgc2VsZi5uX2VzdGltYXRvcnMgPSBuX2VzdGltYXRvcnNcbiAgICAgICAgc2VsZi5tYXhfZmVhdHVyZXMgPSBtYXhfZmVhdHVyZXMgb3IgbWF4KDEsIGludChucC5zcXJ0KHApKSlcbiAgICAgICAgc2VsZi5tYXhfZGVwdGggPSBtYXhfZGVwdGhcblxuICAgIGRlZiBmaXQoc2VsZiwgWCwgeSk6XG4gICAgICAgIG4gPSBsZW4oeSlcbiAgICAgICAgc2VsZi50cmVlcywgc2VsZi5vb2Jfcm93cyA9IFtdLCBbXVxuICAgICAgICBvb2Jfdm90ZXMgPSBucC56ZXJvcygobiwgMikpXG4gICAgICAgIGZvciBfIGluIHJhbmdlKHNlbGYubl9lc3RpbWF0b3JzKTpcbiAgICAgICAgICAgICMgMS4gYm9vdHN0cmFwIHNhbXBsZTogbiByb3dzIGRyYXduIHdpdGggcmVwbGFjZW1lbnRcbiAgICAgICAgICAgIGlkeCA9IHJuZy5pbnRlZ2VycygwLCBuLCBuKVxuICAgICAgICAgICAgIyAyLiByYW5kb20gZmVhdHVyZSBzdWJzZXQgZm9yIHRoaXMgdHJlZVxuICAgICAgICAgICAgZmVhdHMgPSBybmcuY2hvaWNlKFguc2hhcGVbMV0sIHNlbGYubWF4X2ZlYXR1cmVzLCByZXBsYWNlPUZhbHNlKVxuICAgICAgICAgICAgdHJlZSA9IERlY2lzaW9uVHJlZUNsYXNzaWZpZXIobWF4X2RlcHRoPXNlbGYubWF4X2RlcHRoLCByYW5kb21fc3RhdGU9aW50KHJuZy5pbnRlZ2VycygxZTkpKSlcbiAgICAgICAgICAgIHRyZWUuZml0KFhbaWR4XVs6LCBmZWF0c10sIHlbaWR4XSlcbiAgICAgICAgICAgIHNlbGYudHJlZXMuYXBwZW5kKCh0cmVlLCBmZWF0cykpXG4gICAgICAgICAgICAjIDMuIHJvd3Mgbm90IGRyYXduIGFyZSBvdXQgb2YgYmFnIGZvciB0aGlzIHRyZWVcbiAgICAgICAgICAgIG9vYiA9IG5wLnNldGRpZmYxZChucC5hcmFuZ2UobiksIGlkeClcbiAgICAgICAgICAgIHNlbGYub29iX3Jvd3MuYXBwZW5kKG9vYilcbiAgICAgICAgICAgIGZvciBpLCB2b3RlcyBpbiB6aXAob29iLCB0cmVlLnByZWRpY3QoWFtvb2JdWzosIGZlYXRzXSkpOlxuICAgICAgICAgICAgICAgIG9vYl92b3Rlc1tpLCB2b3Rlc10gKz0gMVxuICAgICAgICBzZWVuID0gb29iX3ZvdGVzLnN1bShheGlzPTEpID4gMFxuICAgICAgICBzZWxmLm9vYl9zY29yZV8gPSAob29iX3ZvdGVzW3NlZW5dLmFyZ21heChheGlzPTEpID09IHlbc2Vlbl0pLm1lYW4oKVxuICAgICAgICByZXR1cm4gc2VsZlxuXG4gICAgZGVmIHNjb3JlKHNlbGYsIFgsIHkpOlxuICAgICAgICByZXR1cm4gKHNlbGYucHJlZGljdChYKSA9PSB5KS5tZWFuKClcblxuICAgIGRlZiBwcmVkaWN0KHNlbGYsIFgpOlxuICAgICAgICB2b3RlcyA9IG5wLmFycmF5KFt0cmVlLnByZWRpY3QoWFs6LCBmZWF0c10pIGZvciB0cmVlLCBmZWF0cyBpbiBzZWxmLnRyZWVzXSlcbiAgICAgICAgcmV0dXJuICh2b3Rlcy5tZWFuKGF4aXM9MCkgPiAwLjUpLmFzdHlwZShpbnQpXG5cbm1pbmUgPSBNeVJhbmRvbUZvcmVzdChuX2VzdGltYXRvcnM9MTAwKS5maXQoWF90cmFpbiwgeV90cmFpbilcbnNpbmdsZSA9IERlY2lzaW9uVHJlZUNsYXNzaWZpZXIocmFuZG9tX3N0YXRlPTApLmZpdChYX3RyYWluLCB5X3RyYWluKVxuc2sgPSBSYW5kb21Gb3Jlc3RDbGFzc2lmaWVyKG5fZXN0aW1hdG9ycz0xMDAsIG9vYl9zY29yZT1UcnVlLCByYW5kb21fc3RhdGU9MCkuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG5cbnByaW50KGZcInsnbW9kZWwnOjI4c30geyd0cmFpbic6PjdzfSB7J3Rlc3QnOj43c30geydPT0InOj43c31cIilcbnByaW50KGZcInsnb25lIGRlZXAgdHJlZSc6MjhzfSB7c2luZ2xlLnNjb3JlKFhfdHJhaW4sIHlfdHJhaW4pOjcuM2Z9IHtzaW5nbGUuc2NvcmUoWF90ZXN0LCB5X3Rlc3QpOjcuM2Z9IHsnLSc6PjdzfVwiKVxucHJpbnQoZlwieydteSBmb3Jlc3QgKDEwMCB0cmVlcyknOjI4c30ge21pbmUuc2NvcmUoWF90cmFpbiwgeV90cmFpbik6Ny4zZn0ge21pbmUuc2NvcmUoWF90ZXN0LCB5X3Rlc3QpOjcuM2Z9IHttaW5lLm9vYl9zY29yZV86Ny4zZn1cIilcbnByaW50KGZcInsnUmFuZG9tRm9yZXN0Q2xhc3NpZmllcic6MjhzfSB7c2suc2NvcmUoWF90cmFpbiwgeV90cmFpbik6Ny4zZn0ge3NrLnNjb3JlKFhfdGVzdCwgeV90ZXN0KTo3LjNmfSB7c2sub29iX3Njb3JlXzo3LjNmfVwiKVxucHJpbnQoKVxucHJpbnQoXCJtYXhfZmVhdHVyZXMgdXNlZCBieSBteSBmb3Jlc3Q6XCIsIG1pbmUubWF4X2ZlYXR1cmVzLCBcIm9mXCIsIHAsIFwiZmVhdHVyZXNcIilcbnByaW50KFwiVGhlIHNpbmdsZSB0cmVlIGZpdHMgdGhlIHRyYWluaW5nIHJvd3MgcGVyZmVjdGx5IGJ1dCBnZW5lcmFsaXNlcyBsZXNzIHdlbGwuXCIpIn0=
+</script>
+</div>
+</div>
+<p>Here the feature subset is drawn once per tree, which keeps the code short. scikit-learn draws a new subset <strong>at every split</strong>, which decorrelates the trees a little more.</p>
+</section>
+<section id="classification-vs-regression" class="level1">
+<h1>Classification vs regression forests</h1>
+<p>The same forest works for both tasks. Only the trees and the way predictions are combined change.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Classification forest</th>
+<th>Regression forest</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Target</td>
+<td>class label</td>
+<td>number</td>
+</tr>
+<tr class="even">
+<td>Tree</td>
+<td>classification tree, splits by Gini or entropy</td>
+<td>regression tree, splits by squared error</td>
+</tr>
+<tr class="odd">
+<td>Combine</td>
+<td>majority vote, or average of class probabilities</td>
+<td>average of the predicted values</td>
+</tr>
+<tr class="even">
+<td><code>max_features</code> default (scikit-learn)</td>
+<td><span class="math inline">\(\sqrt{p}\)</span></td>
+<td><span class="math inline">\(p\)</span> (all features)</td>
+</tr>
+<tr class="odd">
+<td>OOB score</td>
+<td>OOB accuracy</td>
+<td>OOB <span class="math inline">\(R^2\)</span></td>
+</tr>
+<tr class="even">
+<td>Output range</td>
+<td>class, or probabilities between 0 and 1</td>
+<td>between the smallest and largest training targets</td>
+</tr>
+</tbody>
+</table>
+<p>A regression forest predicts by averaging, so it <strong>cannot predict outside the range of the training targets</strong>. It cannot extrapolate a trend beyond the data, unlike <a href="../algorithms/algo-linear-regression.html">linear regression</a>. Its prediction surface is a set of flat plateaus, smoother than one tree’s but still piecewise constant.</p>
+<p>For classification, averaging the trees’ <strong>probabilities</strong> (the class shares in their leaves) is usually preferred to a hard majority vote, and it is what scikit-learn’s <code>predict_proba</code> does.</p>
+</section>
+<section id="feature-importance" class="level1">
+<h1>Feature importance</h1>
+<p>A forest can rank features by how useful they were. There are two common measures, and they can disagree.</p>
+<section id="mean-decrease-in-impurity" class="level2">
+<h2 class="anchored" data-anchor-id="mean-decrease-in-impurity">Mean decrease in impurity</h2>
+<p>Every time a tree splits on a feature, the split lowers the impurity (Gini or squared error). Add up these decreases over all trees, weighted by the number of rows reaching each node, and normalise. This is <code>feature_importances_</code> in scikit-learn. It is fast, because it is computed during training.</p>
+<p>Its weakness is a <strong>bias towards high-cardinality features</strong>: features with many different values, such as continuous measurements or categories with many levels, offer more candidate split points, so they get picked more often even when they carry no information[4].</p>
+</section>
+<section id="permutation-importance" class="level2">
+<h2 class="anchored" data-anchor-id="permutation-importance">Permutation importance</h2>
+<p>Measure the model’s score on held-out data (or on OOB rows). Then <strong>shuffle one feature’s values</strong> and measure the score again. If the score drops a lot, the model relied on that feature; if it barely changes, the feature was not useful. Repeat for each feature.</p>
+<p>Permutation importance is measured on the predictions, so it reflects what the fitted model actually uses. It is slower, and when two features are strongly correlated, shuffling one of them may barely hurt because the other still carries the information. Both importances then look small.</p>
+<p>Neither measure says that a feature <strong>causes</strong> the outcome. They say how much the fitted forest uses it.</p>
+</section>
+</section>
+<section id="comparison" class="level1">
+<h1>Random forest vs decision tree vs gradient boosting</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Decision tree</th>
+<th>Random forest</th>
+<th>Gradient boosting</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Idea</td>
+<td>one tree of questions</td>
+<td>many deep trees, trained independently, that vote</td>
+<td>many shallow trees, each correcting the errors of the previous ones</td>
+</tr>
+<tr class="even">
+<td>Trees</td>
+<td>1</td>
+<td>hundreds, in parallel</td>
+<td>hundreds, in sequence</td>
+</tr>
+<tr class="odd">
+<td>Randomness</td>
+<td>none (or random tie-breaking)</td>
+<td>bootstrap samples and random feature subsets</td>
+<td>optional row and feature subsampling</td>
+</tr>
+<tr class="even">
+<td>Main effect</td>
+<td>low bias, high variance</td>
+<td>reduces variance by averaging</td>
+<td>reduces bias step by step</td>
+</tr>
+<tr class="odd">
+<td>More trees</td>
+<td>–</td>
+<td>never hurts much; levels off</td>
+<td>can overfit; needs early stopping</td>
+</tr>
+<tr class="even">
+<td>Typical tuning</td>
+<td>depth, leaf size, pruning</td>
+<td>number of trees, <code>max_features</code>, leaf size</td>
+<td>learning rate, number of trees, depth</td>
+</tr>
+<tr class="odd">
+<td>Built-in validation</td>
+<td>no</td>
+<td>out-of-bag score</td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>Interpretability</td>
+<td>high: the tree can be read</td>
+<td>lower: hundreds of trees; use feature importance</td>
+<td>lower; use feature importance</td>
+</tr>
+<tr class="odd">
+<td>Speed</td>
+<td>very fast</td>
+<td>fast to train in parallel</td>
+<td>slower, sequential</td>
+</tr>
+<tr class="even">
+<td>Typical accuracy on tables</td>
+<td>baseline</td>
+<td>strong and robust</td>
+<td>often the strongest, with careful tuning</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="hyperparameters" class="level1">
+<h1>Hyperparameters and tuning</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Hyperparameter</th>
+<th>What it controls</th>
+<th>Usual advice</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>n_estimators</code></td>
+<td>number of trees</td>
+<td>more is better or neutral, until the OOB or validation score levels off; 100–500 is common</td>
+</tr>
+<tr class="even">
+<td><code>max_features</code></td>
+<td>features considered at each split</td>
+<td><span class="math inline">\(\sqrt{p}\)</span> for classification; smaller values decorrelate more but weaken each tree</td>
+</tr>
+<tr class="odd">
+<td><code>max_depth</code></td>
+<td>depth of each tree</td>
+<td>unlimited by default; limiting it makes trees weaker and faster</td>
+</tr>
+<tr class="even">
+<td><code>min_samples_leaf</code></td>
+<td>smallest leaf</td>
+<td>larger values smooth the trees and help with noisy data</td>
+</tr>
+<tr class="odd">
+<td><code>max_samples</code></td>
+<td>size of each bootstrap sample</td>
+<td>smaller samples give more diverse trees</td>
+</tr>
+<tr class="even">
+<td><code>bootstrap</code></td>
+<td>whether to sample with replacement</td>
+<td><code>True</code> by default; needed for OOB scores</td>
+</tr>
+<tr class="odd">
+<td><code>class_weight</code></td>
+<td>weight of each class</td>
+<td><code>"balanced"</code> helps when one class is rare</td>
+</tr>
+<tr class="even">
+<td><code>random_state</code></td>
+<td>seed of the randomness</td>
+<td>fix it to reproduce results</td>
+</tr>
+</tbody>
+</table>
+<p>A sensible order: fix a large <code>n_estimators</code>, tune <code>max_features</code> and <code>min_samples_leaf</code> with the OOB score or cross-validation, then check on a held-out test set. Because more trees do not overfit, <code>n_estimators</code> is mostly a trade-off between stability and computation time.</p>
+<p>The cell below uses scikit-learn to follow the OOB error as trees are added, compare values of <code>max_features</code>, and compare impurity importance with permutation importance, including a random high-cardinality feature.</p>
+<div id="ex-ml01-22" class="code-unit" data-id="Ex#ML01-22">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+OOB error vs number of trees, max_features, and impurity vs permutation importance
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">random-forest</span> <span class="code-unit-tag">out-of-bag</span> <span class="code-unit-tag">feature-importance</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-22" class="code-unit-id">Ex#ML01-22</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IHdhcm5pbmdzXG5pbXBvcnQgbnVtcHkgYXMgbnBcbmZyb20gc2tsZWFybi5kYXRhc2V0cyBpbXBvcnQgbWFrZV9jbGFzc2lmaWNhdGlvblxuZnJvbSBza2xlYXJuLmVuc2VtYmxlIGltcG9ydCBSYW5kb21Gb3Jlc3RDbGFzc2lmaWVyXG5mcm9tIHNrbGVhcm4uaW5zcGVjdGlvbiBpbXBvcnQgcGVybXV0YXRpb25faW1wb3J0YW5jZVxuZnJvbSBza2xlYXJuLm1vZGVsX3NlbGVjdGlvbiBpbXBvcnQgdHJhaW5fdGVzdF9zcGxpdFxuXG4jIFdpdGggb25lIHRyZWUgc29tZSByb3dzIGFyZSBuZXZlciBvdXQgb2YgYmFnOyB0aGF0IHdhcm5pbmcgaXMgZXhwZWN0ZWQgaGVyZVxud2FybmluZ3MuZmlsdGVyd2FybmluZ3MoXCJpZ25vcmVcIiwgbWVzc2FnZT1cIi4qT09CLipcIilcblxuIyA2IGZlYXR1cmVzOiAzIGluZm9ybWF0aXZlLCAxIHJlZHVuZGFudCwgMiB1c2VsZXNzXG5YLCB5ID0gbWFrZV9jbGFzc2lmaWNhdGlvbihuX3NhbXBsZXM9NjAwLCBuX2ZlYXR1cmVzPTYsIG5faW5mb3JtYXRpdmU9Mywgbl9yZWR1bmRhbnQ9MSxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgIG5fcmVwZWF0ZWQ9MCwgcmFuZG9tX3N0YXRlPTQpXG4jIGFkZCBhIHJhbmRvbSBmZWF0dXJlIHdpdGggYSBkaWZmZXJlbnQgdmFsdWUgaW4gZXZlcnkgcm93IChoaWdoIGNhcmRpbmFsaXR5LCBubyBpbmZvcm1hdGlvbilcbnJuZyA9IG5wLnJhbmRvbS5kZWZhdWx0X3JuZygwKVxuWCA9IG5wLmNvbHVtbl9zdGFjayhbWCwgcm5nLnBlcm11dGF0aW9uKGxlbih5KSkuYXN0eXBlKGZsb2F0KV0pXG5uYW1lcyA9IFtmXCJ4e2p9XCIgZm9yIGogaW4gcmFuZ2UoNildICsgW1wicmFuZG9tIGlkXCJdXG5YX3RyYWluLCBYX3Rlc3QsIHlfdHJhaW4sIHlfdGVzdCA9IHRyYWluX3Rlc3Rfc3BsaXQoWCwgeSwgdGVzdF9zaXplPTAuMywgcmFuZG9tX3N0YXRlPTEpXG5cbiMgMS4gT09CIGVycm9yIGFzIHRoZSBudW1iZXIgb2YgdHJlZXMgZ3Jvd3NcbnByaW50KFwidHJlZXMgICBPT0IgZXJyb3IgICB0ZXN0IGVycm9yXCIpXG5mb3IgQiBpbiBbMSwgNSwgMTAsIDI1LCA1MCwgMTAwLCAyMDBdOlxuICAgIG0gPSBSYW5kb21Gb3Jlc3RDbGFzc2lmaWVyKG5fZXN0aW1hdG9ycz1CLCBvb2Jfc2NvcmU9VHJ1ZSwgYm9vdHN0cmFwPVRydWUsIHJhbmRvbV9zdGF0ZT0wKS5maXQoWF90cmFpbiwgeV90cmFpbilcbiAgICBwcmludChmXCJ7Qjo1ZH0gICB7MSAtIG0ub29iX3Njb3JlXzo5LjNmfSAgIHsxIC0gbS5zY29yZShYX3Rlc3QsIHlfdGVzdCk6MTAuM2Z9XCIpXG5cbiMgMi4gbWF4X2ZlYXR1cmVzOiBob3cgbWFueSBmZWF0dXJlcyBlYWNoIHNwbGl0IG1heSBjb25zaWRlclxucHJpbnQoKVxucHJpbnQoXCJtYXhfZmVhdHVyZXMgICBPT0IgYWNjdXJhY3kgICB0ZXN0IGFjY3VyYWN5XCIpXG5mb3IgbWYgaW4gWzEsIDIsIDMsIFwic3FydFwiLCBOb25lXTpcbiAgICBtID0gUmFuZG9tRm9yZXN0Q2xhc3NpZmllcihuX2VzdGltYXRvcnM9MjAwLCBtYXhfZmVhdHVyZXM9bWYsIG9vYl9zY29yZT1UcnVlLCByYW5kb21fc3RhdGU9MCkuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG4gICAgbGFiZWwgPSBcImFsbFwiIGlmIG1mIGlzIE5vbmUgZWxzZSBzdHIobWYpXG4gICAgcHJpbnQoZlwie2xhYmVsOj4xMnN9ICAge20ub29iX3Njb3JlXzoxMi4zZn0gICB7bS5zY29yZShYX3Rlc3QsIHlfdGVzdCk6MTMuM2Z9XCIpXG5cbiMgMy4gaW1wdXJpdHkgaW1wb3J0YW5jZSB2cyBwZXJtdXRhdGlvbiBpbXBvcnRhbmNlIG9uIHRoZSB0ZXN0IHNldFxuZm9yZXN0ID0gUmFuZG9tRm9yZXN0Q2xhc3NpZmllcihuX2VzdGltYXRvcnM9MzAwLCBvb2Jfc2NvcmU9VHJ1ZSwgcmFuZG9tX3N0YXRlPTApLmZpdChYX3RyYWluLCB5X3RyYWluKVxucGVybSA9IHBlcm11dGF0aW9uX2ltcG9ydGFuY2UoZm9yZXN0LCBYX3Rlc3QsIHlfdGVzdCwgbl9yZXBlYXRzPTEwLCByYW5kb21fc3RhdGU9MClcbnByaW50KClcbnByaW50KGZcInsnZmVhdHVyZSc6MTBzfSB7J2ltcHVyaXR5Jzo+OXN9IHsncGVybXV0YXRpb24nOj4xMnN9XCIpXG5mb3IgaiBpbiBucC5hcmdzb3J0KC1mb3Jlc3QuZmVhdHVyZV9pbXBvcnRhbmNlc18pOlxuICAgIHByaW50KGZcIntuYW1lc1tqXToxMHN9IHtmb3Jlc3QuZmVhdHVyZV9pbXBvcnRhbmNlc19bal06OS4zZn0ge3Blcm0uaW1wb3J0YW5jZXNfbWVhbltqXToxMi4zZn1cIilcbnByaW50KClcbnByaW50KFwiVGhlIHJhbmRvbSBpZCBjYXJyaWVzIG5vIGluZm9ybWF0aW9uLCBidXQgaW1wdXJpdHkgaW1wb3J0YW5jZSBjYW4gc3RpbGwgcmFuayBpdCBhYm92ZSB1c2VsZXNzIHJlYWwgZmVhdHVyZXMuXCIpIn0=
+</script>
+</div>
+</div>
+</section>
+<section id="assumptions-strengths-and-limits" class="level1">
+<h1>Assumptions, strengths and limits</h1>
+<p>Random forests make very few assumptions about the data. They do not need scaled features, linear relationships or normally distributed errors. Their limits come from how trees split and how votes are combined.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Strengths</th>
+<th>Limits</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Accuracy</strong></td>
+<td>strong default on tabular data, handles non-linear patterns and interactions</td>
+<td>rarely the very best on large tabular problems, where tuned boosting often wins</td>
+</tr>
+<tr class="even">
+<td><strong>Overfitting</strong></td>
+<td>more trees do not overfit; robust to noise</td>
+<td>very noisy labels still hurt; deep trees can memorise, but the vote softens it</td>
+</tr>
+<tr class="odd">
+<td><strong>Preparation</strong></td>
+<td>no feature scaling, handles mixed ranges</td>
+<td>categories usually need encoding; missing values need handling depending on the library</td>
+</tr>
+<tr class="even">
+<td><strong>Validation</strong></td>
+<td>out-of-bag score without a separate validation set</td>
+<td>OOB needs <code>bootstrap=True</code> and enough trees</td>
+</tr>
+<tr class="odd">
+<td><strong>Interpretation</strong></td>
+<td>feature importance rankings</td>
+<td>individual predictions are hard to explain; impurity importance is biased to high-cardinality features</td>
+</tr>
+<tr class="even">
+<td><strong>Output</strong></td>
+<td>class probabilities from vote shares</td>
+<td>regression forests cannot extrapolate beyond the training targets</td>
+</tr>
+<tr class="odd">
+<td><strong>Size</strong></td>
+<td>trees train in parallel</td>
+<td>hundreds of deep trees take more memory and prediction time than one tree or a linear model</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Extrapolation.</strong> Like a single tree, a forest predicts with averages of training targets in leaves. For a regression problem where the target keeps growing beyond the observed range, a linear model or a model with a trend component is more suitable.</p>
+<p><strong>Very high dimensions.</strong> With thousands of mostly irrelevant features, the random subset at each split may rarely contain a useful one. Smaller <code>max_features</code> is then not helpful; feature selection or boosting may work better.</p>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Why is it called a forest?</strong> Because it is a collection of decision trees. Each tree is trained on its own bootstrap sample, and the forest’s prediction is the vote or average of all the trees.</p>
+<p><strong>What is the difference between bagging and a random forest?</strong> Bagging trains each tree on a bootstrap sample but lets every split consider all features. A random forest also restricts each split to a random subset of features, which decorrelates the trees.</p>
+<p><strong>Can a random forest overfit if I add too many trees?</strong> Adding trees does not increase the variance term; the error levels off. Overfitting can still happen if each tree is too complex for very noisy data, which is controlled with <code>max_depth</code> or <code>min_samples_leaf</code>.</p>
+<p><strong>Do I need to scale the features?</strong> No.&nbsp;Trees split on thresholds of one feature at a time, so the scale of a feature does not change the splits.</p>
+<p><strong>What does the OOB score replace?</strong> It gives an estimate of the generalisation error from the training data alone, similar to cross-validation. A separate test set is still useful for the final report.</p>
+<p><strong>Why can impurity importance be misleading?</strong> Because features with many possible split points, such as continuous features or identifiers, are more likely to be chosen, even if they are not informative. Permutation importance on held-out data is a useful check.</p>
+<p><strong>When should I use gradient boosting instead?</strong> When you can afford careful tuning and want the best accuracy on tabular data. A random forest is easier to tune and harder to overfit, so it is a good first ensemble. See <a href="../algorithms/algo-gradient-boosting.html">Gradient boosting</a>.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example by hand (<a href="#ex-ml01-20">Ex#ML01-20</a>), a random forest from scratch compared with one tree and scikit-learn (<a href="#ex-ml01-21">Ex#ML01-21</a>), and OOB error, <code>max_features</code> and feature importance (<a href="#ex-ml01-22">Ex#ML01-22</a>). Edit the data and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-decision-tree.html">Decision tree</a>: the model each tree in the forest is made of.</li>
+<li><a href="../algorithms/algo-gradient-boosting.html">Gradient boosting</a>: another tree ensemble, built sequentially.</li>
+<li><a href="../algorithms/algo-k-nearest-neighbor.html">K-nearest neighbor</a>: a different non-linear classifier.</li>
+<li><a href="../evaluation/cross-validation-and-tuning.html">Cross-validation and tuning</a>: comparing models and choosing hyperparameters.</li>
+<li><a href="../bigdata/splits-and-leakage.html">Splits and leakage</a>: keeping validation honest.</li>
+<li>Maths behind it: <a href="../foundations/maths/maths-probability.html">probability</a> and <a href="../foundations/maths/maths-symbols.html">symbols</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Model</td>
+<td>many decision trees, combined by majority vote (classification) or average (regression)</td>
+</tr>
+<tr class="even">
+<td>Bagging</td>
+<td>each tree is grown on a bootstrap sample of <span class="math inline">\(n\)</span> rows drawn with replacement</td>
+</tr>
+<tr class="odd">
+<td>Feature randomness</td>
+<td>each split considers only <code>max_features</code> random features (<span class="math inline">\(\sqrt{p}\)</span> for classification)</td>
+</tr>
+<tr class="even">
+<td>Why it works</td>
+<td>averaging lowers variance; random features lower the correlation <span class="math inline">\(\rho\)</span> between trees</td>
+</tr>
+<tr class="odd">
+<td>OOB rule</td>
+<td>about 36.8% of rows are out of bag for each tree, and 63.2% of distinct rows are in the bag</td>
+</tr>
+<tr class="even">
+<td>Validation</td>
+<td>OOB predictions use only the trees that did not train on the row</td>
+</tr>
+<tr class="odd">
+<td>More trees</td>
+<td>the error falls and levels off; more trees do not overfit</td>
+</tr>
+<tr class="even">
+<td>Importance</td>
+<td>mean decrease in impurity (biased to high-cardinality features) or permutation importance</td>
+</tr>
+<tr class="odd">
+<td>Watch out</td>
+<td>less interpretable than one tree, larger models, no extrapolation in regression</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Leo Breiman, <em>Random Forests</em>, Machine Learning 45, 5–32, 2001. <a href="https://doi.org/10.1023/A:1010933404324" class="external" target="_blank">https://doi.org/10.1023/A:1010933404324</a></li>
+<li>[2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 8, <em>Tree-Based Methods</em>, bagging, random forests and boosting. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[3] Leo Breiman, <em>Bagging Predictors</em>, Machine Learning 24, 123–140, 1996. <a href="https://doi.org/10.1007/BF00058655" class="external" target="_blank">https://doi.org/10.1007/BF00058655</a></li>
+<li>[4] scikit-learn documentation, <em>Ensembles: Forests of randomized trees</em>, and <a href="https://scikit-learn.org/stable/auto_examples/inspection/plot_permutation_importance.html" class="external" target="_blank">Permutation importance vs impurity importance</a>. <a href="https://scikit-learn.org/stable/modules/ensemble.html#forest" class="external" target="_blank">https://scikit-learn.org/stable/modules/ensemble.html#forest</a></li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {

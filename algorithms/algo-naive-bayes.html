@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Naïve Bayes calculates the probability that an event will occur from related evidence, assuming the features are independent.">
+<meta name="description" content="Naïve Bayes classifies by Bayes’ theorem, assuming the features are independent given the class: priors, likelihoods, Laplace smoothing, log-probabilities and a worked spam example.">
 
 <title>Algorithms: Naïve Bayes – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,35 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#bayes-theorem" id="toc-bayes-theorem" class="nav-link" data-scroll-target="#bayes-theorem">Bayes’ theorem, from intuition to formula</a>
+  <ul>
+  <li><a href="#two-ways-to-read-a-joint-probability" id="toc-two-ways-to-read-a-joint-probability" class="nav-link" data-scroll-target="#two-ways-to-read-a-joint-probability">Two ways to read a joint probability</a></li>
+  <li><a href="#the-evidence-is-only-a-normaliser" id="toc-the-evidence-is-only-a-normaliser" class="nav-link" data-scroll-target="#the-evidence-is-only-a-normaliser">The evidence is only a normaliser</a></li>
+  </ul></li>
+  <li><a href="#naive-assumption" id="toc-naive-assumption" class="nav-link" data-scroll-target="#naive-assumption">The “naïve” conditional independence assumption</a></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: spam or ham</a>
+  <ul>
+  <li><a href="#five-basic-examples" id="toc-five-basic-examples" class="nav-link" data-scroll-target="#five-basic-examples">Five basic examples to try</a></li>
+  </ul></li>
+  <li><a href="#zero-frequency-and-smoothing" id="toc-zero-frequency-and-smoothing" class="nav-link" data-scroll-target="#zero-frequency-and-smoothing">Zero frequencies, Laplace smoothing and log-probabilities</a>
+  <ul>
+  <li><a href="#the-zero-frequency-problem" id="toc-the-zero-frequency-problem" class="nav-link" data-scroll-target="#the-zero-frequency-problem">The zero-frequency problem</a></li>
+  <li><a href="#laplace-and-additive-smoothing" id="toc-laplace-and-additive-smoothing" class="nav-link" data-scroll-target="#laplace-and-additive-smoothing">Laplace and additive smoothing</a></li>
+  <li><a href="#log-probabilities-avoid-underflow" id="toc-log-probabilities-avoid-underflow" class="nav-link" data-scroll-target="#log-probabilities-avoid-underflow">Log-probabilities avoid underflow</a></li>
+  </ul></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#variants" id="toc-variants" class="nav-link" data-scroll-target="#variants">The three main variants</a>
+  <ul>
+  <li><a href="#gaussian-naïve-bayes" id="toc-gaussian-naïve-bayes" class="nav-link" data-scroll-target="#gaussian-naïve-bayes">Gaussian Naïve Bayes</a></li>
+  <li><a href="#multinomial-and-bernoulli-naïve-bayes" id="toc-multinomial-and-bernoulli-naïve-bayes" class="nav-link" data-scroll-target="#multinomial-and-bernoulli-naïve-bayes">Multinomial and Bernoulli Naïve Bayes</a></li>
+  </ul></li>
+  <li><a href="#generative-vs-discriminative" id="toc-generative-vs-discriminative" class="nav-link" data-scroll-target="#generative-vs-discriminative">Generative vs discriminative models</a></li>
+  <li><a href="#text-pipeline" id="toc-text-pipeline" class="nav-link" data-scroll-target="#text-pipeline">A text classification pipeline</a></li>
+  <li><a href="#assumptions-strengths-and-limits" id="toc-assumptions-strengths-and-limits" class="nav-link" data-scroll-target="#assumptions-strengths-and-limits">Assumptions, strengths and limits</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1804,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-naive-bayes.html">Algorithms: Naïve Bayes</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: Naïve Bayes</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    Naïve Bayes calculates the probability that an event will occur from related evidence, assuming the features are independent.
+    Naïve Bayes classifies by Bayes’ theorem, assuming the features are independent given the class: priors, likelihoods, Laplace smoothing, log-probabilities and a worked spam example.
   </div>
 </div>
 
@@ -1760,24 +1825,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>Naïve Bayes</code> algorithms calculate the probability that an event will occur, based on the occurrence of a related event.</p>
-
-
+<p><code>Naïve Bayes</code> predicts the probability that an example belongs to a class by turning <strong>Bayes’ theorem</strong> around. Instead of learning directly how the class depends on the features, it learns how the features look inside each class, and then asks: <em>which class makes the observed features most probable?</em> The “naïve” part is an assumption: given the class, the features are treated as <strong>independent</strong>, so the probability of a whole example is just the product of the probabilities of its features[1][2].</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1835,1838 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_naive.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_naive.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Naive Bayes diagram: points of two classes, a dark cluster in the centre surrounded by lighter points."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of a doctor. Before any test, the doctor knows how common a disease is in the population: that is the <strong>prior</strong>. Then a test result arrives. Some results are common in sick patients and rare in healthy ones, so the result changes the doctor’s belief. Bayes’ theorem is the rule for updating the belief, and the updated belief is the <strong>posterior</strong>. A spam filter does the same with words: “free” and “prize” are common in spam and rare in ordinary mail, so a message that contains them becomes more likely to be spam.</p>
+<p>Three words will come back all the time:</p>
+<ul>
+<li><strong>Prior</strong> <span class="math inline">\(P(y)\)</span>: how common each class is, before looking at the features.</li>
+<li><strong>Likelihood</strong> <span class="math inline">\(P(\mathbf{x} \mid y)\)</span>: how probable the features are inside each class.</li>
+<li><strong>Posterior</strong> <span class="math inline">\(P(y \mid \mathbf{x})\)</span>: how probable each class is, after seeing the features.</li>
+</ul>
+<p>Naïve Bayes is a <strong>generative</strong> classifier: it models how the data of each class is generated, <span class="math inline">\(P(\mathbf{x} \mid y)\)</span>, while <a href="../algorithms/algo-logistic-regression.html">logistic regression</a> is <strong>discriminative</strong> and models <span class="math inline">\(P(y \mid \mathbf{x})\)</span> directly. It is fast to train, works well with little data, and is a classic baseline for text classification.</p>
+</section>
+<section id="bayes-theorem" class="level1">
+<h1>Bayes’ theorem, from intuition to formula</h1>
+<section id="two-ways-to-read-a-joint-probability" class="level2">
+<h2 class="anchored" data-anchor-id="two-ways-to-read-a-joint-probability">Two ways to read a joint probability</h2>
+<p>The probability that an example has features <span class="math inline">\(\mathbf{x}\)</span> <strong>and</strong> class <span class="math inline">\(y\)</span> can be split in two ways:</p>
+<p><span class="math display">\[
+P(\mathbf{x}, y) = P(y \mid \mathbf{x})\,P(\mathbf{x}) = P(\mathbf{x} \mid y)\,P(y)
+\]</span></p>
+<p>Set the two right-hand sides equal and divide by <span class="math inline">\(P(\mathbf{x})\)</span>. This gives <strong>Bayes’ theorem</strong>:</p>
+<p><span class="math display">\[
+P(y \mid \mathbf{x}) = \frac{P(\mathbf{x} \mid y)\,P(y)}{P(\mathbf{x})}
+\]</span></p>
+<p>Each part has a name:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Part</th>
+<th>Name</th>
+<th>Question it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><span class="math inline">\(P(y)\)</span></td>
+<td>prior</td>
+<td>How common is this class in general?</td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\(P(\mathbf{x} \mid y)\)</span></td>
+<td>likelihood</td>
+<td>If the class were <span class="math inline">\(y\)</span>, how probable would these features be?</td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">\(P(\mathbf{x})\)</span></td>
+<td>evidence</td>
+<td>How probable are these features overall, across all classes?</td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\(P(y \mid \mathbf{x})\)</span></td>
+<td>posterior</td>
+<td>After seeing the features, how probable is this class?</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="the-evidence-is-only-a-normaliser" class="level2">
+<h2 class="anchored" data-anchor-id="the-evidence-is-only-a-normaliser">The evidence is only a normaliser</h2>
+<p>The evidence does not depend on the class. It is the sum of the numerator over all classes:</p>
+<p><span class="math display">\[
+P(\mathbf{x}) = \sum_{k} P(\mathbf{x} \mid y = k)\,P(y = k)
+\]</span></p>
+<p>So for classification we only need to compare the numerators, and then divide by their total so that the posteriors add up to 1:</p>
+<p><span class="math display">\[
+\hat{y} = \arg\max_{y}\; P(\mathbf{x} \mid y)\,P(y)
+\]</span></p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-bayes-update-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Bayes’ theorem on the message “free prize lunch”. The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-bayes-update-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Four bar charts side by side. Panel 1, prior: spam and ham bars of equal height, 0.50 each. Panel 2, likelihood: a tall spam bar at 0.00391 and a short ham bar at 0.00098. Panel 3, prior times likelihood: spam 0.00195 and ham 0.00049. Panel 4, posterior: spam 0.80 and ham 0.20. Multiplication and division signs sit between the panels."></a></p>
+</figure>
+</div>
+<figcaption>Bayes’ theorem on the message “free prize lunch”. The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-bayes-update-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Bayes’ theorem on the message “free prize lunch”. The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-bayes-update-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same four bar charts on a dark background. Panel 1, prior: spam and ham bars of equal height, 0.50 each. Panel 2, likelihood: a tall spam bar and a short ham bar. Panel 3, prior times likelihood: the unnormalised posterior. Panel 4, posterior: spam 0.80 and ham 0.20."></a></p>
+</figure>
+</div>
+<figcaption>Bayes’ theorem on the message “free prize lunch”. The prior gives spam and ham 0.50 each. The likelihood, the product of the three word probabilities, is 0.00391 for spam and 0.00098 for ham. Multiplying prior by likelihood gives the unnormalised posterior, 0.00195 and 0.00049, and dividing by their total gives the posterior: 0.80 spam, 0.20 ham. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>Read the figure from left to right. The prior starts balanced. The words of the message are about four times more typical of spam than of ham, so the product tips towards spam. Normalising turns the two small products into probabilities, 80% and 20%.</p>
+</section>
+</section>
+<section id="naive-assumption" class="level1">
+<h1>The “naïve” conditional independence assumption</h1>
+<p>With many features, the likelihood <span class="math inline">\(P(\mathbf{x} \mid y) = P(x_1, x_2, \dots, x_d \mid y)\)</span> is hard to estimate: it needs a probability for every combination of feature values. The naïve assumption says that, <strong>once the class is known</strong>, each feature carries its own information independently of the others:</p>
+<p><span class="math display">\[
+P(x_1, x_2, \dots, x_d \mid y) = \prod_{j=1}^{d} P(x_j \mid y)
+\]</span></p>
+<p>The classifier becomes</p>
+<p><span class="math display">\[
+P(y \mid \mathbf{x}) \propto P(y) \prod_{j=1}^{d} P(x_j \mid y)
+\]</span></p>
+<p>The assumption is rarely true. In email, “free” and “prize” often appear together, and in medical data, height and weight are related. So the product <strong>counts the same evidence more than once</strong>, and the posterior is pushed towards 0 or 1 more strongly than it should be. Naïve Bayes probabilities are often <strong>overconfident</strong>.</p>
+<p>Why does it still classify well? Because the predicted class only depends on <strong>which</strong> posterior is largest, not on its exact value. Even when the probabilities are too extreme, the ranking of the classes is often right. This is why Naïve Bayes can be a poor probability estimator and a good classifier at the same time[3].</p>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: spam or ham</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for “free prize lunch”."><img src="../images/algorithms/naive-bayes-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Naïve Bayes by hand diagram on a light background. A bar chart compares spam and ham for the prior, the prior times likelihood and the posterior, ending at 0.8 spam and 0.2 ham, next to step cards with the priors 0.5, a table of word counts and smoothed likelihoods, and the scores −6.238 for spam and −7.625 for ham."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for “free prize lunch”.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for “free prize lunch”."><img src="../images/algorithms/naive-bayes-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Naïve Bayes by hand diagram on a dark background. A bar chart compares spam and ham for the prior, the prior times likelihood and the posterior, next to step cards with the priors, the table of word counts and smoothed likelihoods, and the log-probability scores."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight training messages, the class priors, the Laplace-smoothed word likelihoods, the log-probability scores and the posterior for “free prize lunch”.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it on the chart.</p>
+</div></div><p>We use <strong>Bernoulli</strong> Naïve Bayes here: each word is a yes/no feature, present or absent in the message. The training set has 8 short messages, and the vocabulary has <span class="math inline">\(V = 12\)</span> different words.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">#</th>
+<th style="text-align: center;">Class</th>
+<th style="text-align: left;">Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">spam</td>
+<td style="text-align: left;">win free prize</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">spam</td>
+<td style="text-align: left;">free offer prize now</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">spam</td>
+<td style="text-align: left;">win cash now</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">spam</td>
+<td style="text-align: left;">claim free prize</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">ham</td>
+<td style="text-align: left;">lunch meeting tomorrow</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">ham</td>
+<td style="text-align: left;">lunch tomorrow</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">ham</td>
+<td style="text-align: left;">meeting notes</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">ham</td>
+<td style="text-align: left;">project meeting lunch</td>
+</tr>
+</tbody>
+</table>
+<p><strong>New message:</strong> “free prize lunch”.</p>
+<p><strong>Step 1: count the classes, the priors</strong></p>
+<p>There are 4 spam and 4 ham messages, so</p>
+<p><span class="math display">\[
+P(\text{spam}) = \frac{4}{8} = 0.5, \qquad P(\text{ham}) = \frac{4}{8} = 0.5
+\]</span></p>
+<p><strong>Step 2: count words and smooth</strong></p>
+<p>For each word, count in how many messages of each class it appears. With Laplace smoothing <span class="math inline">\(\alpha = 1\)</span> (explained <a href="#zero-frequency-and-smoothing">below</a>):</p>
+<p><span class="math display">\[
+P(w \mid y) = \frac{k_{w,y} + \alpha}{n_y + \alpha V} = \frac{k_{w,y} + 1}{4 + 12} = \frac{k_{w,y} + 1}{16}
+\]</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Word</th>
+<th style="text-align: center;">In spam</th>
+<th style="text-align: center;"><span class="math inline">\(P(w \mid \text{spam})\)</span></th>
+<th style="text-align: center;">In ham</th>
+<th style="text-align: center;"><span class="math inline">\(P(w \mid \text{ham})\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">free</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">0.2500</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">prize</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">0.2500</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lunch</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">0.2500</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">win</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">0.1875</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">now</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">0.1875</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">tomorrow</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">0.1875</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">meeting</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">0.2500</td>
+</tr>
+</tbody>
+</table>
+<p>“Lunch” never appears in spam, yet smoothing gives it <span class="math inline">\(1/16 = 0.0625\)</span> instead of 0.</p>
+<p><strong>Step 3: look up the words of the new message</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Word</th>
+<th style="text-align: center;"><span class="math inline">\(P(w \mid \text{spam})\)</span></th>
+<th style="text-align: center;"><span class="math inline">\(P(w \mid \text{ham})\)</span></th>
+<th style="text-align: center;">Points to</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">free</td>
+<td style="text-align: center;">0.2500</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">spam</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">prize</td>
+<td style="text-align: center;">0.2500</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">spam</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lunch</td>
+<td style="text-align: center;">0.0625</td>
+<td style="text-align: center;">0.2500</td>
+<td style="text-align: center;">ham</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 4: add the log-probabilities</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 28%">
+<col style="width: 35%">
+<col style="width: 35%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Term</th>
+<th style="text-align: center;">Spam</th>
+<th style="text-align: center;">Ham</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><span class="math inline">\(\log P(y)\)</span></td>
+<td style="text-align: center;">−0.6931</td>
+<td style="text-align: center;">−0.6931</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><span class="math inline">\(\log P(\text{free} \mid y)\)</span></td>
+<td style="text-align: center;">−1.3863</td>
+<td style="text-align: center;">−2.7726</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><span class="math inline">\(\log P(\text{prize} \mid y)\)</span></td>
+<td style="text-align: center;">−1.3863</td>
+<td style="text-align: center;">−2.7726</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><span class="math inline">\(\log P(\text{lunch} \mid y)\)</span></td>
+<td style="text-align: center;">−2.7726</td>
+<td style="text-align: center;">−1.3863</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Score</strong></td>
+<td style="text-align: center;"><strong>−6.2383</strong></td>
+<td style="text-align: center;"><strong>−7.6246</strong></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><span class="math inline">\(e^{\text{score}}\)</span> (product)</td>
+<td style="text-align: center;"><span class="math inline">\(1.953 \times 10^{-3}\)</span></td>
+<td style="text-align: center;"><span class="math inline">\(4.883 \times 10^{-4}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 5: normalise to a posterior</strong></p>
+<p><span class="math display">\[
+P(\text{spam} \mid x) = \frac{1.953 \times 10^{-3}}{1.953 \times 10^{-3} + 4.883 \times 10^{-4}} = \frac{1.953}{2.441} = \mathbf{0.80}
+\]</span></p>
+<p>So <span class="math inline">\(P(\text{ham} \mid x) = 0.20\)</span>, and the message is classified as <strong>spam</strong>. Two spam words outweigh one ham word.</p>
+<p>Now do the same steps in Python. Edit <code>new_message</code>, or add a message to <code>corpus</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-17" class="code-unit" data-id="Ex#ML01-17">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Naïve Bayes by hand: priors, smoothed likelihoods, log-scores and the posterior
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">laplace-smoothing</span> <span class="code-unit-tag">spam</span>
+</div>
+</div>
+<p><a href="#ex-ml01-17" class="code-unit-id">Ex#ML01-17</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG1hdGhcbmZyb20gY29sbGVjdGlvbnMgaW1wb3J0IENvdW50ZXJcblxuIyBUaGUgOCB0cmFpbmluZyBtZXNzYWdlczogbGFiZWwgYW5kIHRleHRcbmNvcnB1cyA9IFtcbiAgICAoXCJzcGFtXCIsIFwid2luIGZyZWUgcHJpemVcIiksXG4gICAgKFwic3BhbVwiLCBcImZyZWUgb2ZmZXIgcHJpemUgbm93XCIpLFxuICAgIChcInNwYW1cIiwgXCJ3aW4gY2FzaCBub3dcIiksXG4gICAgKFwic3BhbVwiLCBcImNsYWltIGZyZWUgcHJpemVcIiksXG4gICAgKFwiaGFtXCIsIFwibHVuY2ggbWVldGluZyB0b21vcnJvd1wiKSxcbiAgICAoXCJoYW1cIiwgXCJsdW5jaCB0b21vcnJvd1wiKSxcbiAgICAoXCJoYW1cIiwgXCJtZWV0aW5nIG5vdGVzXCIpLFxuICAgIChcImhhbVwiLCBcInByb2plY3QgbWVldGluZyBsdW5jaFwiKSxcbl1cbm5ld19tZXNzYWdlID0gXCJmcmVlIHByaXplIGx1bmNoXCJcbmFscGhhID0gMS4wICAgIyBMYXBsYWNlIHNtb290aGluZ1xuXG52b2NhYiA9IHNvcnRlZCh7dyBmb3IgXywgbSBpbiBjb3JwdXMgZm9yIHcgaW4gbS5zcGxpdCgpfSlcblYgPSBsZW4odm9jYWIpXG5cbiMgU3RlcCAxOiBjbGFzcyBwcmlvcnNcbm4gPSBsZW4oY29ycHVzKVxucHJpb3JzID0ge2M6IHN1bSgxIGZvciBsYWJlbCwgXyBpbiBjb3JwdXMgaWYgbGFiZWwgPT0gYykgLyBuIGZvciBjIGluIChcInNwYW1cIiwgXCJoYW1cIil9XG5wcmludChcIlN0ZXAgMTogcHJpb3JzXCIpXG5mb3IgYyBpbiBwcmlvcnM6XG4gICAgcHJpbnQoZlwiICBQKHtjfSkgPSB7cHJpb3JzW2NdOi4zZn1cIilcblxuIyBTdGVwIDI6IGluIGhvdyBtYW55IG1lc3NhZ2VzIG9mIGVhY2ggY2xhc3MgZG9lcyBlYWNoIHdvcmQgYXBwZWFyP1xuZG9jcyA9IHtjOiBbc2V0KG0uc3BsaXQoKSkgZm9yIGxhYmVsLCBtIGluIGNvcnB1cyBpZiBsYWJlbCA9PSBjXSBmb3IgYyBpbiBwcmlvcnN9XG5jb3VudHMgPSB7YzogQ291bnRlcih3IGZvciBkIGluIGRvY3NbY10gZm9yIHcgaW4gZCkgZm9yIGMgaW4gcHJpb3JzfVxuXG5kZWYgbGlrZWxpaG9vZCh3b3JkLCBjKTpcbiAgICByZXR1cm4gKGNvdW50c1tjXVt3b3JkXSArIGFscGhhKSAvIChsZW4oZG9jc1tjXSkgKyBhbHBoYSAqIFYpXG5cbnByaW50KFwiXFxuU3RlcCAyOiBMYXBsYWNlLXNtb290aGVkIGxpa2VsaWhvb2RzIChhbHBoYSA9XCIsIGFscGhhLCBcIiwgViA9XCIsIFYsIFwiKVwiKVxucHJpbnQoZlwiICB7J3dvcmQnOjEwc30geydzcGFtJzo+NnN9IHsnUCh3fHNwYW0pJzo+MTBzfSB7J2hhbSc6PjVzfSB7J1Aod3xoYW0pJzo+OXN9XCIpXG5mb3IgdyBpbiB2b2NhYjpcbiAgICBwcmludChmXCIgIHt3OjEwc30ge2NvdW50c1snc3BhbSddW3ddOjZkfSB7bGlrZWxpaG9vZCh3LCAnc3BhbScpOjEwLjRmfVwiXG4gICAgICAgICAgZlwiIHtjb3VudHNbJ2hhbSddW3ddOjVkfSB7bGlrZWxpaG9vZCh3LCAnaGFtJyk6OS40Zn1cIilcblxuIyBTdGVwcyAzIGFuZCA0OiBsb29rIHVwIHRoZSB3b3JkcyBvZiB0aGUgbmV3IG1lc3NhZ2UgYW5kIGFkZCB0aGUgbG9nc1xud29yZHMgPSBsaXN0KGRpY3QuZnJvbWtleXMobmV3X21lc3NhZ2Uuc3BsaXQoKSkpXG5zY29yZXMgPSB7fVxucHJpbnQoXCJcXG5TdGVwcyAzLTQ6IHNjb3JlcyBmb3JcIiwgcmVwcihuZXdfbWVzc2FnZSkpXG5mb3IgYyBpbiBwcmlvcnM6XG4gICAgc2NvcmUgPSBtYXRoLmxvZyhwcmlvcnNbY10pXG4gICAgcHJpbnQoZlwiICB7Y306IGxvZyBQKHtjfSkgPSB7bWF0aC5sb2cocHJpb3JzW2NdKTouNGZ9XCIpXG4gICAgZm9yIHcgaW4gd29yZHM6XG4gICAgICAgIHAgPSBsaWtlbGlob29kKHcsIGMpXG4gICAgICAgIHNjb3JlICs9IG1hdGgubG9nKHApXG4gICAgICAgIHByaW50KGZcIiAgICBsb2cgUCh7d30gfCB7Y30pID0ge21hdGgubG9nKHApOi40Zn1cIilcbiAgICBzY29yZXNbY10gPSBzY29yZVxuICAgIHByaW50KGZcIiAgICBzY29yZSh7Y30pID0ge3Njb3JlOi40Zn0gICBwcm9kdWN0ID0ge21hdGguZXhwKHNjb3JlKTouM2V9XCIpXG5cbiMgU3RlcCA1OiBub3JtYWxpc2Ugd2l0aCB0aGUgbG9nLXN1bS1leHAgdHJpY2tcbm0gPSBtYXgoc2NvcmVzLnZhbHVlcygpKVxudG90YWwgPSBzdW0obWF0aC5leHAocyAtIG0pIGZvciBzIGluIHNjb3Jlcy52YWx1ZXMoKSlcbnBvc3RlcmlvciA9IHtjOiBtYXRoLmV4cChzY29yZXNbY10gLSBtKSAvIHRvdGFsIGZvciBjIGluIHNjb3Jlc31cbnByaW50KFwiXFxuU3RlcCA1OiBwb3N0ZXJpb3JcIilcbmZvciBjIGluIHBvc3RlcmlvcjpcbiAgICBwcmludChmXCIgIFAoe2N9IHwgbWVzc2FnZSkgPSB7cG9zdGVyaW9yW2NdOi40Zn1cIilcbnByaW50KFwiICBwcmVkaWN0ZWQ6XCIsIG1heChwb3N0ZXJpb3IsIGtleT1wb3N0ZXJpb3IuZ2V0KSkifQ==
+</script>
+</div>
+</div>
+<section id="five-basic-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="five-basic-examples">Five basic examples to try</h2>
+<p>The diagram below has all five. Pick one with the pills, and the steps redo themselves. You can also click words in step 3 to change the message.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">New message</th>
+<th style="text-align: center;"><span class="math inline">\(P(\text{spam} \mid x)\)</span></th>
+<th style="text-align: center;">Predicted</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1. Win cash prize</td>
+<td style="text-align: left;">“win cash prize”</td>
+<td style="text-align: center;">0.960</td>
+<td style="text-align: center;">spam</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2. Meeting lunch</td>
+<td style="text-align: left;">“meeting lunch tomorrow”</td>
+<td style="text-align: center;">0.020</td>
+<td style="text-align: center;">ham</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3. Offer now</td>
+<td style="text-align: left;">“offer now”</td>
+<td style="text-align: center;">0.857</td>
+<td style="text-align: center;">spam</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4. Prize tomorrow</td>
+<td style="text-align: left;">“prize tomorrow”</td>
+<td style="text-align: center;">0.571</td>
+<td style="text-align: center;">spam</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5. Claim free lunch</td>
+<td style="text-align: left;">“claim free lunch”</td>
+<td style="text-align: center;">?</td>
+<td style="text-align: center;">?</td>
+</tr>
+</tbody>
+</table>
+<p>Example 4 is close: “prize” points to spam and “tomorrow” to ham, so the posterior stays near one half.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>In example 5, what is <span class="math inline">\(P(\text{spam} \mid x)\)</span> for the message “claim free lunch”? Choose <strong>Claim free lunch 5</strong> in the diagram, type your answer and press <strong>Check</strong>, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="naive-bayes-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="naive-bayes-by-hand.html" title="Naïve Bayes by hand: five steps on 8 spam and ham messages and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="zero-frequency-and-smoothing" class="level1">
+<h1>Zero frequencies, Laplace smoothing and log-probabilities</h1>
+<section id="the-zero-frequency-problem" class="level2">
+<h2 class="anchored" data-anchor-id="the-zero-frequency-problem">The zero-frequency problem</h2>
+<p>Without smoothing, a word likelihood is just a fraction of counts, <span class="math inline">\(k_{w,y} / n_y\)</span>. If a word never appears in the training messages of a class, that fraction is <strong>0</strong>. Because the likelihood is a product, one zero makes the <strong>whole product 0</strong>, whatever the other words say. A single unseen word would rule out a class completely, which is far too strong: not seeing a word in four messages does not mean it can never appear.</p>
+</section>
+<section id="laplace-and-additive-smoothing" class="level2">
+<h2 class="anchored" data-anchor-id="laplace-and-additive-smoothing">Laplace and additive smoothing</h2>
+<p><strong>Additive smoothing</strong> adds a small count <span class="math inline">\(\alpha\)</span> to every word:</p>
+<p><span class="math display">\[
+P(w \mid y) = \frac{k_{w,y} + \alpha}{n_y + \alpha V}
+\]</span></p>
+<p>The denominator adds <span class="math inline">\(\alpha\)</span> once for each of the <span class="math inline">\(V\)</span> words in the vocabulary, so the probabilities still behave properly. With <span class="math inline">\(\alpha = 1\)</span> this is called <strong>Laplace smoothing</strong>. A smaller <span class="math inline">\(\alpha\)</span>, such as 0.1, is called <strong>Lidstone smoothing</strong>: it moves the estimates less away from the raw counts. A larger <span class="math inline">\(\alpha\)</span> pulls every word probability towards <span class="math inline">\(1/V\)</span>, which makes the classes look more alike. In scikit-learn, <code>alpha</code> controls this, and <code>alpha=0</code> switches smoothing off.</p>
+</section>
+<section id="log-probabilities-avoid-underflow" class="level2">
+<h2 class="anchored" data-anchor-id="log-probabilities-avoid-underflow">Log-probabilities avoid underflow</h2>
+<p>Each likelihood is smaller than 1, so multiplying hundreds of them gives a number so small that a computer stores it as <strong>0</strong>: this is <strong>underflow</strong>. The cure is to work with logarithms, which turn products into sums:</p>
+<p><span class="math display">\[
+\log P(y \mid \mathbf{x}) = \log P(y) + \sum_{j=1}^{d} \log P(x_j \mid y) - \log P(\mathbf{x})
+\]</span></p>
+<p>Sums of logs stay in a comfortable range, and because the logarithm is increasing, the class with the largest log-score is the class with the largest posterior. To recover probabilities, subtract the largest score before exponentiating (the <strong>log-sum-exp</strong> trick), as in <a href="#ex-ml01-17">Ex#ML01-17</a>.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-laplace-smoothing-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, “lunch” and “meeting”, never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-laplace-smoothing-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: grouped bars of P(word given spam) for free, prize, win, lunch and meeting, with three bars per word for alpha 0, 0.1 and 1; the alpha 0 bars for lunch and meeting are zero and marked with an arrow saying the product becomes 0. Right: on a log scale, the product of probabilities falls steeply and flattens at the underflow level, while the sum of log-probabilities, on a second axis, decreases in a straight line."></a></p>
+</figure>
+</div>
+<figcaption>Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, “lunch” and “meeting”, never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-laplace-smoothing-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, “lunch” and “meeting”, never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-laplace-smoothing-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left: grouped bars of word likelihoods in spam for alpha 0, 0.1 and 1, with zero bars for words never seen in spam when alpha is 0. Right: the product of many probabilities falls to the underflow level, while the sum of log-probabilities decreases steadily."></a></p>
+</figure>
+</div>
+<figcaption>Left: word likelihoods in the spam class with no smoothing, with α = 0.1 and with Laplace smoothing α = 1. Without smoothing, “lunch” and “meeting”, never seen in spam, have probability 0, and any product that includes them becomes 0; smoothing gives them a small positive probability. Right: multiplying many probabilities of 0.01 underflows to 0 after about 150 factors, while the sum of their logarithms keeps decreasing steadily. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. In <strong>Words</strong> mode, click words to build a message, move the Laplace smoothing <span class="math inline">\(\alpha\)</span> between 0 and 5, and change the prior <span class="math inline">\(P(\text{spam})\)</span>. The bars on the right show how much each word pushes towards spam or ham, and the posterior updates at once. Set <span class="math inline">\(\alpha = 0\)</span> and add a word that one class never used, to see that class drop to 0. In <strong>2D Gaussian</strong> mode, drag the points of two classes, add new points, move the star to classify it, and change the prior <span class="math inline">\(P(A)\)</span> to watch the decision boundary move.</p>
+<p><a href="naive-bayes-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="naive-bayes-interactive.html" title="Interactive Naïve Bayes playground: word toggles, Laplace smoothing, class prior, per-word log-odds and a 2D Gaussian mode with draggable points" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+<section id="variants" class="level1">
+<h1>The three main variants</h1>
+<p>The variants differ only in how they model the likelihood <span class="math inline">\(P(x_j \mid y)\)</span>. The Bayes rule, the priors and the product stay the same.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Gaussian</th>
+<th>Multinomial</th>
+<th>Bernoulli</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Features</td>
+<td>continuous numbers</td>
+<td>counts, such as word counts</td>
+<td>yes/no, such as word present or absent</td>
+</tr>
+<tr class="even">
+<td>Likelihood</td>
+<td>Gaussian density with the class mean and variance</td>
+<td>probability of each count from class word frequencies</td>
+<td>probability that the feature is 1 or 0</td>
+</tr>
+<tr class="odd">
+<td>Absent words</td>
+<td>not applicable</td>
+<td>ignored</td>
+<td>counted as evidence (the “absent” probability)</td>
+</tr>
+<tr class="even">
+<td>Typical use</td>
+<td>numeric tables, sensor data</td>
+<td>documents, bag-of-words counts</td>
+<td>short texts, binary features</td>
+</tr>
+<tr class="odd">
+<td>Smoothing</td>
+<td>small variance added (<code>var_smoothing</code>)</td>
+<td>additive <code>alpha</code></td>
+<td>additive <code>alpha</code></td>
+</tr>
+<tr class="even">
+<td>scikit-learn</td>
+<td><code>GaussianNB</code></td>
+<td><code>MultinomialNB</code>, <code>ComplementNB</code></td>
+<td><code>BernoulliNB</code></td>
+</tr>
+</tbody>
+</table>
+<section id="gaussian-naïve-bayes" class="level2">
+<h2 class="anchored" data-anchor-id="gaussian-naïve-bayes">Gaussian Naïve Bayes</h2>
+<p>For a continuous feature, assume that inside each class the values follow a bell curve:</p>
+<p><span class="math display">\[
+P(x_j \mid y) = \frac{1}{\sqrt{2\pi\sigma_{y,j}^2}} \exp\!\left(-\frac{(x_j - \mu_{y,j})^2}{2\sigma_{y,j}^2}\right)
+\]</span></p>
+<p>Training only estimates, for each class and feature, the mean <span class="math inline">\(\mu_{y,j}\)</span> and the variance <span class="math inline">\(\sigma_{y,j}^2\)</span>. Because the variances may differ between classes, the decision boundary can be curved.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-gaussian-distributions-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-gaussian-distributions-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Three panels. Left: two bell curves over feature 1, class A centred left and class B centred right, with a dashed vertical line for a new point and dots where it meets each curve. Middle: two bell curves over feature 2, class B centred left and class A centred right, with the new point marked. Right: a scatter plot of class A circles and class B squares with a curved decision boundary between them and the new point marked with a star."></a></p>
+</figure>
+</div>
+<figcaption>Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/naive-bayes-gaussian-distributions-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe"><img src="../images/algorithms/naive-bayes-gaussian-distributions-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same three panels on a dark background. Two panels show bell curves of the class-conditional densities for two features, and the third shows the two classes in the plane with a curved decision boundary and a new point marked with a star."></a></p>
+</figure>
+</div>
+<figcaption>Gaussian Naïve Bayes with two features. Left and middle: the class-conditional densities P(feature given class) for class A and class B, with a new point marked. Right: multiplying the two densities with the priors gives the decision boundary between the classes in the plane. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+<section id="multinomial-and-bernoulli-naïve-bayes" class="level2">
+<h2 class="anchored" data-anchor-id="multinomial-and-bernoulli-naïve-bayes">Multinomial and Bernoulli Naïve Bayes</h2>
+<p><strong>Multinomial</strong> Naïve Bayes uses word <strong>counts</strong>. For a class <span class="math inline">\(y\)</span>, the probability of word <span class="math inline">\(w\)</span> is its share of all word occurrences in that class, with smoothing:</p>
+<p><span class="math display">\[
+P(w \mid y) = \frac{N_{w,y} + \alpha}{N_y + \alpha V}
+\]</span></p>
+<p>and a message contributes <span class="math inline">\(\log P(w \mid y)\)</span> once for each occurrence of <span class="math inline">\(w\)</span>.</p>
+<p><strong>Bernoulli</strong> Naïve Bayes uses word <strong>presence</strong>. It also multiplies in a factor for every vocabulary word that is <strong>absent</strong>, so a missing word can be evidence too. For short texts this often works well; for long documents, counts usually carry more information.</p>
+<p>The cell below writes both Multinomial and Gaussian Naïve Bayes from scratch in NumPy and checks them against scikit-learn. Training is only counting, or computing means and variances, so there is no iterative optimisation.</p>
+<div id="ex-ml01-18" class="code-unit" data-id="Ex#ML01-18">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Multinomial and Gaussian Naïve Bayes from scratch in NumPy, compared with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-18" class="code-unit-id">Ex#ML01-18</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4ubmFpdmVfYmF5ZXMgaW1wb3J0IEdhdXNzaWFuTkIsIE11bHRpbm9taWFsTkJcblxuIyAtLS0tLS0tLS0tIE11bHRpbm9taWFsIE5haXZlIEJheWVzIG9uIHdvcmQgY291bnRzIC0tLS0tLS0tLS1cbnZvY2FiID0gW1wiZnJlZVwiLCBcInByaXplXCIsIFwid2luXCIsIFwibHVuY2hcIiwgXCJtZWV0aW5nXCJdXG4jIHJvd3M6IGNvdW50cyBvZiBlYWNoIHdvcmQgaW4gYSBtZXNzYWdlXG5YID0gbnAuYXJyYXkoW1xuICAgIFsxLCAxLCAxLCAwLCAwXSwgICAjIHNwYW1cbiAgICBbMSwgMSwgMCwgMCwgMF0sICAgIyBzcGFtXG4gICAgWzAsIDAsIDEsIDAsIDBdLCAgICMgc3BhbVxuICAgIFsxLCAxLCAwLCAwLCAwXSwgICAjIHNwYW1cbiAgICBbMCwgMCwgMCwgMSwgMV0sICAgIyBoYW1cbiAgICBbMCwgMCwgMCwgMSwgMF0sICAgIyBoYW1cbiAgICBbMCwgMCwgMCwgMCwgMV0sICAgIyBoYW1cbiAgICBbMCwgMCwgMCwgMSwgMV0sICAgIyBoYW1cbl0pXG55ID0gbnAuYXJyYXkoWzEsIDEsIDEsIDEsIDAsIDAsIDAsIDBdKSAgICMgMSA9IHNwYW0sIDAgPSBoYW1cblxuY2xhc3MgTXlNdWx0aW5vbWlhbE5COlxuICAgIGRlZiBmaXQoc2VsZiwgWCwgeSwgYWxwaGE9MS4wKTpcbiAgICAgICAgc2VsZi5jbGFzc2VzID0gbnAudW5pcXVlKHkpXG4gICAgICAgIHNlbGYuYWxwaGEgPSBhbHBoYVxuICAgICAgICBzZWxmLmxvZ19wcmlvciwgc2VsZi5sb2dfbGlrZWxpaG9vZCA9IHt9LCB7fVxuICAgICAgICBmb3IgYyBpbiBzZWxmLmNsYXNzZXM6XG4gICAgICAgICAgICBYYyA9IFhbeSA9PSBjXVxuICAgICAgICAgICAgc2VsZi5sb2dfcHJpb3JbY10gPSBucC5sb2cobGVuKFhjKSAvIGxlbihYKSlcbiAgICAgICAgICAgIHdvcmRfY291bnRzID0gWGMuc3VtKGF4aXM9MClcbiAgICAgICAgICAgIHNtb290aGVkID0gKHdvcmRfY291bnRzICsgYWxwaGEpIC8gKHdvcmRfY291bnRzLnN1bSgpICsgYWxwaGEgKiBYLnNoYXBlWzFdKVxuICAgICAgICAgICAgc2VsZi5sb2dfbGlrZWxpaG9vZFtjXSA9IG5wLmxvZyhzbW9vdGhlZClcbiAgICAgICAgcmV0dXJuIHNlbGZcblxuICAgIGRlZiBqb2ludF9sb2dfbGlrZWxpaG9vZChzZWxmLCBYKTpcbiAgICAgICAgcmV0dXJuIG5wLmFycmF5KFtzZWxmLmxvZ19wcmlvcltjXSArIFggQCBzZWxmLmxvZ19saWtlbGlob29kW2NdIGZvciBjIGluIHNlbGYuY2xhc3Nlc10pLlRcblxuICAgIGRlZiBwcmVkaWN0X3Byb2JhKHNlbGYsIFgpOlxuICAgICAgICBqbGwgPSBzZWxmLmpvaW50X2xvZ19saWtlbGlob29kKFgpXG4gICAgICAgIGpsbCA9IGpsbCAtIGpsbC5tYXgoYXhpcz0xLCBrZWVwZGltcz1UcnVlKSAgICMgc3RhYmxlIHNvZnRtYXhcbiAgICAgICAgcCA9IG5wLmV4cChqbGwpXG4gICAgICAgIHJldHVybiBwIC8gcC5zdW0oYXhpcz0xLCBrZWVwZGltcz1UcnVlKVxuXG5taW5lID0gTXlNdWx0aW5vbWlhbE5CKCkuZml0KFgsIHkpXG5zayA9IE11bHRpbm9taWFsTkIoYWxwaGE9MS4wKS5maXQoWCwgeSlcbm5ldyA9IG5wLmFycmF5KFtbMSwgMSwgMCwgMSwgMF0sICAgICMgZnJlZSBwcml6ZSBsdW5jaFxuICAgICAgICAgICAgICAgIFswLCAwLCAwLCAxLCAxXV0pICAgIyBsdW5jaCBtZWV0aW5nXG5wcmludChcIk11bHRpbm9taWFsOiB2b2NhYnVsYXJ5XCIsIHZvY2FiKVxucHJpbnQoXCIgIG91cnMgICAgICAgIFAoc3BhbSk6XCIsIG5wLnJvdW5kKG1pbmUucHJlZGljdF9wcm9iYShuZXcpWzosIDFdLCA0KSlcbnByaW50KFwiICBza2xlYXJuICAgICBQKHNwYW0pOlwiLCBucC5yb3VuZChzay5wcmVkaWN0X3Byb2JhKG5ldylbOiwgMV0sIDQpKVxucHJpbnQoXCIgIHNhbWUgbG9nLWxpa2VsaWhvb2RzOlwiLCBucC5hbGxjbG9zZShtaW5lLmxvZ19saWtlbGlob29kWzFdLCBzay5mZWF0dXJlX2xvZ19wcm9iX1sxXSkpXG5cbiMgLS0tLS0tLS0tLSBHYXVzc2lhbiBOYWl2ZSBCYXllcyBvbiB0d28gbnVtZXJpYyBmZWF0dXJlcyAtLS0tLS0tLS0tXG5ybmcgPSBucC5yYW5kb20uZGVmYXVsdF9ybmcoMClcbkEgPSBybmcubm9ybWFsKFstMS4yLCAwLjZdLCBbMS4wLCAwLjldLCBzaXplPSg2MCwgMikpXG5CID0gcm5nLm5vcm1hbChbMS40LCAtMC44XSwgWzEuMSwgMS4wXSwgc2l6ZT0oNjAsIDIpKVxuWGcgPSBucC52c3RhY2soW0EsIEJdKVxueWcgPSBucC5hcnJheShbMF0gKiA2MCArIFsxXSAqIDYwKVxuXG5jbGFzcyBNeUdhdXNzaWFuTkI6XG4gICAgZGVmIGZpdChzZWxmLCBYLCB5KTpcbiAgICAgICAgc2VsZi5jbGFzc2VzID0gbnAudW5pcXVlKHkpXG4gICAgICAgIHNlbGYucHJpb3IgPSB7YzogbnAubWVhbih5ID09IGMpIGZvciBjIGluIHNlbGYuY2xhc3Nlc31cbiAgICAgICAgc2VsZi5tZWFuID0ge2M6IFhbeSA9PSBjXS5tZWFuKGF4aXM9MCkgZm9yIGMgaW4gc2VsZi5jbGFzc2VzfVxuICAgICAgICBzZWxmLnZhciA9IHtjOiBYW3kgPT0gY10udmFyKGF4aXM9MCkgKyAxZS05IGZvciBjIGluIHNlbGYuY2xhc3Nlc31cbiAgICAgICAgcmV0dXJuIHNlbGZcblxuICAgIGRlZiBwcmVkaWN0X3Byb2JhKHNlbGYsIFgpOlxuICAgICAgICBjb2xzID0gW11cbiAgICAgICAgZm9yIGMgaW4gc2VsZi5jbGFzc2VzOlxuICAgICAgICAgICAgbG9nX2RlbnNpdHkgPSAtMC41ICogbnAuc3VtKG5wLmxvZygyICogbnAucGkgKiBzZWxmLnZhcltjXSkgKyAoWCAtIHNlbGYubWVhbltjXSkgKiogMiAvIHNlbGYudmFyW2NdLCBheGlzPTEpXG4gICAgICAgICAgICBjb2xzLmFwcGVuZChucC5sb2coc2VsZi5wcmlvcltjXSkgKyBsb2dfZGVuc2l0eSlcbiAgICAgICAgamxsID0gbnAuYXJyYXkoY29scykuVFxuICAgICAgICBqbGwgLT0gamxsLm1heChheGlzPTEsIGtlZXBkaW1zPVRydWUpXG4gICAgICAgIHAgPSBucC5leHAoamxsKVxuICAgICAgICByZXR1cm4gcCAvIHAuc3VtKGF4aXM9MSwga2VlcGRpbXM9VHJ1ZSlcblxuZ19taW5lID0gTXlHYXVzc2lhbk5CKCkuZml0KFhnLCB5Zylcbmdfc2sgPSBHYXVzc2lhbk5CKCkuZml0KFhnLCB5ZylcbnF1ZXJpZXMgPSBucC5hcnJheShbWzAuMiwgLTAuMV0sIFstMi4wLCAxLjBdLCBbMy4wLCAtMi4wXV0pXG5wcmludChcIlxcbkdhdXNzaWFuOiBxdWVyeSBwb2ludHNcIiwgcXVlcmllcy50b2xpc3QoKSlcbnByaW50KFwiICBvdXJzICAgIFAoY2xhc3MgQik6XCIsIG5wLnJvdW5kKGdfbWluZS5wcmVkaWN0X3Byb2JhKHF1ZXJpZXMpWzosIDFdLCA0KSlcbnByaW50KFwiICBza2xlYXJuIFAoY2xhc3MgQik6XCIsIG5wLnJvdW5kKGdfc2sucHJlZGljdF9wcm9iYShxdWVyaWVzKVs6LCAxXSwgNCkpXG5wcmludChcIiAgc2FtZSBwcmVkaWN0aW9ucyBvbiBhbGwgZGF0YTpcIiwgbnAuYXJyYXlfZXF1YWwoZ19taW5lLnByZWRpY3RfcHJvYmEoWGcpLmFyZ21heCgxKSwgZ19zay5wcmVkaWN0KFhnKSkpXG5wcmludChcIiAgYWNjdXJhY3k6XCIsIHJvdW5kKG5wLm1lYW4oZ19zay5wcmVkaWN0KFhnKSA9PSB5ZyksIDMpKSJ9
+</script>
+</div>
+</div>
+</section>
+</section>
+<section id="generative-vs-discriminative" class="level1">
+<h1>Generative vs discriminative models</h1>
+<p>A <strong>generative</strong> classifier learns how each class produces its features, <span class="math inline">\(P(\mathbf{x} \mid y)\)</span> and <span class="math inline">\(P(y)\)</span>, and uses Bayes’ theorem to get <span class="math inline">\(P(y \mid \mathbf{x})\)</span>. A <strong>discriminative</strong> classifier learns the boundary or the posterior <span class="math inline">\(P(y \mid \mathbf{x})\)</span> directly. Naïve Bayes is generative; <a href="../algorithms/algo-logistic-regression.html">logistic regression</a> is discriminative.</p>
+<p>Interestingly, with the naïve assumption, the log-posterior odds of Naïve Bayes are a <strong>linear</strong> function of the features, just like logistic regression:</p>
+<p><span class="math display">\[
+\log \frac{P(y = 1 \mid \mathbf{x})}{P(y = 0 \mid \mathbf{x})} = \log \frac{P(y = 1)}{P(y = 0)} + \sum_{j=1}^{d} \log \frac{P(x_j \mid y = 1)}{P(x_j \mid y = 0)}
+\]</span></p>
+<p>Each word adds its own <strong>log-odds contribution</strong>, which is what the bars in the <a href="#interactive-playground">playground</a> show. The difference is how the weights are found: Naïve Bayes estimates them from counts inside each class, logistic regression fits them to separate the classes.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Naïve Bayes</th>
+<th>Logistic regression</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Type</td>
+<td>generative: models <span class="math inline">\(P(\mathbf{x} \mid y)\)</span></td>
+<td>discriminative: models <span class="math inline">\(P(y \mid \mathbf{x})\)</span></td>
+</tr>
+<tr class="even">
+<td>Training</td>
+<td>count, or compute means and variances; one pass</td>
+<td>iterative optimisation of the log-loss</td>
+</tr>
+<tr class="odd">
+<td>Boundary</td>
+<td>linear in the log-odds (curved for Gaussian with different variances)</td>
+<td>linear in the features</td>
+</tr>
+<tr class="even">
+<td>Small data</td>
+<td>often works well</td>
+<td>needs more data to settle</td>
+</tr>
+<tr class="odd">
+<td>Correlated features</td>
+<td>counts shared evidence twice</td>
+<td>shares the weight between them</td>
+</tr>
+<tr class="even">
+<td>Probabilities</td>
+<td>often overconfident</td>
+<td>usually better calibrated</td>
+</tr>
+<tr class="odd">
+<td>Large data</td>
+<td>reaches its limit sooner</td>
+<td>usually reaches lower error[3]</td>
+</tr>
+</tbody>
+</table>
+<p>A well-known result is that Naïve Bayes can reach its best error with fewer examples, while logistic regression tends to do better once there is plenty of data[3].</p>
+</section>
+<section id="text-pipeline" class="level1">
+<h1>A text classification pipeline</h1>
+<p>In practice, text is turned into counts with <code>CountVectorizer</code>, which builds the vocabulary and counts words, and then classified with <code>MultinomialNB</code>. A <code>Pipeline</code> keeps the two steps together, so the vocabulary is learned on the training data only (see <a href="../bigdata/splits-and-leakage.html">splits and leakage</a>).</p>
+<p>The cell compares several values of <code>alpha</code>. Accuracy measures the labels; <strong>log-loss</strong> and the <strong>Brier score</strong> measure the probabilities, so they show how confident the model is (see <a href="../evaluation/classification-metrics.html">classification metrics</a>).</p>
+<div id="ex-ml01-19" class="code-unit" data-id="Ex#ML01-19">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+scikit-learn text pipeline: CountVectorizer and MultinomialNB, testing alpha
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">naive-bayes</span> <span class="code-unit-tag">text-classification</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">calibration</span>
+</div>
+</div>
+<p><a href="#ex-ml01-19" class="code-unit-id">Ex#ML01-19</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZmVhdHVyZV9leHRyYWN0aW9uLnRleHQgaW1wb3J0IENvdW50VmVjdG9yaXplclxuZnJvbSBza2xlYXJuLm1ldHJpY3MgaW1wb3J0IGFjY3VyYWN5X3Njb3JlLCBicmllcl9zY29yZV9sb3NzLCBsb2dfbG9zc1xuZnJvbSBza2xlYXJuLm1vZGVsX3NlbGVjdGlvbiBpbXBvcnQgdHJhaW5fdGVzdF9zcGxpdFxuZnJvbSBza2xlYXJuLm5haXZlX2JheWVzIGltcG9ydCBNdWx0aW5vbWlhbE5CXG5mcm9tIHNrbGVhcm4ucGlwZWxpbmUgaW1wb3J0IG1ha2VfcGlwZWxpbmVcblxuIyBBIHNtYWxsIGxhYmVsbGVkIGNvbGxlY3Rpb24gb2YgbWVzc2FnZXMgKDEgPSBzcGFtLCAwID0gaGFtKVxuc3BhbSA9IFtcbiAgICBcIndpbiBhIGZyZWUgcHJpemUgbm93XCIsIFwiY2xhaW0geW91ciBmcmVlIHByaXplXCIsIFwiZnJlZSBvZmZlciBjbGFpbSBjYXNoXCIsXG4gICAgXCJ3aW4gY2FzaCBub3dcIiwgXCJleGNsdXNpdmUgb2ZmZXIgd2luIGZyZWUgY2FzaFwiLCBcInByaXplIHdpbm5lciBjbGFpbSBub3dcIixcbiAgICBcImZyZWUgY3JlZGl0IG9mZmVyIHRvZGF5XCIsIFwidXJnZW50IHdpbiBtb25leSBub3dcIiwgXCJjbGFpbSBmcmVlIGdpZnQgb2ZmZXJcIixcbiAgICBcImNhc2ggcHJpemUgZnJlZSBlbnRyeVwiLCBcIndpbm5lciBvZiBhIGZyZWUgcHJpemVcIiwgXCJvZmZlciBlbmRzIG5vdyBjbGFpbVwiLFxuXVxuaGFtID0gW1xuICAgIFwibHVuY2ggbWVldGluZyB0b21vcnJvd1wiLCBcInNlZSB5b3UgYXQgbHVuY2hcIiwgXCJtZWV0aW5nIG5vdGVzIGF0dGFjaGVkXCIsXG4gICAgXCJwcm9qZWN0IG1lZXRpbmcgdG9tb3Jyb3cgYXQgbHVuY2hcIiwgXCJjYW4gd2UgbWVldCB0b21vcnJvd1wiLCBcIm5vdGVzIGZyb20gdGhlIG1lZXRpbmdcIixcbiAgICBcImx1bmNoIHdpdGggdGhlIHByb2plY3QgdGVhbVwiLCBcInNlZSB0aGUgYXR0YWNoZWQgbm90ZXNcIiwgXCJ0b21vcnJvdyB3b3JrcyBmb3IgbWVcIixcbiAgICBcInRlYW0gbHVuY2ggb24gZnJpZGF5XCIsIFwibWVldGluZyBtb3ZlZCB0byBmcmlkYXlcIiwgXCJhdHRhY2hlZCB0aGUgcHJvamVjdCBwbGFuXCIsXG5dXG50ZXh0cyA9IHNwYW0gKyBoYW1cbmxhYmVscyA9IG5wLmFycmF5KFsxXSAqIGxlbihzcGFtKSArIFswXSAqIGxlbihoYW0pKVxuXG5YX3RyYWluLCBYX3Rlc3QsIHlfdHJhaW4sIHlfdGVzdCA9IHRyYWluX3Rlc3Rfc3BsaXQoXG4gICAgdGV4dHMsIGxhYmVscywgdGVzdF9zaXplPTAuMzMsIHJhbmRvbV9zdGF0ZT0zLCBzdHJhdGlmeT1sYWJlbHMpXG5cbnByaW50KFwibWVzc2FnZXM6XCIsIGxlbih0ZXh0cyksIFwiIHRyYWluOlwiLCBsZW4oWF90cmFpbiksIFwiIHRlc3Q6XCIsIGxlbihYX3Rlc3QpKVxucHJpbnQoKVxucHJpbnQoXCJhbHBoYSAgIGFjY3VyYWN5ICAgbG9nLWxvc3MgICBCcmllciAgIG1lYW4gY29uZmlkZW5jZVwiKVxuZm9yIGFscGhhIGluICgwLjAxLCAwLjEsIDEuMCwgNS4wKTpcbiAgICBtb2RlbCA9IG1ha2VfcGlwZWxpbmUoQ291bnRWZWN0b3JpemVyKCksIE11bHRpbm9taWFsTkIoYWxwaGE9YWxwaGEpKVxuICAgIG1vZGVsLmZpdChYX3RyYWluLCB5X3RyYWluKVxuICAgIHByb2JhID0gbW9kZWwucHJlZGljdF9wcm9iYShYX3Rlc3QpWzosIDFdXG4gICAgcHJlZCA9IG1vZGVsLnByZWRpY3QoWF90ZXN0KVxuICAgIGNvbmZpZGVuY2UgPSBucC5tZWFuKG5wLm1heGltdW0ocHJvYmEsIDEgLSBwcm9iYSkpXG4gICAgcHJpbnQoZlwie2FscGhhOjV9ICAge2FjY3VyYWN5X3Njb3JlKHlfdGVzdCwgcHJlZCk6OC4zZn0gICB7bG9nX2xvc3MoeV90ZXN0LCBwcm9iYSwgbGFiZWxzPVswLCAxXSk6OC4zZn1cIlxuICAgICAgICAgIGZcIiAgIHticmllcl9zY29yZV9sb3NzKHlfdGVzdCwgcHJvYmEpOjUuM2Z9ICAge2NvbmZpZGVuY2U6MTUuM2Z9XCIpXG5cbiMgTG9vayBhdCB0aGUgd29yZHMgdGhhdCBtb3N0IHNlcGFyYXRlIHNwYW0gZnJvbSBoYW1cbm1vZGVsID0gbWFrZV9waXBlbGluZShDb3VudFZlY3Rvcml6ZXIoKSwgTXVsdGlub21pYWxOQihhbHBoYT0xLjApKS5maXQodGV4dHMsIGxhYmVscylcbnZlYywgbmIgPSBtb2RlbC5uYW1lZF9zdGVwc1tcImNvdW50dmVjdG9yaXplclwiXSwgbW9kZWwubmFtZWRfc3RlcHNbXCJtdWx0aW5vbWlhbG5iXCJdXG5uYW1lcyA9IHZlYy5nZXRfZmVhdHVyZV9uYW1lc19vdXQoKVxubG9nX29kZHMgPSBuYi5mZWF0dXJlX2xvZ19wcm9iX1sxXSAtIG5iLmZlYXR1cmVfbG9nX3Byb2JfWzBdXG5vcmRlciA9IG5wLmFyZ3NvcnQobG9nX29kZHMpXG5wcmludChcIlxcbm1vc3QgaGFtLWxpa2Ugd29yZHM6IFwiLCBcIiwgXCIuam9pbihuYW1lc1tvcmRlcls6NV1dKSlcbnByaW50KFwibW9zdCBzcGFtLWxpa2Ugd29yZHM6XCIsIFwiLCBcIi5qb2luKG5hbWVzW29yZGVyWzo6LTFdWzo1XV0pKVxuXG5mb3IgbXNnIGluIFtcImZyZWUgcHJpemUgZm9yIGx1bmNoXCIsIFwibWVldGluZyB0b21vcnJvd1wiXTpcbiAgICBwID0gbW9kZWwucHJlZGljdF9wcm9iYShbbXNnXSlbMCwgMV1cbiAgICBwcmludChmXCJcXG57bXNnIXJ9OiBQKHNwYW0pID0ge3A6LjNmfVwiKSJ9
+</script>
+</div>
+</div>
+<p>On this small, easy collection every <code>alpha</code> gets the labels right, but the probabilities change: small <code>alpha</code> gives very confident probabilities, and large <code>alpha</code> makes them less extreme. Choose <code>alpha</code> on validation data, for example with <a href="../evaluation/cross-validation-and-tuning.html">cross-validation</a>.</p>
+</section>
+<section id="assumptions-strengths-and-limits" class="level1">
+<h1>Assumptions, strengths and limits</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Assumption</th>
+<th>What it means</th>
+<th>If it fails</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Conditional independence</strong></td>
+<td>Given the class, features do not depend on each other.</td>
+<td>Shared evidence is counted twice; probabilities become overconfident. Labels are often still right.</td>
+</tr>
+<tr class="even">
+<td><strong>Right likelihood model</strong></td>
+<td>Gaussian features are bell-shaped; text follows the count model.</td>
+<td>Skewed or multi-modal numeric features are poorly described by one Gaussian. Try transforming them, or another model.</td>
+</tr>
+<tr class="odd">
+<td><strong>Representative priors</strong></td>
+<td>Class frequencies in training match the real use.</td>
+<td>Rare classes are under-predicted. Set the priors explicitly (<code>priors</code> in scikit-learn).</td>
+</tr>
+<tr class="even">
+<td><strong>Known vocabulary</strong></td>
+<td>New examples use words seen in training.</td>
+<td>Unknown words are ignored by the vectoriser; smoothing handles words unseen in one class.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Strengths.</strong> Training is very fast and needs one pass over the data. It works with little data and with many features, handles many classes naturally, and the per-word contributions are easy to read.</p>
+<p><strong>Limits.</strong> The independence assumption is strong, and probabilities are often close to 0 or 1. It cannot learn interactions between features. For numeric data, the Gaussian assumption may not fit.</p>
+<p><strong>Correlated features.</strong> If two features are copies of each other, Naïve Bayes counts the same evidence twice. Removing duplicates or combining related features helps.</p>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Why is it called “naïve”?</strong> Because it assumes that features are independent given the class, which is rarely true. The name describes the assumption, not the quality of the classifier.</p>
+<p><strong>Why does it work if the assumption is wrong?</strong> Because classification only needs the largest posterior. The probabilities may be too extreme, but the class with the highest score is often still the right one.</p>
+<p><strong>What does Laplace smoothing do?</strong> It adds <span class="math inline">\(\alpha\)</span> to every count, so a word never seen in a class gets a small probability instead of 0, and no single word can make a class impossible.</p>
+<p><strong>Why use log-probabilities?</strong> Because multiplying many small probabilities underflows to 0 in floating-point arithmetic. Sums of logarithms stay in range and give the same ranking of classes.</p>
+<p><strong>Which variant should I use?</strong> Gaussian for continuous features, Multinomial for counts such as bag-of-words, and Bernoulli for yes/no features or short texts.</p>
+<p><strong>Naïve Bayes or logistic regression?</strong> Naïve Bayes is faster to train and often better with very little data. Logistic regression usually gives better calibrated probabilities and lower error with more data. Both are good baselines.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example (<a href="#ex-ml01-17">Ex#ML01-17</a>), Multinomial and Gaussian Naïve Bayes from scratch compared with scikit-learn (<a href="#ex-ml01-18">Ex#ML01-18</a>), and the text pipeline with different <code>alpha</code> values (<a href="#ex-ml01-19">Ex#ML01-19</a>). Edit the messages and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-logistic-regression.html">Logistic regression</a>: the discriminative classifier with the same linear log-odds.</li>
+<li><a href="../algorithms/algo-k-nearest-neighbor.html">K-nearest neighbor</a>: another simple classifier, based on distances.</li>
+<li><a href="../foundations/maths/maths-probability.html">Probability</a>: conditional probability and Bayes’ theorem.</li>
+<li><a href="../evaluation/classification-metrics.html">Classification metrics</a>: accuracy, precision, recall and F1.</li>
+<li><a href="../bigdata/splits-and-leakage.html">Splits and leakage</a>: learning the vocabulary on training data only.</li>
+<li>Maths behind it: <a href="../foundations/maths/maths-linear-algebra.html">linear algebra</a> and <a href="../foundations/maths/maths-symbols.html">symbols</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Predict the class posterior <span class="math inline">\(P(y \mid \mathbf{x})\)</span> with Bayes’ theorem</td>
+</tr>
+<tr class="even">
+<td>Rule</td>
+<td><span class="math inline">\(P(y \mid \mathbf{x}) \propto P(y) \prod_j P(x_j \mid y)\)</span></td>
+</tr>
+<tr class="odd">
+<td>Naïve assumption</td>
+<td>Features are independent given the class</td>
+</tr>
+<tr class="even">
+<td>Training</td>
+<td>Count classes and features, or compute means and variances; no iteration</td>
+</tr>
+<tr class="odd">
+<td>Zero frequency</td>
+<td>An unseen word makes the product 0; additive smoothing <span class="math inline">\(\alpha\)</span> fixes it</td>
+</tr>
+<tr class="even">
+<td>Numbers</td>
+<td>Add log-probabilities to avoid underflow</td>
+</tr>
+<tr class="odd">
+<td>Variants</td>
+<td>Gaussian (continuous), Multinomial (counts), Bernoulli (yes/no)</td>
+</tr>
+<tr class="even">
+<td>Compare</td>
+<td>Generative, unlike discriminative logistic regression; same linear log-odds form</td>
+</tr>
+<tr class="odd">
+<td>Watch out</td>
+<td>Overconfident probabilities, correlated features, unsuitable Gaussian fits</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Christopher M. Bishop, <em>Pattern Recognition and Machine Learning</em>, Springer, 2006: chapter 2, <em>Probability Distributions</em>, and the discussion of Bayes’ theorem and naïve Bayes assumptions.</li>
+<li>[2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 4, <em>Classification</em>, section on Naïve Bayes. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[3] Andrew Y. Ng and Michael I. Jordan, <em>On Discriminative vs.&nbsp;Generative Classifiers: A comparison of logistic regression and naive Bayes</em>, Advances in Neural Information Processing Systems 14, 2001. <a href="https://ai.stanford.edu/~ang/papers/nips01-discriminativegenerative.pdf" class="external" target="_blank">https://ai.stanford.edu/~ang/papers/nips01-discriminativegenerative.pdf</a></li>
+<li>[4] scikit-learn documentation, <em>Naïve Bayes</em>, and <a href="https://scikit-learn.org/stable/modules/naive_bayes.html" class="external" target="_blank"><code>sklearn.naive_bayes</code></a>. <a href="https://scikit-learn.org/stable/modules/naive_bayes.html" class="external" target="_blank">https://scikit-learn.org/stable/modules/naive_bayes.html</a></li>
+<li>[5] Christopher D. Manning, Prabhakar Raghavan and Hinrich Schütze, <em>Introduction to Information Retrieval</em>, Cambridge University Press, 2008: chapter 13, <em>Text classification and Naive Bayes</em>. <a href="https://nlp.stanford.edu/IR-book/" class="external" target="_blank">https://nlp.stanford.edu/IR-book/</a></li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {

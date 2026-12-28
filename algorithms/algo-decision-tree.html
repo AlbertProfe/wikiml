@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Decision trees split data into more uniform groups with if–then rules, choosing at each step the feature that separates the data best.">
+<meta name="description" content="A decision tree predicts by asking a sequence of yes/no questions about the features: impurity, Gini and entropy, information gain, the CART algorithm, pruning and a worked example.">
 
 <title>Algorithms: Decision tree – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,30 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#intuition" id="toc-intuition" class="nav-link" data-scroll-target="#intuition">Intuition: 20 Questions and axis-aligned rectangles</a></li>
+  <li><a href="#impurity" id="toc-impurity" class="nav-link" data-scroll-target="#impurity">Impurity: Gini, entropy and information gain</a>
+  <ul>
+  <li><a href="#scoring-a-split" id="toc-scoring-a-split" class="nav-link" data-scroll-target="#scoring-a-split">Scoring a split</a></li>
+  <li><a href="#regression-trees" id="toc-regression-trees" class="nav-link" data-scroll-target="#regression-trees">Regression trees</a></li>
+  </ul></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: 10 students</a>
+  <ul>
+  <li><a href="#five-basic-examples" id="toc-five-basic-examples" class="nav-link" data-scroll-target="#five-basic-examples">Five basic examples to try</a></li>
+  </ul></li>
+  <li><a href="#cart-algorithm" id="toc-cart-algorithm" class="nav-link" data-scroll-target="#cart-algorithm">The CART algorithm</a></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#overfitting-and-pruning" id="toc-overfitting-and-pruning" class="nav-link" data-scroll-target="#overfitting-and-pruning">Overfitting and pruning</a>
+  <ul>
+  <li><a href="#pre-pruning-stop-early" id="toc-pre-pruning-stop-early" class="nav-link" data-scroll-target="#pre-pruning-stop-early">Pre-pruning: stop early</a></li>
+  <li><a href="#post-pruning-grow-then-cut-back" id="toc-post-pruning-grow-then-cut-back" class="nav-link" data-scroll-target="#post-pruning-grow-then-cut-back">Post-pruning: grow, then cut back</a></li>
+  </ul></li>
+  <li><a href="#features-categories-and-missing-values" id="toc-features-categories-and-missing-values" class="nav-link" data-scroll-target="#features-categories-and-missing-values">Features, categories and missing values</a></li>
+  <li><a href="#regression-trees-vs-classification-trees" id="toc-regression-trees-vs-classification-trees" class="nav-link" data-scroll-target="#regression-trees-vs-classification-trees">Regression trees vs classification trees</a></li>
+  <li><a href="#assumptions-strengths-and-limits" id="toc-assumptions-strengths-and-limits" class="nav-link" data-scroll-target="#assumptions-strengths-and-limits">Assumptions, strengths and limits</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1799,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-decision-tree.html">Algorithms: Decision tree</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: Decision tree</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    Decision trees split data into more uniform groups with if–then rules, choosing at each step the feature that separates the data best.
+    A decision tree predicts by asking a sequence of yes/no questions about the features: impurity, Gini and entropy, information gain, the CART algorithm, pruning and a worked example.
   </div>
 </div>
 
@@ -1760,24 +1820,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>Decision tree</code> algorithms split the data into two or more homogeneous sets. They use if–then rules to separate the data based on the most significant differentiator between data points.</p>
-
-
+<p>A <code>decision tree</code> predicts by asking a sequence of <strong>yes/no questions</strong> about the features, such as “did the student study more than 5.5 hours?” or “is the attendance high?”. Each question sends an example to the left or to the right, and the questions continue until the example reaches a <strong>leaf</strong>, which holds the prediction: a class, or a number. The questions are chosen from the training data so that each split makes the groups <strong>more uniform</strong> than before[1][2].</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1830,1744 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_decision.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_decision.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Decision tree diagram: a root node of mixed points splits by rules into child nodes until each group is more uniform."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of the game <em>20 Questions</em>. You have to guess an object, and every question you ask cuts the possibilities roughly in half: “Is it alive?”, “Is it bigger than a dog?”. A good question splits the remaining possibilities evenly; a poor one barely narrows them down. A decision tree plays the same game with data. It looks for the question that separates the classes best, asks it, and then repeats the search inside each of the two groups it created. At the end, each group is mostly one class, and the path of answers is a rule you can read aloud: “if hours studied ≤ 5.5 and attendance is low, predict failed”.</p>
+<p>Three words will come back all the time:</p>
+<ul>
+<li><strong>Node</strong>: a group of training examples. The <strong>root</strong> holds all of them; a <strong>leaf</strong> is a node that is not split further.</li>
+<li><strong>Split</strong>: a question about one feature that divides a node into two child nodes.</li>
+<li><strong>Impurity</strong>: how mixed the classes are inside a node. Pure means one class only.</li>
+</ul>
+<p>Trees are easy to read, need almost no preprocessing, and handle numbers and categories together. They are also the building block of the strongest classic models for tabular data: <a href="../algorithms/algo-random-forest.html">random forests</a> average many trees, and <a href="../algorithms/algo-gradient-boosting.html">gradient boosting</a> adds trees one after another, each correcting the errors of the previous ones.</p>
+</section>
+<section id="intuition" class="level1">
+<h1>Intuition: 20 Questions and axis-aligned rectangles</h1>
+<p>With two numeric features, every question has the form “<span class="math inline">\(x_j \le t\)</span>?”. Geometrically, that is a straight cut <strong>parallel to one axis</strong>. The first cut divides the plane into two half-planes, the next cut divides one of them again, and so on. The leaves are therefore <strong>rectangles</strong> (boxes in higher dimensions), and inside each rectangle the tree predicts one class.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-splits-vs-regions-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe"><img src="../images/algorithms/decision-tree-splits-vs-regions-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: a scatter plot of filled blue points for class A and open orange points for class B, divided by a vertical purple line labelled 1, x1 ≤ 5.2, a horizontal green line labelled 2, x2 ≤ 7.6 on the left, and a horizontal orange line labelled 3, x2 ≤ 3.6 on the right, forming four shaded rectangles labelled A, B, A and B. Right: a tree with the root question 1, x1 ≤ 5.2, 29 examples, two child questions 2, x2 ≤ 7.6, 13 examples, and 3, x2 ≤ 3.6, 16 examples, and four leaves labelled class A or class B."></a></p>
+</figure>
+</div>
+<figcaption>Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-splits-vs-regions-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe"><img src="../images/algorithms/decision-tree-splits-vs-regions-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left: filled points for class A and open points for class B divided by one vertical and two horizontal splits into four shaded rectangles. Right: the matching tree with a root question, two child questions and four leaves labelled class A or class B."></a></p>
+</figure>
+</div>
+<figcaption>Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>This has two consequences worth remembering:</p>
+<ul>
+<li><strong>The boundary is a staircase.</strong> A tree can approximate a diagonal or curved boundary, but only with many small steps, because every cut is horizontal or vertical.</li>
+<li><strong>The rules are readable.</strong> Each leaf corresponds to a chain of conditions, one per question on the path from the root. This is why trees are popular when a person has to explain or check the decision.</li>
+</ul>
+<p>Compare this with <a href="../algorithms/algo-logistic-regression.html">logistic regression</a>, whose boundary is one straight line, and with <a href="../algorithms/algo-k-nearest-neighbor.html">K-nearest neighbors</a>, which decides from the closest stored examples instead of from rules.</p>
+</section>
+<section id="impurity" class="level1">
+<h1>Impurity: Gini, entropy and information gain</h1>
+<p>To choose a question, the tree needs a number that says how mixed a node is. For a node with <span class="math inline">\(K\)</span> classes, let <span class="math inline">\(p_k\)</span> be the share of examples of class <span class="math inline">\(k\)</span> in the node.</p>
+<p><strong>Gini impurity</strong> is the chance of mislabelling an example if you label it at random according to the class shares in the node:</p>
+<p><span class="math display">\[
+G = 1 - \sum_{k=1}^{K} p_k^2
+\]</span></p>
+<p>For two classes, <span class="math inline">\(G = 1 - p^2 - (1-p)^2\)</span>, where <span class="math inline">\(p\)</span> is the share of class 1. It is 0 when the node is pure and <span class="math inline">\(0.5\)</span> when the two classes are equally mixed.</p>
+<p><strong>Entropy</strong> comes from information theory and measures the uncertainty, in bits, of the class of a random example from the node:</p>
+<p><span class="math display">\[
+H = -\sum_{k=1}^{K} p_k \log_2 p_k
+\]</span></p>
+<p>For two classes it is 0 for a pure node and 1 bit for a 50/50 node. By convention <span class="math inline">\(0 \log_2 0 = 0\)</span>.</p>
+<p><strong>Misclassification error</strong> is the share of examples that do not belong to the majority class, <span class="math inline">\(1 - \max_k p_k\)</span>. It looks natural, but it is rarely used for growing trees, for the reason shown below.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-impurity-curves-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share p of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at p = 0.5; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe"><img src="../images/algorithms/decision-tree-impurity-curves-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="A plot of impurity against the share p of class 1 in a node, from 0 to 1. The Gini curve and the scaled entropy curve rise from 0 at p = 0 to a peak of 0.5 at p = 0.5, marked most mixed, and fall back to 0 at p = 1. The dashed misclassification error rises in a straight line to 0.5 and falls in a straight line. The ends are labelled pure, and a legend names the three curves."></a></p>
+</figure>
+</div>
+<figcaption>Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share <span class="math inline">\(p\)</span> of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at <span class="math inline">\(p = 0.5\)</span>; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-impurity-curves-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share p of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at p = 0.5; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe"><img src="../images/algorithms/decision-tree-impurity-curves-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same impurity plot on a dark background: Gini and scaled entropy curves peaking at p = 0.5, and the dashed misclassification error made of two straight pieces, with the ends labelled pure."></a></p>
+</figure>
+</div>
+<figcaption>Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share <span class="math inline">\(p\)</span> of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at <span class="math inline">\(p = 0.5\)</span>; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<section id="scoring-a-split" class="level2">
+<h2 class="anchored" data-anchor-id="scoring-a-split">Scoring a split</h2>
+<p>A split sends <span class="math inline">\(n_L\)</span> examples to the left child and <span class="math inline">\(n_R\)</span> to the right child. Its quality is the impurity of the parent minus the <strong>weighted</strong> impurity of the children:</p>
+<p><span class="math display">\[
+\Delta = I(\text{parent}) - \left(\frac{n_L}{n}\, I(\text{left}) + \frac{n_R}{n}\, I(\text{right})\right), \qquad n = n_L + n_R
+\]</span></p>
+<p>With entropy, <span class="math inline">\(\Delta\)</span> is called the <strong>information gain</strong>; with Gini, the <strong>Gini decrease</strong>. The tree tries every candidate split and keeps the one with the largest <span class="math inline">\(\Delta\)</span>.</p>
+<p><strong>Why the curves matter.</strong> Because Gini and entropy are concave, a split that makes one child much purer is rewarded more than a split that only balances the classes a little. Misclassification error is piecewise linear, so it can give the same score to a split that improves the children and to one that does not, and it is less sensitive to changes in the class shares. It is still useful later, when deciding which branches to prune[2].</p>
+</section>
+<section id="regression-trees" class="level2">
+<h2 class="anchored" data-anchor-id="regression-trees">Regression trees</h2>
+<p>When the target is a number, the same idea works with a different impurity: the <strong>mean squared error</strong> of the node around its own mean,</p>
+<p><span class="math display">\[
+I = \frac{1}{n}\sum_{i \in \text{node}} (y_i - \bar{y}_{\text{node}})^2
+\]</span></p>
+<p>A leaf predicts the <strong>mean</strong> of the targets that reached it. See <a href="#regression-trees-vs-classification-trees">regression trees</a>.</p>
+</section>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: 10 students</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow."><img src="../images/algorithms/decision-tree-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Decision tree by hand diagram on a light background. A plot of ten students by hours studied, failed ones as filled dots and passed ones as open dots, with a dashed split at 5.5 hours, above a small tree whose root is hours studied ≤ 5.5 and whose left child is attendance = low. On the right, step cards show the root Gini 0.48, the candidate splits and a table of Gini decrease and information gain."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow."><img src="../images/algorithms/decision-tree-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Decision tree by hand diagram on a dark background. A plot of ten students by hours studied with a dashed split at 5.5 hours, a small tree, and step cards with the root impurity and the scores of the candidate splits."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it, and click a split in step 3 to preview it.</p>
+</div></div><p>Take 10 students. For each one we know the hours studied and whether attendance was low or high, and whether the student passed or failed.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Student</th>
+<th style="text-align: center;">Hours studied</th>
+<th style="text-align: center;">Attendance</th>
+<th style="text-align: center;">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">failed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;">low</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">9</td>
+<td style="text-align: center;">9</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">10</td>
+<td style="text-align: center;">10</td>
+<td style="text-align: center;">high</td>
+<td style="text-align: center;">passed</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 1: look at the data and measure the root</strong></p>
+<p>Six students passed and four failed, so <span class="math inline">\(p = 6/10 = 0.6\)</span>.</p>
+<p><span class="math display">\[
+G = 1 - 0.6^2 - 0.4^2 = 1 - 0.36 - 0.16 = \mathbf{0.480}
+\]</span></p>
+<p><span class="math display">\[
+H = -(0.6 \log_2 0.6 + 0.4 \log_2 0.4) = \mathbf{0.971} \text{ bits}
+\]</span></p>
+<p><strong>Step 2: list the candidate splits</strong></p>
+<p>For hours studied, a threshold is tried halfway between each pair of neighbouring values: 1.5, 2.5, …, 9.5. For attendance, there is one question: “attendance = low?”. That gives 10 candidate splits.</p>
+<p><strong>Step 3: score every split and keep the best</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 18%">
+<col style="width: 18%">
+<col style="width: 18%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Split</th>
+<th style="text-align: left;">Left child</th>
+<th style="text-align: left;">Right child</th>
+<th style="text-align: center;">Weighted Gini</th>
+<th style="text-align: center;">Gini decrease</th>
+<th style="text-align: center;">Information gain</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">hours ≤ 1.5</td>
+<td style="text-align: left;">1 student, 0 passed</td>
+<td style="text-align: left;">9 students, 6 passed</td>
+<td style="text-align: center;">0.400</td>
+<td style="text-align: center;">0.080</td>
+<td style="text-align: center;">0.145</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">hours ≤ 2.5</td>
+<td style="text-align: left;">2 students, 1 passed</td>
+<td style="text-align: left;">8 students, 5 passed</td>
+<td style="text-align: center;">0.475</td>
+<td style="text-align: center;">0.005</td>
+<td style="text-align: center;">0.007</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">hours ≤ 3.5</td>
+<td style="text-align: left;">3 students, 1 passed</td>
+<td style="text-align: left;">7 students, 5 passed</td>
+<td style="text-align: center;">0.419</td>
+<td style="text-align: center;">0.061</td>
+<td style="text-align: center;">0.091</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">hours ≤ 4.5</td>
+<td style="text-align: left;">4 students, 1 passed</td>
+<td style="text-align: left;">6 students, 5 passed</td>
+<td style="text-align: center;">0.317</td>
+<td style="text-align: center;">0.163</td>
+<td style="text-align: center;">0.256</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>hours ≤ 5.5</strong></td>
+<td style="text-align: left;">5 students, 1 passed</td>
+<td style="text-align: left;">5 students, 5 passed</td>
+<td style="text-align: center;">0.160</td>
+<td style="text-align: center;"><strong>0.320</strong></td>
+<td style="text-align: center;"><strong>0.610</strong></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">hours ≤ 6.5</td>
+<td style="text-align: left;">6 students, 2 passed</td>
+<td style="text-align: left;">4 students, 4 passed</td>
+<td style="text-align: center;">0.267</td>
+<td style="text-align: center;">0.213</td>
+<td style="text-align: center;">0.420</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">hours ≤ 7.5</td>
+<td style="text-align: left;">7 students, 3 passed</td>
+<td style="text-align: left;">3 students, 3 passed</td>
+<td style="text-align: center;">0.343</td>
+<td style="text-align: center;">0.137</td>
+<td style="text-align: center;">0.281</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">hours ≤ 8.5</td>
+<td style="text-align: left;">8 students, 4 passed</td>
+<td style="text-align: left;">2 students, 2 passed</td>
+<td style="text-align: center;">0.400</td>
+<td style="text-align: center;">0.080</td>
+<td style="text-align: center;">0.171</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">hours ≤ 9.5</td>
+<td style="text-align: left;">9 students, 5 passed</td>
+<td style="text-align: left;">1 student, 1 passed</td>
+<td style="text-align: center;">0.444</td>
+<td style="text-align: center;">0.036</td>
+<td style="text-align: center;">0.079</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">attendance = low</td>
+<td style="text-align: left;">7 students, 3 passed</td>
+<td style="text-align: left;">3 students, 3 passed</td>
+<td style="text-align: center;">0.343</td>
+<td style="text-align: center;">0.137</td>
+<td style="text-align: center;">0.281</td>
+</tr>
+</tbody>
+</table>
+<p>Check the best row by hand. The left child, hours ≤ 5.5, has 1 passed out of 5, so its Gini is <span class="math inline">\(1 - 0.2^2 - 0.8^2 = 0.320\)</span>. The right child has 5 passed out of 5, so its Gini is 0. The weighted Gini is <span class="math inline">\((5 \cdot 0.320 + 5 \cdot 0) / 10 = 0.160\)</span>, and the Gini decrease is <span class="math inline">\(0.480 - 0.160 = \mathbf{0.320}\)</span>. Both criteria choose <strong>hours studied ≤ 5.5</strong>.</p>
+<p><strong>Step 4: split, then repeat on each child</strong></p>
+<ul>
+<li>The <strong>right</strong> child (more than 5.5 hours) is pure: all 5 students passed. It becomes a leaf, <strong>passed</strong>.</li>
+<li>The <strong>left</strong> child (5.5 hours or less) has 1 passed out of 5, Gini <span class="math inline">\(0.320\)</span>. Inside it, the best question is <strong>attendance = low</strong>, which separates the 4 low-attendance students (all failed) from the 1 high-attendance student (passed). Both children are pure, so both become leaves.</li>
+</ul>
+<p>The finished tree has three leaves:</p>
+<pre class="text"><code>hours studied ≤ 5.5?
+├── yes: attendance = low?
+│   ├── yes: failed   (4 students)
+│   └── no:  passed   (1 student)
+└── no: passed        (5 students)</code></pre>
+<p><strong>Step 5: predict a new student</strong></p>
+<p>A student who studied 3 hours with high attendance goes left at the root (3 ≤ 5.5), then right at “attendance = low?”, and reaches the leaf <strong>passed</strong>. A student who studied 7 hours goes right at the root and reaches <strong>passed</strong>, whatever the attendance.</p>
+<p>Now do the same steps in Python. Edit the data, or change <code>new_hours</code> and <code>new_attendance</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-8" class="code-unit" data-id="Ex#ML01-8">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Decision tree by hand: Gini, entropy and the best split in pure NumPy
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">gini</span> <span class="code-unit-tag">entropy</span> <span class="code-unit-tag">numpy</span>
+</div>
+</div>
+<p><a href="#ex-ml01-8" class="code-unit-id">Ex#ML01-8</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5cbiMgVGhlIDEwIHN0dWRlbnRzOiBob3VycyBzdHVkaWVkLCBhdHRlbmRhbmNlICgwID0gbG93LCAxID0gaGlnaCksIHBhc3NlZCAoMSkgb3IgZmFpbGVkICgwKVxuaG91cnMgPSBucC5hcnJheShbMSwgMiwgMywgNCwgNSwgNiwgNywgOCwgOSwgMTBdLCBkdHlwZT1mbG9hdClcbmF0dGVuZGFuY2UgPSBucC5hcnJheShbMCwgMSwgMCwgMCwgMCwgMCwgMCwgMCwgMSwgMV0pXG5wYXNzZWQgPSBucC5hcnJheShbMCwgMSwgMCwgMCwgMCwgMSwgMSwgMSwgMSwgMV0pXG5cbmRlZiBnaW5pKHkpOlxuICAgIGlmIGxlbih5KSA9PSAwOlxuICAgICAgICByZXR1cm4gMC4wXG4gICAgcCA9IG5wLm1lYW4oeSlcbiAgICByZXR1cm4gMSAtIHAqKjIgLSAoMSAtIHApKioyXG5cbmRlZiBlbnRyb3B5KHkpOlxuICAgIGlmIGxlbih5KSA9PSAwOlxuICAgICAgICByZXR1cm4gMC4wXG4gICAgcCA9IG5wLm1lYW4oeSlcbiAgICByZXR1cm4gLXN1bShxICogbnAubG9nMihxKSBmb3IgcSBpbiAocCwgMSAtIHApIGlmIHEgPiAwKVxuXG5kZWYgc2NvcmUobWFzaywgeSk6XG4gICAgbGVmdCwgcmlnaHQgPSB5W21hc2tdLCB5W35tYXNrXVxuICAgIG4gPSBsZW4oeSlcbiAgICB3ZyA9IChsZW4obGVmdCkgKiBnaW5pKGxlZnQpICsgbGVuKHJpZ2h0KSAqIGdpbmkocmlnaHQpKSAvIG5cbiAgICB3ZSA9IChsZW4obGVmdCkgKiBlbnRyb3B5KGxlZnQpICsgbGVuKHJpZ2h0KSAqIGVudHJvcHkocmlnaHQpKSAvIG5cbiAgICByZXR1cm4gd2csIGdpbmkoeSkgLSB3ZywgZW50cm9weSh5KSAtIHdlXG5cbiMgU3RlcCAxOiB0aGUgcm9vdFxucHJpbnQoXCJTdGVwIDE6IHJvb3RcIilcbnByaW50KFwiICBwYXNzZWQ6XCIsIHBhc3NlZC5zdW0oKSwgXCIgZmFpbGVkOlwiLCBsZW4ocGFzc2VkKSAtIHBhc3NlZC5zdW0oKSlcbnByaW50KFwiICBHaW5pID1cIiwgcm91bmQoZ2luaShwYXNzZWQpLCAzKSwgXCIgIGVudHJvcHkgPVwiLCByb3VuZChlbnRyb3B5KHBhc3NlZCksIDMpKVxuXG4jIFN0ZXBzIDIgYW5kIDM6IGV2ZXJ5IGNhbmRpZGF0ZSBzcGxpdCwgc2NvcmVkXG5wcmludChcIlN0ZXAgMzogY2FuZGlkYXRlIHNwbGl0c1wiKVxucHJpbnQoXCIgIHNwbGl0ICAgICAgICAgICAgICAgICB3ZWlnaHRlZCBHaW5pICAgR2luaSBkZWNyZWFzZSAgIGluZm8gZ2FpblwiKVxuY2FuZGlkYXRlcyA9IFtdXG52YWx1ZXMgPSBucC51bmlxdWUoaG91cnMpXG5mb3IgYSwgYiBpbiB6aXAodmFsdWVzWzotMV0sIHZhbHVlc1sxOl0pOlxuICAgIHQgPSAoYSArIGIpIC8gMlxuICAgIGNhbmRpZGF0ZXMuYXBwZW5kKChmXCJob3VycyA8PSB7dH1cIiwgaG91cnMgPD0gdCkpXG5jYW5kaWRhdGVzLmFwcGVuZCgoXCJhdHRlbmRhbmNlID0gbG93XCIsIGF0dGVuZGFuY2UgPT0gMCkpXG5cbmJlc3QgPSBOb25lXG5mb3IgbmFtZSwgbWFzayBpbiBjYW5kaWRhdGVzOlxuICAgIHdnLCBkZywgaWcgPSBzY29yZShtYXNrLCBwYXNzZWQpXG4gICAgcHJpbnQoZlwiICB7bmFtZToyMHN9ICB7d2c6MTMuM2Z9ICB7ZGc6MTQuM2Z9ICB7aWc6MTAuM2Z9XCIpXG4gICAgaWYgYmVzdCBpcyBOb25lIG9yIGRnID4gYmVzdFsxXTpcbiAgICAgICAgYmVzdCA9IChuYW1lLCBkZywgbWFzaylcbnByaW50KFwiICBiZXN0IHNwbGl0OlwiLCBiZXN0WzBdLCBcIiB3aXRoIEdpbmkgZGVjcmVhc2VcIiwgcm91bmQoYmVzdFsxXSwgMykpXG5cbiMgU3RlcCA0OiBsb29rIGF0IHRoZSBjaGlsZHJlbiBvZiB0aGUgYmVzdCBzcGxpdFxubGVmdCA9IGJlc3RbMl1cbnByaW50KFwiU3RlcCA0OiBjaGlsZHJlblwiKVxuZm9yIG5hbWUsIG1hc2sgaW4gKChcImxlZnQgXCIsIGxlZnQpLCAoXCJyaWdodFwiLCB+bGVmdCkpOlxuICAgIHByaW50KGZcIiAge25hbWV9OiBuID0ge21hc2suc3VtKCl9LCBwYXNzZWQgPSB7cGFzc2VkW21hc2tdLnN1bSgpfSwgR2luaSA9IHtnaW5pKHBhc3NlZFttYXNrXSk6LjNmfVwiKVxuaW5zaWRlID0gbGVmdFxubG93ID0gYXR0ZW5kYW5jZVtpbnNpZGVdID09IDBcbnByaW50KFwiICBpbnNpZGUgdGhlIGxlZnQgY2hpbGQsIGF0dGVuZGFuY2UgPSBsb3cgc2VwYXJhdGVzXCIsXG4gICAgICBmXCJ7cGFzc2VkW2luc2lkZV1bbG93XS5zdW0oKX0gcGFzc2VkIG9mIHtsb3cuc3VtKCl9IGFuZFwiLFxuICAgICAgZlwie3Bhc3NlZFtpbnNpZGVdW35sb3ddLnN1bSgpfSBwYXNzZWQgb2Ygeyh+bG93KS5zdW0oKX1cIilcblxuIyBTdGVwIDU6IHByZWRpY3QgYSBuZXcgc3R1ZGVudCBieSBmb2xsb3dpbmcgdGhlIHF1ZXN0aW9uc1xubmV3X2hvdXJzLCBuZXdfYXR0ZW5kYW5jZSA9IDMsIDFcbmlmIG5ld19ob3VycyA+IDUuNTpcbiAgICBwcmVkaWN0aW9uID0gMVxuZWxpZiBuZXdfYXR0ZW5kYW5jZSA9PSAwOlxuICAgIHByZWRpY3Rpb24gPSAwXG5lbHNlOlxuICAgIHByZWRpY3Rpb24gPSAxXG5wcmludChcIlN0ZXAgNTogcHJlZGljdFwiKVxucHJpbnQoXCIgIGhvdXJzXCIsIG5ld19ob3VycywgXCJhdHRlbmRhbmNlXCIsIFwiaGlnaFwiIGlmIG5ld19hdHRlbmRhbmNlIGVsc2UgXCJsb3dcIixcbiAgICAgIFwiLT5cIiwgXCJwYXNzZWRcIiBpZiBwcmVkaWN0aW9uIGVsc2UgXCJmYWlsZWRcIikifQ==
+</script>
+</div>
+</div>
+<section id="five-basic-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="five-basic-examples">Five basic examples to try</h2>
+<p>The diagram below has the main example and five more. Pick one with the pills, and the steps redo themselves.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">What changes</th>
+<th style="text-align: left;">Best first split</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1. Library visits</td>
+<td style="text-align: left;">9 students, hours studied and attendance</td>
+<td style="text-align: left;">hours studied ≤ 4.5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2. Practice tests</td>
+<td style="text-align: left;">attendance replaced by practice tests: none or some</td>
+<td style="text-align: left;">hours studied ≤ 4.5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3. Loan approval</td>
+<td style="text-align: left;">9 applicants, income score and credit, approved or declined</td>
+<td style="text-align: left;">income score ≤ 5.5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4. Plant survives</td>
+<td style="text-align: left;">8 plants, hours of sun and watering</td>
+<td style="text-align: left;">hours of sun ≤ 3.5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5. Your turn</td>
+<td style="text-align: left;">10 students, a different pattern</td>
+<td style="text-align: left;">?</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>In example 5, which split has the largest Gini decrease at the root? Choose <strong>Your turn</strong> in the diagram, type the split and press <strong>Check</strong>, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="decision-tree-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="decision-tree-by-hand.html" title="Decision tree by hand: five steps on 10 students and five basic examples, with the candidate splits and the tree" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="cart-algorithm" class="level1">
+<h1>The CART algorithm</h1>
+<p><strong>CART</strong> (Classification and Regression Trees)[1] grows a binary tree with a greedy, recursive procedure:</p>
+<ol type="1">
+<li>Start with all training examples in the root.</li>
+<li>For every feature and every candidate threshold (or category split), compute the impurity decrease <span class="math inline">\(\Delta\)</span>.</li>
+<li>Apply the split with the largest <span class="math inline">\(\Delta\)</span>, creating two child nodes.</li>
+<li>Repeat steps 2–3 inside each child.</li>
+<li>Stop splitting a node when it is pure, when it has too few examples, when the depth limit is reached, or when no split decreases the impurity.</li>
+</ol>
+<p><strong>Greedy</strong> means that each split is the best one <em>at that node</em>, without looking ahead. This is what makes trees fast, but it also means the tree is not guaranteed to be the smallest or the most accurate possible tree. Finding the best tree overall is computationally very hard, so every practical algorithm uses this step-by-step search.</p>
+<p><strong>Cost.</strong> For one numeric feature, the candidate thresholds lie between neighbouring sorted values, so the rows are sorted once per feature and each node scans them. Growing a balanced tree costs roughly <span class="math inline">\(O(p\, n \log n)\)</span> for <span class="math inline">\(n\)</span> rows and <span class="math inline">\(p\)</span> features.</p>
+<p>The cell below grows a small CART tree from scratch in NumPy, using exactly these steps, and compares its predictions with scikit-learn’s <code>DecisionTreeClassifier</code>.</p>
+<div id="ex-ml01-9" class="code-unit" data-id="Ex#ML01-9">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+A CART tree from scratch in NumPy, compared with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">cart</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-9" class="code-unit-id">Ex#ML01-9</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4udHJlZSBpbXBvcnQgRGVjaXNpb25UcmVlQ2xhc3NpZmllciwgZXhwb3J0X3RleHRcblxuIyBUd28gZmVhdHVyZXM6IGhvdXJzIHN0dWRpZWQgYW5kIGF0dGVuZGFuY2UgKDAgPSBsb3csIDEgPSBoaWdoKVxuWCA9IG5wLmFycmF5KFtbMSwgMF0sIFsyLCAxXSwgWzMsIDBdLCBbNCwgMF0sIFs1LCAwXSxcbiAgICAgICAgICAgICAgWzYsIDBdLCBbNywgMF0sIFs4LCAwXSwgWzksIDFdLCBbMTAsIDFdXSwgZHR5cGU9ZmxvYXQpXG55ID0gbnAuYXJyYXkoWzAsIDEsIDAsIDAsIDAsIDEsIDEsIDEsIDEsIDFdKVxubmFtZXMgPSBbXCJob3Vyc1wiLCBcImF0dGVuZGFuY2VcIl1cblxuZGVmIGdpbmkoeSk6XG4gICAgaWYgbGVuKHkpID09IDA6XG4gICAgICAgIHJldHVybiAwLjBcbiAgICBwID0gbnAubWVhbih5KVxuICAgIHJldHVybiAxIC0gcCoqMiAtICgxIC0gcCkqKjJcblxuZGVmIGJlc3Rfc3BsaXQoWCwgeSk6XG4gICAgbiA9IGxlbih5KVxuICAgIGJlc3QgPSBOb25lXG4gICAgZm9yIGogaW4gcmFuZ2UoWC5zaGFwZVsxXSk6XG4gICAgICAgIHZhbHVlcyA9IG5wLnVuaXF1ZShYWzosIGpdKVxuICAgICAgICBmb3IgYSwgYiBpbiB6aXAodmFsdWVzWzotMV0sIHZhbHVlc1sxOl0pOlxuICAgICAgICAgICAgdCA9IChhICsgYikgLyAyXG4gICAgICAgICAgICBsZWZ0ID0gWFs6LCBqXSA8PSB0XG4gICAgICAgICAgICBpZiBsZWZ0LnN1bSgpID09IDAgb3IgbGVmdC5zdW0oKSA9PSBuOlxuICAgICAgICAgICAgICAgIGNvbnRpbnVlXG4gICAgICAgICAgICB3ZyA9IChsZWZ0LnN1bSgpICogZ2luaSh5W2xlZnRdKSArICh+bGVmdCkuc3VtKCkgKiBnaW5pKHlbfmxlZnRdKSkgLyBuXG4gICAgICAgICAgICBnYWluID0gZ2luaSh5KSAtIHdnXG4gICAgICAgICAgICBpZiBiZXN0IGlzIE5vbmUgb3IgZ2FpbiA+IGJlc3RbXCJnYWluXCJdOlxuICAgICAgICAgICAgICAgIGJlc3QgPSB7XCJmZWF0dXJlXCI6IGosIFwidGhyZXNob2xkXCI6IHQsIFwiZ2FpblwiOiBnYWlufVxuICAgIHJldHVybiBiZXN0XG5cbmRlZiBncm93KFgsIHksIGRlcHRoLCBtYXhfZGVwdGgpOlxuICAgIG5vZGUgPSB7XCJuXCI6IGxlbih5KSwgXCJwcmVkXCI6IGludChucC5tZWFuKHkpID49IDAuNSksIFwiZ2luaVwiOiBnaW5pKHkpfVxuICAgIGlmIGRlcHRoID49IG1heF9kZXB0aCBvciBnaW5pKHkpID09IDAgb3IgbGVuKHkpIDwgMjpcbiAgICAgICAgcmV0dXJuIG5vZGVcbiAgICBzcGxpdCA9IGJlc3Rfc3BsaXQoWCwgeSlcbiAgICBpZiBzcGxpdCBpcyBOb25lIG9yIHNwbGl0W1wiZ2FpblwiXSA8PSAwOlxuICAgICAgICByZXR1cm4gbm9kZVxuICAgIGxlZnQgPSBYWzosIHNwbGl0W1wiZmVhdHVyZVwiXV0gPD0gc3BsaXRbXCJ0aHJlc2hvbGRcIl1cbiAgICBub2RlW1wic3BsaXRcIl0gPSBzcGxpdFxuICAgIG5vZGVbXCJsZWZ0XCJdID0gZ3JvdyhYW2xlZnRdLCB5W2xlZnRdLCBkZXB0aCArIDEsIG1heF9kZXB0aClcbiAgICBub2RlW1wicmlnaHRcIl0gPSBncm93KFhbfmxlZnRdLCB5W35sZWZ0XSwgZGVwdGggKyAxLCBtYXhfZGVwdGgpXG4gICAgcmV0dXJuIG5vZGVcblxuZGVmIHNob3cobm9kZSwgaW5kZW50PVwiXCIpOlxuICAgIGlmIFwic3BsaXRcIiBub3QgaW4gbm9kZTpcbiAgICAgICAgcHJpbnQoZlwie2luZGVudH1sZWFmOiB7J3Bhc3NlZCcgaWYgbm9kZVsncHJlZCddIGVsc2UgJ2ZhaWxlZCd9ICAobiA9IHtub2RlWyduJ119KVwiKVxuICAgICAgICByZXR1cm5cbiAgICBzID0gbm9kZVtcInNwbGl0XCJdXG4gICAgcHJpbnQoZlwie2luZGVudH17bmFtZXNbc1snZmVhdHVyZSddXX0gPD0ge3NbJ3RocmVzaG9sZCddfT8gIChuID0ge25vZGVbJ24nXX0sIEdpbmkgPSB7bm9kZVsnZ2luaSddOi4zZn0pXCIpXG4gICAgc2hvdyhub2RlW1wibGVmdFwiXSwgaW5kZW50ICsgXCIgICAgXCIpXG4gICAgcHJpbnQoZlwie2luZGVudH17bmFtZXNbc1snZmVhdHVyZSddXX0gPiB7c1sndGhyZXNob2xkJ119XCIpXG4gICAgc2hvdyhub2RlW1wicmlnaHRcIl0sIGluZGVudCArIFwiICAgIFwiKVxuXG5kZWYgcHJlZGljdF9vbmUobm9kZSwgeCk6XG4gICAgd2hpbGUgXCJzcGxpdFwiIGluIG5vZGU6XG4gICAgICAgIHMgPSBub2RlW1wic3BsaXRcIl1cbiAgICAgICAgbm9kZSA9IG5vZGVbXCJsZWZ0XCJdIGlmIHhbc1tcImZlYXR1cmVcIl1dIDw9IHNbXCJ0aHJlc2hvbGRcIl0gZWxzZSBub2RlW1wicmlnaHRcIl1cbiAgICByZXR1cm4gbm9kZVtcInByZWRcIl1cblxudHJlZSA9IGdyb3coWCwgeSwgZGVwdGg9MCwgbWF4X2RlcHRoPTMpXG5wcmludChcIlRyZWUgZ3Jvd24gZnJvbSBzY3JhdGNoXCIpXG5zaG93KHRyZWUpXG5cbm91cnMgPSBucC5hcnJheShbcHJlZGljdF9vbmUodHJlZSwgeCkgZm9yIHggaW4gWF0pXG5zayA9IERlY2lzaW9uVHJlZUNsYXNzaWZpZXIoY3JpdGVyaW9uPVwiZ2luaVwiLCByYW5kb21fc3RhdGU9MCkuZml0KFgsIHkpXG5wcmludCgpXG5wcmludChcImZyb20gc2NyYXRjaDpcIiwgb3VycylcbnByaW50KFwic2Npa2l0LWxlYXJuOlwiLCBzay5wcmVkaWN0KFgpKVxucHJpbnQoXCJzYW1lIHByZWRpY3Rpb25zOlwiLCBib29sKG5wLmFycmF5X2VxdWFsKG91cnMsIHNrLnByZWRpY3QoWCkpKSlcbnByaW50KClcbnByaW50KGV4cG9ydF90ZXh0KHNrLCBmZWF0dXJlX25hbWVzPW5hbWVzKSkifQ==
+</script>
+</div>
+</div>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. Click to add a point of the selected class, click a point to switch its class, and shift-click or right-click to remove it. Move <strong>max depth</strong> from 1 to 6 and watch the rectangles multiply, raise <strong>min samples leaf</strong> to keep the leaves from becoming tiny, and switch the criterion between <strong>Gini</strong> and <strong>Entropy</strong>. The tree on the right shows each question with its sample count and impurity, and the panel below compares training and test accuracy. Try <strong>Diagonal</strong>: a tree needs several steps to follow a boundary that runs diagonally.</p>
+<p><a href="decision-tree-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="decision-tree-interactive.html" title="Interactive decision tree playground: 2D points, axis-aligned decision regions, the live tree, and train and test accuracy" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+<section id="overfitting-and-pruning" class="level1">
+<h1>Overfitting and pruning</h1>
+<p>If nothing stops it, a tree keeps splitting until every leaf is pure. It then classifies every training example correctly, including the noisy ones: it has <strong>memorised</strong> the training data. Such a tree has low bias but high variance, and small changes in the data can produce a very different tree.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-depth-overfitting-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe"><img src="../images/algorithms/decision-tree-depth-overfitting-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Four panels. Shallow, depth 1: one horizontal split, train 0.55, test 0.53. Balanced, depth 4: a few rectangular regions matching the two diagonal groups, train 0.88, test 0.83. Deep, depth 12: many small rectangles around individual points, train 1.00, test 0.62. Right: accuracy against maximum depth; the training curve rises to 1, while the test curve peaks at depth 4, marked best test accuracy, and then falls."></a></p>
+</figure>
+</div>
+<figcaption>Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/decision-tree-depth-overfitting-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe"><img src="../images/algorithms/decision-tree-depth-overfitting-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same four panels on a dark background: depth 1 with one split, depth 4 with a few rectangular regions, depth 12 with many small rectangles, and accuracy against maximum depth with the test curve peaking at depth 4."></a></p>
+</figure>
+</div>
+<figcaption>Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>There are two ways to keep a tree from growing too far.</p>
+<section id="pre-pruning-stop-early" class="level2">
+<h2 class="anchored" data-anchor-id="pre-pruning-stop-early">Pre-pruning: stop early</h2>
+<p>Pre-pruning stops the growth before the tree is complete. The usual limits in scikit-learn are:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>What it limits</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>max_depth</code></td>
+<td>The longest path from the root to a leaf.</td>
+</tr>
+<tr class="even">
+<td><code>min_samples_split</code></td>
+<td>The smallest node that may still be split.</td>
+</tr>
+<tr class="odd">
+<td><code>min_samples_leaf</code></td>
+<td>The smallest number of examples a leaf may contain.</td>
+</tr>
+<tr class="even">
+<td><code>max_leaf_nodes</code></td>
+<td>The total number of leaves.</td>
+</tr>
+<tr class="odd">
+<td><code>min_impurity_decrease</code></td>
+<td>The smallest impurity decrease a split must achieve.</td>
+</tr>
+</tbody>
+</table>
+<p>These limits are simple, but they can stop too early: a split that looks weak may lead to a very useful split below it.</p>
+</section>
+<section id="post-pruning-grow-then-cut-back" class="level2">
+<h2 class="anchored" data-anchor-id="post-pruning-grow-then-cut-back">Post-pruning: grow, then cut back</h2>
+<p>Post-pruning grows the full tree first and then removes branches that do not help on new data. CART uses <strong>cost-complexity pruning</strong>. For a tree <span class="math inline">\(T\)</span> with <span class="math inline">\(|T|\)</span> leaves, it minimises</p>
+<p><span class="math display">\[
+R_\alpha(T) = R(T) + \alpha\, |T|
+\]</span></p>
+<p>where <span class="math inline">\(R(T)\)</span> is the total impurity of the leaves and <span class="math inline">\(\alpha \ge 0\)</span> is the complexity parameter, <code>ccp_alpha</code> in scikit-learn. A larger <span class="math inline">\(\alpha\)</span> penalises leaves more, so more branches are pruned. The value of <span class="math inline">\(\alpha\)</span> is chosen on validation data or by <a href="../evaluation/cross-validation-and-tuning.html">cross-validation</a>[3].</p>
+</section>
+</section>
+<section id="features-categories-and-missing-values" class="level1">
+<h1>Features, categories and missing values</h1>
+<p><strong>Numeric features.</strong> The tree only uses the <strong>order</strong> of the values, not their scale. Multiplying a feature by 10 or taking its logarithm (as long as the order is kept) does not change the splits, so trees do <strong>not</strong> need feature scaling.</p>
+<p><strong>Categorical features.</strong> A binary question on a category can test one category against the rest, or, for an unordered category with many levels, one subset of levels against the rest. Some implementations, such as ID3 and C4.5, allow one branch per category. scikit-learn’s trees work with numbers, so categories are encoded as numbers before training.</p>
+<p><strong>Missing values.</strong> A tree can send examples with a missing value to the side that decreases the impurity most, or route them with <strong>surrogate splits</strong>: backup questions on other features that imitate the chosen split. scikit-learn’s <code>DecisionTreeClassifier</code> accepts missing values in numeric features.</p>
+<p><strong>Many categories and identifiers.</strong> A feature with many distinct values, such as an ID, can look informative because it can isolate single rows. Such features should be removed before training.</p>
+</section>
+<section id="regression-trees-vs-classification-trees" class="level1">
+<h1>Regression trees vs classification trees</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Classification tree</th>
+<th>Regression tree</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Target</td>
+<td>a class</td>
+<td>a number</td>
+</tr>
+<tr class="even">
+<td>Impurity</td>
+<td>Gini or entropy</td>
+<td>squared error (or absolute error)</td>
+</tr>
+<tr class="odd">
+<td>Leaf predicts</td>
+<td>the majority class, or the class shares</td>
+<td>the mean of the targets in the leaf</td>
+</tr>
+<tr class="even">
+<td>Prediction surface</td>
+<td>constant inside each rectangle</td>
+<td>constant inside each rectangle, a staircase in one dimension</td>
+</tr>
+<tr class="odd">
+<td>scikit-learn</td>
+<td><code>DecisionTreeClassifier</code></td>
+<td><code>DecisionTreeRegressor</code></td>
+</tr>
+</tbody>
+</table>
+<p>Because a leaf predicts one constant, a regression tree is a <strong>piecewise constant</strong> model: its prediction jumps from one level to the next at each split. It cannot extrapolate beyond the range of the training targets, unlike <a href="../algorithms/algo-linear-regression.html">linear regression</a>.</p>
+</section>
+<section id="assumptions-strengths-and-limits" class="level1">
+<h1>Assumptions, strengths and limits</h1>
+<p>Trees make very few assumptions: no linearity, no scaling, no distribution of the features. Their strengths and limits follow from how they split.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Strength: readable</strong></td>
+<td>The path to each leaf is a rule that can be written down and checked.</td>
+</tr>
+<tr class="even">
+<td><strong>Strength: mixed features</strong></td>
+<td>Numbers and categories can be used together, and scaling is not needed.</td>
+</tr>
+<tr class="odd">
+<td><strong>Strength: interactions</strong></td>
+<td>A split inside a branch depends on the splits above it, so trees capture interactions naturally.</td>
+</tr>
+<tr class="even">
+<td><strong>Limit: high variance</strong></td>
+<td>Small changes in the data can change the chosen splits and the whole tree.</td>
+</tr>
+<tr class="odd">
+<td><strong>Limit: axis-aligned cuts</strong></td>
+<td>Diagonal or smooth boundaries need many splits.</td>
+</tr>
+<tr class="even">
+<td><strong>Limit: greedy search</strong></td>
+<td>Each split is locally best, not globally best.</td>
+</tr>
+<tr class="odd">
+<td><strong>Limit: bias towards many-valued features</strong></td>
+<td>Features with many possible thresholds have more chances to look good.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why trees lead to ensembles.</strong> The high variance of a single tree is exactly what averaging can reduce. A <a href="../algorithms/algo-random-forest.html">random forest</a> grows many trees on bootstrap samples, each considering a random subset of features, and lets them vote. <a href="../algorithms/algo-gradient-boosting.html">Gradient boosting</a> grows shallow trees in sequence, each one fitted to the remaining errors. Both keep the flexibility of trees while being much more stable and accurate on tabular data.</p>
+<p>The cell below uses scikit-learn to see the effect of depth, leaf size and cost-complexity pruning, and to read the feature importances.</p>
+<div id="ex-ml01-10" class="code-unit" data-id="Ex#ML01-10">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+scikit-learn: depth, leaf size, cost-complexity pruning and feature importances
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pruning</span> <span class="code-unit-tag">feature-importance</span>
+</div>
+</div>
+<p><a href="#ex-ml01-10" class="code-unit-id">Ex#ML01-10</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IG1ha2VfY2xhc3NpZmljYXRpb25cbmZyb20gc2tsZWFybi5tb2RlbF9zZWxlY3Rpb24gaW1wb3J0IHRyYWluX3Rlc3Rfc3BsaXRcbmZyb20gc2tsZWFybi50cmVlIGltcG9ydCBEZWNpc2lvblRyZWVDbGFzc2lmaWVyXG5cbiMgQSBzbWFsbCBjbGFzc2lmaWNhdGlvbiBkYXRhc2V0IHdpdGggNiBmZWF0dXJlcywgMyBvZiB0aGVtIGluZm9ybWF0aXZlXG5YLCB5ID0gbWFrZV9jbGFzc2lmaWNhdGlvbihuX3NhbXBsZXM9NjAwLCBuX2ZlYXR1cmVzPTYsIG5faW5mb3JtYXRpdmU9MyxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgIG5fcmVkdW5kYW50PTEsIGNsYXNzX3NlcD0wLjksIGZsaXBfeT0wLjA1LFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgcmFuZG9tX3N0YXRlPTMpXG5YX3RyYWluLCBYX3Rlc3QsIHlfdHJhaW4sIHlfdGVzdCA9IHRyYWluX3Rlc3Rfc3BsaXQoXG4gICAgWCwgeSwgdGVzdF9zaXplPTAuMywgcmFuZG9tX3N0YXRlPTMsIHN0cmF0aWZ5PXkpXG5cbiMgRGVwdGg6IHRyYWluaW5nIGFjY3VyYWN5IGtlZXBzIHJpc2luZywgdGVzdCBhY2N1cmFjeSBkb2VzIG5vdFxucHJpbnQoXCJtYXhfZGVwdGggIGxlYXZlcyAgdHJhaW4gICB0ZXN0XCIpXG5mb3IgZCBpbiAoMSwgMiwgMywgNCwgNiwgOCwgTm9uZSk6XG4gICAgbSA9IERlY2lzaW9uVHJlZUNsYXNzaWZpZXIobWF4X2RlcHRoPWQsIHJhbmRvbV9zdGF0ZT0wKS5maXQoWF90cmFpbiwgeV90cmFpbilcbiAgICBwcmludChmXCJ7c3RyKGQpOjlzfSAge20uZ2V0X25fbGVhdmVzKCk6NmR9ICB7bS5zY29yZShYX3RyYWluLCB5X3RyYWluKTouM2Z9ICB7bS5zY29yZShYX3Rlc3QsIHlfdGVzdCk6LjNmfVwiKVxuXG4jIExlYWYgc2l6ZTogbGFyZ2VyIGxlYXZlcywgc2ltcGxlciB0cmVlXG5wcmludCgpXG5wcmludChcIm1pbl9zYW1wbGVzX2xlYWYgIGxlYXZlcyAgdHJhaW4gICB0ZXN0XCIpXG5mb3IgbGVhZiBpbiAoMSwgNSwgMTAsIDIwKTpcbiAgICBtID0gRGVjaXNpb25UcmVlQ2xhc3NpZmllcihtaW5fc2FtcGxlc19sZWFmPWxlYWYsIHJhbmRvbV9zdGF0ZT0wKS5maXQoWF90cmFpbiwgeV90cmFpbilcbiAgICBwcmludChmXCJ7bGVhZjoxNmR9ICB7bS5nZXRfbl9sZWF2ZXMoKTo2ZH0gIHttLnNjb3JlKFhfdHJhaW4sIHlfdHJhaW4pOi4zZn0gIHttLnNjb3JlKFhfdGVzdCwgeV90ZXN0KTouM2Z9XCIpXG5cbiMgQ29zdC1jb21wbGV4aXR5IHBydW5pbmc6IGdyb3cgZnVsbHksIHRoZW4gY3V0IGJhY2tcbmZ1bGwgPSBEZWNpc2lvblRyZWVDbGFzc2lmaWVyKHJhbmRvbV9zdGF0ZT0wKS5maXQoWF90cmFpbiwgeV90cmFpbilcbnBhdGggPSBmdWxsLmNvc3RfY29tcGxleGl0eV9wcnVuaW5nX3BhdGgoWF90cmFpbiwgeV90cmFpbilcbnByaW50KClcbnByaW50KFwiY2NwX2FscGhhICBsZWF2ZXMgIHRyYWluICAgdGVzdFwiKVxuYWxwaGFzID0gcGF0aC5jY3BfYWxwaGFzWzo6IG1heCgxLCBsZW4ocGF0aC5jY3BfYWxwaGFzKSAvLyA2KV1cbmZvciBhIGluIGFscGhhczpcbiAgICBtID0gRGVjaXNpb25UcmVlQ2xhc3NpZmllcihjY3BfYWxwaGE9YSwgcmFuZG9tX3N0YXRlPTApLmZpdChYX3RyYWluLCB5X3RyYWluKVxuICAgIHByaW50KGZcInthOjkuNGZ9ICB7bS5nZXRfbl9sZWF2ZXMoKTo2ZH0gIHttLnNjb3JlKFhfdHJhaW4sIHlfdHJhaW4pOi4zZn0gIHttLnNjb3JlKFhfdGVzdCwgeV90ZXN0KTouM2Z9XCIpXG5cbiMgRmVhdHVyZSBpbXBvcnRhbmNlOiB0b3RhbCBpbXB1cml0eSBkZWNyZWFzZSBicm91Z2h0IGJ5IGVhY2ggZmVhdHVyZVxuYmVzdCA9IERlY2lzaW9uVHJlZUNsYXNzaWZpZXIobWF4X2RlcHRoPTQsIHJhbmRvbV9zdGF0ZT0wKS5maXQoWF90cmFpbiwgeV90cmFpbilcbnByaW50KClcbnByaW50KFwiZmVhdHVyZSBpbXBvcnRhbmNlcyAoZGVwdGggNClcIilcbmZvciBqLCBpbXAgaW4gZW51bWVyYXRlKGJlc3QuZmVhdHVyZV9pbXBvcnRhbmNlc18pOlxuICAgIHByaW50KGZcIiAgeHtqfToge2ltcDouM2Z9XCIpIn0=
+</script>
+</div>
+</div>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Does a decision tree need scaled features?</strong> No.&nbsp;Splits only compare a feature with a threshold, so only the order of the values matters. Scaling, standardising or monotone transformations do not change the tree.</p>
+<p><strong>Gini or entropy?</strong> They usually choose the same splits or very similar ones. Gini is slightly cheaper to compute because it has no logarithm, and it is the default in scikit-learn. Entropy is the criterion of ID3 and C4.5.</p>
+<p><strong>Why is the tree different when I shuffle the data?</strong> When two splits have the same impurity decrease, the tie is broken by the order of features or by a random choice. In scikit-learn, set <code>random_state</code> to get the same tree every time.</p>
+<p><strong>Can a tree predict probabilities?</strong> Yes. A leaf can return the share of each class among the training examples that reached it. With small leaves these shares are coarse, often 0 or 1, so they are less smooth than the probabilities of <a href="../algorithms/algo-logistic-regression.html">logistic regression</a>.</p>
+<p><strong>How deep should the tree be?</strong> Choose the depth, the leaf size or <code>ccp_alpha</code> on validation data or by <a href="../evaluation/cross-validation-and-tuning.html">cross-validation</a>, never on the training accuracy, which keeps improving as the tree grows.</p>
+<p><strong>When should I move on from a single tree?</strong> When accuracy matters more than reading the rules, use an ensemble: a <a href="../algorithms/algo-random-forest.html">random forest</a> or <a href="../algorithms/algo-gradient-boosting.html">gradient boosting</a>. Keep a single tree when you need a model that a person can follow step by step.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example (<a href="#ex-ml01-8">Ex#ML01-8</a>), a CART tree from scratch compared with scikit-learn (<a href="#ex-ml01-9">Ex#ML01-9</a>), and depth, pruning and feature importances (<a href="#ex-ml01-10">Ex#ML01-10</a>). Edit the data and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-logistic-regression.html">Logistic regression</a>: a linear classifier that gives probabilities.</li>
+<li><a href="../algorithms/algo-random-forest.html">Random forest</a>: many trees that vote.</li>
+<li><a href="../algorithms/algo-gradient-boosting.html">Gradient boosting</a>: trees added one after another.</li>
+<li><a href="../algorithms/algo-k-nearest-neighbor.html">K-nearest neighbors</a>: classification from the closest examples.</li>
+<li><a href="../evaluation/cross-validation-and-tuning.html">Cross-validation and tuning</a>: choosing depth and pruning.</li>
+<li><a href="../evaluation/classification-metrics.html">Classification metrics</a>: accuracy, precision, recall and F1.</li>
+<li>Maths behind it: <a href="../foundations/maths/maths-probability.html">probability</a> and <a href="../foundations/maths/maths-optimization.html">optimisation</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Predict a class or a number with a sequence of yes/no questions</td>
+</tr>
+<tr class="even">
+<td>Split</td>
+<td>One feature and a threshold, <span class="math inline">\(x_j \le t\)</span>; axis-aligned cuts, rectangular regions</td>
+</tr>
+<tr class="odd">
+<td>Impurity</td>
+<td>Gini <span class="math inline">\(1 - \sum_k p_k^2\)</span>, entropy <span class="math inline">\(-\sum_k p_k \log_2 p_k\)</span>, or squared error for regression</td>
+</tr>
+<tr class="even">
+<td>Choose the split</td>
+<td>Largest impurity decrease: information gain (entropy) or Gini decrease</td>
+</tr>
+<tr class="odd">
+<td>Grow</td>
+<td>CART: greedy and recursive, stop when pure or when a limit is reached</td>
+</tr>
+<tr class="even">
+<td>Leaf</td>
+<td>Majority class (classification) or mean target (regression)</td>
+</tr>
+<tr class="odd">
+<td>Control</td>
+<td>Pre-pruning (<code>max_depth</code>, <code>min_samples_leaf</code>) or post-pruning (<code>ccp_alpha</code>)</td>
+</tr>
+<tr class="even">
+<td>Watch out</td>
+<td>Overfitting, high variance, staircase boundaries, features with many values</td>
+</tr>
+<tr class="odd">
+<td>Next</td>
+<td>Random forests and gradient boosting, which combine many trees</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Leo Breiman, Jerome Friedman, Richard Olshen and Charles Stone, <em>Classification and Regression Trees</em>, Wadsworth, 1984.</li>
+<li>[2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 8, <em>Tree-Based Methods</em>, regression trees, classification trees and pruning. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[3] scikit-learn documentation, <em>Decision Trees</em>, including criteria, stopping rules and minimal cost-complexity pruning. <a href="https://scikit-learn.org/stable/modules/tree.html" class="external" target="_blank">https://scikit-learn.org/stable/modules/tree.html</a></li>
+<li>[4] J. Ross Quinlan, <em>Induction of Decision Trees</em>, Machine Learning 1, 1986: the ID3 algorithm and information gain.</li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {

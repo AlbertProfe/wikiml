@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Random forest by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Random forest by hand in five steps: the original rows, three bootstrap samples and their out-of-bag rows, three small trees with random feature subsets, a majority vote on a new row, and the out-of-bag accuracy, on 8 students and small examples.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.split-pick{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.sp{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:2px 10px;font:inherit;font-size:.8rem;cursor:pointer}
+.sp.on{border-color:var(--s3);background:var(--s3b);font-weight:700}
+td.best,th.best{color:var(--s5);font-weight:800}
+.tree-note{font-size:.82rem;color:var(--muted);margin-top:4px}
+#st3 table{font-size:.78rem}
+#st3 th,#st3 td{padding:3px 6px;white-space:nowrap}
+#st3 td:first-child,#st3 th:first-child{text-align:left;white-space:nowrap}
+.step .fm{max-width:42%}
+#st4 .big{font-size:.95rem}
+select{font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+.guess input[type=text]{width:210px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+
+.tile-note{font-size:.82rem;color:var(--muted)}
+#st2 td:nth-child(2),#st3 td:first-child{text-align:left}
+.tree-note{font-size:.82rem;color:var(--muted);margin-top:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Random forest by hand</h1>
+    <span class="sub">five steps: look at the rows, draw bootstrap samples, grow one small tree per sample, vote on a new row, then score the forest with its out-of-bag rows</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The rows and the three bootstrap samples <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it</span></h2>
+        <svg id="chart" viewBox="0 0 680 360" role="img" aria-label="The original rows and three bootstrap samples, with the out-of-bag rows of each tree"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="card">
+        <h2>The three small trees <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">each tree sees only its own bootstrap sample and its own features</span></h2>
+        <svg id="trees" viewBox="0 0 640 250" role="img" aria-label="Three small decision trees grown on the bootstrap samples"></svg>
+        <div class="tree-note" id="treeNote"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="step s3" data-step="3" id="st3"></div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s4" data-step="4" id="st4"></div>
+    <div class="step s5" data-step="5" id="st5"></div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  // rows: [x1, x2 (0/1), class (1 = yes)]
+  // boots: three bootstrap samples, as 1-based row numbers
+  // feats: features each tree may use (0 = x1, 1 = x2)
+  var PRESETS = [
+    { id: "main", name: "8 students", tag: "\u2605", color: "--s1",
+      rows: [[1,0,0],[2,1,0],[3,0,0],[4,1,1],[5,0,0],[6,1,1],[7,0,1],[8,1,1]],
+      boots: [[1,2,2,4,5,6,6,8],[1,3,3,4,4,7,7,8],[2,3,5,5,6,7,8,8]],
+      feats: [[0],[1],[0,1]], ask: [4, 1], turn: [7, 0] },
+    { id: "library", name: "Library visits", tag: "1", color: "--s2",
+      rows: [[1,0,0],[2,0,0],[3,1,0],[4,0,0],[5,1,1],[6,0,1],[7,1,1],[8,1,1]],
+      boots: [[1,1,2,4,5,6,7,8],[2,3,3,4,5,5,8,8],[1,2,4,6,6,7,7,8]],
+      feats: [[0],[1],[0,1]], ask: [5, 0], turn: [4, 1],
+      xName: "hours studied", bName: "library visits", who: "students" },
+    { id: "loan", name: "Loan approval", tag: "2", color: "--s3",
+      rows: [[1,0,0],[2,0,0],[3,1,0],[4,0,1],[5,1,0],[6,1,1],[7,0,1],[8,1,1]],
+      boots: [[1,2,3,3,4,6,7,8],[1,2,2,4,5,5,6,8],[2,3,4,4,5,6,7,7]],
+      feats: [[0],[0,1],[1]], ask: [4, 1], turn: [6, 0],
+      xName: "income score", bName: "credit", bLow: "low", bHigh: "high", yes: "approved", no: "declined", who: "applicants" },
+    { id: "plant", name: "Plant survives", tag: "3", color: "--s4",
+      rows: [[1,0,0],[2,1,0],[3,0,0],[4,1,1],[5,0,1],[6,1,1],[7,0,0],[8,1,1]],
+      boots: [[1,2,3,4,4,6,7,8],[1,1,3,5,5,6,7,8],[2,2,3,4,5,6,8,8]],
+      feats: [[1],[0],[0,1]], ask: [5, 1], turn: [3, 1],
+      xName: "hours of sun", bName: "watering", yes: "survived", no: "died", who: "plants" },
+    { id: "spam", name: "Spam filter", tag: "4", color: "--s5",
+      rows: [[0,0,0],[1,1,0],[2,0,0],[3,0,0],[4,1,1],[5,0,1],[6,1,1],[7,1,0]],
+      boots: [[1,2,3,4,5,5,6,8],[1,1,2,3,4,6,7,7],[2,3,4,4,5,6,7,8]],
+      feats: [[0],[1],[0,1]], ask: [4, 0], turn: [5, 0],
+      xName: "suspicious words", bName: "sender known", bLow: "no", bHigh: "yes", yes: "spam", no: "not spam", who: "emails" },
+    { id: "quiz", name: "Your turn", tag: "5", color: "--s3", challenge: true,
+      rows: [[1,0,0],[2,1,0],[3,0,0],[4,0,1],[5,1,0],[6,1,1],[7,0,1],[8,1,1]],
+      boots: [[1,2,2,3,5,6,7,8],[1,3,4,4,5,6,8,8],[2,3,3,4,5,7,7,8]],
+      feats: [[0],[1],[0,1]], ask: [4, 1], turn: [5, 1] }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, revealed: true, answer: "", q: [4, 1] };
+
+  function Q() {
+    var p = PRESETS[S.p];
+    return {
+      raw: p, rows: p.rows, boots: p.boots, feats: p.feats,
+      xName: p.xName || "hours studied",
+      bName: p.bName || "attendance",
+      bLow: p.bLow || "low", bHigh: p.bHigh || "high",
+      yes: p.yes || "passed", no: p.no || "failed",
+      who: p.who || "students",
+      challenge: !!p.challenge
+    };
+  }
+  function fname(q, f) { return f === 0 ? q.xName : q.bName; }
+  function fval(q, f, v) { return f === 0 ? fmt(v) : (v <= 0.5 ? q.bLow : q.bHigh); }
+  function label(q, c) { return c === 1 ? q.yes : q.no; }
+  function fmt(v) { var x = Math.round(v * 100) / 100; return String(x).replace("-", "\u2212"); }
+  function pct(v) { return (Math.round(v * 1000) / 10).toFixed(1) + "%"; }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
+
+  // ---------- tiny CART on a bootstrap sample, restricted to a feature subset ----------
+  function giniOf(rows) {
+    var n = rows.length; if (!n) return 0;
+    var k = 0; rows.forEach(function (r) { if (r[2] === 1) k++; });
+    var p = k / n;
+    return 1 - p * p - (1 - p) * (1 - p);
+  }
+  function majority(rows) {
+    var k = 0; rows.forEach(function (r) { if (r[2] === 1) k++; });
+    return k > rows.length - k ? 1 : 0; // ties go to class 0, as in scikit-learn
+  }
+  function bestSplit(rows, feats) {
+    var n = rows.length, parent = giniOf(rows), best = null;
+    feats.forEach(function (f) {
+      var vals = rows.map(function (r) { return r[f]; }).sort(function (a, b) { return a - b; });
+      var uniq = [];
+      vals.forEach(function (v) { if (uniq.indexOf(v) < 0) uniq.push(v); });
+      for (var i = 0; i < uniq.length - 1; i++) {
+        var t = (uniq[i] + uniq[i + 1]) / 2;
+        var L = rows.filter(function (r) { return r[f] <= t; });
+        var R = rows.filter(function (r) { return r[f] > t; });
+        if (!L.length || !R.length) continue;
+        var g = parent - (L.length * giniOf(L) + R.length * giniOf(R)) / n;
+        if (!best || g > best.gain + 1e-12) best = { f: f, t: t, gain: g, L: L, R: R };
+      }
+    });
+    return best && best.gain > 1e-12 ? best : null;
+  }
+  function grow(rows, feats, depth) {
+    var node = { n: rows.length, pred: majority(rows), yes: rows.filter(function (r) { return r[2] === 1; }).length, leaf: true, gini: giniOf(rows) };
+    if (depth >= 2 || rows.length < 2 || node.gini === 0) return node;
+    var b = bestSplit(rows, feats);
+    if (!b) return node;
+    node.leaf = false; node.f = b.f; node.t = b.t;
+    node.left = grow(b.L, feats, depth + 1);
+    node.right = grow(b.R, feats, depth + 1);
+    return node;
+  }
+  function predictTree(node, x) {
+    while (!node.leaf) node = x[node.f] <= node.t ? node.left : node.right;
+    return node.pred;
+  }
+  function splitText(q, node, side) {
+    var name = fname(q, node.f);
+    if (node.f === 1) return name + " = " + (side === "L" ? q.bLow : q.bHigh);
+    return name + (side === "L" ? " \u2264 " : " > ") + fmt(node.t);
+  }
+
+  function calc() {
+    var q = Q(), n = q.rows.length;
+    var trees = q.boots.map(function (b, k) {
+      var bag = b.map(function (i) { return q.rows[i - 1]; });
+      var inbag = [];
+      b.forEach(function (i) { if (inbag.indexOf(i) < 0) inbag.push(i); });
+      var oob = [];
+      for (var i = 1; i <= n; i++) if (inbag.indexOf(i) < 0) oob.push(i);
+      return { k: k, boot: b, bag: bag, inbag: inbag, oob: oob, feats: q.feats[k], root: grow(bag, q.feats[k], 0) };
+    });
+    var query = S.q;
+    var votes = trees.map(function (t) { return predictTree(t.root, query); });
+    var yesVotes = votes.filter(function (v) { return v === 1; }).length;
+    var vote = yesVotes > votes.length - yesVotes ? 1 : 0;
+    var oobRows = [];
+    for (var i = 0; i < n; i++) {
+      var vs = [];
+      trees.forEach(function (t) { if (t.oob.indexOf(i + 1) >= 0) vs.push({ k: t.k, p: predictTree(t.root, q.rows[i]) }); });
+      if (!vs.length) { oobRows.push({ i: i + 1, y: q.rows[i][2], votes: vs, pred: null }); continue; }
+      var yv = vs.filter(function (v) { return v.p === 1; }).length;
+      oobRows.push({ i: i + 1, y: q.rows[i][2], votes: vs, pred: yv > vs.length - yv ? 1 : 0 });
+    }
+    var scored = oobRows.filter(function (r) { return r.pred !== null; });
+    var correct = scored.filter(function (r) { return r.pred === r.y; }).length;
+    return { q: q, n: n, trees: trees, votes: votes, yesVotes: yesVotes, vote: vote, oobRows: oobRows, scored: scored.length, correct: correct };
+  }
+
+  // ---------- drawing ----------
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function cssv(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var q = C.q;
+    var cols = cssv("--line"), fg = cssv("--fg"), muted = cssv("--muted");
+    var pos = cssv("--pos"), neg = cssv("--neg"), card = cssv("--card"), mark = cssv("--s2");
+    var x0 = 104, w = 50, h = 34;
+    function tile(x, y, text, cls, thick, dim) {
+      var stroke = cls === 1 ? neg : pos;
+      svg.appendChild(el("rect", { x: x, y: y, width: w - 8, height: h, rx: 6, fill: card, stroke: stroke, "stroke-width": thick ? 3 : 1.4, opacity: dim ? 0.45 : 1 }));
+      svg.appendChild(el("text", { x: x + (w - 8) / 2, y: y + h / 2 + 5, "text-anchor": "middle", fill: fg, "font-size": 14, "font-weight": 700, opacity: dim ? 0.6 : 1 }, text));
+    }
+    svg.appendChild(el("text", { x: 8, y: 30, fill: muted, "font-size": 13 }, "original rows"));
+    for (var i = 0; i < C.n; i++) tile(x0 + i * w, 8, String(i + 1), q.rows[i][2], false, false);
+    svg.appendChild(el("text", { x: x0, y: 60, fill: muted, "font-size": 11.5 }, "number = row · green outline: " + q.no + " · red outline: " + q.yes));
+
+    C.trees.forEach(function (t, k) {
+      var y = 84 + k * 90;
+      var on = S.focus === 0 || S.focus === 2 || S.focus === 3 || S.focus === 5;
+      svg.appendChild(el("text", { x: 8, y: y + 23, fill: fg, "font-size": 14, "font-weight": 700, opacity: on ? 1 : 0.5 }, "tree " + (k + 1)));
+      var counts = {};
+      t.boot.forEach(function (b) { counts[b] = (counts[b] || 0) + 1; });
+      t.boot.forEach(function (b, j) { tile(x0 + j * w, y, String(b), q.rows[b - 1][2], counts[b] > 1, !on); });
+      svg.appendChild(el("text", { x: x0, y: y + 54, fill: muted, "font-size": 11.5, opacity: on ? 1 : 0.5 },
+        "in the bag: " + t.inbag.length + " of " + C.n + " rows (" + pct(t.inbag.length / C.n) + ")"));
+      var ox = x0 + 8 * w + 22;
+      svg.appendChild(el("text", { x: ox, y: y + 14, fill: mark, "font-size": 11.5, "font-weight": 700, opacity: on ? 1 : 0.5 }, "out of bag"));
+      t.oob.forEach(function (b, j) {
+        var xx = ox + j * 34;
+        svg.appendChild(el("rect", { x: xx, y: y + 20, width: 28, height: 22, rx: 5, fill: cssv("--surface"), stroke: mark, "stroke-width": 1.3, opacity: on ? 1 : 0.5 }));
+        svg.appendChild(el("text", { x: xx + 14, y: y + 36, "text-anchor": "middle", fill: fg, "font-size": 12, "font-weight": 700, opacity: on ? 1 : 0.5 }, String(b)));
+      });
+    });
+  }
+  function renderLegend(C) {
+    $("legend").innerHTML = '<span><i class="ln" style="background:var(--pos)"></i>' + esc(C.q.no) + '</span>' +
+      '<span><i class="ln" style="background:var(--neg)"></i>' + esc(C.q.yes) + '</span>' +
+      '<span>thick outline: drawn more than once</span><span><i style="background:var(--s2)"></i>out-of-bag row</span>';
+  }
+
+  function drawTrees(C) {
+    var svg = $("trees"); svg.innerHTML = "";
+    var q = C.q, fg = cssv("--fg"), muted = cssv("--muted"), card = cssv("--card");
+    var colors = [cssv("--s1"), cssv("--s2"), cssv("--s3")];
+    var on = S.focus === 0 || S.focus === 3 || S.focus === 4 || S.focus === 5;
+    var op = on ? 1 : 0.45;
+    function box(x, y, w, h, stroke, sw) {
+      svg.appendChild(el("rect", { x: x, y: y, width: w, height: h, rx: 7, fill: card, stroke: stroke, "stroke-width": sw || 1.8, opacity: op }));
+    }
+    function txt(x, y, s, fill, size, weight) {
+      svg.appendChild(el("text", { x: x, y: y, "text-anchor": "middle", fill: fill, "font-size": size, "font-weight": weight || 500, opacity: on ? 1 : 0.6 }, s));
+    }
+    function leaf(cx, y, nd, w) {
+      box(cx - w / 2, y, w, 34, nd.pred === 1 ? cssv("--neg") : cssv("--pos"), 2);
+      txt(cx, y + 15, label(q, nd.pred), fg, 12, 700);
+      txt(cx, y + 29, nd.yes + "/" + nd.n + " " + q.yes, muted, 10);
+    }
+    function question(node) {
+      if (node.f === 1) return fname(q, 1) + " = " + q.bLow + " ?";
+      return fname(q, 0) + " \u2264 " + fmt(node.t) + " ?";
+    }
+    C.trees.forEach(function (t, k) {
+      var cx = 108 + k * 212, col = colors[k];
+      txt(cx, 16, "tree " + (k + 1), col, 13, 800);
+      txt(cx, 32, "features: " + t.feats.map(function (f) { return fname(q, f); }).join(", "), muted, 11);
+      var r = t.root;
+      if (r.leaf) { leaf(cx, 70, r, 110); return; }
+      box(cx - 88, 44, 176, 28, col);
+      txt(cx, 62.5, question(r), fg, 12, 700);
+      [r.left, r.right].forEach(function (ch, side) {
+        var kx = side === 0 ? cx - 54 : cx + 54;
+        svg.appendChild(el("line", { x1: cx, y1: 72, x2: kx, y2: 98, stroke: muted, "stroke-width": 1.3, opacity: op }));
+        txt(cx + (side === 0 ? -16 : 16), 92, side === 0 ? "yes" : "no", muted, 10.5);
+        if (ch.leaf) { leaf(kx, 98, ch, 84); return; }
+        box(kx - 50, 98, 100, 26, col, 1.5);
+        txt(kx, 115, question(ch), fg, 10.5, 700);
+        [ch.left, ch.right].forEach(function (g, s2) {
+          var gx = kx + (s2 === 0 ? -25 : 25);
+          svg.appendChild(el("line", { x1: kx, y1: 124, x2: gx, y2: 146, stroke: muted, "stroke-width": 1.2, opacity: op }));
+          box(gx - 23, 146, 46, 36, g.pred === 1 ? cssv("--neg") : cssv("--pos"), 1.8);
+          txt(gx, 161, label(q, g.pred), fg, 10, 700);
+          txt(gx, 175, g.yes + "/" + g.n, muted, 9.5);
+        });
+      });
+    });
+    $("treeNote").textContent = "Each leaf shows its prediction and how many of its rows are " + q.yes + ". " +
+      "At a question, yes goes left and no goes right. Depth is limited to 2 so the trees stay small enough to read.";
+  }
+
+  // ---------- steps ----------
+  function rowTable(C) {
+    var q = C.q;
+    var h = '<table><thead><tr><th>row</th><th>' + esc(q.xName) + '</th><th>' + esc(q.bName) + '</th><th>result</th></tr></thead><tbody>';
+    q.rows.forEach(function (r, i) {
+      h += '<tr><td>' + (i + 1) + '</td><td class="num">' + fmt(r[0]) + '</td><td>' + (r[1] ? esc(q.bHigh) : esc(q.bLow)) + '</td><td class="' + (r[2] ? "n" : "p") + '">' + esc(label(q, r[2])) + '</td></tr>';
+    });
+    return h + '</tbody></table>';
+  }
+  function renderSteps(C) {
+    var q = C.q, n = C.n;
+    var yes = q.rows.filter(function (r) { return r[2] === 1; }).length;
+    $("st1").innerHTML = '<div class="hd"><span class="no">1</span><span class="tt">The original ' + n + ' rows</span><span class="fm">' + yes + ' ' + esc(q.yes) + ', ' + (n - yes) + ' ' + esc(q.no) + '</span></div>' +
+      '<div class="bd">' + rowTable(C) + '<div class="note">One decision tree grown on all ' + n + ' rows would use every row and every feature. A forest builds many trees, each on a slightly different view of the data.</div></div>';
+
+    var h2 = '<div class="hd"><span class="no">2</span><span class="tt">Draw three bootstrap samples</span><span class="fm">with replacement</span></div><div class="bd">';
+    h2 += '<table><thead><tr><th>tree</th><th>bootstrap sample</th><th>different rows</th><th>out of bag</th></tr></thead><tbody>';
+    C.trees.forEach(function (t) {
+      h2 += '<tr><td>' + (t.k + 1) + '</td><td class="num" style="text-align:left">' + t.boot.join(", ") + '</td><td class="num">' + t.inbag.length + ' (' + pct(t.inbag.length / n) + ')</td><td class="num">' + t.oob.join(", ") + '</td></tr>';
+    });
+    h2 += '</tbody></table><div class="note">Each sample draws ' + n + ' rows, and a row can be drawn more than once. The rows a tree never sees are its <b>out-of-bag</b> rows. For large n, about 63.2% of the rows land in the bag and 36.8% stay out. Here n = ' + n + ', so one missed row is ' + pct(1 / n) + ' and the shares move in steps of that size: (1 \u2212 1/' + n + ')<sup>' + n + '</sup> = ' + pct(Math.pow(1 - 1 / n, n)) + ' out of bag on average.</div></div>';
+    $("st2").innerHTML = h2;
+
+    var h3 = '<div class="hd"><span class="no">3</span><span class="tt">Grow one small tree per sample</span><span class="fm">random feature subset, depth \u2264 2</span></div><div class="bd">';
+    h3 += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px">';
+    C.trees.forEach(function (t) {
+      h3 += '<div><b>Tree ' + (t.k + 1) + '</b> <span class="note">may use: ' + esc(t.feats.map(function (f) { return fname(q, f); }).join(", ")) + '</span><ul style="margin:4px 0 0 18px;padding:0">';
+      rules(q, t.root, []).forEach(function (line) { h3 += '<li>' + esc(line) + '</li>'; });
+      h3 += '</ul></div>';
+    });
+    h3 += '</div><div class="note">Each tree picks its splits by the usual Gini decrease, but only among the features it was given. Because the samples and the features differ, the three trees ask different questions. If a leaf is tied, it predicts ' + esc(q.no) + '.</div></div>';
+    $("st3").innerHTML = h3;
+
+    var qx = S.q;
+    var h4 = '<div class="hd"><span class="no">4</span><span class="tt">Vote on a new row</span><span class="fm">majority vote</span></div><div class="bd">';
+    h4 += '<div class="pred"><label>' + esc(q.xName) + ' <input type="number" id="qx" step="0.5" value="' + qx[0] + '"></label>' +
+      '<label>' + esc(q.bName) + ' <select id="qb"><option value="0"' + (qx[1] ? "" : " selected") + '>' + esc(q.bLow) + '</option><option value="1"' + (qx[1] ? " selected" : "") + '>' + esc(q.bHigh) + '</option></select></label></div>';
+    h4 += '<table style="margin-top:6px"><thead><tr><th>tree</th><th>path</th><th>vote</th></tr></thead><tbody>';
+    C.trees.forEach(function (t, k) {
+      h4 += '<tr><td>' + (k + 1) + '</td><td style="text-align:left">' + esc(pathText(q, t.root, qx)) + '</td><td class="' + (C.votes[k] ? "n" : "p") + '">' + esc(label(q, C.votes[k])) + '</td></tr>';
+    });
+    h4 += '</tbody></table>';
+    h4 += '<div class="big">Votes for ' + esc(q.yes) + ': <span class="v">' + C.yesVotes + ' of 3</span> \u2192 <span class="badge">' + esc(label(q, C.vote)) + '</span></div>';
+    h4 += '<div class="note">The share of trees voting ' + esc(q.yes) + ' is the forest\u2019s probability for this row: ' + C.yesVotes + '/3 = ' + fmt(C.yesVotes / 3) + '.</div></div>';
+    $("st4").innerHTML = h4;
+    $("qx").addEventListener("change", function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { S.q = [v, S.q[1]]; render(); } });
+    $("qb").addEventListener("change", function (e) { S.q = [S.q[0], parseInt(e.target.value, 10)]; render(); });
+    $("qx").addEventListener("click", function (e) { e.stopPropagation(); });
+    $("qb").addEventListener("click", function (e) { e.stopPropagation(); });
+
+    var h5 = '<div class="hd"><span class="no">5</span><span class="tt">Out-of-bag accuracy</span><span class="fm">no separate validation set</span></div><div class="bd">';
+    h5 += '<table><thead><tr><th>row</th><th>real</th><th>OOB votes (tree: vote)</th><th>OOB prediction</th></tr></thead><tbody>';
+    C.oobRows.forEach(function (r) {
+      var ok = r.pred !== null && r.pred === r.y;
+      h5 += '<tr' + (r.pred !== null && !ok ? ' class="miss"' : "") + '><td>' + r.i + '</td><td>' + esc(label(q, r.y)) + '</td><td style="text-align:left">' +
+        (r.votes.length ? r.votes.map(function (v) { return (v.k + 1) + ": " + esc(label(q, v.p)); }).join(", ") : "never out of bag") + '</td><td>' +
+        (r.pred === null ? "\u2013" : esc(label(q, r.pred)) + (ok ? " \u2713" : " \u2717")) + '</td></tr>';
+    });
+    h5 += '</tbody></table>';
+    h5 += '<div class="big">OOB accuracy: <span class="v">' + C.correct + ' / ' + C.scored + ' = ' + pct(C.scored ? C.correct / C.scored : 0) + '</span></div>';
+    h5 += '<div class="note">A row is scored only by the trees that did not train on it, so this is an honest estimate from the training data alone. With only three trees, some rows are out of bag for just one tree, and a row may never be out of bag. With hundreds of trees almost every row is out of bag many times.</div></div>';
+    $("st5").innerHTML = h5;
+  }
+  function rules(q, node, path) {
+    if (node.leaf) return [path.join(" and ") + (path.length ? ": " : "") + label(q, node.pred)];
+    var out = [];
+    out = out.concat(rules(q, node.left, path.concat([splitText(q, node, "L")])));
+    out = out.concat(rules(q, node.right, path.concat([splitText(q, node, "R")])));
+    return out;
+  }
+  function pathText(q, node, x) {
+    var parts = [];
+    while (!node.leaf) {
+      var side = x[node.f] <= node.t ? "L" : "R";
+      parts.push(splitText(q, node, side));
+      node = side === "L" ? node.left : node.right;
+    }
+    return (parts.length ? parts.join(", ") + " \u2192 " : "") + label(q, node.pred);
+  }
+
+  function renderTurn(C) {
+    var box = $("turnBox");
+    var q = C.q;
+    if (!q.challenge) { box.innerHTML = ""; return; }
+    var tq = q.raw.turn;
+    box.innerHTML = '<div class="turn"><span class="t">Your turn</span><span>A new row has ' + esc(q.xName) + ' = ' + fmt(tq[0]) + ' and ' + esc(q.bName) + ' = ' + esc(tq[1] ? q.bHigh : q.bLow) + '. What does the forest predict? Type “' + esc(q.yes) + '” or “' + esc(q.no) + '”.</span>' +
+      '<span class="guess"><label><input type="text" id="gA" value="' + esc(S.answer) + '" aria-label="Your answer"></label>' +
+      '<button class="btn" id="gCheck" type="button">Check</button><button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    $("gA").addEventListener("input", function (e) { S.answer = e.target.value; });
+    $("gCheck").addEventListener("click", function () {
+      var fb = $("gFb");
+      var v = ($("gA").value || "").trim().toLowerCase();
+      if (!v) { fb.className = "fb mid"; fb.textContent = "Type an answer first."; return; }
+      var votes = C.trees.map(function (t) { return predictTree(t.root, tq); });
+      var yv = votes.filter(function (p) { return p === 1; }).length;
+      var pred = yv > votes.length - yv ? 1 : 0;
+      var want = label(q, pred).toLowerCase();
+      if (v === want || (pred === 1 && (v === "yes" || v === "1")) || (pred === 0 && (v === "no" || v === "0"))) {
+        fb.className = "fb ok"; fb.textContent = "Correct: the votes are " + votes.map(function (p) { return label(q, p); }).join(", ") + ", so the forest says " + label(q, pred) + ".";
+      } else { fb.className = "fb no"; fb.textContent = "Not yet. Follow the new row through each tree in step 4, then count the votes."; }
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    var q = C.q;
+    var yes = q.rows.filter(function (r) { return r[2] === 1; }).length;
+    $("dataLine").innerHTML = '<span><b>' + C.n + ' ' + esc(q.who) + '</b></span><span>' + esc(q.xName) + ' and ' + esc(q.bName) + ' \u2192 ' + esc(q.yes) + ' or ' + esc(q.no) + '</span><span>' + yes + ' ' + esc(q.yes) + ', ' + (C.n - yes) + ' ' + esc(q.no) + '</span><span>3 trees</span>';
+  }
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (p, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + p.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(p.name) + '<small>' + p.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+  function selectPreset(k) {
+    S.p = k; S.focus = 0; S.answer = "";
+    S.revealed = !PRESETS[k].challenge;
+    var a = PRESETS[k].challenge ? PRESETS[k].turn : PRESETS[k].ask;
+    S.q = [a[0], a[1]];
+    render();
+  }
+  function render() {
+    var C = calc();
+    renderPills(); renderData(C); renderTurn(C);
+    drawChart(C); renderLegend(C); drawTrees(C); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hide = PRESETS[S.p].challenge && !S.revealed;
+    ["st1", "st2", "st3", "st4", "st5", "trees", "chart"].forEach(function (id) { $(id).style.opacity = hide ? 0.25 : ""; });
+  }
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest("button, input, select")) return;
+        S.focus = S.focus === k ? 0 : k; render();
+      });
+    })(s);
+  }
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  window.__byhand = { state: S, calc: calc };
+
+})();
+</script>
+</body>
+</html>

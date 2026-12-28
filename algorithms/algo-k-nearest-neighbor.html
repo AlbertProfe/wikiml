@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="K-nearest neighbours keeps every data point and classifies a new one by the labels of the points closest to it.">
+<meta name="description" content="K-nearest neighbor classifies a new point by the labels of the k stored points closest to it: distance metrics, choosing k, feature scaling, regression, search cost and the curse of dimensionality, with a worked example.">
 
 <title>Algorithms: K-Nearest neighbor – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,30 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#intuition" id="toc-intuition" class="nav-link" data-scroll-target="#intuition">Intuition: tell me who your neighbours are</a>
+  <ul>
+  <li><a href="#eager-learners-and-lazy-learners" id="toc-eager-learners-and-lazy-learners" class="nav-link" data-scroll-target="#eager-learners-and-lazy-learners">Eager learners and lazy learners</a></li>
+  <li><a href="#the-algorithm" id="toc-the-algorithm" class="nav-link" data-scroll-target="#the-algorithm">The algorithm</a></li>
+  </ul></li>
+  <li><a href="#distance-metrics" id="toc-distance-metrics" class="nav-link" data-scroll-target="#distance-metrics">Distance metrics</a></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: 8 points</a>
+  <ul>
+  <li><a href="#five-basic-examples" id="toc-five-basic-examples" class="nav-link" data-scroll-target="#five-basic-examples">Five basic examples to try</a></li>
+  </ul></li>
+  <li><a href="#choosing-k" id="toc-choosing-k" class="nav-link" data-scroll-target="#choosing-k">Choosing k and the bias–variance tradeoff</a>
+  <ul>
+  <li><a href="#distance-weighting" id="toc-distance-weighting" class="nav-link" data-scroll-target="#distance-weighting">Distance weighting</a></li>
+  </ul></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#why-feature-scaling-is-mandatory" id="toc-why-feature-scaling-is-mandatory" class="nav-link" data-scroll-target="#why-feature-scaling-is-mandatory">Why feature scaling is mandatory</a></li>
+  <li><a href="#regression-and-classification" id="toc-regression-and-classification" class="nav-link" data-scroll-target="#regression-and-classification">k-NN for regression and for classification</a></li>
+  <li><a href="#computational-cost-and-indexing" id="toc-computational-cost-and-indexing" class="nav-link" data-scroll-target="#computational-cost-and-indexing">Computational cost and indexing</a></li>
+  <li><a href="#curse-of-dimensionality" id="toc-curse-of-dimensionality" class="nav-link" data-scroll-target="#curse-of-dimensionality">The curse of dimensionality</a></li>
+  <li><a href="#assumptions-strengths-and-limits" id="toc-assumptions-strengths-and-limits" class="nav-link" data-scroll-target="#assumptions-strengths-and-limits">Assumptions, strengths and limits</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1799,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-k-nearest-neighbor.html">Algorithms: K-Nearest neighbor</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: K-Nearest neighbor</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    K-nearest neighbours keeps every data point and classifies a new one by the labels of the points closest to it.
+    K-nearest neighbor classifies a new point by the labels of the k stored points closest to it: distance metrics, choosing k, feature scaling, regression, search cost and the curse of dimensionality, with a worked example.
   </div>
 </div>
 
@@ -1760,24 +1820,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>K-Nearest neighbor</code> algorithms store all available data points and classify each new data point based on the data points that are closest to it, as measured by a distance function.</p>
-
-
+<p><code>K-nearest neighbor</code> (k-NN) predicts the label of a new point by looking at the labels of the <strong>k stored points closest to it</strong>. For classification, the neighbours vote and the majority class wins; for regression, their target values are averaged. There is no equation to fit and no weights to learn: the “model” is the training data itself, kept exactly as it was given[1][2].</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1830,1833 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_k-nearest.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_k-nearest.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="K-nearest neighbours diagram: a new point inside a circle takes the class of its nearest squares and triangles."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of moving to a new street. To guess whether a house is expensive, you look at the few houses nearest to it and see what they sold for. If most of the nearest houses are expensive, you guess expensive. You do not build a formula for the whole city; you trust the local neighbourhood. That is exactly what k-NN does.</p>
+<p>Three words will come back all the time:</p>
+<ul>
+<li><strong>Query</strong> (<span class="math inline">\(q\)</span>): the new point whose label we want to predict.</li>
+<li><strong>Distance</strong> (<span class="math inline">\(d\)</span>): how far two points are, usually the straight-line (Euclidean) distance.</li>
+<li><strong><span class="math inline">\(k\)</span></strong>: how many neighbours vote. It is chosen by us, not learned.</li>
+</ul>
+<p>k-NN is the classic example of a <strong>lazy</strong>, or <strong>instance-based</strong>, learner. <a href="../algorithms/algo-linear-regression.html">Linear regression</a> and <a href="../algorithms/algo-logistic-regression.html">logistic regression</a> compress the data into a few weights during training and can then throw the data away. k-NN does almost nothing during training and does all the work when a prediction is asked for. The same idea of “look at the nearest stored examples” is behind nearest-neighbour search in vector databases and retrieval in <a href="../rag/rag-retrieval.html">RAG</a>.</p>
+</section>
+<section id="intuition" class="level1">
+<h1>Intuition: tell me who your neighbours are</h1>
+<p>The assumption behind k-NN is simple and often true: <strong>points that are close together tend to have the same label</strong>. Houses on the same street have similar prices; emails with similar words tend to be both spam or both genuine; images with similar pixels often show the same digit.</p>
+<section id="eager-learners-and-lazy-learners" class="level2">
+<h2 class="anchored" data-anchor-id="eager-learners-and-lazy-learners">Eager learners and lazy learners</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Eager learners (linear, logistic, trees, neural networks)</th>
+<th>Lazy learner (k-NN)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Training</td>
+<td>Fits parameters: weights, splits, layers</td>
+<td>Only stores the training examples</td>
+</tr>
+<tr class="even">
+<td>What is kept</td>
+<td>The parameters; the data can be discarded</td>
+<td>All the training data</td>
+</tr>
+<tr class="odd">
+<td>Prediction cost</td>
+<td>Cheap: evaluate a formula or follow a path</td>
+<td>Higher: compare the query with stored points</td>
+</tr>
+<tr class="even">
+<td>Shape of the boundary</td>
+<td>Fixed by the model family (a line, axis-aligned cuts, …)</td>
+<td>Any shape, built locally from the neighbours</td>
+</tr>
+<tr class="odd">
+<td>Adding new data</td>
+<td>Usually needs retraining</td>
+<td>Just store the new rows</td>
+</tr>
+</tbody>
+</table>
+<p>Because the boundary is built locally, k-NN can follow curved and irregular class borders that a straight line cannot. The price is paid at prediction time, and in memory.</p>
+</section>
+<section id="the-algorithm" class="level2">
+<h2 class="anchored" data-anchor-id="the-algorithm">The algorithm</h2>
+<p>To classify a query <span class="math inline">\(q\)</span>:</p>
+<ol type="1">
+<li>Compute the distance from <span class="math inline">\(q\)</span> to every stored point.</li>
+<li>Sort the points by distance and keep the <span class="math inline">\(k\)</span> nearest.</li>
+<li>Count the classes among those <span class="math inline">\(k\)</span> neighbours.</li>
+<li>Return the class with the most votes.</li>
+</ol>
+<p>For regression, step 3 and 4 become: average the target values of the <span class="math inline">\(k\)</span> neighbours.</p>
+</section>
+</section>
+<section id="distance-metrics" class="level1">
+<h1>Distance metrics</h1>
+<p>“Nearest” only makes sense once we say how distance is measured. For two points <span class="math inline">\(\mathbf{x} = (x_1, \dots, x_d)\)</span> and <span class="math inline">\(\mathbf{z} = (z_1, \dots, z_d)\)</span>, the most common choices are members of one family, the <strong>Minkowski distance</strong> of order <span class="math inline">\(p\)</span>:</p>
+<p><span class="math display">\[
+d_p(\mathbf{x}, \mathbf{z}) = \left(\sum_{j=1}^{d} \lvert x_j - z_j \rvert^{p}\right)^{1/p}
+\]</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Metric</th>
+<th><span class="math inline">\(p\)</span></th>
+<th>Formula</th>
+<th>Picture of “equal distance”</th>
+<th>Use it when</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Manhattan</strong> (<span class="math inline">\(L_1\)</span>)</td>
+<td>1</td>
+<td><span class="math inline">\(\sum_j \lvert x_j - z_j \rvert\)</span></td>
+<td>a diamond</td>
+<td>movement is along axes, as in a street grid; many features</td>
+</tr>
+<tr class="even">
+<td><strong>Euclidean</strong> (<span class="math inline">\(L_2\)</span>)</td>
+<td>2</td>
+<td><span class="math inline">\(\sqrt{\sum_j (x_j - z_j)^2}\)</span></td>
+<td>a circle</td>
+<td>the default for numeric features</td>
+</tr>
+<tr class="odd">
+<td><strong>Chebyshev</strong> (<span class="math inline">\(L_\infty\)</span>)</td>
+<td><span class="math inline">\(\infty\)</span></td>
+<td><span class="math inline">\(\max_j \lvert x_j - z_j \rvert\)</span></td>
+<td>a square</td>
+<td>only the largest single difference matters</td>
+</tr>
+</tbody>
+</table>
+<p>A fourth common choice is not a Minkowski distance: the <strong>cosine distance</strong>, <span class="math inline">\(1 - \dfrac{\mathbf{x}^\top\mathbf{z}}{\lVert\mathbf{x}\rVert\,\lVert\mathbf{z}\rVert}\)</span>, compares the <strong>direction</strong> of two vectors and ignores their length. It is the usual choice for text and embedding vectors, where the length often reflects document size rather than meaning.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-distance-metrics-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Points at the same distance from the centre for the Euclidean (L_2), Manhattan (L_1) and Chebyshev (L_\infty) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe"><img src="../images/algorithms/knn-distance-metrics-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Four panels. First: a circle of points at Euclidean distance 1 from the centre. Second: a diamond of points at Manhattan distance 1. Third: a square of points at Chebyshev distance 1. Fourth: a query star with neighbour P below it, d = 10.0 in raw units, and neighbour R to its right, d = 13.0 in raw units; a note says that in raw units P looks nearer, 10.0 < 13.0, while after standardising R is nearer, 0.88 < 1.67."></a></p>
+</figure>
+</div>
+<figcaption>Points at the same distance from the centre for the Euclidean (<span class="math inline">\(L_2\)</span>), Manhattan (<span class="math inline">\(L_1\)</span>) and Chebyshev (<span class="math inline">\(L_\infty\)</span>) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-distance-metrics-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Points at the same distance from the centre for the Euclidean (L_2), Manhattan (L_1) and Chebyshev (L_\infty) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe"><img src="../images/algorithms/knn-distance-metrics-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same four panels on a dark background: a circle for Euclidean distance, a diamond for Manhattan distance, a square for Chebyshev distance, and a query with two neighbours whose order changes after standardising the features."></a></p>
+</figure>
+</div>
+<figcaption>Points at the same distance from the centre for the Euclidean (<span class="math inline">\(L_2\)</span>), Manhattan (<span class="math inline">\(L_1\)</span>) and Chebyshev (<span class="math inline">\(L_\infty\)</span>) metrics, and two neighbours of a query whose order changes when the features are standardised. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>The last panel shows why the units of the features matter. Income is measured in thousands of euros and age in years, so a difference of 13 in income looks much larger than a difference of 10 in age. In raw units, neighbour P seems closer to the query; once each feature is divided by its spread, neighbour R is closer. The <a href="#why-feature-scaling-is-mandatory">feature scaling</a> section returns to this.</p>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: 8 points</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote."><img src="../images/algorithms/knn-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the K-nearest neighbor by hand diagram on a light background. A scatter of four class A circles on the lower left and four class B squares, one of them close to the query star at (3, 4), with lines from the star to its three nearest neighbours and a dashed circle of radius 2; beside it, step cards list the points and the distances."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote."><img src="../images/algorithms/knn-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the K-nearest neighbor by hand diagram on a dark background. A scatter of class A circles and class B squares with a query star at (3, 4), lines to its three nearest neighbours and a dashed circle of radius 2, beside step cards listing the points and the distances."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight labelled points, the query, the distances, the three nearest neighbours inside the radius circle and the vote.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it on the chart.</p>
+</div></div><p>Take 8 labelled points in the plane, 4 of class A and 4 of class B, and a query <span class="math inline">\(q = (3, 4)\)</span> whose class we want to predict. One class-B point, P5, lies very close to the query, on the side of the class-A group.</p>
+<p><strong>Step 1: plot the points and the query</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Point</th>
+<th style="text-align: center;"><span class="math inline">\(x_1\)</span></th>
+<th style="text-align: center;"><span class="math inline">\(x_2\)</span></th>
+<th style="text-align: center;">Class</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">P1</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P2</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P3</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P4</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P5</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">B</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P6</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">B</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P7</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">B</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P8</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">B</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;"><strong>query</strong></td>
+<td style="text-align: center;"><strong>3</strong></td>
+<td style="text-align: center;"><strong>4</strong></td>
+<td style="text-align: center;">?</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 2: measure the distance from the query to every point</strong></p>
+<p>With the Euclidean distance, <span class="math inline">\(d = \sqrt{(x_1 - 3)^2 + (x_2 - 4)^2}\)</span>:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: center;">Point</th>
+<th style="text-align: center;">Class</th>
+<th style="text-align: center;"><span class="math inline">\(\Delta x_1\)</span></th>
+<th style="text-align: center;"><span class="math inline">\(\Delta x_2\)</span></th>
+<th style="text-align: center;">Euclidean <span class="math inline">\(d\)</span></th>
+<th style="text-align: center;">Manhattan <span class="math inline">\(d\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">P1</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">−2</td>
+<td style="text-align: center;">−2</td>
+<td style="text-align: center;">2.828</td>
+<td style="text-align: center;">4</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P2</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">−1</td>
+<td style="text-align: center;">−3</td>
+<td style="text-align: center;">3.162</td>
+<td style="text-align: center;">4</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P3</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">−2</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">2.000</td>
+<td style="text-align: center;">2</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P4</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">−1</td>
+<td style="text-align: center;">−1</td>
+<td style="text-align: center;">1.414</td>
+<td style="text-align: center;">2</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P5</td>
+<td style="text-align: center;">B</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"><strong>1.000</strong></td>
+<td style="text-align: center;">1</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P6</td>
+<td style="text-align: center;">B</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">3.606</td>
+<td style="text-align: center;">5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">P7</td>
+<td style="text-align: center;">B</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">4.472</td>
+<td style="text-align: center;">6</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">P8</td>
+<td style="text-align: center;">B</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">4.123</td>
+<td style="text-align: center;">5</td>
+</tr>
+</tbody>
+</table>
+<p>For P4, for example, <span class="math inline">\(d = \sqrt{(-1)^2 + (-1)^2} = \sqrt{2} = 1.414\)</span>.</p>
+<p><strong>Step 3: sort and keep the <span class="math inline">\(k\)</span> nearest</strong></p>
+<p>Sorted by Euclidean distance: P5 (1.000), P4 (1.414), P3 (2.000), P1 (2.828), P2 (3.162), P6 (3.606), P8 (4.123), P7 (4.472). With <span class="math inline">\(k = 3\)</span>, the neighbours are <strong>P5 (B), P4 (A) and P3 (A)</strong>. They all lie inside, or on, the circle of radius 2.000 centred on the query.</p>
+<p><strong>Step 4: vote, by majority and by distance</strong></p>
+<ul>
+<li><strong>Majority vote</strong>: A has 2 votes, B has 1 vote, so the prediction is <strong>A</strong>.</li>
+<li><strong>Distance-weighted vote</strong>: each neighbour votes with weight <span class="math inline">\(1/d\)</span>. Class A gets <span class="math inline">\(1/1.414 + 1/2.000 = 0.707 + 0.500 = \mathbf{1.207}\)</span>; class B gets <span class="math inline">\(1/1.000 = \mathbf{1.000}\)</span>. A still wins, but by less, because the single B neighbour is the closest point.</li>
+</ul>
+<p><strong>Step 5: change <span class="math inline">\(k\)</span></strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;"><span class="math inline">\(k\)</span></th>
+<th style="text-align: left;">Neighbours (nearest first)</th>
+<th style="text-align: center;">A</th>
+<th style="text-align: center;">B</th>
+<th style="text-align: center;">Majority</th>
+<th style="text-align: center;">Weighted</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">B</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;"><strong>B</strong></td>
+<td style="text-align: center;"><strong>B</strong></td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">3</td>
+<td style="text-align: left;">B A A</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">5</td>
+<td style="text-align: left;">B A A A A</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">A</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">7</td>
+<td style="text-align: left;">B A A A A B B</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">A</td>
+<td style="text-align: center;">A</td>
+</tr>
+</tbody>
+</table>
+<p>With <span class="math inline">\(k = 1\)</span> the query copies its single nearest point, P5, and is labelled <strong>B</strong>. As soon as <span class="math inline">\(k\)</span> is 3 or more, the surrounding class-A points outvote that one close B point, and the prediction becomes <strong>A</strong>. This is the central trade-off of k-NN in miniature: <span class="math inline">\(k = 1\)</span> follows the nearest point even when it is noise, while a larger <span class="math inline">\(k\)</span> listens to the neighbourhood.</p>
+<p>Now do the same steps in Python. Edit the points, the <code>query</code> or <code>k</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-14" class="code-unit" data-id="Ex#ML01-14">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+K-nearest neighbor by hand: distances, sorting and the vote in NumPy
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">knn</span> <span class="code-unit-tag">distance</span> <span class="code-unit-tag">numpy</span>
+</div>
+</div>
+<p><a href="#ex-ml01-14" class="code-unit-id">Ex#ML01-14</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5cbiMgVGhlIDggbGFiZWxsZWQgcG9pbnRzOiBjb29yZGluYXRlcyAoeDEsIHgyKSBhbmQgY2xhc3NcblggPSBucC5hcnJheShbWzEsIDJdLCBbMiwgMV0sIFsxLCA0XSwgWzIsIDNdLFxuICAgICAgICAgICAgICBbNCwgNF0sIFs1LCA3XSwgWzcsIDZdLCBbNywgNV1dLCBkdHlwZT1mbG9hdClcbmxhYmVscyA9IG5wLmFycmF5KFtcIkFcIiwgXCJBXCIsIFwiQVwiLCBcIkFcIiwgXCJCXCIsIFwiQlwiLCBcIkJcIiwgXCJCXCJdKVxucXVlcnkgPSBucC5hcnJheShbMy4wLCA0LjBdKVxuayA9IDNcblxuIyBTdGVwIDI6IGRpc3RhbmNlcyBmcm9tIHRoZSBxdWVyeSB0byBldmVyeSBwb2ludFxuZGlmZiA9IFggLSBxdWVyeVxuZXVjbGlkID0gbnAuc3FydCgoZGlmZiAqKiAyKS5zdW0oYXhpcz0xKSlcbm1hbmhhdHRhbiA9IG5wLmFicyhkaWZmKS5zdW0oYXhpcz0xKVxucHJpbnQoXCJTdGVwIDI6IGRpc3RhbmNlcyBmcm9tIHRoZSBxdWVyeVwiLCBxdWVyeS50b2xpc3QoKSlcbnByaW50KFwiICBwb2ludCAgY2xhc3MgIEV1Y2xpZGVhbiAgTWFuaGF0dGFuXCIpXG5mb3IgaSBpbiByYW5nZShsZW4oWCkpOlxuICAgIHByaW50KGZcIiAgUHtpKzE6PDR9IHtsYWJlbHNbaV06XjV9ICB7ZXVjbGlkW2ldOjkuM2Z9ICB7bWFuaGF0dGFuW2ldOjkuMGZ9XCIpXG5cbiMgU3RlcCAzOiBzb3J0IGJ5IEV1Y2xpZGVhbiBkaXN0YW5jZSBhbmQga2VlcCB0aGUgayBuZWFyZXN0XG5vcmRlciA9IG5wLmFyZ3NvcnQoZXVjbGlkLCBraW5kPVwic3RhYmxlXCIpXG5wcmludCgpXG5wcmludChcIlN0ZXAgMzogc29ydGVkIGJ5IEV1Y2xpZGVhbiBkaXN0YW5jZSwgayA9XCIsIGspXG5mb3IgcmFuaywgaSBpbiBlbnVtZXJhdGUob3JkZXIsIHN0YXJ0PTEpOlxuICAgIG1hcmsgPSBcIjwtIG5laWdoYm91clwiIGlmIHJhbmsgPD0gayBlbHNlIFwiXCJcbiAgICBwcmludChmXCIgIHtyYW5rfS4gUHtpKzF9ICh7bGFiZWxzW2ldfSkgIGQgPSB7ZXVjbGlkW2ldOi4zZn0gIHttYXJrfVwiKVxubmVhciA9IG9yZGVyWzprXVxuXG4jIFN0ZXAgNDogbWFqb3JpdHkgdm90ZSBhbmQgZGlzdGFuY2Utd2VpZ2h0ZWQgdm90ZVxucHJpbnQoKVxucHJpbnQoXCJTdGVwIDQ6IHZvdGVzXCIpXG5mb3IgbmFtZSBpbiAoXCJBXCIsIFwiQlwiKTpcbiAgICB2b3RlcyA9IG5wLnN1bShsYWJlbHNbbmVhcl0gPT0gbmFtZSlcbiAgICB3ZWlnaHRlZCA9IG5wLnN1bSgxIC8gZXVjbGlkW25lYXJdICogKGxhYmVsc1tuZWFyXSA9PSBuYW1lKSlcbiAgICBwcmludChmXCIgIGNsYXNzIHtuYW1lfToge3ZvdGVzfSB2b3Rlcywgd2VpZ2h0ZWQge3dlaWdodGVkOi4zZn1cIilcblxuIyBTdGVwIDU6IHRoZSBwcmVkaWN0aW9uIGZvciBzZXZlcmFsIHZhbHVlcyBvZiBrXG5wcmludCgpXG5wcmludChcIlN0ZXAgNTogY2hhbmdpbmcga1wiKVxuZm9yIGsgaW4gcmFuZ2UoMSwgbGVuKFgpICsgMSk6XG4gICAgbmVhciA9IG9yZGVyWzprXVxuICAgIGNvdW50cyA9IHtuYW1lOiBpbnQobnAuc3VtKGxhYmVsc1tuZWFyXSA9PSBuYW1lKSkgZm9yIG5hbWUgaW4gKFwiQVwiLCBcIkJcIil9XG4gICAgaWYgY291bnRzW1wiQVwiXSA9PSBjb3VudHNbXCJCXCJdOlxuICAgICAgICBwcmVkID0gbGFiZWxzW25lYXJbMF1dICsgXCIgKHRpZSlcIlxuICAgIGVsc2U6XG4gICAgICAgIHByZWQgPSBtYXgoY291bnRzLCBrZXk9Y291bnRzLmdldClcbiAgICBwcmludChmXCIgIGsgPSB7a306IEEge2NvdW50c1snQSddfSAgQiB7Y291bnRzWydCJ119ICAtPiB7cHJlZH1cIikifQ==
+</script>
+</div>
+</div>
+<section id="five-basic-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="five-basic-examples">Five basic examples to try</h2>
+<p>The diagram below has all five. Pick one with the pills, change <span class="math inline">\(k\)</span> or the distance, and the steps redo themselves.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">Points</th>
+<th style="text-align: left;">Query</th>
+<th style="text-align: left;"><span class="math inline">\(k\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1. Fruit</td>
+<td style="text-align: left;">apples (7, 3), (8, 3), (7, 2), (9, 4); oranges (12, 7), (13, 8), (12, 8), (14, 7)</td>
+<td style="text-align: left;">(10, 5)</td>
+<td style="text-align: left;">3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2. Films</td>
+<td style="text-align: left;">romance (2, 8), (3, 7), (1, 9), (3, 9); action (8, 2), (7, 3), (9, 1), (8, 4)</td>
+<td style="text-align: left;">(5, 5)</td>
+<td style="text-align: left;">3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3. Houses</td>
+<td style="text-align: left;">sold quickly (1, 1), (2, 2), (1, 3), (3, 1), (2, 4); sold slowly (5, 5), (6, 4), (5, 6), (7, 5), (6, 6)</td>
+<td style="text-align: left;">(4, 3)</td>
+<td style="text-align: left;">5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4. Noisy label</td>
+<td style="text-align: left;">class A (2, 2), (3, 1), (1, 3), (2, 4); class B (3, 3), (6, 6), (7, 5), (6, 7)</td>
+<td style="text-align: left;">(3.5, 3.5)</td>
+<td style="text-align: left;">1</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5. Plants</td>
+<td style="text-align: left;">needs shade (1, 1), (2, 2), (1, 3), (3, 2); needs sun (5, 5), (6, 4), (4, 6), (6, 6)</td>
+<td style="text-align: left;">(4, 3)</td>
+<td style="text-align: left;">3</td>
+</tr>
+</tbody>
+</table>
+<p>In example 4 the nearest point carries the wrong label, so <span class="math inline">\(k = 1\)</span> gives the wrong answer and a larger <span class="math inline">\(k\)</span> corrects it.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>In example 5, which class do the neighbours give the plant at (4, 3) with Euclidean distance and <span class="math inline">\(k = 3\)</span>? Choose <strong>5 Plants</strong> in the diagram, press the class you think, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="knn-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="knn-by-hand.html" title="K-nearest neighbor by hand: five steps on 8 labelled points and five basic examples, with a live chart" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="choosing-k" class="level1">
+<h1>Choosing k and the bias–variance tradeoff</h1>
+<p><span class="math inline">\(k\)</span> is the main knob of k-NN, and it controls the same <strong>bias–variance tradeoff</strong> as the polynomial degree in <a href="../algorithms/algo-linear-regression.html#extending-linear-regression">linear regression</a>, only in the opposite direction: <strong>small <span class="math inline">\(k\)</span> means a flexible model, large <span class="math inline">\(k\)</span> means a rigid one</strong>.</p>
+<ul>
+<li><strong><span class="math inline">\(k = 1\)</span></strong>: every training point owns the region of space closest to it. The decision boundary is jagged and bends around single points, including mislabelled ones. The training error, measured on the training points themselves, is zero, because each point is its own nearest neighbour. This is <strong>overfitting</strong>: low bias, high variance.</li>
+<li><strong>Moderate <span class="math inline">\(k\)</span></strong>: the vote averages over several neighbours, so isolated noisy labels are outvoted and the boundary is smoother, while still following the shape of the classes.</li>
+<li><strong>Very large <span class="math inline">\(k\)</span></strong>: the neighbourhood grows until it covers much of the data. The prediction drifts towards the majority class everywhere, and local structure is lost. This is <strong>underfitting</strong>: high bias, low variance. At <span class="math inline">\(k = n\)</span>, every query receives the majority class of the whole training set.</li>
+</ul>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-k-decision-boundaries-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="The same two-class data classified by k-NN with k = 1, k = 5 and k = 15: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe"><img src="../images/algorithms/knn-k-decision-boundaries-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Three panels with the same scatter of class A dots on the lower left and class B squares on the upper right. k = 1: a jagged boundary with small islands around single points of the other class. k = 5: a smooth boundary that follows the overlap between the classes. k = 15: a smoother boundary that drifts towards the majority class."></a></p>
+</figure>
+</div>
+<figcaption>The same two-class data classified by k-NN with <span class="math inline">\(k = 1\)</span>, <span class="math inline">\(k = 5\)</span> and <span class="math inline">\(k = 15\)</span>: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-k-decision-boundaries-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="The same two-class data classified by k-NN with k = 1, k = 5 and k = 15: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe"><img src="../images/algorithms/knn-k-decision-boundaries-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same three panels on a dark background: k = 1 with a jagged boundary and small islands, k = 5 with a smooth boundary through the overlap, and k = 15 with a smoother boundary."></a></p>
+</figure>
+</div>
+<figcaption>The same two-class data classified by k-NN with <span class="math inline">\(k = 1\)</span>, <span class="math inline">\(k = 5\)</span> and <span class="math inline">\(k = 15\)</span>: the boundary goes from jagged islands around single points, to a smooth curve through the overlap, to an over-smoothed curve. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p><strong>How to choose <span class="math inline">\(k\)</span>.</strong> Never on the training error: for <span class="math inline">\(k = 1\)</span> it is always zero (or nearly zero). Use a validation set or <a href="../evaluation/cross-validation-and-tuning.html">cross-validation</a>: try odd values such as <span class="math inline">\(1, 3, 5, \dots\)</span>, compute the validation accuracy for each, and keep the <span class="math inline">\(k\)</span> with the best score. A common starting point is <span class="math inline">\(k \approx \sqrt{n}\)</span>, then search around it.</p>
+<p><strong>Odd <span class="math inline">\(k\)</span> and ties.</strong> With two classes, an odd <span class="math inline">\(k\)</span> cannot give a tie in the majority vote. Ties can still happen with more classes, or with even <span class="math inline">\(k\)</span>. Common rules are to prefer the class of the nearest neighbour, to prefer the class that is more frequent in the training data, or to use distance weighting, which usually breaks the tie.</p>
+<section id="distance-weighting" class="level2">
+<h2 class="anchored" data-anchor-id="distance-weighting">Distance weighting</h2>
+<p>In the plain vote every neighbour counts the same, even if one is right next to the query and another is at the edge of the neighbourhood. <strong>Distance weighting</strong> gives closer neighbours more influence, most often with weight <span class="math inline">\(1/d\)</span>:</p>
+<p><span class="math display">\[
+\text{score}(c) = \sum_{i \,\in\, N_k(q)} \frac{1}{d(q, \mathbf{x}_i)}\,\mathbb{1}[y_i = c]
+\]</span></p>
+<p>where <span class="math inline">\(N_k(q)\)</span> is the set of the <span class="math inline">\(k\)</span> nearest neighbours. The class with the largest score wins. Weighting makes the prediction less sensitive to the exact value of <span class="math inline">\(k\)</span>, because far neighbours inside a large neighbourhood count for little. If a stored point coincides with the query, <span class="math inline">\(d = 0\)</span>, it is given the whole vote. In scikit-learn, <code>weights="distance"</code> switches weighting on.</p>
+</section>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. Click to add a point of the chosen class, drag points or the query star, and remove a point with shift-click or right-click. Move the <span class="math inline">\(k\)</span> slider, switch between Euclidean and Manhattan distance, and compare uniform and distance-weighted votes. The shaded regions show which class each spot of the plane would receive, the lines join the query to its <span class="math inline">\(k\)</span> nearest neighbours, and the dashed circle (or diamond, for Manhattan distance) marks the neighbourhood. The curve on the right shows the leave-one-out accuracy for each <span class="math inline">\(k\)</span>.</p>
+<p><a href="knn-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="knn-interactive.html" title="Interactive k-nearest neighbor: points, query star, decision regions, k nearest neighbours and leave-one-out accuracy" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+<p>Things to try: choose <strong>Noisy label</strong> and set <span class="math inline">\(k = 1\)</span> to see small islands of the wrong class around the mislabelled points, then raise <span class="math inline">\(k\)</span>. Choose <strong>Circle</strong> to see a boundary that no straight line could draw. Switch to <strong>Manhattan</strong> and watch the region borders become more axis-aligned.</p>
+</section>
+<section id="why-feature-scaling-is-mandatory" class="level1">
+<h1>Why feature scaling is mandatory</h1>
+<p>Distances add the differences of all features. If one feature is measured in thousands (income in euros) and another between 0 and 1 (a ratio), the first feature dominates the sum and the second is almost ignored. k-NN then behaves as if the small-scale feature did not exist.</p>
+<p>The usual fix is <strong>standardisation</strong>: replace each feature by its z-score,</p>
+<p><span class="math display">\[
+z_j = \frac{x_j - \mu_j}{s_j},
+\]</span></p>
+<p>where <span class="math inline">\(\mu_j\)</span> and <span class="math inline">\(s_j\)</span> are the mean and standard deviation of feature <span class="math inline">\(j\)</span> in the <strong>training</strong> data. After this, every feature has mean 0 and standard deviation 1, and each contributes on a similar scale. Min–max scaling to <span class="math inline">\([0, 1]\)</span> is another common choice. See <a href="../bigdata/feature-engineering.html#numbers-scaling">feature engineering</a>.</p>
+<p>Two rules keep the evaluation honest. <strong>Fit the scaler on the training data only</strong>, then apply it to validation and test data; otherwise information from the test set leaks into training (<a href="../bigdata/splits-and-leakage.html">splits and leakage</a>). And put the scaler and the classifier in one <strong>pipeline</strong>, so that cross-validation scales each fold with its own training part.</p>
+<p>The same issue appears with one-hot encoded categories and with features that are irrelevant: every feature adds to the distance, so useless features add noise to “nearest”.</p>
+</section>
+<section id="regression-and-classification" class="level1">
+<h1>k-NN for regression and for classification</h1>
+<p>The neighbour search is the same in both tasks; only the way the neighbours are combined changes.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Classification</th>
+<th>Regression</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Target</td>
+<td>a class label</td>
+<td>a number</td>
+</tr>
+<tr class="even">
+<td>Combine neighbours</td>
+<td>majority vote (or weighted vote)</td>
+<td>average (or weighted average) of their targets</td>
+</tr>
+<tr class="odd">
+<td>Output</td>
+<td>a label, optionally the share of votes as a probability</td>
+<td>a number</td>
+</tr>
+<tr class="even">
+<td>Typical error</td>
+<td>accuracy, F1</td>
+<td>RMSE, MAE</td>
+</tr>
+<tr class="odd">
+<td>Shape of the prediction</td>
+<td>piecewise constant regions</td>
+<td>a piecewise constant surface, with steps at the borders between neighbourhoods</td>
+</tr>
+</tbody>
+</table>
+<p>The weighted regression prediction is</p>
+<p><span class="math display">\[
+\hat{y}(q) = \frac{\sum_{i \,\in\, N_k(q)} w_i\, y_i}{\sum_{i \,\in\, N_k(q)} w_i}, \qquad w_i = 1 \text{ or } w_i = \frac{1}{d(q, \mathbf{x}_i)}.
+\]</span></p>
+<p>Because the prediction is an average of stored values, k-NN regression <strong>cannot extrapolate</strong>: outside the range of the training data, the nearest neighbours are the points at the edge, so the prediction flattens out. It is also a step function, not a smooth curve. A close relative is <em>locally weighted regression</em>, mentioned at the end of the <a href="../algorithms/algo-linear-regression.html">linear regression</a> article, which fits a small weighted line to the neighbours instead of averaging them.</p>
+<p>The cell below writes both versions from scratch in NumPy and checks them against scikit-learn.</p>
+<div id="ex-ml01-15" class="code-unit" data-id="Ex#ML01-15">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+k-NN classifier and regressor from scratch in NumPy, compared with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">knn</span> <span class="code-unit-tag">from-scratch</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-15" class="code-unit-id">Ex#ML01-15</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IGxvYWRfaXJpc1xuZnJvbSBza2xlYXJuLm1vZGVsX3NlbGVjdGlvbiBpbXBvcnQgdHJhaW5fdGVzdF9zcGxpdFxuZnJvbSBza2xlYXJuLm5laWdoYm9ycyBpbXBvcnQgS05laWdoYm9yc0NsYXNzaWZpZXIsIEtOZWlnaGJvcnNSZWdyZXNzb3JcbmZyb20gc2tsZWFybi5wcmVwcm9jZXNzaW5nIGltcG9ydCBTdGFuZGFyZFNjYWxlclxuXG5jbGFzcyBNeUtOTjpcbiAgICBcIlwiXCJrLW5lYXJlc3QgbmVpZ2hib3VycyBmcm9tIHNjcmF0Y2g6IHN0b3JlIHRoZSBkYXRhLCB0aGVuIHZvdGUgb3IgYXZlcmFnZS5cIlwiXCJcbiAgICBkZWYgX19pbml0X18oc2VsZiwgaz01LCB0YXNrPVwiY2xhc3NpZnlcIiwgd2VpZ2h0cz1cInVuaWZvcm1cIik6XG4gICAgICAgIHNlbGYuaywgc2VsZi50YXNrLCBzZWxmLndlaWdodHMgPSBrLCB0YXNrLCB3ZWlnaHRzXG5cbiAgICBkZWYgZml0KHNlbGYsIFgsIHkpOlxuICAgICAgICAjIFwiVHJhaW5pbmdcIiBpcyBvbmx5IHN0b3JpbmcgdGhlIGV4YW1wbGVzXG4gICAgICAgIHNlbGYuWCwgc2VsZi55ID0gbnAuYXNhcnJheShYLCBmbG9hdCksIG5wLmFzYXJyYXkoeSlcbiAgICAgICAgcmV0dXJuIHNlbGZcblxuICAgIGRlZiBwcmVkaWN0KHNlbGYsIFEpOlxuICAgICAgICBRID0gbnAuYXNhcnJheShRLCBmbG9hdClcbiAgICAgICAgIyBkaXN0YW5jZXMgZnJvbSBldmVyeSBxdWVyeSByb3cgdG8gZXZlcnkgc3RvcmVkIHJvd1xuICAgICAgICBkID0gbnAuc3FydCgoKFFbOiwgTm9uZSwgOl0gLSBzZWxmLlhbTm9uZSwgOiwgOl0pICoqIDIpLnN1bShheGlzPTIpKVxuICAgICAgICBuZWFyID0gbnAuYXJnc29ydChkLCBheGlzPTEpWzosIDpzZWxmLmtdXG4gICAgICAgIG91dCA9IFtdXG4gICAgICAgIGZvciBxaSwgcm93IGluIGVudW1lcmF0ZShuZWFyKTpcbiAgICAgICAgICAgIHRhcmdldHMgPSBzZWxmLnlbcm93XVxuICAgICAgICAgICAgaWYgc2VsZi53ZWlnaHRzID09IFwiZGlzdGFuY2VcIjpcbiAgICAgICAgICAgICAgICB3ID0gMSAvIG5wLm1heGltdW0oZFtxaSwgcm93XSwgMWUtMTIpXG4gICAgICAgICAgICBlbHNlOlxuICAgICAgICAgICAgICAgIHcgPSBucC5vbmVzKHNlbGYuaylcbiAgICAgICAgICAgIGlmIHNlbGYudGFzayA9PSBcImNsYXNzaWZ5XCI6XG4gICAgICAgICAgICAgICAgY2xhc3NlcyA9IG5wLnVuaXF1ZShzZWxmLnkpXG4gICAgICAgICAgICAgICAgc2NvcmUgPSBbd1t0YXJnZXRzID09IGNdLnN1bSgpIGZvciBjIGluIGNsYXNzZXNdXG4gICAgICAgICAgICAgICAgb3V0LmFwcGVuZChjbGFzc2VzW2ludChucC5hcmdtYXgoc2NvcmUpKV0pXG4gICAgICAgICAgICBlbHNlOlxuICAgICAgICAgICAgICAgIG91dC5hcHBlbmQobnAuc3VtKHcgKiB0YXJnZXRzKSAvIG5wLnN1bSh3KSlcbiAgICAgICAgcmV0dXJuIG5wLmFycmF5KG91dClcblxuIyBDbGFzc2lmaWNhdGlvbjogdGhlIGlyaXMgZmxvd2Vycywgc2NhbGVkXG5pcmlzID0gbG9hZF9pcmlzKClcblhfdHJhaW4sIFhfdGVzdCwgeV90cmFpbiwgeV90ZXN0ID0gdHJhaW5fdGVzdF9zcGxpdChcbiAgICBpcmlzLmRhdGEsIGlyaXMudGFyZ2V0LCB0ZXN0X3NpemU9MC4zLCByYW5kb21fc3RhdGU9MCwgc3RyYXRpZnk9aXJpcy50YXJnZXQpXG5zY2FsZXIgPSBTdGFuZGFyZFNjYWxlcigpLmZpdChYX3RyYWluKVxuWF90cmFpbl9zLCBYX3Rlc3RfcyA9IHNjYWxlci50cmFuc2Zvcm0oWF90cmFpbiksIHNjYWxlci50cmFuc2Zvcm0oWF90ZXN0KVxuXG5mb3IgayBpbiAoMSwgNSwgMTUpOlxuICAgIG1pbmUgPSBNeUtOTihrPWspLmZpdChYX3RyYWluX3MsIHlfdHJhaW4pLnByZWRpY3QoWF90ZXN0X3MpXG4gICAgbGliID0gS05laWdoYm9yc0NsYXNzaWZpZXIobl9uZWlnaGJvcnM9aykuZml0KFhfdHJhaW5fcywgeV90cmFpbikucHJlZGljdChYX3Rlc3RfcylcbiAgICBwcmludChmXCJjbGFzc2lmaWNhdGlvbiBrPXtrOjJkfTogZnJvbSBzY3JhdGNoIGFjY3VyYWN5IHtucC5tZWFuKG1pbmUgPT0geV90ZXN0KTouM2Z9LFwiXG4gICAgICAgICAgZlwiIHNjaWtpdC1sZWFybiB7bnAubWVhbihsaWIgPT0geV90ZXN0KTouM2Z9LCBzYW1lIHByZWRpY3Rpb25zOiB7bnAuYXJyYXlfZXF1YWwobWluZSwgbGliKX1cIilcblxuIyBSZWdyZXNzaW9uOiBwcmVkaWN0IHBldGFsIHdpZHRoIGZyb20gdGhlIG90aGVyIHRocmVlIG1lYXN1cmVtZW50c1xuWHJfdHJhaW4sIFhyX3Rlc3QgPSBYX3RyYWluX3NbOiwgOjNdLCBYX3Rlc3Rfc1s6LCA6M11cbnlyX3RyYWluLCB5cl90ZXN0ID0gWF90cmFpbls6LCAzXSwgWF90ZXN0WzosIDNdXG5rID0gNyAgICMgbm8gdGllcyBhdCB0aGUgYm9yZGVyIG9mIHRoZSBuZWlnaGJvdXJob29kIGZvciB0aGlzIGtcbm1pbmUgPSBNeUtOTihrPWssIHRhc2s9XCJyZWdyZXNzXCIpLmZpdChYcl90cmFpbiwgeXJfdHJhaW4pLnByZWRpY3QoWHJfdGVzdClcbmxpYiA9IEtOZWlnaGJvcnNSZWdyZXNzb3Iobl9uZWlnaGJvcnM9aykuZml0KFhyX3RyYWluLCB5cl90cmFpbikucHJlZGljdChYcl90ZXN0KVxucHJpbnQoKVxucHJpbnQoZlwicmVncmVzc2lvbiBrPXtrfTogZnJvbSBzY3JhdGNoIFJNU0VcIiwgcm91bmQobnAuc3FydChucC5tZWFuKChtaW5lIC0geXJfdGVzdCkgKiogMikpLCAzKSxcbiAgICAgIFwiIHNjaWtpdC1sZWFybiBSTVNFXCIsIHJvdW5kKG5wLnNxcnQobnAubWVhbigobGliIC0geXJfdGVzdCkgKiogMikpLCAzKSlcbnByaW50KFwic2FtZSBwcmVkaWN0aW9uczpcIiwgbnAuYWxsY2xvc2UobWluZSwgbGliKSlcbnByaW50KFwiZmlyc3QgNSBwcmVkaWN0aW9uczpcIiwgbnAucm91bmQobWluZVs6NV0sIDIpKVxucHJpbnQoXCJmaXJzdCA1IHJlYWwgdmFsdWVzOiBcIiwgbnAucm91bmQoeXJfdGVzdFs6NV0sIDIpKSJ9
+</script>
+</div>
+</div>
+<p>When the <span class="math inline">\(k\)</span>-th and <span class="math inline">\((k+1)\)</span>-th neighbours are exactly the same distance away, which of them enters the neighbourhood depends on how ties are broken, so two correct implementations can disagree on a few rows. That is why the regression check uses <span class="math inline">\(k = 7\)</span>.</p>
+<p>The next cell shows the effect of scaling and chooses <span class="math inline">\(k\)</span> by cross-validation.</p>
+<div id="ex-ml01-16" class="code-unit" data-id="Ex#ML01-16">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+scikit-learn: feature scaling in a pipeline and choosing k by cross-validation
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">knn</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">scaling</span> <span class="code-unit-tag">cross-validation</span>
+</div>
+</div>
+<p><a href="#ex-ml01-16" class="code-unit-id">Ex#ML01-16</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IG1ha2VfY2xhc3NpZmljYXRpb25cbmZyb20gc2tsZWFybi5tb2RlbF9zZWxlY3Rpb24gaW1wb3J0IGNyb3NzX3ZhbF9zY29yZSwgdHJhaW5fdGVzdF9zcGxpdFxuZnJvbSBza2xlYXJuLm5laWdoYm9ycyBpbXBvcnQgS05laWdoYm9yc0NsYXNzaWZpZXJcbmZyb20gc2tsZWFybi5waXBlbGluZSBpbXBvcnQgbWFrZV9waXBlbGluZVxuZnJvbSBza2xlYXJuLnByZXByb2Nlc3NpbmcgaW1wb3J0IFN0YW5kYXJkU2NhbGVyXG5cbiMgVHdvIGluZm9ybWF0aXZlIGZlYXR1cmVzIG9uIHZlcnkgZGlmZmVyZW50IHNjYWxlcywgcGx1cyBub2lzZSBmZWF0dXJlc1xuWCwgeSA9IG1ha2VfY2xhc3NpZmljYXRpb24obl9zYW1wbGVzPTYwMCwgbl9mZWF0dXJlcz02LCBuX2luZm9ybWF0aXZlPTIsXG4gICAgICAgICAgICAgICAgICAgICAgICAgICBuX3JlZHVuZGFudD0wLCByYW5kb21fc3RhdGU9MylcblhbOiwgMF0gKj0gMTAwMCAgICMgZS5nLiBpbmNvbWUgaW4gZXVyb3NcblhbOiwgMV0gKj0gMC4wMSAgICMgZS5nLiBhIHJhdGlvIGJldHdlZW4gMCBhbmQgMVxuWF90cmFpbiwgWF90ZXN0LCB5X3RyYWluLCB5X3Rlc3QgPSB0cmFpbl90ZXN0X3NwbGl0KFxuICAgIFgsIHksIHRlc3Rfc2l6ZT0wLjI1LCByYW5kb21fc3RhdGU9Mywgc3RyYXRpZnk9eSlcblxucHJpbnQoXCJmZWF0dXJlIHJhbmdlcyAobWF4IC0gbWluKTpcIiwgbnAucm91bmQoWF90cmFpbi5tYXgoMCkgLSBYX3RyYWluLm1pbigwKSwgMikpXG5cbnJhdyA9IEtOZWlnaGJvcnNDbGFzc2lmaWVyKG5fbmVpZ2hib3JzPTUpLmZpdChYX3RyYWluLCB5X3RyYWluKVxuc2NhbGVkID0gbWFrZV9waXBlbGluZShTdGFuZGFyZFNjYWxlcigpLCBLTmVpZ2hib3JzQ2xhc3NpZmllcihuX25laWdoYm9ycz01KSkuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG5wcmludChcImsgPSA1LCByYXcgZmVhdHVyZXM6ICAgIHRlc3QgYWNjdXJhY3lcIiwgcm91bmQocmF3LnNjb3JlKFhfdGVzdCwgeV90ZXN0KSwgMykpXG5wcmludChcImsgPSA1LCBzY2FsZWQgZmVhdHVyZXM6IHRlc3QgYWNjdXJhY3lcIiwgcm91bmQoc2NhbGVkLnNjb3JlKFhfdGVzdCwgeV90ZXN0KSwgMykpXG5cbiMgQ2hvb3NlIGsgYnkgNS1mb2xkIGNyb3NzLXZhbGlkYXRpb24gb24gdGhlIHRyYWluaW5nIGRhdGFcbnByaW50KClcbnByaW50KFwiIGsgICBDViBhY2N1cmFjeSAoc2NhbGVkKVwiKVxuYmVzdF9rLCBiZXN0X3Njb3JlID0gTm9uZSwgLTFcbmZvciBrIGluIHJhbmdlKDEsIDMyLCAyKTpcbiAgICBwaXBlID0gbWFrZV9waXBlbGluZShTdGFuZGFyZFNjYWxlcigpLCBLTmVpZ2hib3JzQ2xhc3NpZmllcihuX25laWdoYm9ycz1rKSlcbiAgICBzY29yZSA9IGNyb3NzX3ZhbF9zY29yZShwaXBlLCBYX3RyYWluLCB5X3RyYWluLCBjdj01KS5tZWFuKClcbiAgICBpZiBzY29yZSA+IGJlc3Rfc2NvcmU6XG4gICAgICAgIGJlc3RfaywgYmVzdF9zY29yZSA9IGssIHNjb3JlXG4gICAgcHJpbnQoZlwie2s6MmR9ICAge3Njb3JlOi4zZn1cIilcbmZpbmFsID0gbWFrZV9waXBlbGluZShTdGFuZGFyZFNjYWxlcigpLCBLTmVpZ2hib3JzQ2xhc3NpZmllcihuX25laWdoYm9ycz1iZXN0X2spKS5maXQoWF90cmFpbiwgeV90cmFpbilcbnByaW50KClcbnByaW50KFwiYmVzdCBrIGJ5IGNyb3NzLXZhbGlkYXRpb246XCIsIGJlc3RfaywgXCItPiB0ZXN0IGFjY3VyYWN5XCIsIHJvdW5kKGZpbmFsLnNjb3JlKFhfdGVzdCwgeV90ZXN0KSwgMykpIn0=
+</script>
+</div>
+</div>
+</section>
+<section id="computational-cost-and-indexing" class="level1">
+<h1>Computational cost and indexing</h1>
+<p>Training is free, but each prediction must compare the query with stored points. With <span class="math inline">\(n\)</span> stored points and <span class="math inline">\(d\)</span> features, the straightforward <strong>brute-force</strong> search computes <span class="math inline">\(n\)</span> distances of cost <span class="math inline">\(O(d)\)</span> each, so <span class="math inline">\(O(nd)\)</span> per query, and then finds the <span class="math inline">\(k\)</span> smallest. For a few thousand points this is fine. For millions of points, or for many queries per second, it becomes the bottleneck.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Idea</th>
+<th>Good when</th>
+<th>Weak when</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Brute force</strong></td>
+<td>Compare with every stored point</td>
+<td>Small or medium <span class="math inline">\(n\)</span>; high <span class="math inline">\(d\)</span>; exact answers</td>
+<td>Large <span class="math inline">\(n\)</span> and many queries</td>
+</tr>
+<tr class="even">
+<td><strong>KD-tree</strong></td>
+<td>Split space by axis-aligned cuts, one feature at a time, and skip branches that cannot contain nearer points</td>
+<td>Low dimension (roughly <span class="math inline">\(d &lt; 20\)</span>), exact answers</td>
+<td>Many dimensions: almost every branch must be visited</td>
+</tr>
+<tr class="odd">
+<td><strong>Ball-tree</strong></td>
+<td>Group points into nested balls and skip balls that are too far away</td>
+<td>Low to medium dimension, exact answers</td>
+<td>Very high dimension</td>
+</tr>
+<tr class="even">
+<td><strong>Approximate search</strong> (e.g.&nbsp;HNSW)</td>
+<td>Build a graph of neighbours and walk it greedily towards the query</td>
+<td>Millions of vectors, high dimension, a few missed neighbours are acceptable</td>
+<td>Exact answers are required</td>
+</tr>
+</tbody>
+</table>
+<p>In scikit-learn, <code>algorithm="auto"</code> chooses between brute force, KD-tree and ball-tree from the data[3].</p>
+<p><strong>Bridge to vector search and RAG.</strong> Searching for the nearest stored vectors is the core operation of embedding search: a query text is turned into a vector, and the stored passages with the nearest vectors are retrieved. At that scale the vectors have hundreds of dimensions, where trees lose their advantage, so vector databases use <strong>approximate nearest neighbour</strong> indexes such as <strong>HNSW</strong> (Hierarchical Navigable Small World), which trade a small chance of missing a true neighbour for a large speed-up. The ideas are covered in <a href="../rag/rag-retrieval.html">RAG retrieval</a> and <a href="../rag/rag-indexing.html">RAG indexing</a>.</p>
+</section>
+<section id="curse-of-dimensionality" class="level1">
+<h1>The curse of dimensionality</h1>
+<p>k-NN relies on the query having neighbours that are genuinely <strong>near</strong>. As the number of features <span class="math inline">\(d\)</span> grows, this becomes harder, for two related reasons[2].</p>
+<ul>
+<li><strong>Volume grows quickly.</strong> To capture a fixed fraction of the data, the neighbourhood must cover a fixed fraction of the volume. In <span class="math inline">\(d\)</span> dimensions, a cube holding 10% of the volume needs a side of <span class="math inline">\(0.1^{1/d}\)</span> along each axis: about 0.10 in one dimension, 0.63 in five, and 0.95 in fifty. The “local” neighbourhood becomes almost the whole space.</li>
+<li><strong>Distances become alike.</strong> With many features, the distances from a query to the nearest and to the farthest points tend to become similar relative to their size, so “nearest” loses much of its meaning, especially when many features are noise.</li>
+</ul>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-curse-of-dimensionality-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as k changes. Image: Albert Profe"><img src="../images/algorithms/knn-curse-of-dimensionality-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left: as the dimension goes from 1 to 50, the median distance to the nearest neighbour rises from near 0 to about 1.6, and the side of a cube holding 10 percent of the volume rises quickly towards 1; a note says that in high dimensions even the nearest point is far away. Right: error rate against k from 1 to 59; the training error starts at 0 for k = 1 and rises, the validation error starts higher and falls, and a dashed line marks the best k near 21."></a></p>
+</figure>
+</div>
+<figcaption>Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as <span class="math inline">\(k\)</span> changes. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/knn-curse-of-dimensionality-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as k changes. Image: Albert Profe"><img src="../images/algorithms/knn-curse-of-dimensionality-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background: the distance to the nearest neighbour growing with the dimension, and training and validation error against k, with the training error starting at 0 for k = 1 and the best k marked near 21."></a></p>
+</figure>
+</div>
+<figcaption>Left: the median distance from the centre to its nearest neighbour among 500 random points, and the side of a cube holding 10% of the volume, as the dimension grows. Right: training and validation error of k-NN as <span class="math inline">\(k\)</span> changes. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>The right panel shows the choice of <span class="math inline">\(k\)</span> on held-out data: the training error is 0 at <span class="math inline">\(k = 1\)</span> and rises as <span class="math inline">\(k\)</span> grows, while the validation error is higher at small <span class="math inline">\(k\)</span> and lowest at a moderate value.</p>
+<p>In practice, k-NN works best with a modest number of <strong>informative</strong> features. Remedies are to remove irrelevant features, to reduce dimension (for example with PCA), or to learn a representation in which closeness means similarity, which is what embeddings do.</p>
+</section>
+<section id="assumptions-strengths-and-limits" class="level1">
+<h1>Assumptions, strengths and limits</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<tbody>
+<tr class="odd">
+<td><strong>Assumption</strong></td>
+<td>Nearby points have similar labels, and distance reflects similarity.</td>
+</tr>
+<tr class="even">
+<td><strong>Needs</strong></td>
+<td>Scaled features; a modest number of informative features; enough stored examples to cover the space.</td>
+</tr>
+<tr class="odd">
+<td><strong>Strengths</strong></td>
+<td>Simple to understand and to implement; no training phase; no assumption about the shape of the boundary; naturally handles several classes; new data is added by storing it.</td>
+</tr>
+<tr class="even">
+<td><strong>Limits</strong></td>
+<td>Slow prediction and large memory for big datasets; sensitive to feature scale and to irrelevant features; weak in high dimensions; sensitive to noisy labels when <span class="math inline">\(k\)</span> is small; regression cannot extrapolate.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Imbalanced classes.</strong> If one class is much more common, large neighbourhoods tend to be filled by that class. Distance weighting, a smaller <span class="math inline">\(k\)</span>, or resampling can help; check recall for the rare class, not only accuracy (<a href="../evaluation/classification-metrics.html">classification metrics</a>).</p>
+<p><strong>Probabilities.</strong> The share of votes for a class is often used as a probability, but with small <span class="math inline">\(k\)</span> it can only take a few values (<span class="math inline">\(0, 1/k, \dots, 1\)</span>), so it is a rough estimate.</p>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Why is k-NN called a lazy learner?</strong> Because it does not build a model during training. It stores the examples and postpones all the computation until a prediction is requested.</p>
+<p><strong>Should <span class="math inline">\(k\)</span> be odd?</strong> With two classes, an odd <span class="math inline">\(k\)</span> avoids ties in the majority vote. With more classes, ties are still possible and a tie-breaking rule is needed.</p>
+<p><strong>Do I need to scale my features?</strong> Yes. Distances add the features together, so a feature with large units dominates unless the features are put on comparable scales.</p>
+<p><strong>Which distance should I use?</strong> Euclidean is the usual default for numeric features. Manhattan can be more robust with many features, and cosine distance is common for text and embedding vectors. Compare them on validation data.</p>
+<p><strong>Why is the training accuracy 100% with <span class="math inline">\(k = 1\)</span>?</strong> Because each training point is its own nearest neighbour. This says nothing about new data, so <span class="math inline">\(k\)</span> must be chosen on validation data.</p>
+<p><strong>Is k-NN used in modern AI?</strong> The classifier itself is mostly a baseline today, but nearest-neighbour search is central to embedding search and retrieval in RAG, usually with approximate indexes such as HNSW.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example (<a href="#ex-ml01-14">Ex#ML01-14</a>), k-NN from scratch compared with scikit-learn (<a href="#ex-ml01-15">Ex#ML01-15</a>), and scaling with cross-validation (<a href="#ex-ml01-16">Ex#ML01-16</a>). Edit the data and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-logistic-regression.html">Logistic regression</a>: a linear classifier that learns weights instead of storing data.</li>
+<li><a href="../algorithms/algo-support-vector-machines.html">Support vector machines</a>: another classifier whose boundary depends on a few key points.</li>
+<li><a href="../evaluation/cross-validation-and-tuning.html">Cross-validation and tuning</a>: choosing <span class="math inline">\(k\)</span> on held-out data.</li>
+<li><a href="../bigdata/feature-engineering.html">Feature engineering</a>: scaling and selecting features.</li>
+<li><a href="../rag/rag-retrieval.html">RAG retrieval</a>: nearest-neighbour search over embeddings.</li>
+<li><a href="../algorithms/algo-k-means.html">k-means</a>: the other classic algorithm whose name contains <span class="math inline">\(k\)</span>, for unlabelled data.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Predict a label (vote) or a number (average) from the <span class="math inline">\(k\)</span> nearest stored points</td>
+</tr>
+<tr class="even">
+<td>Learning</td>
+<td>Lazy: store the training data, compute at prediction time</td>
+</tr>
+<tr class="odd">
+<td>Distance</td>
+<td>Euclidean by default; Manhattan, Minkowski, Chebyshev, cosine</td>
+</tr>
+<tr class="even">
+<td>Choose <span class="math inline">\(k\)</span></td>
+<td>On validation data or by cross-validation; small <span class="math inline">\(k\)</span> overfits, large <span class="math inline">\(k\)</span> underfits</td>
+</tr>
+<tr class="odd">
+<td>Votes</td>
+<td>Uniform majority, or distance-weighted (<span class="math inline">\(1/d\)</span>); odd <span class="math inline">\(k\)</span> avoids ties with two classes</td>
+</tr>
+<tr class="even">
+<td>Scaling</td>
+<td>Mandatory: features with large units dominate the distance</td>
+</tr>
+<tr class="odd">
+<td>Cost</td>
+<td><span class="math inline">\(O(nd)\)</span> per query by brute force; KD-tree, ball-tree, approximate indexes (HNSW)</td>
+</tr>
+<tr class="even">
+<td>Watch out</td>
+<td>Curse of dimensionality, irrelevant features, noisy labels, imbalanced classes</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 2, the bias–variance tradeoff, and chapter 4, <em>K-Nearest Neighbors</em>. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[2] Trevor Hastie, Robert Tibshirani and Jerome Friedman, <em>The Elements of Statistical Learning</em>, 2nd edition, Springer, 2009: section 2.5, nearest-neighbour methods, and section 13.3, the curse of dimensionality. <a href="https://hastie.su.domains/ElemStatLearn/" class="external" target="_blank">https://hastie.su.domains/ElemStatLearn/</a></li>
+<li>[3] scikit-learn documentation, <em>Nearest Neighbors</em>, and <a href="https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.KNeighborsClassifier.html" class="external" target="_blank"><code>sklearn.neighbors.KNeighborsClassifier</code></a>. <a href="https://scikit-learn.org/stable/modules/neighbors.html" class="external" target="_blank">https://scikit-learn.org/stable/modules/neighbors.html</a></li>
+<li>[4] Yu. A. Malkov and D. A. Yashunin, <em>Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs</em>, IEEE Transactions on Pattern Analysis and Machine Intelligence, 42(4):824–836, 2020. <a href="https://arxiv.org/abs/1603.09320" class="external" target="_blank">https://arxiv.org/abs/1603.09320</a></li>
+<li>[5] T. Cover and P. Hart, <em>Nearest neighbor pattern classification</em>, IEEE Transactions on Information Theory, 13(1):21–27, 1967.</li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {

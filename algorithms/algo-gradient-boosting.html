@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Gradient boosting builds many small decision trees one after another, each correcting the errors of the last, into one strong model.">
+<meta name="description" content="Gradient boosting builds many small decision trees one after another, each fitted to the residuals of the ensemble so far: pseudo-residuals, shrinkage, worked example, regularisation and modern implementations.">
 
 <title>Algorithms: Gradient boosting – Wiki-ML</title>
 <style>
@@ -45,6 +45,8 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-e00fffba571fbbcd180067ea2470607e.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
 <link href="../site_libs/bootstrap/bootstrap-dark.min.css" rel="prefetch" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<script src="../site_libs/quarto-contrib/live-runtime/live-runtime.js" type="module"></script>
+<link href="../site_libs/quarto-contrib/live-runtime/live-runtime.css" rel="stylesheet">
 <script src="../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
 <link href="../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
 <link href="../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
@@ -75,7 +77,38 @@ ul.task-list li input[type="checkbox"] {
     "search-label": "Search"
   }
 }</script>
+<script type="module" src="../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../styles.css">
 </head>
@@ -652,6 +685,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="../ann/ann-gradient.html">
  <span class="dropdown-text">ANN: Gradient</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../ann/neural-net-playground.html">
+ <span class="dropdown-text">ANN: Neural Net Playground</span></a>
   </li>  
         <li><hr class="dropdown-divider"></li>
         <li class="dropdown-header">ANN Types</li>
@@ -1729,6 +1766,32 @@ ul.task-list li input[type="checkbox"] {
    
   <ul>
   <li><a href="#overview" id="toc-overview" class="nav-link active" data-scroll-target="#overview">Overview</a></li>
+  <li><a href="#from-a-single-tree-to-an-ensemble" id="toc-from-a-single-tree-to-an-ensemble" class="nav-link" data-scroll-target="#from-a-single-tree-to-an-ensemble">From a single tree to an ensemble</a></li>
+  <li><a href="#core-idea" id="toc-core-idea" class="nav-link" data-scroll-target="#core-idea">The core idea: gradient descent in function space</a>
+  <ul>
+  <li><a href="#the-additive-model" id="toc-the-additive-model" class="nav-link" data-scroll-target="#the-additive-model">The additive model</a></li>
+  <li><a href="#why-residuals-are-gradients" id="toc-why-residuals-are-gradients" class="nav-link" data-scroll-target="#why-residuals-are-gradients">Why residuals are gradients</a></li>
+  <li><a href="#the-algorithm" id="toc-the-algorithm" class="nav-link" data-scroll-target="#the-algorithm">The algorithm</a></li>
+  </ul></li>
+  <li><a href="#loss-functions" id="toc-loss-functions" class="nav-link" data-scroll-target="#loss-functions">Loss functions</a></li>
+  <li><a href="#worked-example-by-hand" id="toc-worked-example-by-hand" class="nav-link" data-scroll-target="#worked-example-by-hand">Worked example by hand: 8 students</a>
+  <ul>
+  <li><a href="#small-examples" id="toc-small-examples" class="nav-link" data-scroll-target="#small-examples">Four small examples to try</a></li>
+  </ul></li>
+  <li><a href="#from-scratch" id="toc-from-scratch" class="nav-link" data-scroll-target="#from-scratch">Gradient boosting from scratch</a></li>
+  <li><a href="#interactive-playground" id="toc-interactive-playground" class="nav-link" data-scroll-target="#interactive-playground">Interactive playground</a></li>
+  <li><a href="#regularisation-and-hyperparameters" id="toc-regularisation-and-hyperparameters" class="nav-link" data-scroll-target="#regularisation-and-hyperparameters">Regularisation and hyperparameters</a>
+  <ul>
+  <li><a href="#learning-rate-and-number-of-trees" id="toc-learning-rate-and-number-of-trees" class="nav-link" data-scroll-target="#learning-rate-and-number-of-trees">Learning rate and number of trees</a></li>
+  <li><a href="#early-stopping" id="toc-early-stopping" class="nav-link" data-scroll-target="#early-stopping">Early stopping</a></li>
+  <li><a href="#stochastic-gradient-boosting" id="toc-stochastic-gradient-boosting" class="nav-link" data-scroll-target="#stochastic-gradient-boosting">Stochastic gradient boosting</a></li>
+  </ul></li>
+  <li><a href="#modern-implementations" id="toc-modern-implementations" class="nav-link" data-scroll-target="#modern-implementations">Classification and modern implementations</a></li>
+  <li><a href="#assumptions-strengths-and-limits" id="toc-assumptions-strengths-and-limits" class="nav-link" data-scroll-target="#assumptions-strengths-and-limits">Assumptions, strengths and limits</a></li>
+  <li><a href="#faq" id="toc-faq" class="nav-link" data-scroll-target="#faq">FAQ</a></li>
+  <li><a href="#practice-and-where-to-go-next" id="toc-practice-and-where-to-go-next" class="nav-link" data-scroll-target="#practice-and-where-to-go-next">Practice and where to go next</a></li>
+  <li><a href="#summary" id="toc-summary" class="nav-link" data-scroll-target="#summary">Summary</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
   </ul>
 </nav>
     </div>
@@ -1738,12 +1801,11 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../algorithms/algo-linear-regression.html">Algorithm Types</a></li><li class="breadcrumb-item"><a href="../algorithms/algo-gradient-boosting.html">Algorithms: Gradient boosting</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Algorithms: Gradient boosting</h1>
-<p class="subtitle lead">Draft</p>
 </div>
 
 <div>
   <div class="description">
-    Gradient boosting builds many small decision trees one after another, each correcting the errors of the last, into one strong model.
+    Gradient boosting builds many small decision trees one after another, each fitted to the residuals of the ensemble so far: pseudo-residuals, shrinkage, worked example, regularisation and modern implementations.
   </div>
 </div>
 
@@ -1760,24 +1822,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-Draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto’s <code>draft: true</code> would hide the page from the preview, so we mark the draft in this callout instead.)</p>
-</div>
-</div>
 <section id="overview" class="level1 page-columns page-full">
 <h1>Overview</h1>
-<p><code>Gradient boosting</code> algorithms produce a prediction model that bundles weak prediction models—typically decision trees—through an ensembling process that improves the overall performance of the model.</p>
-
-
+<p><code>Gradient boosting</code> builds a prediction model by adding many small models, almost always shallow decision trees, <strong>one after another</strong>. Each new tree is trained on what the ensemble so far still gets wrong, its <strong>residuals</strong>, and is added with a small weight, the <strong>learning rate</strong>. The sum of all these small corrections becomes one strong model[1][2]. It is one of the most accurate methods for tabular data, and libraries such as XGBoost, LightGBM and CatBoost are built on the same idea.</p>
 
 <div class="no-row-height column-margin column-container"><div class="">
 <div class="quarto-figure quarto-figure-center">
@@ -1785,9 +1832,1727 @@ Draft
 <p><a href="../images/algorithms/what-are-machine-learning-algorithms_gradient.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1"><img src="../images/algorithms/what-are-machine-learning-algorithms_gradient.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Gradient boosting diagram: a row of small decision trees built one after another, each correcting the errors of the previous one."></a></p>
 </figure>
 </div>
-</div></div></section>
+</div></div><p>Think of a student revising for an exam with a tutor. The first guess is rough: “everyone scores about the class average”. The tutor marks the paper and writes down, for each question, how far the answer was from the truth. The student then studies <strong>only those mistakes</strong>. The next attempt fixes part of them, the tutor marks again, and the student studies the new, smaller mistakes. After many rounds of “mark, find the errors, correct a little”, the answers are close. Gradient boosting does the same with trees: each tree is a small correction learned from the errors of the trees before it.</p>
+<p>Three words will come back all the time:</p>
+<ul>
+<li><strong>Weak learner</strong> (<span class="math inline">\(h_m\)</span>): a small model, usually a tree with few splits, that is only a little better than guessing.</li>
+<li><strong>Residual</strong> (<span class="math inline">\(r_i\)</span>): the difference between the true value and the current prediction, <span class="math inline">\(y_i - F_{m-1}(x_i)\)</span>.</li>
+<li><strong>Learning rate</strong> (<span class="math inline">\(\eta\)</span>): the fraction of each new tree that is added to the ensemble, also called <strong>shrinkage</strong>.</li>
+</ul>
+<p>Gradient boosting is a close relative of gradient descent. In <a href="../algorithms/algo-linear-regression.html">linear regression</a> and <a href="../algorithms/algo-logistic-regression.html">logistic regression</a>, gradient descent updates <strong>numbers</strong> (the weights). Here, each step adds a <strong>function</strong>, a small tree, that points in the direction that lowers the loss. That is why it is called gradient boosting in <strong>function space</strong>[1].</p>
+</section>
+<section id="from-a-single-tree-to-an-ensemble" class="level1">
+<h1>From a single tree to an ensemble</h1>
+<p>A single <a href="../algorithms/algo-decision-tree.html">decision tree</a> is easy to read, but it has two weaknesses. A shallow tree is too simple and <strong>underfits</strong> (high bias). A deep tree follows the training data closely, including its noise, and changes a lot if the data changes a little (high <strong>variance</strong>). Ensembles combine many trees to get the best of both, in two different ways.</p>
+<ul>
+<li><strong>Bagging</strong>, used by the <a href="../algorithms/algo-random-forest.html">random forest</a>, trains many <strong>deep</strong> trees <strong>in parallel</strong>, each on a bootstrap sample of the rows (and, in a forest, on a random subset of the features). Each tree overfits in its own way, and averaging them cancels much of that noise. Bagging mainly <strong>reduces variance</strong>.</li>
+<li><strong>Boosting</strong> trains <strong>shallow</strong> trees <strong>in sequence</strong>. Each tree is fitted to the errors left by the trees before it, so the ensemble becomes more accurate step by step. Boosting mainly <strong>reduces bias</strong>, turning weak learners into a strong one.</li>
+</ul>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-bagging-vs-boosting-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-bagging-vs-boosting-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Two panels. Left, bagging: a training data box sends arrows to four bootstrap sample boxes, each leading to a deep tree, and the four trees feed an average-the-trees box; the caption says averaging cancels different mistakes and lowers variance. Right, boosting: a box F0 equal to the mean leads to a residuals box y minus F0, then arrows labelled F1 and F2 lead to residuals y minus F1 and y minus F2, each residuals box leads down to a small tree h1, h2, h3, and the trees feed a sum box F M equals F0 plus eta h1 plus eta h2 and so on; the caption says each tree corrects what the sum still gets wrong and lowers bias."></a></p>
+</figure>
+</div>
+<figcaption>Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-bagging-vs-boosting-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-bagging-vs-boosting-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same two panels on a dark background. Left, bagging: training data, four bootstrap samples, four deep trees in parallel and an average-the-trees box. Right, boosting: F0 equal to the mean, then residuals boxes in sequence, each leading to a small tree, and a sum of the shrunken trees."></a></p>
+</figure>
+</div>
+<figcaption>Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<p>Because the trees in boosting depend on each other, they cannot be trained at the same time, and adding too many of them can eventually fit the noise. That is why boosting needs careful <a href="#regularisation-and-hyperparameters">regularisation</a>: a small learning rate, shallow trees and early stopping.</p>
+</section>
+<section id="core-idea" class="level1">
+<h1>The core idea: gradient descent in function space</h1>
+<section id="the-additive-model" class="level2">
+<h2 class="anchored" data-anchor-id="the-additive-model">The additive model</h2>
+<p>Write the ensemble after <span class="math inline">\(m\)</span> rounds as a sum:</p>
+<p><span class="math display">\[
+F_m(x) = F_0 + \eta\, h_1(x) + \eta\, h_2(x) + \cdots + \eta\, h_m(x) = F_{m-1}(x) + \eta\, h_m(x)
+\]</span></p>
+<p><span class="math inline">\(F_0\)</span> is a constant, the best single prediction before any tree. For squared error it is the mean of the targets, <span class="math inline">\(F_0 = \bar{y}\)</span>. Each <span class="math inline">\(h_m\)</span> is a small tree.</p>
+</section>
+<section id="why-residuals-are-gradients" class="level2">
+<h2 class="anchored" data-anchor-id="why-residuals-are-gradients">Why residuals are gradients</h2>
+<p>Suppose the loss is the squared error, <span class="math inline">\(L = \tfrac{1}{2}\sum_i (y_i - F(x_i))^2\)</span>. Treat the current prediction at each training point, <span class="math inline">\(F(x_i)\)</span>, as if it were a parameter, and differentiate:</p>
+<p><span class="math display">\[
+-\frac{\partial L}{\partial F(x_i)} = y_i - F(x_i) = r_i
+\]</span></p>
+<p>The negative gradient is exactly the <strong>residual</strong>. So “fit the next tree to the residuals” means “move the predictions in the direction that lowers the loss”, which is gradient descent, except that the step is a whole function instead of a number[1][3].</p>
+<p>For other losses the same reasoning gives <strong>pseudo-residuals</strong>: the negative gradient of the loss with respect to the current prediction. The algorithm stays the same; only the targets of each tree change.</p>
+</section>
+<section id="the-algorithm" class="level2">
+<h2 class="anchored" data-anchor-id="the-algorithm">The algorithm</h2>
+<ol type="1">
+<li>Start with <span class="math inline">\(F_0(x) = \arg\min_{c} \sum_i L(y_i, c)\)</span>. For squared error, <span class="math inline">\(F_0 = \bar{y}\)</span>.</li>
+<li>For <span class="math inline">\(m = 1, \dots, M\)</span>:
+<ol type="1">
+<li>Compute the pseudo-residuals <span class="math inline">\(r_{im} = -\left[\dfrac{\partial L(y_i, F(x_i))}{\partial F(x_i)}\right]_{F = F_{m-1}}\)</span>.</li>
+<li>Fit a small tree <span class="math inline">\(h_m\)</span> to the pairs <span class="math inline">\((x_i, r_{im})\)</span>.</li>
+<li>Update <span class="math inline">\(F_m(x) = F_{m-1}(x) + \eta\, h_m(x)\)</span>.</li>
+</ol></li>
+<li>Return <span class="math inline">\(F_M\)</span>.</li>
+</ol>
+<p>For squared error, the value in each leaf of <span class="math inline">\(h_m\)</span> is simply the <strong>mean of the residuals</strong> in that leaf. For other losses the leaf values are chosen to minimise the loss in the leaf, which can need a small extra calculation[3].</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-residual-stages-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Gradient boosting round by round on eight students. Top: the data and the ensemble F_m, from the constant F_0 to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-residual-stages-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Four columns for F0, F1, F2 and F5. In the top row, eight blue points of exam score against hours studied, a green step line for the ensemble and orange residual stems; the green line is flat at 68 for F0, has one step for F1, two more steps for F2 and many steps close to the points for F5; MSE labels read 182, 74, 38 and 4.918. In the bottom row, orange residual points around zero and a purple step line for the next stump; the residuals shrink from column to column and are small in the last column."></a></p>
+</figure>
+</div>
+<figcaption>Gradient boosting round by round on eight students. Top: the data and the ensemble <span class="math inline">\(F_m\)</span>, from the constant <span class="math inline">\(F_0\)</span> to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-residual-stages-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Gradient boosting round by round on eight students. Top: the data and the ensemble F_m, from the constant F_0 to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-residual-stages-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same four columns on a dark background: the ensemble grows from a flat line at the mean into a staircase that follows the eight points, while the residuals below shrink round by round."></a></p>
+</figure>
+</div>
+<figcaption>Gradient boosting round by round on eight students. Top: the data and the ensemble <span class="math inline">\(F_m\)</span>, from the constant <span class="math inline">\(F_0\)</span> to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+</section>
+<section id="loss-functions" class="level1">
+<h1>Loss functions</h1>
+<p>The loss decides what “error” means, and therefore what each tree is fitted to.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Task</th>
+<th>Loss</th>
+<th><span class="math inline">\(F_0\)</span></th>
+<th>Pseudo-residual <span class="math inline">\(r_{im}\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Regression</td>
+<td>squared error <span class="math inline">\(\tfrac{1}{2}(y - F)^2\)</span></td>
+<td>mean of <span class="math inline">\(y\)</span></td>
+<td><span class="math inline">\(y_i - F_{m-1}(x_i)\)</span>, the ordinary residual</td>
+</tr>
+<tr class="even">
+<td>Regression, robust to outliers</td>
+<td>absolute error <span class="math inline">\(\lvert y - F \rvert\)</span></td>
+<td>median of <span class="math inline">\(y\)</span></td>
+<td><span class="math inline">\(\operatorname{sign}(y_i - F_{m-1}(x_i))\)</span></td>
+</tr>
+<tr class="odd">
+<td>Regression, robust to outliers</td>
+<td>Huber loss</td>
+<td>median-like constant</td>
+<td>residual, clipped to a fixed size</td>
+</tr>
+<tr class="even">
+<td>Binary classification</td>
+<td>log-loss (binary cross-entropy)</td>
+<td>log-odds of the positive class</td>
+<td><span class="math inline">\(y_i - p_i\)</span>, with <span class="math inline">\(p_i = \sigma(F_{m-1}(x_i))\)</span></td>
+</tr>
+<tr class="odd">
+<td>Multiclass classification</td>
+<td>softmax cross-entropy</td>
+<td>log prior of each class</td>
+<td><span class="math inline">\(y_{ik} - p_{ik}\)</span>, one tree per class</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Regression with squared error.</strong> The pseudo-residual is the ordinary residual, so each tree learns “how far off, and in which direction”. Squared error is simple, but a few outliers with large residuals pull the trees strongly.</p>
+<p><strong>Binary classification with log-loss.</strong> The ensemble <span class="math inline">\(F(x)\)</span> is a score on the log-odds scale, as in <a href="../algorithms/algo-logistic-regression.html">logistic regression</a>. The probability is <span class="math inline">\(p = \sigma(F(x))\)</span>, and the pseudo-residual is <span class="math inline">\(y_i - p_i\)</span>: positive when the true class is 1 and the model gave it a low probability, negative when the true class is 0 and the model gave it a high probability. A confident correct prediction has a pseudo-residual near 0, so later trees spend their effort on the examples that are still uncertain or wrong. At prediction time the score is turned back into a probability with the sigmoid.</p>
+</section>
+<section id="worked-example-by-hand" class="level1 page-columns page-full">
+<h1>Worked example by hand: 8 students</h1>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-by-hand-light.png" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps."><img src="../images/algorithms/gradient-boosting-by-hand-light.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Gradient boosting by hand diagram on a light background. Top: eight blue points of exam score against hours studied, a green step line for the ensemble F2 and a dashed line for F1, with a marked prediction F2(6) = 72. Bottom: the residuals after F1 with the purple stump h2 splitting at 6.5 hours. On the right, step cards show F0 = 68 and the table of residuals."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps.</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-by-hand-dark.png" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps."><img src="../images/algorithms/gradient-boosting-by-hand-dark.png" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Screenshot of the Gradient boosting by hand diagram on a dark background. Top: eight points of exam score against hours studied with the green ensemble F2 and a marked prediction F2(6) = 72. Bottom: the residuals after F1 with the stump h2. On the right, step cards with F0 = 68 and the residuals."></a></p>
+</figure>
+</div>
+<figcaption>The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps.</figcaption>
+</figure>
+</div>
+</div>
+<p>The five steps on one screen. Click any card to spotlight it on the chart.</p>
+</div></div><p>We use squared error and stumps (trees with one split, <code>max_depth = 1</code>), with learning rate <span class="math inline">\(\eta = 0.5\)</span>. Every number below can be checked with a calculator.</p>
+<p><strong>Step 1: start from the mean</strong></p>
+<p>Hours studied: 1, 2, 3, 4, 5, 6, 7, 8. Exam scores: 47, 55, 59, 63, 73, 75, 83, 89.</p>
+<p><span class="math display">\[
+F_0 = \bar{y} = \frac{47 + 55 + 59 + 63 + 73 + 75 + 83 + 89}{8} = \frac{544}{8} = \mathbf{68}
+\]</span></p>
+<p>The MSE of this constant model is <span class="math inline">\(\mathbf{182}\)</span>.</p>
+<p><strong>Step 2: compute the residuals</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Hours</th>
+<th style="text-align: center;">1</th>
+<th style="text-align: center;">2</th>
+<th style="text-align: center;">3</th>
+<th style="text-align: center;">4</th>
+<th style="text-align: center;">5</th>
+<th style="text-align: center;">6</th>
+<th style="text-align: center;">7</th>
+<th style="text-align: center;">8</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">Score <span class="math inline">\(y\)</span></td>
+<td style="text-align: center;">47</td>
+<td style="text-align: center;">55</td>
+<td style="text-align: center;">59</td>
+<td style="text-align: center;">63</td>
+<td style="text-align: center;">73</td>
+<td style="text-align: center;">75</td>
+<td style="text-align: center;">83</td>
+<td style="text-align: center;">89</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;"><span class="math inline">\(r = y - F_0\)</span></td>
+<td style="text-align: center;">−21</td>
+<td style="text-align: center;">−13</td>
+<td style="text-align: center;">−9</td>
+<td style="text-align: center;">−5</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">15</td>
+<td style="text-align: center;">21</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Step 3: fit stump 1 and update</strong></p>
+<p>A stump tries every split between neighbouring hours and keeps the one with the smallest squared error on the residuals. Here the best split is at <strong>4.5 hours</strong>:</p>
+<ul>
+<li>left leaf (1–4 hours): mean residual <span class="math inline">\((-21 - 13 - 9 - 5)/4 = \mathbf{-12}\)</span></li>
+<li>right leaf (5–8 hours): mean residual <span class="math inline">\((5 + 7 + 15 + 21)/4 = \mathbf{12}\)</span></li>
+</ul>
+<p>Update with <span class="math inline">\(\eta = 0.5\)</span>: <span class="math inline">\(F_1 = F_0 + 0.5\, h_1(x)\)</span>, so <span class="math inline">\(F_1 = 68 - 6 = \mathbf{62}\)</span> on the left and <span class="math inline">\(68 + 6 = \mathbf{74}\)</span> on the right. The MSE drops from 182 to <span class="math inline">\(\mathbf{74}\)</span>.</p>
+<p><strong>Step 4: new residuals, stump 2, update</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Hours</th>
+<th style="text-align: center;">1</th>
+<th style="text-align: center;">2</th>
+<th style="text-align: center;">3</th>
+<th style="text-align: center;">4</th>
+<th style="text-align: center;">5</th>
+<th style="text-align: center;">6</th>
+<th style="text-align: center;">7</th>
+<th style="text-align: center;">8</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;"><span class="math inline">\(F_1\)</span></td>
+<td style="text-align: center;">62</td>
+<td style="text-align: center;">62</td>
+<td style="text-align: center;">62</td>
+<td style="text-align: center;">62</td>
+<td style="text-align: center;">74</td>
+<td style="text-align: center;">74</td>
+<td style="text-align: center;">74</td>
+<td style="text-align: center;">74</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;"><span class="math inline">\(r = y - F_1\)</span></td>
+<td style="text-align: center;">−15</td>
+<td style="text-align: center;">−7</td>
+<td style="text-align: center;">−3</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">−1</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">9</td>
+<td style="text-align: center;">15</td>
+</tr>
+</tbody>
+</table>
+<p>The best split for these residuals is at <strong>6.5 hours</strong>: the left leaf (1–6 hours) has mean <span class="math inline">\((-15 - 7 - 3 + 1 - 1 + 1)/6 = \mathbf{-4}\)</span>, and the right leaf (7–8 hours) has mean <span class="math inline">\((9 + 15)/2 = \mathbf{12}\)</span>.</p>
+<p><span class="math inline">\(F_2 = F_1 + 0.5\, h_2(x)\)</span>:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">Hours</th>
+<th style="text-align: center;">1</th>
+<th style="text-align: center;">2</th>
+<th style="text-align: center;">3</th>
+<th style="text-align: center;">4</th>
+<th style="text-align: center;">5</th>
+<th style="text-align: center;">6</th>
+<th style="text-align: center;">7</th>
+<th style="text-align: center;">8</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;"><span class="math inline">\(F_2\)</span></td>
+<td style="text-align: center;">60</td>
+<td style="text-align: center;">60</td>
+<td style="text-align: center;">60</td>
+<td style="text-align: center;">60</td>
+<td style="text-align: center;">72</td>
+<td style="text-align: center;">72</td>
+<td style="text-align: center;">80</td>
+<td style="text-align: center;">80</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;"><span class="math inline">\(y - F_2\)</span></td>
+<td style="text-align: center;">−13</td>
+<td style="text-align: center;">−5</td>
+<td style="text-align: center;">−1</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">9</td>
+</tr>
+</tbody>
+</table>
+<p>The MSE drops again, from 74 to <span class="math inline">\(\mathbf{38}\)</span>. A third stump brings it to 17.75.</p>
+<p><strong>Step 5: predict with the ensemble</strong></p>
+<p>For 6 hours, stump 1 puts the student on the right (12) and stump 2 puts the student on the left (−4):</p>
+<p><span class="math display">\[
+F_2(6) = 68 + 0.5 \times 12 + 0.5 \times (-4) = \mathbf{72}
+\]</span></p>
+<p>Now do the same steps in Python. Edit <code>hours</code> and <code>scores</code>, or change <code>eta</code>, and click <strong>Run</strong>.</p>
+<div id="ex-ml01-11" class="code-unit" data-id="Ex#ML01-11">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Gradient boosting by hand: F0, residuals, stumps and the updates F1 and F2
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">residuals</span> <span class="code-unit-tag">stumps</span> <span class="code-unit-tag">numpy</span>
+</div>
+</div>
+<p><a href="#ex-ml01-11" class="code-unit-id">Ex#ML01-11</a></p>
+<div>
+<div id="pyodide-1" class="exercise-cell">
+
+</div>
+<script type="pyodide-1-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5cbiMgVGhlIDggc3R1ZGVudHM6IGhvdXJzIHN0dWRpZWQgYW5kIGV4YW0gc2NvcmVcbmhvdXJzID0gbnAuYXJyYXkoWzEsIDIsIDMsIDQsIDUsIDYsIDcsIDhdLCBkdHlwZT1mbG9hdClcbnNjb3JlcyA9IG5wLmFycmF5KFs0NywgNTUsIDU5LCA2MywgNzMsIDc1LCA4MywgODldLCBkdHlwZT1mbG9hdClcbmV0YSA9IDAuNVxuXG5kZWYgYmVzdF9zdHVtcCh4LCByKTpcbiAgICAjIFRyeSBldmVyeSBzcGxpdCBiZXR3ZWVuIG5laWdoYm91cmluZyB4IHZhbHVlczsga2VlcCB0aGUgb25lXG4gICAgIyB3aXRoIHRoZSBzbWFsbGVzdCBzcXVhcmVkIGVycm9yIG9uIHRoZSByZXNpZHVhbHMgci5cbiAgICBiZXN0ID0gTm9uZVxuICAgIGZvciBrIGluIHJhbmdlKDEsIGxlbih4KSk6XG4gICAgICAgIGxlZnQsIHJpZ2h0ID0gcls6a10sIHJbazpdXG4gICAgICAgIG1sLCBtciA9IGxlZnQubWVhbigpLCByaWdodC5tZWFuKClcbiAgICAgICAgc3NlID0gKChsZWZ0IC0gbWwpICoqIDIpLnN1bSgpICsgKChyaWdodCAtIG1yKSAqKiAyKS5zdW0oKVxuICAgICAgICBpZiBiZXN0IGlzIE5vbmUgb3Igc3NlIDwgYmVzdFswXTpcbiAgICAgICAgICAgIGJlc3QgPSAoc3NlLCAoeFtrIC0gMV0gKyB4W2tdKSAvIDIsIG1sLCBtcilcbiAgICByZXR1cm4gYmVzdFsxXSwgYmVzdFsyXSwgYmVzdFszXVxuXG5kZWYgc3R1bXBfcHJlZGljdCh4LCBzcGxpdCwgbGVmdCwgcmlnaHQpOlxuICAgIHJldHVybiBucC53aGVyZSh4IDw9IHNwbGl0LCBsZWZ0LCByaWdodClcblxuZGVmIG1zZSh5LCBGKTpcbiAgICByZXR1cm4gbnAubWVhbigoeSAtIEYpICoqIDIpXG5cbiMgU3RlcCAxOiBzdGFydCBmcm9tIHRoZSBtZWFuXG5GID0gbnAuZnVsbChsZW4oc2NvcmVzKSwgc2NvcmVzLm1lYW4oKSlcbnByaW50KFwiU3RlcCAxOiBGMCA9XCIsIEZbMF0sIFwiICBNU0UgPVwiLCByb3VuZChtc2Uoc2NvcmVzLCBGKSwgMikpXG5cbmZvciBtIGluICgxLCAyKTpcbiAgICAjIHJlc2lkdWFscyBvZiB0aGUgY3VycmVudCBlbnNlbWJsZVxuICAgIHIgPSBzY29yZXMgLSBGXG4gICAgcHJpbnQoKVxuICAgIHByaW50KFwiUmVzaWR1YWxzIHkgLSBGXCIgKyBzdHIobSAtIDEpICsgXCI6XCIsIG5wLnJvdW5kKHIsIDIpKVxuXG4gICAgIyBmaXQgYSBzdHVtcCB0byB0aGUgcmVzaWR1YWxzXG4gICAgc3BsaXQsIGxlZnQsIHJpZ2h0ID0gYmVzdF9zdHVtcChob3VycywgcilcbiAgICBoID0gc3R1bXBfcHJlZGljdChob3Vycywgc3BsaXQsIGxlZnQsIHJpZ2h0KVxuICAgIHByaW50KFwiU3R1bXBcIiwgbSwgXCI6IHNwbGl0IGF0XCIsIHNwbGl0LCBcImhvdXJzLCBsZWZ0IGxlYWZcIiwgcm91bmQobGVmdCwgMiksXG4gICAgICAgICAgXCIsIHJpZ2h0IGxlYWZcIiwgcm91bmQocmlnaHQsIDIpKVxuXG4gICAgIyB1cGRhdGU6IGFkZCBhIHNocnVua2VuIGNvcHkgb2YgdGhlIHN0dW1wXG4gICAgRiA9IEYgKyBldGEgKiBoXG4gICAgcHJpbnQoXCJGXCIgKyBzdHIobSksIFwiPVwiLCBucC5yb3VuZChGLCAyKSwgXCIgIE1TRSA9XCIsIHJvdW5kKG1zZShzY29yZXMsIEYpLCAyKSlcblxuIyBTdGVwIDU6IHByZWRpY3QgZm9yIDYgaG91cnMgd2l0aCB0aGUgdHdvIHN0dW1wc1xucHJpbnQoKVxucHJpbnQoXCJTdGVwIDU6IHByZWRpY3Rpb24gZm9yIDYgaG91cnNcIilcbm5ld19ob3VycyA9IG5wLmFycmF5KFs2LjBdKVxuRjAgPSBzY29yZXMubWVhbigpXG5zMSA9IGJlc3Rfc3R1bXAoaG91cnMsIHNjb3JlcyAtIEYwKVxuRjEgPSBGMCArIGV0YSAqIHN0dW1wX3ByZWRpY3QoaG91cnMsICpzMSlcbnMyID0gYmVzdF9zdHVtcChob3Vycywgc2NvcmVzIC0gRjEpXG5wcmVkID0gRjAgKyBldGEgKiBzdHVtcF9wcmVkaWN0KG5ld19ob3VycywgKnMxKVswXSArIGV0YSAqIHN0dW1wX3ByZWRpY3QobmV3X2hvdXJzLCAqczIpWzBdXG5wcmludChcIiAgRjIoNikgPVwiLCByb3VuZChwcmVkLCAyKSkifQ==
+</script>
+</div>
+</div>
+<section id="small-examples" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="small-examples">Four small examples to try</h2>
+<p>The diagram below has the worked example and four more. Pick one with the pills, and the steps redo themselves.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 19%">
+<col style="width: 19%">
+<col style="width: 23%">
+<col style="width: 19%">
+<col style="width: 19%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Example</th>
+<th style="text-align: left;">Data (<span class="math inline">\(x\)</span> → <span class="math inline">\(y\)</span>)</th>
+<th style="text-align: center;"><span class="math inline">\(F_0\)</span></th>
+<th style="text-align: left;">Stump 1</th>
+<th style="text-align: left;">Stump 2</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1. Houses</td>
+<td style="text-align: left;">40, 50, …, 90 m² → 120, 140, 150, 170, 210, 230 (thousand €)</td>
+<td style="text-align: center;">170</td>
+<td style="text-align: left;">split 75, leaves −25 / 50</td>
+<td style="text-align: left;">split 65, leaves −20.83 / 20.83</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2. Commute</td>
+<td style="text-align: left;">5, 10, …, 30 km → 10, 14, 16, 26, 30, 36 min</td>
+<td style="text-align: center;">22</td>
+<td style="text-align: left;">split 17.5, leaves −8.67 / 8.67</td>
+<td style="text-align: left;">split 22.5, leaves −3.33 / 6.67</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3. Reading</td>
+<td style="text-align: left;">1–8 books → 50, 54, 56, 60, 72, 76, 84, 88</td>
+<td style="text-align: center;">67.5</td>
+<td style="text-align: left;">split 4.5, leaves −12.5 / 12.5</td>
+<td style="text-align: left;">split 6.5, leaves −4.08 / 12.25</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4. Plants</td>
+<td style="text-align: left;">1–6 weeks of sunlight → 3, 5, 6, 12, 14, 20 cm</td>
+<td style="text-align: center;">10</td>
+<td style="text-align: left;">split 3.5, leaves −5.33 / 5.33</td>
+<td style="text-align: left;">split 5.5, leaves −1.47 / 7.33</td>
+</tr>
+</tbody>
+</table>
+<p>All examples use <span class="math inline">\(\eta = 0.5\)</span>.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Your turn
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>In example 4, what does the ensemble predict for 4 weeks of sunlight after two stumps? Choose <strong>Plants</strong> in the diagram, type your answer and press <strong>Check</strong>, then <strong>Reveal steps</strong> to compare.</p>
+</div>
+</div>
+<p><a href="gradient-boosting-by-hand.html" class="external" target="_blank" rel="noopener">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="gradient-boosting-by-hand.html" title="Gradient boosting by hand: five steps on 8 students and four small examples, with a live chart of the ensemble and the residuals" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+</section>
+<section id="from-scratch" class="level1">
+<h1>Gradient boosting from scratch</h1>
+<p>The loop is short: residuals, a tree fitted to them, a shrunken update. The cell below writes it in NumPy, using scikit-learn only for the small regression trees, and compares the result with <code>GradientBoostingRegressor</code>. Before the code, notice the three choices that control it: how many rounds (<code>M</code>), how much of each tree is added (<code>eta</code>), and how deep each tree is (<code>max_depth</code>).</p>
+<div id="ex-ml01-12" class="code-unit" data-id="Ex#ML01-12">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+Gradient boosting regressor from scratch in NumPy, compared with scikit-learn
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">from-scratch</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span>
+</div>
+</div>
+<p><a href="#ex-ml01-12" class="code-unit-id">Ex#ML01-12</a></p>
+<div>
+<div id="pyodide-2" class="exercise-cell">
+
+</div>
+<script type="pyodide-2-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4udHJlZSBpbXBvcnQgRGVjaXNpb25UcmVlUmVncmVzc29yXG5mcm9tIHNrbGVhcm4uZW5zZW1ibGUgaW1wb3J0IEdyYWRpZW50Qm9vc3RpbmdSZWdyZXNzb3JcbmZyb20gc2tsZWFybi5tZXRyaWNzIGltcG9ydCBtZWFuX3NxdWFyZWRfZXJyb3JcbmZyb20gc2tsZWFybi5tb2RlbF9zZWxlY3Rpb24gaW1wb3J0IHRyYWluX3Rlc3Rfc3BsaXRcblxuIyBBIG5vaXN5IGN1cnZlOiB5ID0gc2luKHgpICsgbm9pc2VcbnJuZyA9IG5wLnJhbmRvbS5kZWZhdWx0X3JuZygwKVxuWCA9IG5wLnNvcnQocm5nLnVuaWZvcm0oMCwgMiAqIG5wLnBpLCAzMDApKS5yZXNoYXBlKC0xLCAxKVxueSA9IG5wLnNpbihYWzosIDBdKSArIHJuZy5ub3JtYWwoMCwgMC4yNSwgMzAwKVxuWF90cmFpbiwgWF90ZXN0LCB5X3RyYWluLCB5X3Rlc3QgPSB0cmFpbl90ZXN0X3NwbGl0KFgsIHksIHRlc3Rfc2l6ZT0wLjMsIHJhbmRvbV9zdGF0ZT0wKVxuXG5NLCBldGEsIG1heF9kZXB0aCA9IDEwMCwgMC4xLCAyXG5cbiMgU3RlcCAxOiBzdGFydCBmcm9tIHRoZSBtZWFuXG5GMCA9IHlfdHJhaW4ubWVhbigpXG5GX3RyYWluID0gbnAuZnVsbChsZW4oeV90cmFpbiksIEYwKVxuRl90ZXN0ID0gbnAuZnVsbChsZW4oeV90ZXN0KSwgRjApXG5cbmZvciBtIGluIHJhbmdlKDEsIE0gKyAxKTpcbiAgICAjIFN0ZXAgMjogcmVzaWR1YWxzIG9mIHRoZSBjdXJyZW50IGVuc2VtYmxlIChzcXVhcmVkLWVycm9yIGxvc3MpXG4gICAgcmVzaWR1YWxzID0geV90cmFpbiAtIEZfdHJhaW5cbiAgICAjIFN0ZXAgMzogZml0IGEgc21hbGwgdHJlZSB0byB0aGUgcmVzaWR1YWxzXG4gICAgdHJlZSA9IERlY2lzaW9uVHJlZVJlZ3Jlc3NvcihtYXhfZGVwdGg9bWF4X2RlcHRoLCByYW5kb21fc3RhdGU9MClcbiAgICB0cmVlLmZpdChYX3RyYWluLCByZXNpZHVhbHMpXG4gICAgIyBTdGVwIDQ6IGFkZCBhIHNocnVua2VuIGNvcHkgb2YgdGhlIHRyZWVcbiAgICBGX3RyYWluID0gRl90cmFpbiArIGV0YSAqIHRyZWUucHJlZGljdChYX3RyYWluKVxuICAgIEZfdGVzdCA9IEZfdGVzdCArIGV0YSAqIHRyZWUucHJlZGljdChYX3Rlc3QpXG4gICAgaWYgbSBpbiAoMSwgNSwgMTAsIDUwLCAxMDApOlxuICAgICAgICBwcmludChmXCJyb3VuZCB7bTozZH0gICB0cmFpbiBNU0UgPSB7bWVhbl9zcXVhcmVkX2Vycm9yKHlfdHJhaW4sIEZfdHJhaW4pOi40Zn1cIlxuICAgICAgICAgICAgICBmXCIgICB0ZXN0IE1TRSA9IHttZWFuX3NxdWFyZWRfZXJyb3IoeV90ZXN0LCBGX3Rlc3QpOi40Zn1cIilcblxuIyBzY2lraXQtbGVhcm4gd2l0aCB0aGUgc2FtZSBzZXR0aW5nc1xuc2sgPSBHcmFkaWVudEJvb3N0aW5nUmVncmVzc29yKG5fZXN0aW1hdG9ycz1NLCBsZWFybmluZ19yYXRlPWV0YSwgbWF4X2RlcHRoPW1heF9kZXB0aCxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICByYW5kb21fc3RhdGU9MClcbnNrLmZpdChYX3RyYWluLCB5X3RyYWluKVxuc2luZ2xlID0gRGVjaXNpb25UcmVlUmVncmVzc29yKG1heF9kZXB0aD0yLCByYW5kb21fc3RhdGU9MCkuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG5cbnByaW50KClcbnByaW50KFwiZnJvbSBzY3JhdGNoOiB0ZXN0IE1TRSA9XCIsIHJvdW5kKG1lYW5fc3F1YXJlZF9lcnJvcih5X3Rlc3QsIEZfdGVzdCksIDQpKVxucHJpbnQoXCJzY2lraXQtbGVhcm46IHRlc3QgTVNFID1cIiwgcm91bmQobWVhbl9zcXVhcmVkX2Vycm9yKHlfdGVzdCwgc2sucHJlZGljdChYX3Rlc3QpKSwgNCkpXG5wcmludChcImEgc2luZ2xlIGRlcHRoLTIgdHJlZTogdGVzdCBNU0UgPVwiLFxuICAgICAgcm91bmQobWVhbl9zcXVhcmVkX2Vycm9yKHlfdGVzdCwgc2luZ2xlLnByZWRpY3QoWF90ZXN0KSksIDQpKSJ9
+</script>
+</div>
+</div>
+<p>The from-scratch loop and scikit-learn follow the same recipe, so their test errors are very close. A single shallow tree cannot follow the curve, while the sum of many shallow trees can.</p>
+</section>
+<section id="interactive-playground" class="level1 page-columns page-full">
+<h1>Interactive playground</h1>
+<p>Now try it with your hands. Choose a dataset, or click to add points and drag them to move them. Set the number of trees <span class="math inline">\(M\)</span>, the learning rate <span class="math inline">\(\eta\)</span> and the maximum depth, then press <strong>Step</strong> or <strong>Play</strong> to add trees one round at a time. The left chart shows the ensemble <span class="math inline">\(F_m\)</span>, the top-right chart shows the residuals before the latest tree and the tree fitted to them, and the bottom-right chart shows the MSE after each round. Try a large <span class="math inline">\(\eta\)</span> with depth 3 and watch the ensemble start to follow individual points.</p>
+<p><a href="gradient-boosting-interactive.html" class="external" target="_blank">Open full-screen ↗</a></p>
+<div class="column-page-right">
+<iframe src="gradient-boosting-interactive.html" title="Interactive gradient boosting: datasets, number of trees, learning rate, tree depth, residuals and MSE loss curve" style="width: 100%; height: 760px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+</div>
+</section>
+<section id="regularisation-and-hyperparameters" class="level1">
+<h1>Regularisation and hyperparameters</h1>
+<p>Boosting can keep reducing the training loss until it memorises the noise. Regularisation controls how fast and how closely it does so[2][3].</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Hyperparameter</th>
+<th>scikit-learn name</th>
+<th>What it does</th>
+<th>Typical effect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Number of trees <span class="math inline">\(M\)</span></td>
+<td><code>n_estimators</code></td>
+<td>How many rounds are added.</td>
+<td>Too few: underfitting. Too many: overfitting. Choose with validation or early stopping.</td>
+</tr>
+<tr class="even">
+<td>Learning rate <span class="math inline">\(\eta\)</span></td>
+<td><code>learning_rate</code></td>
+<td>Shrinks each tree’s contribution.</td>
+<td>Smaller <span class="math inline">\(\eta\)</span> needs more trees but usually generalises better.</td>
+</tr>
+<tr class="odd">
+<td>Tree depth</td>
+<td><code>max_depth</code></td>
+<td>Size of each weak learner.</td>
+<td>Depth 1 (stumps) gives additive effects only; depths 3–8 allow interactions. Deeper trees overfit sooner.</td>
+</tr>
+<tr class="even">
+<td>Subsampling</td>
+<td><code>subsample</code></td>
+<td>Fraction of rows used to fit each tree.</td>
+<td>Below 1 gives <strong>stochastic gradient boosting</strong>: faster, and the randomness acts as regularisation.</td>
+</tr>
+<tr class="odd">
+<td>Column sampling</td>
+<td><code>max_features</code></td>
+<td>Features considered at each split.</td>
+<td>Adds randomness, as in random forests.</td>
+</tr>
+<tr class="even">
+<td>Minimum leaf size</td>
+<td><code>min_samples_leaf</code></td>
+<td>Smallest number of rows in a leaf.</td>
+<td>Larger values make each tree smoother.</td>
+</tr>
+</tbody>
+</table>
+<section id="learning-rate-and-number-of-trees" class="level2">
+<h2 class="anchored" data-anchor-id="learning-rate-and-number-of-trees">Learning rate and number of trees</h2>
+<p>The learning rate and the number of trees work as a pair. With a <strong>small <span class="math inline">\(\eta\)</span></strong>, each tree changes the ensemble only a little, so more trees are needed, but the validation error reaches a lower and flatter minimum. With a <strong>large <span class="math inline">\(\eta\)</span></strong>, the training error falls quickly, but the validation error soon starts to rise: the ensemble begins to fit noise.</p>
+<div class="light-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-lr-and-trees-light.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-8" title="Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-lr-and-trees-light.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="Three panels of mean squared error against boosting rounds, for learning rates 0.05, 0.1 and 0.5. In each panel a dashed grey training curve falls towards zero and a solid validation curve falls, reaches a minimum and then rises. The best validation round is marked at round 74 for 0.05, round 28 for 0.1 and round 7 for 0.5; the rise after the minimum is steepest for 0.5."></a></p>
+</figure>
+</div>
+<figcaption>Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+<div class="dark-only">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="../images/algorithms/gradient-boosting-lr-and-trees-dark.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-9" title="Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe"><img src="../images/algorithms/gradient-boosting-lr-and-trees-dark.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="The same three panels on a dark background: training and validation MSE against boosting rounds for learning rates 0.05, 0.1 and 0.5, with the best validation round marked at 74, 28 and 7."></a></p>
+</figure>
+</div>
+<figcaption>Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe</figcaption>
+</figure>
+</div>
+</div>
+</section>
+<section id="early-stopping" class="level2">
+<h2 class="anchored" data-anchor-id="early-stopping">Early stopping</h2>
+<p><strong>Early stopping</strong> watches the loss on a validation set and stops adding trees when it has not improved for a number of rounds. In scikit-learn, <code>GradientBoostingRegressor</code> and <code>GradientBoostingClassifier</code> use <code>n_iter_no_change</code> with <code>validation_fraction</code>, and <code>HistGradientBoosting*</code> can stop early by default on large datasets. The number of rounds actually used is then read from <code>n_estimators_</code>.</p>
+</section>
+<section id="stochastic-gradient-boosting" class="level2">
+<h2 class="anchored" data-anchor-id="stochastic-gradient-boosting">Stochastic gradient boosting</h2>
+<p>If each tree is fitted on a random fraction of the rows (<code>subsample &lt; 1</code>, often 0.5–0.8), the method is called <strong>stochastic gradient boosting</strong>[4]. The sampling reduces computation and adds randomness that often improves generalisation, in the same spirit as the bootstrap samples of bagging.</p>
+</section>
+</section>
+<section id="modern-implementations" class="level1">
+<h1>Classification and modern implementations</h1>
+<p>Gradient boosting works for classification with the log-loss, as described <a href="#loss-functions">above</a>. Since about 2014, several libraries have made boosted trees much faster and added their own regularisation. They all build trees sequentially on gradients, but differ in how they grow trees and handle features.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Implementation</th>
+<th>How trees grow</th>
+<th>What it adds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>scikit-learn <code>GradientBoosting*</code></td>
+<td>Level by level, exact split search</td>
+<td>The classic algorithm; simple and good for small and medium data.</td>
+</tr>
+<tr class="even">
+<td>scikit-learn <code>HistGradientBoosting*</code></td>
+<td>Leaf-wise, on binned features (histograms)</td>
+<td>Much faster on large data; native handling of missing values and categorical features; early stopping. Inspired by LightGBM.</td>
+</tr>
+<tr class="odd">
+<td><strong>XGBoost</strong></td>
+<td>Level-wise by default, histogram option</td>
+<td>Regularised objective with penalties on leaf weights, second-order (Newton) steps, sparsity-aware split finding for missing values[5].</td>
+</tr>
+<tr class="even">
+<td><strong>LightGBM</strong></td>
+<td>Leaf-wise: grows the leaf with the largest loss reduction</td>
+<td>Histogram binning, Gradient-based One-Side Sampling and Exclusive Feature Bundling for speed; can overfit small data if leaves are not limited[6].</td>
+</tr>
+<tr class="odd">
+<td><strong>CatBoost</strong></td>
+<td>Symmetric (oblivious) trees</td>
+<td>Ordered boosting to reduce target leakage, and built-in handling of categorical features with ordered target statistics[7].</td>
+</tr>
+</tbody>
+</table>
+<p>In practice, the differences in accuracy between these libraries are often smaller than the effect of good features and careful tuning. XGBoost, LightGBM and CatBoost are separate packages; scikit-learn’s histogram version is available without extra installs and runs in the browser cells of this wiki.</p>
+<p>The cell below compares settings on a classification problem: learning rate, number of trees, depth, and early stopping. It also shows the feature importances, which measure how much each feature reduced the loss across all trees.</p>
+<div id="ex-ml01-13" class="code-unit" data-id="Ex#ML01-13">
+<div class="code-unit-meta">
+<div class="code-unit-name">
+scikit-learn gradient boosting classifier: learning rate, trees, depth, early stopping and feature importances
+</div>
+<div class="code-unit-tags">
+<span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">classification</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">early-stopping</span>
+</div>
+</div>
+<p><a href="#ex-ml01-13" class="code-unit-id">Ex#ML01-13</a></p>
+<div>
+<div id="pyodide-3" class="exercise-cell">
+
+</div>
+<script type="pyodide-3-contents">
+eyJhdHRyIjp7ImF1dG9ydW4iOnRydWUsImVkaXQiOnRydWUsImV2YWwiOnRydWV9LCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG5mcm9tIHNrbGVhcm4uZGF0YXNldHMgaW1wb3J0IG1ha2VfY2xhc3NpZmljYXRpb25cbmZyb20gc2tsZWFybi5lbnNlbWJsZSBpbXBvcnQgKEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgSGlzdEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyKVxuZnJvbSBza2xlYXJuLm1ldHJpY3MgaW1wb3J0IGFjY3VyYWN5X3Njb3JlLCBsb2dfbG9zcywgcm9jX2F1Y19zY29yZVxuZnJvbSBza2xlYXJuLm1vZGVsX3NlbGVjdGlvbiBpbXBvcnQgdHJhaW5fdGVzdF9zcGxpdFxuXG4jIEEgeWVzL25vIGRhdGFzZXQgd2l0aCA4IGZlYXR1cmVzLCBvbmx5IDQgb2YgdGhlbSBpbmZvcm1hdGl2ZVxuWCwgeSA9IG1ha2VfY2xhc3NpZmljYXRpb24obl9zYW1wbGVzPTE1MDAsIG5fZmVhdHVyZXM9OCwgbl9pbmZvcm1hdGl2ZT00LFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgbl9yZWR1bmRhbnQ9MiwgcmFuZG9tX3N0YXRlPTMpXG5YX3RyYWluLCBYX3Rlc3QsIHlfdHJhaW4sIHlfdGVzdCA9IHRyYWluX3Rlc3Rfc3BsaXQoXG4gICAgWCwgeSwgdGVzdF9zaXplPTAuMywgcmFuZG9tX3N0YXRlPTMsIHN0cmF0aWZ5PXkpXG5cbiMgTGVhcm5pbmcgcmF0ZSBhbmQgbnVtYmVyIG9mIHRyZWVzIHdvcmsgYXMgYSBwYWlyXG5wcmludChcImxlYXJuaW5nIHJhdGUgIHRyZWVzICB0ZXN0IGFjY3VyYWN5ICB0ZXN0IGxvZy1sb3NzXCIpXG5mb3IgZXRhLCBuX3RyZWVzIGluICgoMC41LCA1MCksICgwLjEsIDUwKSwgKDAuMSwgMjAwKSwgKDAuMDUsIDIwMCkpOlxuICAgIGNsZiA9IEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyKGxlYXJuaW5nX3JhdGU9ZXRhLCBuX2VzdGltYXRvcnM9bl90cmVlcyxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBtYXhfZGVwdGg9MywgcmFuZG9tX3N0YXRlPTMpXG4gICAgY2xmLmZpdChYX3RyYWluLCB5X3RyYWluKVxuICAgIHByb2JhID0gY2xmLnByZWRpY3RfcHJvYmEoWF90ZXN0KVs6LCAxXVxuICAgIHByaW50KGZcIntldGE6MTN9ICB7bl90cmVlczo1ZH0gIHthY2N1cmFjeV9zY29yZSh5X3Rlc3QsIGNsZi5wcmVkaWN0KFhfdGVzdCkpOjEzLjNmfVwiXG4gICAgICAgICAgZlwiICB7bG9nX2xvc3MoeV90ZXN0LCBwcm9iYSk6MTMuM2Z9XCIpXG5cbiMgVHJlZSBkZXB0aDogZGVlcGVyIHRyZWVzIGxlYXJuIGludGVyYWN0aW9ucyBidXQgY2FuIG92ZXJmaXRcbnByaW50KClcbmZvciBkZXB0aCBpbiAoMSwgMiwgMywgNik6XG4gICAgY2xmID0gR3JhZGllbnRCb29zdGluZ0NsYXNzaWZpZXIobWF4X2RlcHRoPWRlcHRoLCBuX2VzdGltYXRvcnM9MTAwLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGxlYXJuaW5nX3JhdGU9MC4xLCByYW5kb21fc3RhdGU9MylcbiAgICBjbGYuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG4gICAgcHJpbnQoZlwibWF4X2RlcHRoIHtkZXB0aH06IHRyYWluIGFjY3VyYWN5ID0ge2NsZi5zY29yZShYX3RyYWluLCB5X3RyYWluKTouM2Z9XCJcbiAgICAgICAgICBmXCIgICB0ZXN0IGFjY3VyYWN5ID0ge2NsZi5zY29yZShYX3Rlc3QsIHlfdGVzdCk6LjNmfVwiKVxuXG4jIEVhcmx5IHN0b3BwaW5nOiBrZWVwIGEgdmFsaWRhdGlvbiBwYXJ0IG9mIHRoZSB0cmFpbmluZyBkYXRhXG5lYXJseSA9IEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyKG5fZXN0aW1hdG9ycz01MDAsIGxlYXJuaW5nX3JhdGU9MC4xLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBuX2l0ZXJfbm9fY2hhbmdlPTEwLCB2YWxpZGF0aW9uX2ZyYWN0aW9uPTAuMixcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgcmFuZG9tX3N0YXRlPTMpXG5lYXJseS5maXQoWF90cmFpbiwgeV90cmFpbilcbnByaW50KClcbnByaW50KFwiZWFybHkgc3RvcHBpbmcgdXNlZFwiLCBlYXJseS5uX2VzdGltYXRvcnNfLCBcIm9mIDUwMCB0cmVlc1wiKVxuXG4jIEhpc3RvZ3JhbS1iYXNlZCBib29zdGluZywgYW5kIHRoZSByYW5raW5nIHF1YWxpdHkgKFJPQy1BVUMpXG5oaXN0ID0gSGlzdEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyKGxlYXJuaW5nX3JhdGU9MC4xLCByYW5kb21fc3RhdGU9Mylcbmhpc3QuZml0KFhfdHJhaW4sIHlfdHJhaW4pXG5wcmludChcIkhpc3RHcmFkaWVudEJvb3N0aW5nOiB0ZXN0IGFjY3VyYWN5ID1cIiwgcm91bmQoaGlzdC5zY29yZShYX3Rlc3QsIHlfdGVzdCksIDMpLFxuICAgICAgXCIgIFJPQy1BVUMgPVwiLCByb3VuZChyb2NfYXVjX3Njb3JlKHlfdGVzdCwgaGlzdC5wcmVkaWN0X3Byb2JhKFhfdGVzdClbOiwgMV0pLCAzKSlcblxuIyBGZWF0dXJlIGltcG9ydGFuY2VzIG9mIHRoZSBjbGFzc2ljIG1vZGVsXG5tb2RlbCA9IEdyYWRpZW50Qm9vc3RpbmdDbGFzc2lmaWVyKHJhbmRvbV9zdGF0ZT0zKS5maXQoWF90cmFpbiwgeV90cmFpbilcbnByaW50KClcbnByaW50KFwiZmVhdHVyZSBpbXBvcnRhbmNlc1wiKVxuZm9yIGogaW4gbnAuYXJnc29ydChtb2RlbC5mZWF0dXJlX2ltcG9ydGFuY2VzXylbOjotMV06XG4gICAgcHJpbnQoZlwiICBmZWF0dXJlIHtqfToge21vZGVsLmZlYXR1cmVfaW1wb3J0YW5jZXNfW2pdOi4zZn1cIikifQ==
+</script>
+</div>
+</div>
+</section>
+<section id="assumptions-strengths-and-limits" class="level1">
+<h1>Assumptions, strengths and limits</h1>
+<p>Gradient boosting makes few assumptions about the data: trees split on thresholds, so features do not need scaling, and monotone transformations of a feature do not change the splits.</p>
+<p><strong>Strengths</strong></p>
+<ul>
+<li>Often the most accurate model on tabular data, with mixed feature types.</li>
+<li>Handles non-linear relations and interactions between features.</li>
+<li>Works with different losses: squared, absolute and Huber error, log-loss, and ranking losses.</li>
+<li>Trees ignore feature scales and can use missing values in modern implementations.</li>
+</ul>
+<p><strong>Limits</strong></p>
+<ul>
+<li>Sequential training: trees cannot be built in parallel, although split finding inside a tree can.</li>
+<li>Several hyperparameters interact (learning rate, number of trees, depth), so tuning takes care.</li>
+<li>Can overfit noisy data if too many trees are added without early stopping.</li>
+<li>Less interpretable than a single tree; feature importances and partial dependence plots help, but they summarise, not explain, each prediction.</li>
+<li>Trees predict constants outside the range of the training data, so boosted trees <strong>do not extrapolate</strong> trends beyond the data.</li>
+<li>Sensitive to outliers with squared error; use absolute or Huber loss when outliers matter.</li>
+</ul>
+</section>
+<section id="faq" class="level1">
+<h1>FAQ</h1>
+<p><strong>Why is it called <em>gradient</em> boosting?</strong> Because each new tree is fitted to the negative gradient of the loss with respect to the current predictions. For squared error that gradient is the ordinary residual; for other losses it is a pseudo-residual.</p>
+<p><strong>How is gradient boosting different from a random forest?</strong> A random forest trains deep trees independently on bootstrap samples and averages them, which mainly reduces variance. Gradient boosting trains shallow trees one after another, each correcting the errors of the ensemble so far, which mainly reduces bias.</p>
+<p><strong>Why use a learning rate smaller than 1?</strong> Adding only a fraction of each tree makes the ensemble change gradually. It usually needs more trees, but it generalises better, especially together with early stopping.</p>
+<p><strong>Should the trees be deep?</strong> Usually not. Depths between 1 and 6 are common. Deeper trees capture more interactions but overfit sooner and cost more to train.</p>
+<p><strong>Do I need to scale the features?</strong> No.&nbsp;Trees split on thresholds, so the scale of a feature does not matter.</p>
+<p><strong>Can gradient boosting predict values outside the training range?</strong> Not really. Each tree returns constant leaf values, so beyond the largest or smallest training inputs the prediction stays flat. Linear models extrapolate trends; boosted trees do not.</p>
+<p><strong>Which library should I use?</strong> For learning and small data, scikit-learn’s <code>GradientBoosting*</code> is enough. For large data, <code>HistGradientBoosting*</code>, XGBoost, LightGBM or CatBoost are faster; CatBoost is convenient when many features are categorical.</p>
+</section>
+<section id="practice-and-where-to-go-next" class="level1">
+<h1>Practice and where to go next</h1>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Run it yourself
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The three cells on this page run live in your browser: the worked example (<a href="#ex-ml01-11">Ex#ML01-11</a>), gradient boosting from scratch compared with scikit-learn (<a href="#ex-ml01-12">Ex#ML01-12</a>), and the classifier with learning rate, depth, early stopping and feature importances (<a href="#ex-ml01-13">Ex#ML01-13</a>). Edit the data and run them again.</p>
+</div>
+</div>
+<ul>
+<li><a href="../algorithms/algo-decision-tree.html">Decision tree</a>: the weak learner that boosting adds.</li>
+<li><a href="../algorithms/algo-random-forest.html">Random forest</a>: the parallel, bagging way to combine trees.</li>
+<li><a href="../algorithms/algo-linear-regression.html">Linear regression</a> and <a href="../algorithms/algo-logistic-regression.html">logistic regression</a>: the losses and gradients that boosting reuses.</li>
+<li><a href="../evaluation/evaluation-index.html">Model evaluation</a>: choosing the number of trees on validation data.</li>
+<li>Maths behind it: <a href="../foundations/maths/maths-calculus.html">calculus</a>, <a href="../foundations/maths/maths-optimization.html">optimisation</a> and <a href="../foundations/maths/maths-symbols.html">symbols</a>.</li>
+</ul>
+</section>
+<section id="summary" class="level1">
+<h1>Summary</h1>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Topic</th>
+<th>In brief</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Goal</td>
+<td>Predict a number or a class by adding many small trees</td>
+</tr>
+<tr class="even">
+<td>Ensemble</td>
+<td><span class="math inline">\(F_m(x) = F_{m-1}(x) + \eta\, h_m(x)\)</span>, starting from <span class="math inline">\(F_0 = \bar{y}\)</span></td>
+</tr>
+<tr class="odd">
+<td>Each tree</td>
+<td>Fitted to the pseudo-residuals, the negative gradient of the loss</td>
+</tr>
+<tr class="even">
+<td>Squared error</td>
+<td>Pseudo-residual = residual <span class="math inline">\(y_i - F_{m-1}(x_i)\)</span>; leaf value = mean residual</td>
+</tr>
+<tr class="odd">
+<td>Log-loss</td>
+<td>Pseudo-residual = <span class="math inline">\(y_i - p_i\)</span>; the ensemble is a log-odds score</td>
+</tr>
+<tr class="even">
+<td>vs bagging</td>
+<td>Sequential and corrective (lower bias), not parallel and averaged (lower variance)</td>
+</tr>
+<tr class="odd">
+<td>Regularise</td>
+<td>Small <span class="math inline">\(\eta\)</span>, more trees, shallow depth, subsampling, early stopping</td>
+</tr>
+<tr class="even">
+<td>Libraries</td>
+<td>scikit-learn, HistGradientBoosting, XGBoost, LightGBM, CatBoost</td>
+</tr>
+<tr class="odd">
+<td>Watch out</td>
+<td>Overfitting with too many trees, outliers with squared error, no extrapolation</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="references" class="level1">
+<h1>References</h1>
+<ul>
+<li>[1] Jerome H. Friedman, <em>Greedy function approximation: A gradient boosting machine</em>, Annals of Statistics 29(5), 2001, pp.&nbsp;1189–1232. <a href="https://doi.org/10.1214/aos/1013203451" class="external" target="_blank">https://doi.org/10.1214/aos/1013203451</a></li>
+<li>[2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, <em>An Introduction to Statistical Learning with Python</em> (ISLP), Springer, 2023: chapter 8, <em>Tree-Based Methods</em>, boosting and bagging. <a href="https://www.statlearning.com" class="external" target="_blank">https://www.statlearning.com</a></li>
+<li>[3] Trevor Hastie, Robert Tibshirani and Jerome Friedman, <em>The Elements of Statistical Learning</em>, 2nd edition, Springer, 2009: chapter 10, <em>Boosting and Additive Trees</em>. <a href="https://hastie.su.domains/ElemStatLearn/" class="external" target="_blank">https://hastie.su.domains/ElemStatLearn/</a></li>
+<li>[4] Jerome H. Friedman, <em>Stochastic gradient boosting</em>, Computational Statistics &amp; Data Analysis 38(4), 2002, pp.&nbsp;367–378. <a href="https://doi.org/10.1016/S0167-9473(01)00065-2" class="external" target="_blank">https://doi.org/10.1016/S0167-9473(01)00065-2</a></li>
+<li>[5] Tianqi Chen and Carlos Guestrin, <em>XGBoost: A Scalable Tree Boosting System</em>, KDD 2016. <a href="https://arxiv.org/abs/1603.02754" class="external" target="_blank">https://arxiv.org/abs/1603.02754</a></li>
+<li>[6] Guolin Ke, Qi Meng, Thomas Finley, Taifeng Wang, Wei Chen, Weidong Ma, Qiwei Ye and Tie-Yan Liu, <em>LightGBM: A Highly Efficient Gradient Boosting Decision Tree</em>, NeurIPS 2017. <a href="https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree" class="external" target="_blank">https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree</a></li>
+<li>[7] Liudmila Prokhorenkova, Gleb Gusev, Aleksandr Vorobev, Anna Veronika Dorogush and Andrey Gulin, <em>CatBoost: unbiased boosting with categorical features</em>, NeurIPS 2018. <a href="https://arxiv.org/abs/1706.09516" class="external" target="_blank">https://arxiv.org/abs/1706.09516</a></li>
+<li>[8] scikit-learn documentation, <em>Ensemble methods: Gradient Boosted Regression Trees</em> and <em>Histogram-Based Gradient Boosting</em>. <a href="https://scikit-learn.org/stable/modules/ensemble.html#gradient-boosting" class="external" target="_blank">https://scikit-learn.org/stable/modules/ensemble.html#gradient-boosting</a></li>
+</ul>
+
+
+<script type="pyodide-data">
+eyJvcHRpb25zIjp7ImVudiI6eyJQTE9UTFlfUkVOREVSRVIiOiJwbG90bHlfbWltZXR5cGUifSwiaW5kZXhVUkwiOiJodHRwczovL2Nkbi5qc2RlbGl2ci5uZXQvcHlvZGlkZS92MC4yOC4xL2Z1bGwvIn0sInBhY2thZ2VzIjp7InBrZ3MiOlsicHlvZGlkZV9odHRwIiwibWljcm9waXAiLCJpcHl0aG9uIiwibnVtcHkiLCJzY2lraXQtbGVhcm4iXX19
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3siY2VsbE5hbWUiOiJweW9kaWRlLTMiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8zID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0zLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMy1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzMgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzMsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTIiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8yID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0yLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMi1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzIgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzIsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLTEiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0Iiwic291cmNlIjoidmlld29mIF9weW9kaWRlX2VkaXRvcl8xID0ge1xuICBjb25zdCB7IFB5b2RpZGVFeGVyY2lzZUVkaXRvciwgYjY0RGVjb2RlIH0gPSB3aW5kb3cuX2V4ZXJjaXNlX29qc19ydW50aW1lO1xuXG4gIGNvbnN0IHNjcmlwdENvbnRlbnQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKGBzY3JpcHRbdHlwZT1cXFwicHlvZGlkZS0xLWNvbnRlbnRzXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgYmxvY2sgPSBKU09OLnBhcnNlKGI2NERlY29kZShzY3JpcHRDb250ZW50KSk7XG5cbiAgY29uc3Qgb3B0aW9ucyA9IE9iamVjdC5hc3NpZ24oeyBpZDogYHB5b2RpZGUtMS1jb250ZW50c2AgfSwgYmxvY2suYXR0cik7XG4gIGNvbnN0IGVkaXRvciA9IG5ldyBQeW9kaWRlRXhlcmNpc2VFZGl0b3IoXG4gICAgcHlvZGlkZU9qcy5weW9kaWRlUHJvbWlzZSxcbiAgICBibG9jay5jb2RlLFxuICAgIG9wdGlvbnNcbiAgKTtcblxuICByZXR1cm4gZWRpdG9yLmNvbnRhaW5lcjtcbn1cbl9weW9kaWRlX3ZhbHVlXzEgPSBweW9kaWRlT2pzLnByb2Nlc3MoX3B5b2RpZGVfZWRpdG9yXzEsIHt9KTtcbiJ9LHsiY2VsbE5hbWUiOiJweW9kaWRlLXByZWx1ZGUiLCJpbmxpbmUiOmZhbHNlLCJtZXRob2ROYW1lIjoiaW50ZXJwcmV0UXVpZXQiLCJzb3VyY2UiOiJweW9kaWRlT2pzID0ge1xuICBjb25zdCB7XG4gICAgUHlvZGlkZUV2YWx1YXRvcixcbiAgICBQeW9kaWRlRW52aXJvbm1lbnRNYW5hZ2VyLFxuICAgIHNldHVwUHl0aG9uLFxuICAgIHN0YXJ0UHlvZGlkZVdvcmtlcixcbiAgICBiNjREZWNvZGUsXG4gICAgY29sbGFwc2VQYXRoLFxuICB9ID0gd2luZG93Ll9leGVyY2lzZV9vanNfcnVudGltZTtcblxuICBjb25zdCBzdGF0dXNDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctc3RhdHVzXCIpO1xuICBjb25zdCBpbmRpY2F0b3JDb250YWluZXIgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChcImV4ZXJjaXNlLWxvYWRpbmctaW5kaWNhdG9yXCIpO1xuICBpbmRpY2F0b3JDb250YWluZXIuY2xhc3NMaXN0LnJlbW92ZShcImQtbm9uZVwiKTtcblxuICBsZXQgc3RhdHVzVGV4dCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoXCJkaXZcIilcbiAgc3RhdHVzVGV4dC5jbGFzc0xpc3QgPSBcImV4ZXJjaXNlLWxvYWRpbmctZGV0YWlsc1wiO1xuICBzdGF0dXNUZXh0ID0gc3RhdHVzQ29udGFpbmVyLmFwcGVuZENoaWxkKHN0YXR1c1RleHQpO1xuICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYEluaXRpYWxpc2VgO1xuXG4gIC8vIEhvaXN0IGluZGljYXRvciBvdXQgZnJvbSBmaW5hbCBzbGlkZSB3aGVuIHJ1bm5pbmcgdW5kZXIgcmV2ZWFsXG4gIGNvbnN0IHJldmVhbFN0YXR1cyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoXCIucmV2ZWFsIC5leGVyY2lzZS1sb2FkaW5nLWluZGljYXRvclwiKTtcbiAgaWYgKHJldmVhbFN0YXR1cykge1xuICAgIHJldmVhbFN0YXR1cy5yZW1vdmUoKTtcbiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKFwiLnJldmVhbCA+IC5zbGlkZXNcIikuYXBwZW5kQ2hpbGQocmV2ZWFsU3RhdHVzKTtcbiAgfVxuXG4gIC8vIE1ha2UgYW55IHJldmVhbCBzbGlkZXMgd2l0aCBsaXZlIGNlbGxzIHNjcm9sbGFibGVcbiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbChcIi5yZXZlYWwgLmV4ZXJjaXNlLWNlbGxcIikuZm9yRWFjaCgoZWwpID0+IHtcbiAgICBlbC5jbG9zZXN0KCdzZWN0aW9uLnNsaWRlJykuY2xhc3NMaXN0LmFkZChcInNjcm9sbGFibGVcIik7XG4gIH0pXG5cbiAgLy8gUHlvZGlkZSBzdXBwbGVtZW50YWwgZGF0YSBhbmQgb3B0aW9uc1xuICBjb25zdCBkYXRhQ29udGVudCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYHNjcmlwdFt0eXBlPVxcXCJweW9kaWRlLWRhdGFcXFwiXWApLnRleHRDb250ZW50O1xuICBjb25zdCBkYXRhID0gSlNPTi5wYXJzZShiNjREZWNvZGUoZGF0YUNvbnRlbnQpKTtcblxuICAvLyBHcmFiIGxpc3Qgb2YgcmVzb3VyY2VzIHRvIGJlIGRvd25sb2FkZWRcbiAgY29uc3QgZmlsZXNDb250ZW50ID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcihgc2NyaXB0W3R5cGU9XFxcInZmcy1maWxlXFxcIl1gKS50ZXh0Q29udGVudDtcbiAgY29uc3QgZmlsZXMgPSBKU09OLnBhcnNlKGI2NERlY29kZShmaWxlc0NvbnRlbnQpKTtcblxuICBsZXQgcHlvZGlkZVByb21pc2UgPSAoYXN5bmMgKCkgPT4ge1xuICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgUHlvZGlkZWA7XG4gICAgY29uc3QgcHlvZGlkZSA9IGF3YWl0IHN0YXJ0UHlvZGlkZVdvcmtlcihkYXRhLm9wdGlvbnMpO1xuXG4gICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiBtaWNyb3BpcGA7XG4gICAgYXdhaXQgcHlvZGlkZS5sb2FkUGFja2FnZShcIm1pY3JvcGlwXCIpO1xuICAgIGNvbnN0IG1pY3JvcGlwID0gYXdhaXQgcHlvZGlkZS5weWltcG9ydChcIm1pY3JvcGlwXCIpO1xuICAgIGF3YWl0IGRhdGEucGFja2FnZXMucGtncy5tYXAoKHBrZykgPT4gKCkgPT4ge1xuICAgICAgc3RhdHVzVGV4dC50ZXh0Q29udGVudCA9IGBEb3dubG9hZGluZyBwYWNrYWdlOiAke3BrZ31gO1xuICAgICAgcmV0dXJuIG1pY3JvcGlwLmluc3RhbGwocGtnKTtcbiAgICB9KS5yZWR1Y2UoKGN1ciwgbmV4dCkgPT4gY3VyLnRoZW4obmV4dCksIFByb21pc2UucmVzb2x2ZSgpKTtcbiAgICBhd2FpdCBtaWNyb3BpcC5kZXN0cm95KCk7XG5cbiAgICAvLyBEb3dubG9hZCBhbmQgaW5zdGFsbCByZXNvdXJjZXNcbiAgICBhd2FpdCBmaWxlcy5tYXAoKGZpbGUpID0+IGFzeW5jICgpID0+IHtcbiAgICAgIGNvbnN0IG5hbWUgPSBmaWxlLnN1YnN0cmluZyhmaWxlLmxhc3RJbmRleE9mKCcvJykgKyAxKTtcbiAgICAgIHN0YXR1c1RleHQudGV4dENvbnRlbnQgPSBgRG93bmxvYWRpbmcgcmVzb3VyY2U6ICR7bmFtZX1gO1xuICAgICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChmaWxlKTtcbiAgICAgIGlmICghcmVzcG9uc2Uub2spIHtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBDYW4ndCBkb3dubG9hZCBcXGAke2ZpbGV9XFxgLiBFcnJvciAke3Jlc3BvbnNlLnN0YXR1c306IFwiJHtyZXNwb25zZS5zdGF0dXNUZXh0fVwiLmApO1xuICAgICAgfVxuICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlc3BvbnNlLmFycmF5QnVmZmVyKCk7XG5cbiAgICAgIC8vIFN0b3JlIFVSTHMgaW4gdGhlIGN3ZCB3aXRob3V0IGFueSBzdWJkaXJlY3Rvcnkgc3RydWN0dXJlXG4gICAgICBpZiAoZmlsZS5pbmNsdWRlcyhcIjovL1wiKSkge1xuICAgICAgICBmaWxlID0gbmFtZTtcbiAgICAgIH1cblxuICAgICAgLy8gQ29sbGFwc2UgaGlnaGVyIGRpcmVjdG9yeSBzdHJ1Y3R1cmVcbiAgICAgIGZpbGUgPSBjb2xsYXBzZVBhdGgoZmlsZSk7XG5cbiAgICAgIC8vIENyZWF0ZSBkaXJlY3RvcnkgdHJlZSwgaWdub3JpbmcgXCJkaXJlY3RvcnkgZXhpc3RzXCIgVkZTIGVycm9yc1xuICAgICAgY29uc3QgcGFydHMgPSBmaWxlLnNwbGl0KCcvJykuc2xpY2UoMCwgLTEpO1xuICAgICAgbGV0IHBhdGggPSAnJztcbiAgICAgIHdoaWxlIChwYXJ0cy5sZW5ndGggPiAwKSB7XG4gICAgICAgIHBhdGggKz0gcGFydHMuc2hpZnQoKSArICcvJztcbiAgICAgICAgdHJ5IHtcbiAgICAgICAgICBhd2FpdCBweW9kaWRlLkZTLm1rZGlyKHBhdGgpO1xuICAgICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgICAgaWYgKGUubmFtZSAhPT0gXCJFcnJub0Vycm9yXCIpIHRocm93IGU7XG4gICAgICAgICAgaWYgKGUuZXJybm8gIT09IDIwKSB7XG4gICAgICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICAgICAgY29uc3QgZXJyb3JUZXh0ID0gYXdhaXQgcHlvZGlkZS5fbW9kdWxlLlVURjhUb1N0cmluZyhlcnJvclRleHRQdHIpO1xuICAgICAgICAgICAgdGhyb3cgbmV3IEVycm9yKGBGaWxlc3lzdGVtIEVycm9yICR7ZS5lcnJub30gXCIke2Vycm9yVGV4dH1cIi5gKTtcbiAgICAgICAgICB9XG4gICAgICAgIH1cbiAgICAgIH1cblxuICAgICAgLy8gV3JpdGUgdGhpcyBmaWxlIHRvIHRoZSBWRlNcbiAgICAgIHRyeSB7XG4gICAgICAgIHJldHVybiBhd2FpdCBweW9kaWRlLkZTLndyaXRlRmlsZShmaWxlLCBuZXcgVWludDhBcnJheShkYXRhKSk7XG4gICAgICB9IGNhdGNoIChlKSB7XG4gICAgICAgIGlmIChlLm5hbWUgIT09IFwiRXJybm9FcnJvclwiKSB0aHJvdyBlO1xuICAgICAgICBjb25zdCBlcnJvclRleHRQdHIgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuX3N0cmVycm9yKGUuZXJybm8pO1xuICAgICAgICBjb25zdCBlcnJvclRleHQgPSBhd2FpdCBweW9kaWRlLl9tb2R1bGUuVVRGOFRvU3RyaW5nKGVycm9yVGV4dFB0cik7XG4gICAgICAgIHRocm93IG5ldyBFcnJvcihgRmlsZXN5c3RlbSBFcnJvciAke2UuZXJybm99IFwiJHtlcnJvclRleHR9XCIuYCk7XG4gICAgICB9XG4gICAgfSkucmVkdWNlKChjdXIsIG5leHQpID0+IGN1ci50aGVuKG5leHQpLCBQcm9taXNlLnJlc29sdmUoKSk7XG5cbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gYFB5b2RpZGUgZW52aXJvbm1lbnQgc2V0dXBgO1xuICAgIGF3YWl0IHNldHVwUHl0aG9uKHB5b2RpZGUpO1xuXG4gICAgc3RhdHVzVGV4dC5yZW1vdmUoKTtcbiAgICBpZiAoc3RhdHVzQ29udGFpbmVyLmNoaWxkcmVuLmxlbmd0aCA9PSAwKSB7XG4gICAgICBzdGF0dXNDb250YWluZXIucGFyZW50Tm9kZS5yZW1vdmUoKTtcbiAgICB9XG4gICAgcmV0dXJuIHB5b2RpZGU7XG4gIH0pKCkuY2F0Y2goKGVycikgPT4ge1xuICAgIHN0YXR1c1RleHQuc3R5bGUuY29sb3IgPSBcInZhcigtLWV4ZXJjaXNlLWVkaXRvci1obC1lciwgI0FEMDAwMClcIjtcbiAgICBzdGF0dXNUZXh0LnRleHRDb250ZW50ID0gZXJyLm1lc3NhZ2U7XG4gICAgLy9pbmRpY2F0b3JDb250YWluZXIucXVlcnlTZWxlY3RvcihcIi5zcGlubmVyLWdyb3dcIikuY2xhc3NMaXN0LmFkZChcImQtbm9uZVwiKTtcbiAgICB0aHJvdyBlcnI7XG4gIH0pO1xuXG4gIC8vIEtlZXAgdHJhY2sgb2YgaW5pdGlhbCBPSlMgYmxvY2sgcmVuZGVyXG4gIGNvbnN0IHJlbmRlcmVkT2pzID0ge307XG5cbiAgY29uc3QgcHJvY2VzcyA9IGFzeW5jIChjb250ZXh0LCBpbnB1dHMpID0+IHtcbiAgICBjb25zdCBweW9kaWRlID0gYXdhaXQgcHlvZGlkZVByb21pc2U7XG4gICAgY29uc3QgZXZhbHVhdG9yID0gbmV3IFB5b2RpZGVFdmFsdWF0b3IocHlvZGlkZSwgY29udGV4dCk7XG4gICAgYXdhaXQgZXZhbHVhdG9yLnByb2Nlc3MoaW5wdXRzKTtcbiAgICByZXR1cm4gZXZhbHVhdG9yLmNvbnRhaW5lcjtcbiAgfVxuXG4gIHJldHVybiB7XG4gICAgcHlvZGlkZVByb21pc2UsXG4gICAgcmVuZGVyZWRPanMsXG4gICAgcHJvY2VzcyxcbiAgfTtcbn1cbiJ9XX0=
+</script>
+<div id="exercise-loading-indicator" class="exercise-loading-indicator d-none d-flex align-items-center gap-2">
+<div id="exercise-loading-status" class="d-flex gap-2">
+
+</div>
+<div class="spinner-grow spinner-grow-sm">
+
+</div>
+</div>
+<script type="vfs-file">
+W10=
+</script>
+</section>
 
 <a onclick="window.scrollTo(0, 0); return false;" role="button" id="quarto-back-to-top"><i class="bi bi-arrow-up"></i> Back to top</a></main> <!-- /main -->
+<script>
+/* Enhance .code-unit wrappers: toolbar actions, ID badge, Output / Sample tabs.
+   The quarto-live result stays in its OJS slot; we only toggle visibility.
+   Fork is omitted: there is no sensible target for these in-page cells.
+   Do not re-parent OJS-owned nodes (the editor card, header groups, Run /
+   Reload buttons, or output slot). A previous version moved those nodes
+   and called Node.before() on every MutationObserver tick, which could
+   livelock the page — especially on WebKit, which mounts cells more
+   slowly — leaving only the static badge visible. */
+(function () {
+  const setIcon = (el, iconClass) => {
+    if (!el || el.querySelector("i.bi." + iconClass)) return;
+    el.querySelectorAll("svg, i.bi").forEach((node) => node.remove());
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    el.insertBefore(icon, el.firstChild);
+  };
+
+  const unitCode = (unit) => {
+    const root = unit.querySelector(".card.exercise-editor") &&
+      unit.querySelector(".card.exercise-editor").parentElement;
+    if (root && root.value && typeof root.value.code === "string") return root.value.code;
+    const cm = unit.querySelector(".cm-content");
+    return cm ? cm.innerText : "";
+  };
+
+  const downloadCode = (unit) => {
+    const code = unitCode(unit);
+    const page = (location.pathname.split("/").pop() || "cell").replace(/\.html$/, "");
+    const index = Array.prototype.indexOf.call(document.querySelectorAll(".code-unit"), unit) + 1;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([code], { type: "text/x-python" }));
+    a.download = page + "-" + index + ".py";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const clearOutput = (unit) => {
+    unit.querySelectorAll(".cell-output-container").forEach((el) => {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    });
+  };
+
+  const actionButton = (label, iconClass, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-action " + className;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const icon = document.createElement("i");
+    icon.className = "bi " + iconClass;
+    icon.setAttribute("aria-hidden", "true");
+    const span = document.createElement("span");
+    span.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(span);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+
+  const hideCaption = (group) => {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, (child) => {
+      if (child.matches && child.matches("a, button, .btn, .btn-group, .code-unit-action, .code-unit-id")) return;
+      if (child.querySelector && child.querySelector("a, button, .btn, .code-unit-action")) return;
+      child.classList.add("code-unit-caption");
+    });
+  };
+
+  // Direct child of the header that contains the given node (the left
+  // or right header group). Never use header.closest(".d-flex") — the
+  // header itself is a .d-flex, and insertBefore would then be called
+  // with a reference node that is not a child of that group.
+  const headerGroup = (node, header) => {
+    let el = node;
+    while (el && el.parentElement && el.parentElement !== header) el = el.parentElement;
+    return (el && el.parentElement === header) ? el : header;
+  };
+
+  // Relabel in place and insert only nodes we own. Leave OJS header
+  // groups and their Run / Start Over buttons where they were built.
+  const restyleToolbar = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header || header.dataset.codeUnitToolbar) return;
+    const runBtn = header.querySelector(".exercise-editor-btn-run-code");
+    const reloadBtn =
+      header.querySelector('[aria-label="Start Over"]') ||
+      header.querySelector(".btn-outline-dark");
+    if (!runBtn || !reloadBtn) return;
+    header.dataset.codeUnitToolbar = "true";
+
+    runBtn.classList.add("code-unit-action", "code-unit-action-run");
+    runBtn.setAttribute("aria-label", "Run Code");
+    runBtn.setAttribute("title", "Run Code");
+    setIcon(runBtn, "bi-play-fill");
+    const runLabel = runBtn.querySelector(".btn-label-exercise-editor");
+    if (runLabel) runLabel.textContent = "Run Code";
+
+    reloadBtn.classList.add("code-unit-action", "code-unit-action-reload");
+    reloadBtn.setAttribute("aria-label", "Reload");
+    reloadBtn.setAttribute("title", "Reload");
+    setIcon(reloadBtn, "bi-arrow-clockwise");
+    const reloadLabel = reloadBtn.querySelector(".btn-label-exercise-editor");
+    if (reloadLabel) reloadLabel.textContent = "Reload";
+
+    hideCaption(headerGroup(reloadBtn, header));
+
+    if (!header.querySelector(".code-unit-action-download")) {
+      const download = actionButton("Download", "bi-download", "code-unit-action-download", () => downloadCode(unit));
+      const clear = actionButton("Clear", "bi-x-lg", "code-unit-action-clear", () => clearOutput(unit));
+      const host = reloadBtn.parentElement || header;
+      host.insertBefore(download, reloadBtn);
+      if (reloadBtn.nextSibling) host.insertBefore(clear, reloadBtn.nextSibling);
+      else host.appendChild(clear);
+    }
+  };
+
+  const placeBadge = (unit) => {
+    const header = unit.querySelector(".exercise-editor-header");
+    if (!header) return;
+    let badge = unit.querySelector(".code-unit-id");
+    const label = unit.getAttribute("data-id");
+    const href = unit.id ? "#" + unit.id : "";
+    if (!badge && label) {
+      badge = document.createElement("a");
+      badge.className = "code-unit-id";
+      if (label) badge.textContent = label;
+      if (href) badge.setAttribute("href", href);
+    }
+    if (!badge) return;
+    if (label && badge.textContent !== label) badge.textContent = label;
+    if (href && badge.getAttribute("href") !== href) badge.setAttribute("href", href);
+
+    const reloadBtn =
+      header.querySelector(".code-unit-action-reload") ||
+      header.querySelector("[aria-label='Reload']") ||
+      header.querySelector("[aria-label='Start Over']");
+    if (!reloadBtn) return;
+    const group = headerGroup(reloadBtn, header);
+    // Sit just before the button group, as a sibling, not inside it.
+    const btnGroup = reloadBtn.parentElement && reloadBtn.parentElement !== group
+      ? reloadBtn.parentElement
+      : reloadBtn;
+    if (badge.parentElement === group && badge.nextElementSibling === btnGroup) return;
+
+    const parent = badge.parentElement;
+    if (btnGroup.parentElement === group) group.insertBefore(badge, btnGroup);
+    else if (badge.parentElement !== group) group.insertBefore(badge, group.firstChild);
+
+    if (parent && parent !== header && parent !== group && parent.tagName === "P" && !parent.firstChild) {
+      parent.remove();
+    }
+  };
+
+  const outputSlot = (cell) => {
+    const slots = cell.querySelectorAll(".observablehq:not(.quarto-ojs-hide)");
+    for (let i = 0; i < slots.length; i++) {
+      const el = slots[i];
+      if (el.parentElement !== cell) continue;
+      if (!el.querySelector(".card.exercise-editor")) return el;
+    }
+    return null;
+  };
+
+  const enhance = (unit) => {
+    const cell = unit.querySelector(".exercise-cell");
+    if (!cell) return;
+    if (!cell.querySelector(".card.exercise-editor")) return;
+
+    restyleToolbar(unit);
+    placeBadge(unit);
+
+    const sample = unit.querySelector(".sample-output");
+    const slot = outputSlot(cell);
+    if (slot && !slot.classList.contains("code-unit-output")) {
+      slot.classList.add("code-unit-output");
+    }
+
+    if (!sample) {
+      unit.dataset.tab = "output";
+      unit.dataset.enhanced = "true";
+      return;
+    }
+
+    let tabs = unit.querySelector(".code-unit-tabs");
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "code-unit-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML =
+        '<button type="button" class="code-unit-tab is-active" role="tab" aria-selected="true" data-tab="output">Output</button>' +
+        '<button type="button" class="code-unit-tab" role="tab" aria-selected="false" data-tab="sample">Sample output</button>';
+      tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest(".code-unit-tab");
+        if (!btn || !tabs.contains(btn)) return;
+        unit.dataset.tab = btn.dataset.tab;
+        tabs.querySelectorAll(".code-unit-tab").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+      });
+    }
+    // Tabs are our node; place them once as a sibling before the output slot,
+    // never inside an OJS inspector.
+    if (slot && tabs.nextElementSibling !== slot) {
+      if (tabs.parentElement !== cell || tabs.nextElementSibling !== slot) {
+        slot.parentElement.insertBefore(tabs, slot);
+      }
+    } else if (!slot && !tabs.parentElement) {
+      cell.appendChild(tabs);
+    }
+    if (sample.parentElement !== cell) {
+      cell.appendChild(sample);
+    }
+
+    if (!unit.dataset.tab) unit.dataset.tab = "output";
+    unit.dataset.enhanced = "true";
+  };
+
+  const scan = () => {
+    const units = document.querySelectorAll(".code-unit");
+    for (let i = 0; i < units.length; i++) {
+      try {
+        enhance(units[i]);
+      } catch (err) {
+        console.error("code-unit enhance failed:", err);
+      }
+    }
+  };
+
+  let scheduled = false;
+  const requestScan = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      observer.disconnect();
+      try {
+        scan();
+      } catch (err) {
+        console.error("code-unit scan failed:", err);
+      } finally {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }, 0);
+  };
+
+  const observer = new MutationObserver(requestScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestScan);
+  } else {
+    requestScan();
+  }
+})();
+</script>
+<script>
+/* ==========================================================================
+   fold-long-code.html: base template to auto-fold long code cells.
+
+   WHAT IT DOES
+     On page load, every long runnable card (a `.code-unit` with a
+     quarto-live CodeMirror 6 editor) opens with its outermost function
+     bodies folded, as if you had clicked the fold arrows by hand. The
+     header line (`def f(x):`) stays visible with the fold marker; class
+     lines, class docstrings, one-line defs and the code outside the defs
+     stay open. Reload re-folds. It never edits the code, only folds.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+
+     Nothing else is needed. Cards that are not long are left alone.
+
+   DEFAULT RULE (a card is "long")
+     >= 25 lines (trailing blanks ignored) AND at least one `def` AND
+     (a `class` OR two or more `def`s). Then every outermost `def` body is
+     folded; methods inside a class count as outermost (class bodies stay
+     open). Nested helpers inside a def stay inside that def's fold.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div, or the card)
+     data-fold="off"        never fold this card.
+                            (legacy: data-fold-defs="off" or class
+                            "fold-defs-off" still work)
+     data-fold="def,class"  choose what to fold: any of the kinds listed in
+                            LANG below (default "def"). With "class" the
+                            whole class body folds, and its methods are not
+                            folded separately. An explicit list also skips
+                            the "class or 2+ defs" test: it folds when the
+                            card has >= min lines and one foldable header.
+     data-fold-min="N"      minimum number of lines (default 25).
+
+   HOW IT WORKS
+     Fold ranges are computed here from the indentation of the FULL document
+     text (view.state.doc). CodeMirror's own foldable ranges come from the
+     syntax tree, which is only parsed for the visible viewport, so defs
+     lower down a long cell have no range until they scroll into view. We
+     borrow CodeMirror's own fold StateEffect by intercepting (and
+     swallowing) one gutter-marker click, then dispatch it for every range.
+     Folded state is checked from layout (a folded header's line block
+     spans the folded lines), not from rendered DOM, since CodeMirror only
+     renders the viewport.
+
+   LANGUAGE
+     Structure = keyword regexes + indentation (see LANG). Python is the
+     default; add an entry such as  fn: /^(\s*)function\s/  for another
+     indented language. Signature continuation uses () [] {} balance and a
+     trailing ':' (Python); set SIG_COLON = false for brace languages.
+
+   FAILURE
+     Silent: any error leaves the editor as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var MIN_LINES = 25;
+  var DEFAULT_KINDS = ["def"];
+  var LANG = {
+    def: /^(\s*)(?:async\s+)?def\s/,
+    class: /^(\s*)class\s/
+  };
+  var SIG_COLON = true;
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var MAX_TRIES = 200;
+
+  var hooked = new WeakSet();
+  var settled = new WeakSet();
+  var tries = new WeakMap();
+  var foldEffectType = null;
+  var T0 = Date.now();
+
+  /* ---------- card options ---------- */
+  function attr(unit, name) {
+    if (!unit || !unit.getAttribute) return null;
+    var v = unit.getAttribute(name);
+    return v == null ? null : String(v).trim();
+  }
+
+  function isOff(v) {
+    return !!v && /^(off|false|0|no)$/i.test(v);
+  }
+
+  function optedOut(unit) {
+    if (!unit) return false;
+    if (unit.classList && unit.classList.contains("fold-defs-off")) return true;
+    return isOff(attr(unit, "data-fold")) || isOff(attr(unit, "data-fold-defs"));
+  }
+
+  function cardOptions(unit) {
+    var f = attr(unit, "data-fold");
+    var kinds = DEFAULT_KINDS;
+    var explicit = false;
+    if (f && !isOff(f)) {
+      var list = f.toLowerCase().split(/[\s,;]+/).filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(LANG, k);
+      });
+      if (list.length) {
+        kinds = list;
+        explicit = true;
+      }
+    }
+    var min = parseInt(attr(unit, "data-fold-min"), 10);
+    if (!isFinite(min) || min < 0) min = MIN_LINES;
+    return { kinds: kinds, explicit: explicit, min: min };
+  }
+
+  /* ---------- finding cards and editors ---------- */
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root) || optedOut(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  /* ---------- structure from indentation (full document text) ---------- */
+  function lineIndent(text) {
+    var m = /^\s*/.exec(text);
+    return m ? m[0].length : 0;
+  }
+
+  function lastNonBlank(doc) {
+    var n = doc.lines;
+    while (n > 1 && !doc.line(n).text.trim()) n--;
+    return n;
+  }
+
+  function headerKind(text, kinds) {
+    for (var i = 0; i < kinds.length; i++) {
+      if (LANG[kinds[i]].test(text)) return kinds[i];
+    }
+    return null;
+  }
+
+  /* Scan a header's signature from line `i`. Returns the number of the
+     line that ends the signature, or 0 for a one-liner / unreadable. */
+  function signatureEnd(doc, i) {
+    var depth = 0;
+    var quote = null;
+    for (var n = i; n <= doc.lines && n < i + 40; n++) {
+      var t = doc.line(n).text;
+      for (var c = 0; c < t.length; c++) {
+        var ch = t.charAt(c);
+        if (quote) {
+          if (ch === "\\") c++;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === "#" && SIG_COLON) break;
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth--;
+        else if (SIG_COLON && ch === ":" && depth <= 0) {
+          var rest = t.slice(c + 1).replace(/#.*$/, "").trim();
+          return rest ? 0 : n;
+        }
+      }
+      quote = null;
+      if (!SIG_COLON && depth <= 0) return n;
+    }
+    return 0;
+  }
+
+  function tripleToggles(text) {
+    var m = text.match(/"""|'''/g);
+    return m ? m.length % 2 : 0;
+  }
+
+  /* Last body line number for a header whose signature ends at `sigEnd`. */
+  function bodyEnd(doc, headerIndent, sigEnd) {
+    var last = 0;
+    var inString = false;
+    for (var n = sigEnd + 1; n <= doc.lines; n++) {
+      var t = doc.line(n).text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(t)) inString = !inString;
+      if (wasIn) { last = n; continue; }
+      if (!t.trim()) continue;
+      if (lineIndent(t) <= headerIndent) break;
+      last = n;
+    }
+    return last;
+  }
+
+  /* Outermost header lines of the chosen kinds, with their fold ranges.
+     A header that is nested inside another chosen header does not fold
+     separately; one-liners get no range but still count as open scopes. */
+  function foldPlan(doc, kinds) {
+    var stack = [];
+    var headers = 0;
+    var hasClass = false;
+    var ranges = [];
+    var inString = false;
+    for (var i = 1; i <= doc.lines; i++) {
+      var line = doc.line(i);
+      var text = line.text;
+      var wasIn = inString;
+      if (SIG_COLON && tripleToggles(text)) inString = !inString;
+      if (wasIn) continue;
+      if (/^\s*class\s/.test(text)) hasClass = true;
+      if (!text.trim()) continue;
+      var ind = lineIndent(text);
+      while (stack.length && ind <= stack[stack.length - 1]) stack.pop();
+      if (!headerKind(text, kinds)) continue;
+      headers++;
+      var nested = stack.length > 0;
+      stack.push(ind);
+      if (nested) continue;
+      var se = signatureEnd(doc, i);
+      if (!se) continue;
+      var be = bodyEnd(doc, ind, se);
+      if (!be) continue;
+      ranges.push({ from: doc.line(se).to, to: doc.line(be).to, header: line.from });
+    }
+    return { ranges: ranges, headers: headers, hasClass: hasClass, lines: lastNonBlank(doc) };
+  }
+
+  function isLong(plan, opts) {
+    if (plan.headers < 1 || plan.lines < opts.min) return false;
+    if (opts.explicit) return true;
+    return plan.hasClass || plan.headers >= 2;
+  }
+
+  /* ---------- CodeMirror fold effect ---------- */
+  function captureFrom(tr) {
+    if (foldEffectType || !tr) return;
+    var effects = tr.effects;
+    var list = !effects ? [] : (Array.isArray(effects) ? effects : [effects]);
+    for (var i = 0; i < list.length; i++) {
+      var ef = list[i];
+      if (ef && ef.value && typeof ef.value.from === "number" &&
+          typeof ef.value.to === "number" && ef.type && typeof ef.type.of === "function") {
+        foldEffectType = ef.type;
+        return;
+      }
+    }
+  }
+
+  /* Run `action` with view.dispatch intercepted: the fold effect is
+     captured and the dispatch is swallowed (nothing is folded). */
+  function interceptDuring(view, action) {
+    var own = Object.prototype.hasOwnProperty.call(view, "dispatch");
+    var orig = view.dispatch;
+    view.dispatch = function (tr) {
+      try { captureFrom(tr); } catch (err) {}
+      if (foldEffectType) return undefined;
+      return orig.apply(view, arguments);
+    };
+    try { action(); } catch (err) {}
+    if (own) view.dispatch = orig; else delete view.dispatch;
+  }
+
+  function stealFoldType(view) {
+    if (foldEffectType) return true;
+    if (!view || !view.dom) return false;
+    var spans = view.dom.querySelectorAll(".cm-foldGutter span");
+    var span = null;
+    for (var i = 0; i < spans.length; i++) {
+      var title = (spans[i].getAttribute("title") || "");
+      if (/fold line/i.test(title) && !/unfold line/i.test(title)) { span = spans[i]; break; }
+    }
+    if (span) interceptDuring(view, function () { span.click(); });
+    if (foldEffectType) return true;
+    // Fallback: the "fold all" key command (Ctrl-Alt-[), also swallowed.
+    interceptDuring(view, function () {
+      var ev = new KeyboardEvent("keydown", {
+        key: "[", code: "BracketLeft", keyCode: 219, which: 219,
+        ctrlKey: true, altKey: true, bubbles: true, cancelable: true
+      });
+      (view.contentDOM || view.dom).dispatchEvent(ev);
+    });
+    return !!foldEffectType;
+  }
+
+  function isFolded(view, range) {
+    try {
+      return view.lineBlockAt(range.header).to >= range.to;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function countFolded(view, ranges) {
+    var n = 0;
+    for (var i = 0; i < ranges.length; i++) if (isFolded(view, ranges[i])) n++;
+    return n;
+  }
+
+  function applyFolds(view, ranges) {
+    var todo = [];
+    for (var i = 0; i < ranges.length; i++) {
+      if (!isFolded(view, ranges[i])) {
+        todo.push(foldEffectType.of({ from: ranges[i].from, to: ranges[i].to }));
+      }
+    }
+    if (todo.length) view.dispatch({ effects: todo });
+    return countFolded(view, ranges) >= ranges.length;
+  }
+
+  /* ---------- per card ---------- */
+  function hookReload(unit) {
+    if (!unit || hooked.has(unit)) return;
+    hooked.add(unit);
+    unit.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest &&
+        ev.target.closest("button, a, .code-unit-action-reload");
+      if (!btn) return;
+      var label = (btn.textContent || "") + " " + (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("aria-label") || "") + " " + (btn.className || "");
+      if (!/reload|start over/i.test(label)) return;
+      settled.delete(unit);
+      tries.delete(unit);
+      var n = 0;
+      var timer = setInterval(function () {
+        n++;
+        try { if (attemptCard(unit)) { clearInterval(timer); return; } } catch (err) {}
+        if (n > 80) clearInterval(timer);
+      }, 50);
+    });
+  }
+
+  function attemptCard(unit) {
+    if (settled.has(unit) || optedOut(unit)) return true;
+    var view = editorView(unit);
+    if (!view) return false;
+    var doc = view.state.doc;
+    if (doc.length === 0) return false;
+    var opts = cardOptions(unit);
+    var plan = foldPlan(doc, opts.kinds);
+    if (!isLong(plan, opts) || !plan.ranges.length) {
+      settled.add(unit);
+      return true;
+    }
+    if (!foldEffectType && !stealFoldType(view)) return false;
+    var n = (tries.get(unit) || 0) + 1;
+    tries.set(unit, n);
+    var done = false;
+    try { done = applyFolds(view, plan.ranges); } catch (err) {}
+    if (done || n >= MAX_TRIES) {
+      hookReload(unit);
+      settled.add(unit);
+      return true;
+    }
+    return false;
+  }
+
+  function tickAll() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try { attemptCard(cards[i]); } catch (err) {}
+    }
+  }
+
+  function start() {
+    function tick() {
+      try { tickAll(); } catch (err) {}
+      if (Date.now() - T0 < TIMEOUT_MS) setTimeout(tick, TICK_MS);
+    }
+    tick();
+    if (typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function () {
+      try { tickAll(); } catch (err) {}
+    });
+    try {
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(function () { try { obs.disconnect(); } catch (err) {} }, TIMEOUT_MS + 1000);
+    } catch (err) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+<style>
+/* copy-code.html: icon-only copy control for runnable cards. Scoped so
+   it cannot restyle the existing card chrome, only the button we add. */
+.code-unit-meta {
+  position: relative;
+}
+.code-unit-meta:has(> .code-unit-copy) .code-unit-name {
+  padding-right: 1.8rem;
+}
+button.code-unit-copy {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--code-unit-tab, #5c6370);
+  box-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+button.code-unit-copy .bi {
+  font-size: 1rem;
+  line-height: 1;
+}
+button.code-unit-copy:hover,
+button.code-unit-copy:focus-visible {
+  color: var(--code-unit-tab-active, #2c2a32);
+  background: transparent;
+  outline: none;
+}
+/* Prefer the catalog header (name / tags / credit). Sit on the right of
+   that row, aligned with the title, without shifting tags or credit. */
+.code-unit-meta > button.code-unit-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.55rem;
+  z-index: 2;
+}
+/* Fallback for runnable cards that have no .code-unit-meta: an icon at
+   the right of the existing editor toolbar, same size, no extra label. */
+.exercise-editor-header button.code-unit-copy {
+  position: static;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.15rem;
+}
+</style>
+<script>
+/* ==========================================================================
+   copy-code.html: base template to add a copy button on runnable cells.
+
+   WHAT IT DOES
+     After the editor is ready, every runnable `.code-unit` card gets a
+     small clipboard icon in its header. A click copies the editor's full
+     current document (view.state.doc.toString()), including folded
+     function bodies and any edits the reader has made. On success the
+     icon briefly becomes a check and a "Copied!" tooltip appears, the
+     same feedback Quarto uses on static code blocks. The button never
+     edits the code, never folds or unfolds, and does not touch Run,
+     Reload, Download or Clear.
+
+   HOW TO USE
+     In the page front matter, after the cell tooling:
+
+       format:
+         live-html:
+           include-after-body:
+             - ../tools/code-unit.html
+             - ../tools/copy-code.html
+
+     On pages that also auto-fold long cells, list this include
+     alongside fold-long-code.html (after code-unit.html):
+
+             - ../tools/code-unit.html
+             - ../tools/fold-long-code.html
+             - ../tools/copy-code.html
+
+     Nothing else is needed. Read-only cards (plain ``` py blocks that
+     already have Quarto's own copy button, and no CodeMirror editor)
+     are left alone.
+
+   PER-CARD OPTIONS (attributes on the .code-unit div)
+     data-copy="off"    never add a copy button to this card.
+
+   WHERE THE ICON GOES
+     If the card has a `.code-unit-meta` row (name, tags, credit), the
+     icon sits on the right of that row. If it does not, the same icon
+     is placed at the right of the existing editor toolbar. The rest of
+     the card layout is unchanged.
+
+   HOW IT WORKS
+     The text copied is always the CodeMirror 6 document, not the
+     visible (possibly folded) DOM. Editors are waited for, up to 30 s.
+     Clipboard write uses the Clipboard API, with a hidden-textarea
+     fallback. Failure is silent.
+
+   FAILURE
+     Silent: any error leaves the card as it was. Waits up to 30 s.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 30000;
+  var TICK_MS = 100;
+  var T0 = Date.now();
+  var hooked = new WeakSet();
+
+  function optedOut(el) {
+    if (!el) return false;
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var v = node.getAttribute && node.getAttribute("data-copy");
+      if (v && v.toLowerCase() === "off") return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function cardRoot(el) {
+    if (!el || !el.closest) return null;
+    return el.closest(".code-unit") || el.closest(".card.exercise-editor") || el;
+  }
+
+  function allCards() {
+    var seen = new Set();
+    var out = [];
+    var nodes = document.querySelectorAll(".code-unit, .card.exercise-editor");
+    for (var i = 0; i < nodes.length; i++) {
+      var root = cardRoot(nodes[i]);
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      out.push(root);
+    }
+    return out;
+  }
+
+  function editorView(unit) {
+    if (!unit) return null;
+    var content = unit.querySelector(".cm-content");
+    var v = content && content.cmView;
+    if (!v) return null;
+    if (v.view && v.view.state && typeof v.view.dispatch === "function") {
+      v = v.view;
+    } else {
+      while (v.parent) v = v.parent;
+      if (v.view && v.view.state) v = v.view;
+    }
+    if (!v.state || !v.state.doc || typeof v.dispatch !== "function") return null;
+    return v;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function flash(button) {
+    try {
+      button.blur();
+      var icon = button.querySelector("i.bi");
+      var prevIcon = icon ? icon.className : "";
+      var prevTitle = button.getAttribute("title") || "Copy";
+      button.classList.add("code-copy-button-checked");
+      button.setAttribute("title", "Copied!");
+      button.setAttribute("aria-label", "Copied!");
+      if (icon) icon.className = "bi bi-check2";
+      var tooltip = null;
+      if (window.bootstrap && window.bootstrap.Tooltip) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new window.bootstrap.Tooltip(button, {
+          trigger: "manual",
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]
+        });
+        tooltip.show();
+      }
+      setTimeout(function () {
+        try {
+          if (tooltip) {
+            tooltip.hide();
+            button.removeAttribute("data-bs-title");
+            button.removeAttribute("data-bs-toggle");
+            button.removeAttribute("data-bs-placement");
+          }
+          button.setAttribute("title", prevTitle);
+          button.setAttribute("aria-label", prevTitle);
+          button.classList.remove("code-copy-button-checked");
+          if (icon) icon.className = prevIcon || "bi bi-clipboard";
+        } catch (e) { /* silent */ }
+      }, 1000);
+    } catch (e) { /* silent */ }
+  }
+
+  function copyFrom(unit, button) {
+    try {
+      var view = editorView(unit);
+      if (!view) return;
+      var text = view.state.doc.toString();
+      var done = function () { flash(button); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          if (fallbackCopy(text)) done();
+        });
+      } else if (fallbackCopy(text)) {
+        done();
+      }
+    } catch (e) { /* silent */ }
+  }
+
+  function hostFor(unit) {
+    var meta = unit.querySelector(".code-unit-meta");
+    if (meta) return meta;
+    var header = unit.querySelector(".exercise-editor-header");
+    return header || null;
+  }
+
+  function addButton(unit) {
+    if (hooked.has(unit) || unit.querySelector(":scope > .code-unit-meta > .code-unit-copy, .exercise-editor-header > .code-unit-copy, .code-unit-copy")) {
+      hooked.add(unit);
+      return true;
+    }
+    if (optedOut(unit)) {
+      hooked.add(unit);
+      return true;
+    }
+    if (!editorView(unit)) return false;
+    var host = hostFor(unit);
+    if (!host) return false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-unit-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.setAttribute("title", "Copy");
+    var icon = document.createElement("i");
+    icon.className = "bi bi-clipboard";
+    icon.setAttribute("aria-hidden", "true");
+    btn.appendChild(icon);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      copyFrom(unit, btn);
+    });
+    host.appendChild(btn);
+    hooked.add(unit);
+    return true;
+  }
+
+  function scan() {
+    var cards = allCards();
+    for (var i = 0; i < cards.length; i++) {
+      try {
+        if (optedOut(cards[i])) continue;
+        addButton(cards[i]);
+      } catch (e) { /* silent */ }
+    }
+  }
+
+  function tick() {
+    try { scan(); } catch (e) { /* silent */ }
+    if (Date.now() - T0 < TIMEOUT_MS) {
+      setTimeout(tick, TICK_MS);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", tick);
+  } else {
+    tick();
+  }
+})();
+</script>
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W119
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../algorithms";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
 window.document.addEventListener("DOMContentLoaded", function (event) {
   const toggleBodyColorMode = (bsSheetEl) => {
