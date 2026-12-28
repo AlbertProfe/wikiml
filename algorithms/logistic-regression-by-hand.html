@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logistic regression by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Logistic regression by hand in five steps: the yes/no data and why a straight line struggles, the fitted sigmoid, probabilities and odds, the log-loss, and a prediction with a threshold, on 8 students and five small examples, with a live chart.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Logistic regression by hand</h1>
+    <span class="sub">five steps: <span class="mono">p = σ(w·x + b)</span>, with <span class="mono">σ(z) = 1 / (1 + e<sup>−z</sup>)</span></span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The yes / no data and the fitted sigmoid <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it · click the chart to move the prediction</span></h2>
+        <svg id="chart" viewBox="0 0 640 420" role="img" aria-label="Plot of yes/no data with the fitted sigmoid curve, the straight-line fit, the decision boundary and the prediction"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  var PRESETS = [
+    { id: "main", name: "8 students", tag: "★", color: "--s1", xs: [1,2,3,4,5,6,7,8], ys: [0,0,0,1,0,1,1,1],
+      xLab: "Hours studied", xOne: "hour", xMany: "hours", yes: "passed", no: "failed", sub: "Study hours → passed the exam?", pred: 6, step: 0.5 },
+    { id: "emails", name: "Spam", tag: "1", color: "--s2", xs: [0,1,2,3,4,5,6,7], ys: [0,0,0,1,0,1,1,1],
+      xLab: "Suspicious words", xOne: "word", xMany: "words", yes: "spam", no: "not spam", sub: "Suspicious words → spam?", pred: 3, step: 1 },
+    { id: "rain", name: "Rain", tag: "2", color: "--s3", xs: [30,40,50,60,70,80,90], ys: [0,0,1,0,1,1,1],
+      xLab: "Humidity", xOne: "%", xMany: "%", yes: "rained", no: "dry", sub: "Humidity → rained the next day?", pred: 65, step: 5 },
+    { id: "battery", name: "Phone battery", tag: "3", color: "--s4", xs: [100,90,80,70,60,50,40,30], ys: [1,1,0,1,0,0,0,0],
+      xLab: "Battery left", xOne: "%", xMany: "%", yes: "reached home", no: "ran out", sub: "Battery left → phone reached home? (falls as the battery drops)", pred: 75, step: 5 },
+    { id: "delivery", name: "Delivery", tag: "4", color: "--s5", xs: [1,2,3,4,5,6,7], ys: [0,0,1,0,1,1,1],
+      xLab: "Days before the deadline", xOne: "day", xMany: "days", yes: "on time", no: "late", sub: "Days before the deadline → delivered on time?", pred: 3, step: 1 },
+    { id: "plant", name: "Plant survives", tag: "5", color: "--s3", challenge: true, xs: [1,2,3,4,5,6], ys: [0,1,0,1,1,1],
+      xLab: "Waterings per week", xOne: "watering", xMany: "waterings", yes: "survived", no: "died", sub: "Waterings per week → plant survived?", pred: 3, step: 1 }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, px: 4.5, revealed: false, gp: "", fb: null };
+
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+  function r2(v) { return Math.round(v * 100) / 100; }
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function fmt(v, d) { var x = d === 2 ? r2(v) : r3(v); if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function unit(P, v) { return P.xOne === "%" ? "%" : (Math.abs(v - 1) < 1e-9 ? P.xOne : P.xMany); }
+
+  // maximum-likelihood fit by gradient descent on standardised x (stable for every example)
+  function fitLogistic(xs, ys) {
+    var n = xs.length, mu = 0, sd = 0, i;
+    for (i = 0; i < n; i++) mu += xs[i];
+    mu /= n;
+    for (i = 0; i < n; i++) sd += (xs[i] - mu) * (xs[i] - mu);
+    sd = Math.sqrt(sd / n) || 1;
+    var w = 0, b = 0;
+    for (var k = 0; k < 60000; k++) {
+      var gw = 0, gb = 0;
+      for (i = 0; i < n; i++) {
+        var e = sig(w * (xs[i] - mu) / sd + b) - ys[i];
+        gw += e * (xs[i] - mu) / sd; gb += e;
+      }
+      w -= 0.1 * gw / n; b -= 0.1 * gb / n;
+    }
+    var wo = w / sd;
+    return { w: wo, b: b - w * mu / sd };
+  }
+  function fitLinear(xs, ys) {
+    var n = xs.length, mx = 0, my = 0, i;
+    for (i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; }
+    mx /= n; my /= n;
+    var sxy = 0, sxx = 0;
+    for (i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) * (xs[i] - mx); }
+    var w = sxy / sxx;
+    return { w: w, b: my - w * mx };
+  }
+
+  function calc() {
+    var P = PRESETS[S.p], n = P.xs.length, i;
+    var lg = fitLogistic(P.xs, P.ys), ln = fitLinear(P.xs, P.ys);
+    var rows = [], sumL = 0, correct = 0, nYes = 0, linOut = 0;
+    for (i = 0; i < n; i++) {
+      var z = lg.w * P.xs[i] + lg.b, p = sig(z), y = P.ys[i];
+      var loss = -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+      var hit = (p >= 0.5 ? 1 : 0) === y;
+      var lv = ln.w * P.xs[i] + ln.b;
+      if (lv < 0 || lv > 1) linOut++;
+      sumL += loss; if (hit) correct++; if (y === 1) nYes++;
+      rows.push({ x: P.xs[i], y: y, z: z, p: p, loss: loss, hit: hit, lin: lv });
+    }
+    return { P: P, n: n, w: lg.w, b: lg.b, lw: ln.w, lb: ln.b, rows: rows, logloss: sumL / n,
+             correct: correct, nYes: nYes, linOut: linOut, bnd: -lg.b / lg.w };
+  }
+
+  // ---------- svg helpers ----------
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y, "font-size": 12, fill: "var(--muted)" };
+    for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var P = C.P, f = S.focus;
+    var W = 640, H = 420, L = 52, R = 622, T = 22, B = 372;
+    var xmin = Math.min.apply(null, P.xs), xmax = Math.max.apply(null, P.xs);
+    var span = xmax - xmin || 1;
+    xmin -= span * 0.12; xmax += span * 0.12;
+    if (S.px < xmin) xmin = S.px - span * 0.05;
+    if (S.px > xmax) xmax = S.px + span * 0.05;
+    var ymin = -0.25, ymax = 1.25;
+    var X = function (v) { return L + (v - xmin) / (xmax - xmin) * (R - L); };
+    var Y = function (v) { return B - (v - ymin) / (ymax - ymin) * (B - T); };
+
+    // horizontal gridlines at 0, 0.5, 1
+    [0, 0.5, 1].forEach(function (v) {
+      el("line", { x1: L, x2: R, y1: Y(v), y2: Y(v), stroke: v === 0.5 ? "var(--axis)" : "var(--grid)", "stroke-width": 1, "stroke-dasharray": v === 0.5 ? "5 4" : "" }, svg);
+      txt(svg, L - 8, Y(v) + 4, String(v), { "text-anchor": "end" });
+    });
+    // x ticks
+    var ticks = 6;
+    for (var t = 0; t <= ticks; t++) {
+      var xv = xmin + (xmax - xmin) * t / ticks;
+      txt(svg, X(xv), B + 18, fmt(xv, 2), { "text-anchor": "middle" });
+    }
+    el("line", { x1: L, x2: R, y1: B, y2: B, stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, (L + R) / 2, H - 8, P.xLab, { "text-anchor": "middle", "font-size": 13 });
+    txt(svg, 14, (T + B) / 2, "probability of \u201c" + P.yes + "\u201d", { "text-anchor": "middle", "font-size": 13, transform: "rotate(-90 14 " + (T + B) / 2 + ")" });
+
+    var dim = function (step) { return f && f !== step ? 0.28 : 1; };
+
+    // straight-line fit (step 1)
+    var g1 = el("g", { opacity: f === 1 ? 1 : (f ? 0.25 : 0.9) }, svg);
+    var lx1 = xmin, lx2 = xmax;
+    el("line", { x1: X(lx1), y1: Y(C.lw * lx1 + C.lb), x2: X(lx2), y2: Y(C.lw * lx2 + C.lb), stroke: "var(--lin)", "stroke-width": f === 1 ? 3 : 2, "stroke-dasharray": "7 5" }, g1);
+
+    // sigmoid (steps 2, 3)
+    var gs = el("g", { opacity: (f === 1 || f === 4) ? 0.45 : 1 }, svg);
+    var d = "";
+    for (var j = 0; j <= 200; j++) {
+      var xx = xmin + (xmax - xmin) * j / 200;
+      d += (j ? "L" : "M") + X(xx).toFixed(1) + " " + Y(sig(C.w * xx + C.b)).toFixed(1);
+    }
+    el("path", { d: d, fill: "none", stroke: "var(--fit)", "stroke-width": (f === 2 || f === 3) ? 3.6 : 2.8 }, gs);
+
+    // decision boundary (steps 2 and 5)
+    if (C.bnd > xmin && C.bnd < xmax) {
+      var gb = el("g", { opacity: (f === 0 || f === 2 || f === 5) ? 1 : 0.35 }, svg);
+      el("line", { x1: X(C.bnd), x2: X(C.bnd), y1: Y(0), y2: Y(0.5), stroke: "var(--s2)", "stroke-width": 1.6, "stroke-dasharray": "3 3" }, gb);
+      el("circle", { cx: X(C.bnd), cy: Y(0.5), r: 5, fill: "var(--s2)", stroke: "var(--card)", "stroke-width": 1.5 }, gb);
+      txt(gb, X(C.bnd), Y(0) + 16, "boundary " + fmt(C.bnd, 2), { fill: "var(--s2)", "font-weight": 700, "font-size": 11.5, "text-anchor": "middle" });
+    }
+
+    // per-point loss stems (step 4)
+    if (f === 4 || f === 0) {
+      var g4 = el("g", { opacity: f === 4 ? 1 : 0.55 }, svg);
+      C.rows.forEach(function (r) {
+        el("line", { x1: X(r.x), x2: X(r.x), y1: Y(r.y), y2: Y(r.p), stroke: r.hit ? "var(--s4)" : "var(--neg)", "stroke-width": r.hit ? 1.6 : 2.6 }, g4);
+      });
+    }
+
+    // data points
+    C.rows.forEach(function (r) {
+      var a = { cx: X(r.x), cy: Y(r.y), r: 6.5, "stroke-width": 2.2 };
+      if (r.y === 1) { a.fill = "var(--card)"; a.stroke = "var(--s3)"; }
+      else { a.fill = "var(--pt)"; a.stroke = "var(--pt-stroke)"; }
+      el("circle", a, svg);
+    });
+
+    // prediction (step 5)
+    var gp = el("g", { opacity: (f === 0 || f === 5 || f === 3) ? 1 : 0.3 }, svg);
+    var pp = sig(C.w * S.px + C.b);
+    el("line", { x1: X(S.px), x2: X(S.px), y1: Y(0), y2: Y(pp), stroke: "var(--s5)", "stroke-width": 1.6, "stroke-dasharray": "4 3" }, gp);
+    el("line", { x1: L, x2: X(S.px), y1: Y(pp), y2: Y(pp), stroke: "var(--s5)", "stroke-width": 1.6, "stroke-dasharray": "4 3" }, gp);
+    el("circle", { cx: X(S.px), cy: Y(pp), r: 7, fill: "var(--s5)", stroke: "var(--card)", "stroke-width": 2 }, gp);
+    var lab = "p = " + fmt(pp) + " → " + (pp >= 0.5 ? P.yes : P.no);
+    var anchor = X(S.px) > (L + R) / 2 ? "end" : "start";
+    txt(gp, X(S.px) + (anchor === "end" ? -10 : 10), Y(pp) + (pp > 0.8 ? 22 : -12), lab, { fill: "var(--s5)", "font-weight": 700, "text-anchor": anchor, "font-size": 12.5 });
+
+    svg._scale = { X: X, xmin: xmin, xmax: xmax, L: L, R: R };
+  }
+
+  function renderLegend(C) {
+    var P = C.P;
+    $("legend").innerHTML =
+      '<span><i style="background:var(--pt)"></i>' + esc(P.no) + ' (0)</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--s3)"></i>' + esc(P.yes) + ' (1)</span>' +
+      '<span><i class="ln" style="background:var(--fit)"></i>fitted sigmoid</span>' +
+      '<span><i class="ln" style="background:var(--lin)"></i>straight-line fit</span>' +
+      '<span><i style="background:var(--s5)"></i>prediction</span>';
+  }
+
+  // ---------- steps ----------
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+
+  function renderSteps(C) {
+    var P = C.P, n = C.n, i;
+    // step 1
+    var h = head(1, "Look at the yes / no data", "y ∈ {0, 1}");
+    h += '<div class="bd"><div class="avgs">' +
+      '<span class="chip"><b>' + C.nYes + '</b> ' + esc(P.yes) + ' (1)</span>' +
+      '<span class="chip"><b>' + (n - C.nYes) + '</b> ' + esc(P.no) + ' (0)</span>' +
+      '<span class="chip">straight line outside [0, 1] at <b>' + C.linOut + '</b> of ' + n + ' points</span></div>' +
+      '<div class="note">The answers are only 0 or 1, so we want a probability between 0 and 1. The dashed straight line is the least-squares fit to the same 0/1 answers' +
+      (C.linOut ? ': it leaves the [0, 1] band, so it cannot be read as a probability.' : '.') + '</div></div>';
+    $("st1").innerHTML = h;
+
+    // step 2
+    h = head(2, "Fit the sigmoid", "p = σ(w·x + b)");
+    h += '<div class="bd"><div class="big mono">w = <span class="v">' + fmt(C.w) + '</span> &nbsp; b = <span class="v">' + fmt(C.b) + '</span></div>' +
+      '<div class="big mono">boundary: w·x + b = 0 → x = <span class="v">' + fmt(C.bnd, 2) + '</span> ' + esc(unit(P, C.bnd)) + '</div>' +
+      '<div class="note">There is no closed-form formula like the one for linear regression, so these are the maximum-likelihood values found by gradient descent. ' +
+      'One more ' + esc(P.xOne === "%" ? "percentage point" : P.xOne) + ' multiplies the odds of \u201c' + esc(P.yes) + '\u201d by e<sup>w</sup> = <b>' + fmt(Math.exp(C.w), 2) + '</b>.</div></div>';
+    $("st2").innerHTML = h;
+
+    // step 3
+    h = head(3, "Turn each input into a probability", "z = w·x + b, &nbsp; p = σ(z)");
+    h += '<div class="bd"><table><thead><tr><th>#</th><th>' + esc(P.xLab) + '</th><th>z = w·x + b</th><th>p = σ(z)</th><th>odds p/(1−p)</th></tr></thead><tbody>';
+    C.rows.forEach(function (r, k) {
+      h += '<tr><td>' + (k + 1) + '</td><td>' + fmt(r.x, 2) + '</td><td>' + fmt(r.z) + '</td><td>' + fmt(r.p) + '</td><td>' + fmt(r.p / (1 - r.p), 2) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">z is the log-odds. Where z = 0 the probability is exactly 0.5: that is the decision boundary.</div></div>';
+    $("st3").innerHTML = h;
+
+    // step 4
+    h = head(4, "Score the fit with the log-loss", "−[y·log p + (1−y)·log(1−p)]");
+    h += '<div class="bd"><table><thead><tr><th>#</th><th>real y</th><th>p</th><th>loss</th><th>label at 0.5</th></tr></thead><tbody>';
+    C.rows.forEach(function (r, k) {
+      h += '<tr class="' + (r.hit ? "" : "miss") + '"><td>' + (k + 1) + '</td><td>' + r.y + '</td><td>' + fmt(r.p) + '</td><td>' + fmt(r.loss) + '</td><td>' + (r.hit ? "correct" : "miss") + '</td></tr>';
+    });
+    h += '<tr class="sum"><td></td><td></td><td>mean</td><td>' + fmt(C.logloss) + '</td><td>' + C.correct + ' / ' + n + '</td></tr>';
+    h += '</tbody></table><div class="note">Log-loss = <b>' + fmt(C.logloss) + '</b>. A model that always says 0.5 scores 0.693, so lower is better. Accuracy at the 0.5 threshold: <b>' + C.correct + ' / ' + n + '</b>.</div></div>';
+    $("st4").innerHTML = h;
+
+    // step 5
+    var px = S.px, z5 = C.w * px + C.b, p5 = sig(z5);
+    h = head(5, "Predict, then decide", "ŷ = 1 if p ≥ 0.5");
+    h += '<div class="bd pred"><div class="in"><label>' + esc(P.xLab) + ': <input type="number" id="pxNum" step="' + P.step + '" value="' + px + '"> ' + esc(unit(P, px)) + '</label>' +
+      '<input type="range" id="pxRange" min="' + (Math.min.apply(null, P.xs) - P.step * 2) + '" max="' + (Math.max.apply(null, P.xs) + P.step * 2) + '" step="' + P.step + '" value="' + px + '" aria-label="Input for the prediction"></div>' +
+      '<div><div class="tag mono">z = ' + fmt(z5) + '</div><div class="result mono">p = ' + fmt(p5) + '</div></div>' +
+      '<div><span class="badge">predicted: ' + esc(p5 >= 0.5 ? P.yes : P.no) + '</span></div></div>' +
+      '<div class="note">Move the slider or click the chart. The probability is the useful output; the label depends on the threshold, 0.5 by default.</div>';
+    $("st5").innerHTML = h;
+    var setPx = function (v) { v = parseFloat(v); if (isNaN(v)) return; S.px = v; render(); };
+    $("pxNum").addEventListener("change", function (e) { setPx(e.target.value); });
+    $("pxRange").addEventListener("input", function (e) { setPx(e.target.value); });
+    $("pxNum").addEventListener("click", function (e) { e.stopPropagation(); });
+    $("pxRange").addEventListener("click", function (e) { e.stopPropagation(); });
+  }
+
+  function renderTurn(C) {
+    var P = C.P, box = $("turnBox");
+    if (!P.challenge) { box.innerHTML = ""; return; }
+    var h = '<div class="turn"><span class="t">Your turn</span><span>For ' + fmt(P.pred, 2) + ' ' + esc(unit(P, P.pred)) + ', what probability does the fitted sigmoid give?</span>' +
+      '<span class="guess"><label>p = <input type="number" id="gP" step="0.01" min="0" max="1" value="' + esc(S.gp) + '"></label>' +
+      '<button class="btn" id="gCheck" type="button">Check</button><button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    box.innerHTML = h;
+    $("gP").addEventListener("input", function (e) { S.gp = e.target.value; });
+    $("gCheck").addEventListener("click", function () {
+      var v = parseFloat($("gP").value), fb = $("gFb");
+      var truth = sig(C.w * P.pred + C.b);
+      if (isNaN(v)) { fb.className = "fb mid"; fb.textContent = "Type a probability first."; return; }
+      if (Math.abs(v - truth) <= 0.02) { fb.className = "fb ok"; fb.textContent = "Correct: p ≈ " + fmt(truth) + "."; }
+      else { fb.className = "fb no"; fb.textContent = "Not yet. Compute z = w·x + b with the values in step 2, then σ(z)."; }
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; S.focus = S.revealed ? 0 : 0; render(); });
+  }
+
+  function renderData(C) {
+    var P = C.P;
+    var xs = P.xs.map(function (v) { return fmt(v, 2); }).join(", ");
+    var ys = P.ys.join(", ");
+    $("dataLine").innerHTML = '<span><b>' + esc(P.sub) + '</b></span><span>' + esc(P.xLab) + ': <b class="mono">' + xs + '</b></span><span>y (1 = ' + esc(P.yes) + '): <b class="mono">' + ys + '</b></span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (P, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + P.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(P.name) + '<small>' + P.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function selectPreset(k) {
+    S.p = k; S.px = PRESETS[k].pred; S.focus = 0; S.fb = null; S.revealed = !PRESETS[k].challenge; S.gp = "";
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderData(C); renderTurn(C);
+    drawChart(C); renderLegend(C); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    if (PRESETS[S.p].challenge && !S.revealed) {
+      for (var q = 1; q <= 5; q++) $("st" + q).style.opacity = 0.35;
+    } else {
+      for (var r = 1; r <= 5; r++) $("st" + r).style.opacity = 1;
+    }
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function () { S.focus = S.focus === k ? 0 : k; render(); });
+    })(s);
+  }
+
+  $("chart").addEventListener("click", function (ev) {
+    var sc = $("chart")._scale; if (!sc) return;
+    var rect = $("chart").getBoundingClientRect();
+    var vx = (ev.clientX - rect.left) / rect.width * 640;
+    var v = sc.xmin + (vx - sc.L) / (sc.R - sc.L) * (sc.xmax - sc.xmin);
+    var st = PRESETS[S.p].step;
+    v = Math.round(v / st) * st;
+    S.px = Math.round(v * 1000) / 1000; render();
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  if (qs.get("reveal") === "0") { S.revealed = false; render(); }
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc };
+})();
+</script>
+</body>
+</html>

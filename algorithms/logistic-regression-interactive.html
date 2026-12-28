@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logistic regression, interactive · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive logistic regression: add and drag yes/no points, shape the sigmoid with w and b, move the classification threshold, and watch batch gradient descent lower the log-loss.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--pt:#2780e3;--pt-stroke:#ffffff;--one:#ff7518;--fit:#9954bb;--res:#ff0039;--bnd:#9954bb;--thr:#2b9a3e;--star:#f0ad4e;--loss:#2780e3;--danger:#ff0039;--ok:#3fb618;--zone1:rgba(255,117,24,.08);--zone0:rgba(39,128,227,.08);color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--pt:#9ccfd8;--pt-stroke:#232136;--one:#f6c177;--fit:#c4a7e7;--res:#eb6f92;--bnd:#c4a7e7;--thr:#a6da95;--star:#f6c177;--loss:#9ccfd8;--danger:#eb6f92;--ok:#9ccfd8;--zone1:rgba(246,193,119,.08);--zone0:rgba(156,207,216,.08);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#cData{aspect-ratio:1.35/1;cursor:copy}
+#cLoss{aspect-ratio:2.3/1}
+#cThr{aspect-ratio:2.3/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+label.tg{display:inline-flex;gap:5px;align-items:center;font-size:.85rem;cursor:pointer;padding:2px 4px;border-radius:6px}
+label.tg input{accent-color:var(--accent);margin:0}
+.hint{color:var(--muted);font-size:.78rem}
+.controls{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:8px 16px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;min-width:66px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;font-size:.82rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.hide{display:none!important}
+.cm{display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;font-size:.82rem;margin-top:6px;text-align:center}
+.cm div{padding:3px 6px;border-radius:5px;background:var(--surface)}
+.cm .h{background:transparent;color:var(--muted);font-weight:600}
+.cm .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}
+@media (max-width:980px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Logistic regression: fit the sigmoid</h1>
+    <span class="sub">p = σ(w·x + b), trained by batch gradient descent on the log-loss</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>Step</b><span id="rStep">0</span></div>
+    <div class="pill"><b>w</b><span id="rW">0</span></div>
+    <div class="pill"><b>b</b><span id="rB">0</span></div>
+    <div class="pill"><b>log-loss</b><span id="rL">0</span></div>
+    <div class="pill" title="(1/N) · Σ (pᵢ − yᵢ) · xᵢ"><b>∂L/∂w</b><span id="rGw">0</span></div>
+    <div class="pill" title="(1/N) · Σ (pᵢ − yᵢ)"><b>∂L/∂b</b><span id="rGb">0</span></div>
+    <div class="pill"><b>boundary</b><span id="rBnd">–</span></div>
+    <div class="pill"><b>accuracy</b><span id="rAcc">–</span></div>
+    <div class="pill bad hide" id="badDiv">Diverged! Lower η and Reset</div>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Yes / no data, sigmoid and threshold <small class="hint">click: add a class-0 point low or a class-1 point high · drag: move · shift-click or right-click: remove</small></h2>
+        <canvas id="cData" aria-label="Plot of class 0 and class 1 points with the fitted sigmoid, the threshold and the decision boundary"></canvas>
+        <div class="row">
+          <span class="hint">Dataset</span>
+          <div class="seg" id="presets">
+            <button type="button" data-p="overlap" class="on">Overlap</button><button type="button" data-p="separate">Separated</button><button type="button" data-p="outlier">Outlier</button>
+          </div>
+          <label class="tg"><input type="checkbox" id="tLoss" checked> Log-loss stems</label>
+          <label class="tg"><input type="checkbox" id="tLin"> Straight-line fit</label>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Log-loss vs. step</h2>
+        <canvas id="cLoss" aria-label="Training curve: mean log-loss per step"></canvas>
+      </div>
+      <div class="card">
+        <h2>Threshold: accuracy, precision and recall</h2>
+        <canvas id="cThr" aria-label="Accuracy, precision and recall as the classification threshold moves"></canvas>
+        <div class="row" style="font-size:.8rem;color:var(--muted)"><span><i style="display:inline-block;width:16px;height:4px;border-radius:2px;background:var(--loss);margin-right:5px;vertical-align:3px"></i>accuracy</span><span><i style="display:inline-block;width:16px;height:4px;border-radius:2px;background:var(--fit);margin-right:5px;vertical-align:3px"></i>precision</span><span><i style="display:inline-block;width:16px;height:4px;border-radius:2px;background:var(--one);margin-right:5px;vertical-align:3px"></i>recall</span></div>
+        <div class="cm" id="cm" aria-label="Confusion matrix at the current threshold"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <div class="btns">
+      <button class="btn" id="bPlay" type="button">Play</button>
+      <button class="btn alt" id="bStep" type="button">Step</button>
+      <button class="btn alt" id="bReset" type="button">Reset</button>
+      <select id="sSpeed" aria-label="Speed" title="Steps per second">
+        <option value="6">6 steps/s</option>
+        <option value="30" selected>30 steps/s</option>
+        <option value="200">200 steps/s</option>
+      </select>
+    </div>
+    <div class="sl">
+      <div class="lab">learning rate η<span id="lEta">0.30</span></div>
+      <input type="range" id="sEta" min="0.01" max="1.5" step="0.01" value="0.3" aria-label="Learning rate">
+    </div>
+    <div class="sl">
+      <div class="lab">w (steepness)<span id="lW">0.00</span></div>
+      <input type="range" id="sW" min="-4" max="4" step="0.01" value="0" aria-label="Weight w">
+    </div>
+    <div class="sl">
+      <div class="lab">b (shift)<span id="lB">0.00</span></div>
+      <input type="range" id="sB" min="-20" max="20" step="0.05" value="0" aria-label="Bias b">
+    </div>
+    <div class="sl">
+      <div class="lab">threshold t<span id="lT">0.50</span></div>
+      <input type="range" id="sT" min="0.05" max="0.95" step="0.01" value="0.5" aria-label="Classification threshold">
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var X0 = 0, X1 = 10, Y0 = -0.35, Y1 = 1.35;
+
+  var PRESETS = {
+    overlap:  [[1,0],[1.8,0],[2.6,0],[3.4,0],[4.2,1],[4.6,0],[5.2,1],[5.8,0],[6.3,1],[7.1,1],[8,1],[8.9,1]],
+    separate: [[1,0],[1.7,0],[2.5,0],[3.2,0],[3.9,0],[4.4,0],[5.6,1],[6.2,1],[6.9,1],[7.6,1],[8.3,1],[9,1]],
+    outlier:  [[1,0],[1.8,0],[2.6,0],[3.4,0],[4.2,1],[4.6,0],[5.2,1],[5.8,0],[6.3,1],[7.1,1],[8,1],[8.9,1],[9.8,0]]
+  };
+
+  var S = { data: [], w: 0, b: 0, t: 0.5, eta: 0.3, step: 0, hist: [], playing: false, preset: "overlap",
+            showLoss: true, showLin: false, drag: -1, diverged: false };
+
+  function sig(z) { return 1 / (1 + Math.exp(-Math.max(-500, Math.min(500, z)))); }
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function f2(v) { if (!isFinite(v)) return "∞"; var x = Math.round(v * 100) / 100; if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function f3(v) { if (!isFinite(v)) return "∞"; var x = Math.round(v * 1000) / 1000; if (x === 0) x = 0; return String(x).replace("-", "−"); }
+
+  function loss() {
+    var n = S.data.length; if (!n) return 0;
+    var s = 0;
+    for (var i = 0; i < n; i++) {
+      var p = Math.min(1 - 1e-12, Math.max(1e-12, sig(S.w * S.data[i][0] + S.b))), y = S.data[i][1];
+      s += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+    }
+    return s / n;
+  }
+  function grad() {
+    var n = S.data.length, gw = 0, gb = 0;
+    for (var i = 0; i < n; i++) {
+      var e = sig(S.w * S.data[i][0] + S.b) - S.data[i][1];
+      gw += e * S.data[i][0]; gb += e;
+    }
+    return n ? { w: gw / n, b: gb / n } : { w: 0, b: 0 };
+  }
+  function confusion(t) {
+    var tp = 0, fp = 0, tn = 0, fn = 0;
+    S.data.forEach(function (d) {
+      var pred = sig(S.w * d[0] + S.b) >= t ? 1 : 0;
+      if (d[1] === 1 && pred === 1) tp++;
+      else if (d[1] === 0 && pred === 1) fp++;
+      else if (d[1] === 0 && pred === 0) tn++;
+      else fn++;
+    });
+    return { tp: tp, fp: fp, tn: tn, fn: fn };
+  }
+  function linearFit() {
+    var n = S.data.length; if (n < 2) return null;
+    var mx = 0, my = 0;
+    S.data.forEach(function (d) { mx += d[0]; my += d[1]; });
+    mx /= n; my /= n;
+    var sxy = 0, sxx = 0;
+    S.data.forEach(function (d) { sxy += (d[0] - mx) * (d[1] - my); sxx += (d[0] - mx) * (d[0] - mx); });
+    if (sxx === 0) return null;
+    var w = sxy / sxx;
+    return { w: w, b: my - w * mx };
+  }
+
+  function setup(c) {
+    var r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr));
+    var ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, W: r.width, H: r.height };
+  }
+
+  function drawData() {
+    var c = $("cData"), g = setup(c), ctx = g.ctx, W = g.W, H = g.H;
+    var L = 40, R = W - 14, T = 12, B = H - 32;
+    var X = function (v) { return L + (v - X0) / (X1 - X0) * (R - L); };
+    var Y = function (v) { return B - (v - Y0) / (Y1 - Y0) * (B - T); };
+    c._map = { X: X, Y: Y, L: L, R: R, T: T, B: B };
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = "11px system-ui, sans-serif";
+
+    // decision zones at the threshold: boundary where σ(wx+b) = t, i.e. wx + b = logit(t)
+    var logit = Math.log(S.t / (1 - S.t));
+    var bnd = Math.abs(S.w) > 1e-9 ? (logit - S.b) / S.w : null;
+    if (bnd !== null) {
+      var bx = Math.max(L, Math.min(R, X(bnd)));
+      var rightIsOne = S.w > 0;
+      ctx.fillStyle = css(rightIsOne ? "--zone1" : "--zone0"); ctx.fillRect(bx, T, R - bx, B - T);
+      ctx.fillStyle = css(rightIsOne ? "--zone0" : "--zone1"); ctx.fillRect(L, T, bx - L, B - T);
+    }
+
+    [0, 0.5, 1].forEach(function (v) {
+      ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.fillText(String(v), L - 6, Y(v) + 4);
+    });
+    for (var xv = 0; xv <= 10; xv += 2) {
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.fillText(String(xv), X(xv), B + 16);
+    }
+    ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.fillText("x  (feature)", (L + R) / 2, H - 4);
+
+    // straight-line fit
+    if (S.showLin) {
+      var lf = linearFit();
+      if (lf) {
+        ctx.save(); ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.clip();
+        ctx.strokeStyle = css("--axis"); ctx.lineWidth = 2; ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.moveTo(X(X0), Y(lf.w * X0 + lf.b)); ctx.lineTo(X(X1), Y(lf.w * X1 + lf.b)); ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // log-loss stems: from each point to the curve
+    if (S.showLoss) {
+      S.data.forEach(function (d) {
+        var p = sig(S.w * d[0] + S.b);
+        ctx.strokeStyle = css("--res"); ctx.globalAlpha = 0.7; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(X(d[0]), Y(d[1])); ctx.lineTo(X(d[0]), Y(p)); ctx.stroke();
+        ctx.globalAlpha = 1;
+      });
+    }
+
+    // sigmoid
+    ctx.strokeStyle = css("--fit"); ctx.lineWidth = 3; ctx.beginPath();
+    for (var j = 0; j <= 240; j++) {
+      var xx = X0 + (X1 - X0) * j / 240, yy = sig(S.w * xx + S.b);
+      if (j) ctx.lineTo(X(xx), Y(yy)); else ctx.moveTo(X(xx), Y(yy));
+    }
+    ctx.stroke();
+
+    // threshold line
+    ctx.strokeStyle = css("--thr"); ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(L, Y(S.t)); ctx.lineTo(R, Y(S.t)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = css("--thr"); ctx.textAlign = "left"; ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillText("t = " + f2(S.t), L + 4, Y(S.t) - 5);
+
+    // boundary
+    if (bnd !== null && bnd >= X0 && bnd <= X1) {
+      ctx.strokeStyle = css("--bnd"); ctx.lineWidth = 1.6; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(X(bnd), Y(Y0)); ctx.lineTo(X(bnd), Y(S.t)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = css("--bnd"); ctx.beginPath(); ctx.arc(X(bnd), Y(S.t), 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = "bold 11px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("boundary " + f2(bnd), X(bnd), B - 6);
+    }
+
+    // points
+    S.data.forEach(function (d, i) {
+      ctx.beginPath(); ctx.arc(X(d[0]), Y(d[1]), i === S.drag ? 8 : 6, 0, Math.PI * 2);
+      if (d[1] === 1) { ctx.fillStyle = css("--card"); ctx.fill(); ctx.strokeStyle = css("--one"); ctx.lineWidth = 2.4; ctx.stroke(); }
+      else { ctx.fillStyle = css("--pt"); ctx.fill(); ctx.strokeStyle = css("--pt-stroke"); ctx.lineWidth = 1.5; ctx.stroke(); }
+    });
+
+    // legend
+    ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "left";
+    var lx = L + 6, ly = T + 12;
+    ctx.fillStyle = css("--pt"); ctx.beginPath(); ctx.arc(lx + 5, ly - 3, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = css("--muted"); ctx.fillText("class 0", lx + 14, ly);
+    ctx.beginPath(); ctx.arc(lx + 70, ly - 3, 5, 0, Math.PI * 2); ctx.fillStyle = css("--card"); ctx.fill(); ctx.strokeStyle = css("--one"); ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = css("--muted"); ctx.fillText("class 1", lx + 80, ly);
+  }
+
+  function drawLoss() {
+    var c = $("cLoss"), g = setup(c), ctx = g.ctx, W = g.W, H = g.H;
+    var L = 44, R = W - 12, T = 10, B = H - 26;
+    ctx.clearRect(0, 0, W, H);
+    var h = S.hist, n = h.length;
+    var maxL = 0.8;
+    h.forEach(function (v) { if (isFinite(v)) maxL = Math.max(maxL, v); });
+    maxL *= 1.08;
+    var X = function (i) { return L + (n <= 1 ? 0 : i / (n - 1)) * (R - L); };
+    var Y = function (v) { return B - v / maxL * (B - T); };
+    ctx.font = "11px system-ui, sans-serif";
+    [0, Math.log(2), maxL / 1.08].forEach(function (v) {
+      ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.fillText(f2(v), L - 6, Y(v) + 4);
+    });
+    ctx.strokeStyle = css("--axis"); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(L, Y(Math.log(2))); ctx.lineTo(R, Y(Math.log(2))); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = css("--muted"); ctx.textAlign = "left"; ctx.fillText("0.69 = always 0.5", L + 6, Y(Math.log(2)) - 4);
+    ctx.strokeStyle = css("--loss"); ctx.lineWidth = 2.4; ctx.beginPath();
+    h.forEach(function (v, i) { var yy = Y(Math.min(v, maxL)); if (i) ctx.lineTo(X(i), yy); else ctx.moveTo(X(i), yy); });
+    ctx.stroke();
+    ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.fillText("step " + Math.max(0, n - 1), (L + R) / 2, H - 6);
+  }
+
+  function drawThr() {
+    var c = $("cThr"), g = setup(c), ctx = g.ctx, W = g.W, H = g.H;
+    var L = 40, R = W - 12, T = 10, B = H - 26;
+    ctx.clearRect(0, 0, W, H);
+    var X = function (t) { return L + t * (R - L); };
+    var Y = function (v) { return B - v * (B - T); };
+    ctx.font = "11px system-ui, sans-serif";
+    [0, 0.5, 1].forEach(function (v) {
+      ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.fillText(String(v), L - 6, Y(v) + 4);
+    });
+    [0, 0.5, 1].forEach(function (t) {
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.fillText(String(t), X(t), B + 15);
+    });
+    var series = [
+      { name: "accuracy", col: css("--loss"), f: function (m) { var n = m.tp + m.fp + m.tn + m.fn; return n ? (m.tp + m.tn) / n : 0; } },
+      { name: "precision", col: css("--fit"), f: function (m) { return m.tp + m.fp ? m.tp / (m.tp + m.fp) : NaN; } },
+      { name: "recall", col: css("--one"), f: function (m) { return m.tp + m.fn ? m.tp / (m.tp + m.fn) : NaN; } }
+    ];
+    series.forEach(function (s, k) {
+      ctx.strokeStyle = s.col; ctx.lineWidth = 2.2; ctx.beginPath();
+      var started = false;
+      for (var i = 1; i < 100; i++) {
+        var t = i / 100, v = s.f(confusion(t));
+        if (isNaN(v)) { started = false; continue; }
+        if (started) ctx.lineTo(X(t), Y(v)); else { ctx.moveTo(X(t), Y(v)); started = true; }
+      }
+      ctx.stroke();
+    });
+    ctx.strokeStyle = css("--thr"); ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(X(S.t), T); ctx.lineTo(X(S.t), B); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  function renderCM() {
+    var m = confusion(S.t);
+    $("cm").innerHTML = '<div class="h"></div><div class="h">predicted 0</div><div class="h">predicted 1</div>' +
+      '<div class="h">real 0</div><div class="v">TN ' + m.tn + '</div><div class="v">FP ' + m.fp + '</div>' +
+      '<div class="h">real 1</div><div class="v">FN ' + m.fn + '</div><div class="v">TP ' + m.tp + '</div>';
+  }
+
+  function render() {
+    var g = grad(), L = loss(), m = confusion(S.t), n = S.data.length;
+    var logit = Math.log(S.t / (1 - S.t));
+    $("rStep").textContent = S.step;
+    $("rW").textContent = f3(S.w); $("rB").textContent = f3(S.b);
+    $("rL").textContent = f3(L);
+    $("rGw").textContent = f3(g.w); $("rGb").textContent = f3(g.b);
+    $("rBnd").textContent = Math.abs(S.w) > 1e-9 ? f2((logit - S.b) / S.w) : "–";
+    $("rAcc").textContent = n ? (m.tp + m.tn) + " / " + n : "–";
+    $("badDiv").classList.toggle("hide", !S.diverged);
+    $("lW").textContent = f2(S.w); $("lB").textContent = f2(S.b); $("lT").textContent = f2(S.t); $("lEta").textContent = f2(S.eta);
+    $("sW").value = Math.max(-4, Math.min(4, S.w)); $("sB").value = Math.max(-20, Math.min(20, S.b));
+    drawData(); drawLoss(); drawThr(); renderCM();
+  }
+
+  function stepOnce() {
+    var g = grad();
+    S.w -= S.eta * g.w; S.b -= S.eta * g.b; S.step++;
+    if (!isFinite(S.w) || !isFinite(S.b) || Math.abs(S.w) > 1e4) S.diverged = true;
+    S.hist.push(loss());
+    if (S.hist.length > 4000) S.hist.shift();
+  }
+
+  var timer = null;
+  function play() {
+    if (S.playing) { stop(); return; }
+    S.playing = true; $("bPlay").textContent = "Pause";
+    var sps = parseInt($("sSpeed").value, 10);
+    timer = setInterval(function () {
+      var per = sps > 60 ? Math.round(sps / 30) : 1;
+      for (var i = 0; i < per; i++) stepOnce();
+      render();
+      if (S.diverged) stop();
+    }, sps > 60 ? 33 : 1000 / sps);
+  }
+  function stop() { S.playing = false; $("bPlay").textContent = "Play"; if (timer) clearInterval(timer); timer = null; }
+
+  function resetModel() { stop(); S.w = 0; S.b = 0; S.step = 0; S.diverged = false; S.hist = [loss()]; render(); }
+  function loadPreset(p) {
+    S.preset = p;
+    S.data = PRESETS[p].map(function (d) { return [d[0], d[1]]; });
+    Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) { b.classList.toggle("on", b.getAttribute("data-p") === p); });
+    resetModel();
+  }
+
+  $("bPlay").addEventListener("click", play);
+  $("bStep").addEventListener("click", function () { stop(); stepOnce(); render(); });
+  $("bReset").addEventListener("click", resetModel);
+  Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () { loadPreset(b.getAttribute("data-p")); });
+  });
+  $("tLoss").addEventListener("change", function (e) { S.showLoss = e.target.checked; render(); });
+  $("tLin").addEventListener("change", function (e) { S.showLin = e.target.checked; render(); });
+  $("sEta").addEventListener("input", function (e) { S.eta = parseFloat(e.target.value); render(); });
+  $("sW").addEventListener("input", function (e) { stop(); S.w = parseFloat(e.target.value); render(); });
+  $("sB").addEventListener("input", function (e) { stop(); S.b = parseFloat(e.target.value); render(); });
+  $("sT").addEventListener("input", function (e) { S.t = parseFloat(e.target.value); render(); });
+
+  // pointer: add, drag, remove
+  var cv = $("cData");
+  function pos(ev) {
+    var r = cv.getBoundingClientRect(), m = cv._map;
+    var px = (ev.clientX - r.left), py = (ev.clientY - r.top);
+    return { x: X0 + (px - m.L) / (m.R - m.L) * (X1 - X0), y: Y0 + (m.B - py) / (m.B - m.T) * (Y1 - Y0), px: px, py: py };
+  }
+  function nearest(p) {
+    var m = cv._map, best = -1, bd = 14;
+    S.data.forEach(function (d, i) {
+      var dx = m.X(d[0]) - p.px, dy = m.Y(d[1]) - p.py, dd = Math.sqrt(dx * dx + dy * dy);
+      if (dd < bd) { bd = dd; best = i; }
+    });
+    return best;
+  }
+  cv.addEventListener("pointerdown", function (ev) {
+    var p = pos(ev), i = nearest(p);
+    if (ev.shiftKey || ev.button === 2) { if (i >= 0) { S.data.splice(i, 1); S.hist = [loss()]; render(); } return; }
+    if (i >= 0) { S.drag = i; cv.setPointerCapture(ev.pointerId); render(); return; }
+    if (p.x < X0 || p.x > X1) return;
+    S.data.push([Math.round(p.x * 10) / 10, p.y >= 0.5 ? 1 : 0]);
+    S.hist = [loss()]; render();
+  });
+  cv.addEventListener("pointermove", function (ev) {
+    if (S.drag < 0) return;
+    var p = pos(ev);
+    S.data[S.drag][0] = Math.max(X0, Math.min(X1, Math.round(p.x * 10) / 10));
+    render();
+  });
+  function endDrag() { if (S.drag >= 0) { S.drag = -1; S.hist = [loss()]; render(); } }
+  cv.addEventListener("pointerup", endDrag);
+  cv.addEventListener("pointercancel", endDrag);
+  cv.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+  window.addEventListener("resize", render);
+
+  // ---------- theme ----------
+  var qs = new URLSearchParams(location.search);
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  loadPreset(PRESETS[qs.get("preset")] ? qs.get("preset") : "overlap");
+  var steps = parseInt(qs.get("steps"), 10);
+  if (steps > 0) { for (var k = 0; k < steps; k++) stepOnce(); render(); }
+  window.__logr = { state: S, step: stepOnce };
+})();
+</script>
+</body>
+</html>
