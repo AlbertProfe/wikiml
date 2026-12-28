@@ -1,21 +1,547 @@
 ---
 title: "Algorithms: Gradient boosting"
-subtitle: "Draft"
-description: "Gradient boosting builds many small decision trees one after another, each correcting the errors of the last, into one strong model."
+description: "Gradient boosting builds many small decision trees one after another, each fitted to the residuals of the ensemble so far: pseudo-residuals, shrinkage, worked example, regularisation and modern implementations."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
 
 # Overview
 
-
-`Gradient boosting` algorithms produce a prediction model that bundles weak prediction models—typically decision trees—through an ensembling process that improves the overall performance of the model.
-
+`Gradient boosting` builds a prediction model by adding many small models, almost always shallow decision trees, **one after another**. Each new tree is trained on what the ensemble so far still gets wrong, its **residuals**, and is added with a small weight, the **learning rate**. The sum of all these small corrections becomes one strong model[1][2]. It is one of the most accurate methods for tabular data, and libraries such as XGBoost, LightGBM and CatBoost are built on the same idea.
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_gradient.svg){fig-alt="Gradient boosting diagram: a row of small decision trees built one after another, each correcting the errors of the previous one." .lightbox width=100% fig-align="center"}
 :::
+
+Think of a student revising for an exam with a tutor. The first guess is rough: "everyone scores about the class average". The tutor marks the paper and writes down, for each question, how far the answer was from the truth. The student then studies **only those mistakes**. The next attempt fixes part of them, the tutor marks again, and the student studies the new, smaller mistakes. After many rounds of "mark, find the errors, correct a little", the answers are close. Gradient boosting does the same with trees: each tree is a small correction learned from the errors of the trees before it.
+
+Three words will come back all the time:
+
+- **Weak learner** ($h_m$): a small model, usually a tree with few splits, that is only a little better than guessing.
+- **Residual** ($r_i$): the difference between the true value and the current prediction, $y_i - F_{m-1}(x_i)$.
+- **Learning rate** ($\eta$): the fraction of each new tree that is added to the ensemble, also called **shrinkage**.
+
+Gradient boosting is a close relative of gradient descent. In [linear regression](algo-linear-regression.qmd) and [logistic regression](algo-logistic-regression.qmd), gradient descent updates **numbers** (the weights). Here, each step adds a **function**, a small tree, that points in the direction that lowers the loss. That is why it is called gradient boosting in **function space**[1].
+
+# From a single tree to an ensemble {#from-a-single-tree-to-an-ensemble}
+
+A single [decision tree](algo-decision-tree.qmd) is easy to read, but it has two weaknesses. A shallow tree is too simple and **underfits** (high bias). A deep tree follows the training data closely, including its noise, and changes a lot if the data changes a little (high **variance**). Ensembles combine many trees to get the best of both, in two different ways.
+
+- **Bagging**, used by the [random forest](algo-random-forest.qmd), trains many **deep** trees **in parallel**, each on a bootstrap sample of the rows (and, in a forest, on a random subset of the features). Each tree overfits in its own way, and averaging them cancels much of that noise. Bagging mainly **reduces variance**.
+- **Boosting** trains **shallow** trees **in sequence**. Each tree is fitted to the errors left by the trees before it, so the ensemble becomes more accurate step by step. Boosting mainly **reduces bias**, turning weak learners into a strong one.
+
+::: {.light-only}
+![Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe](/images/algorithms/gradient-boosting-bagging-vs-boosting-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left, bagging: a training data box sends arrows to four bootstrap sample boxes, each leading to a deep tree, and the four trees feed an average-the-trees box; the caption says averaging cancels different mistakes and lowers variance. Right, boosting: a box F0 equal to the mean leads to a residuals box y minus F0, then arrows labelled F1 and F2 lead to residuals y minus F1 and y minus F2, each residuals box leads down to a small tree h1, h2, h3, and the trees feed a sum box F M equals F0 plus eta h1 plus eta h2 and so on; the caption says each tree corrects what the sum still gets wrong and lowers bias."}
+:::
+
+::: {.dark-only}
+![Left: bagging trains deep trees in parallel on bootstrap samples and averages them, which lowers variance. Right: gradient boosting trains small trees in sequence, each on the residuals left by the ensemble so far, and adds them up, which lowers bias. Image: Albert Profe](/images/algorithms/gradient-boosting-bagging-vs-boosting-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left, bagging: training data, four bootstrap samples, four deep trees in parallel and an average-the-trees box. Right, boosting: F0 equal to the mean, then residuals boxes in sequence, each leading to a small tree, and a sum of the shrunken trees."}
+:::
+
+Because the trees in boosting depend on each other, they cannot be trained at the same time, and adding too many of them can eventually fit the noise. That is why boosting needs careful [regularisation](#regularisation-and-hyperparameters): a small learning rate, shallow trees and early stopping.
+
+# The core idea: gradient descent in function space {#core-idea}
+
+## The additive model
+
+Write the ensemble after $m$ rounds as a sum:
+
+$$
+F_m(x) = F_0 + \eta\, h_1(x) + \eta\, h_2(x) + \cdots + \eta\, h_m(x) = F_{m-1}(x) + \eta\, h_m(x)
+$$
+
+$F_0$ is a constant, the best single prediction before any tree. For squared error it is the mean of the targets, $F_0 = \bar{y}$. Each $h_m$ is a small tree.
+
+## Why residuals are gradients
+
+Suppose the loss is the squared error, $L = \tfrac{1}{2}\sum_i (y_i - F(x_i))^2$. Treat the current prediction at each training point, $F(x_i)$, as if it were a parameter, and differentiate:
+
+$$
+-\frac{\partial L}{\partial F(x_i)} = y_i - F(x_i) = r_i
+$$
+
+The negative gradient is exactly the **residual**. So "fit the next tree to the residuals" means "move the predictions in the direction that lowers the loss", which is gradient descent, except that the step is a whole function instead of a number[1][3].
+
+For other losses the same reasoning gives **pseudo-residuals**: the negative gradient of the loss with respect to the current prediction. The algorithm stays the same; only the targets of each tree change.
+
+## The algorithm
+
+1. Start with $F_0(x) = \arg\min_{c} \sum_i L(y_i, c)$. For squared error, $F_0 = \bar{y}$.
+2. For $m = 1, \dots, M$:
+   1. Compute the pseudo-residuals $r_{im} = -\left[\dfrac{\partial L(y_i, F(x_i))}{\partial F(x_i)}\right]_{F = F_{m-1}}$.
+   2. Fit a small tree $h_m$ to the pairs $(x_i, r_{im})$.
+   3. Update $F_m(x) = F_{m-1}(x) + \eta\, h_m(x)$.
+3. Return $F_M$.
+
+For squared error, the value in each leaf of $h_m$ is simply the **mean of the residuals** in that leaf. For other losses the leaf values are chosen to minimise the loss in the leaf, which can need a small extra calculation[3].
+
+::: {.light-only}
+![Gradient boosting round by round on eight students. Top: the data and the ensemble $F_m$, from the constant $F_0$ to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe](/images/algorithms/gradient-boosting-residual-stages-light.svg){.lightbox width=100% fig-align="center" fig-alt="Four columns for F0, F1, F2 and F5. In the top row, eight blue points of exam score against hours studied, a green step line for the ensemble and orange residual stems; the green line is flat at 68 for F0, has one step for F1, two more steps for F2 and many steps close to the points for F5; MSE labels read 182, 74, 38 and 4.918. In the bottom row, orange residual points around zero and a purple step line for the next stump; the residuals shrink from column to column and are small in the last column."}
+:::
+
+::: {.dark-only}
+![Gradient boosting round by round on eight students. Top: the data and the ensemble $F_m$, from the constant $F_0$ to a staircase after five stumps, with the residuals as stems. Bottom: the residuals left after each round and the next stump fitted to them. The MSE falls from 182 to 4.9. Image: Albert Profe](/images/algorithms/gradient-boosting-residual-stages-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same four columns on a dark background: the ensemble grows from a flat line at the mean into a staircase that follows the eight points, while the residuals below shrink round by round."}
+:::
+
+# Loss functions {#loss-functions}
+
+The loss decides what "error" means, and therefore what each tree is fitted to.
+
+| Task | Loss | $F_0$ | Pseudo-residual $r_{im}$ |
+| --- | --- | --- | --- |
+| Regression | squared error $\tfrac{1}{2}(y - F)^2$ | mean of $y$ | $y_i - F_{m-1}(x_i)$, the ordinary residual |
+| Regression, robust to outliers | absolute error $\lvert y - F \rvert$ | median of $y$ | $\operatorname{sign}(y_i - F_{m-1}(x_i))$ |
+| Regression, robust to outliers | Huber loss | median-like constant | residual, clipped to a fixed size |
+| Binary classification | log-loss (binary cross-entropy) | log-odds of the positive class | $y_i - p_i$, with $p_i = \sigma(F_{m-1}(x_i))$ |
+| Multiclass classification | softmax cross-entropy | log prior of each class | $y_{ik} - p_{ik}$, one tree per class |
+
+**Regression with squared error.** The pseudo-residual is the ordinary residual, so each tree learns "how far off, and in which direction". Squared error is simple, but a few outliers with large residuals pull the trees strongly.
+
+**Binary classification with log-loss.** The ensemble $F(x)$ is a score on the log-odds scale, as in [logistic regression](algo-logistic-regression.qmd). The probability is $p = \sigma(F(x))$, and the pseudo-residual is $y_i - p_i$: positive when the true class is 1 and the model gave it a low probability, negative when the true class is 0 and the model gave it a high probability. A confident correct prediction has a pseudo-residual near 0, so later trees spend their effort on the examples that are still uncertain or wrong. At prediction time the score is turned back into a probability with the sigmoid.
+
+# Worked example by hand: 8 students {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps.](/images/algorithms/gradient-boosting-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Gradient boosting by hand diagram on a light background. Top: eight blue points of exam score against hours studied, a green step line for the ensemble F2 and a dashed line for F1, with a marked prediction F2(6) = 72. Bottom: the residuals after F1 with the purple stump h2 splitting at 6.5 hours. On the right, step cards show F0 = 68 and the table of residuals."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the eight students, the ensemble after two stumps, the residuals with the stump fitted to them, and the five steps.](/images/algorithms/gradient-boosting-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Gradient boosting by hand diagram on a dark background. Top: eight points of exam score against hours studied with the green ensemble F2 and a marked prediction F2(6) = 72. Bottom: the residuals after F1 with the stump h2. On the right, step cards with F0 = 68 and the residuals."}
+:::
+
+The five steps on one screen. Click any card to spotlight it on the chart.
+:::
+
+We use squared error and stumps (trees with one split, `max_depth = 1`), with learning rate $\eta = 0.5$. Every number below can be checked with a calculator.
+
+**Step 1: start from the mean**
+
+Hours studied: 1, 2, 3, 4, 5, 6, 7, 8. Exam scores: 47, 55, 59, 63, 73, 75, 83, 89.
+
+$$
+F_0 = \bar{y} = \frac{47 + 55 + 59 + 63 + 73 + 75 + 83 + 89}{8} = \frac{544}{8} = \mathbf{68}
+$$
+
+The MSE of this constant model is $\mathbf{182}$.
+
+**Step 2: compute the residuals**
+
+| Hours | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Score $y$ | 47 | 55 | 59 | 63 | 73 | 75 | 83 | 89 |
+| $r = y - F_0$ | −21 | −13 | −9 | −5 | 5 | 7 | 15 | 21 |
+
+**Step 3: fit stump 1 and update**
+
+A stump tries every split between neighbouring hours and keeps the one with the smallest squared error on the residuals. Here the best split is at **4.5 hours**:
+
+- left leaf (1–4 hours): mean residual $(-21 - 13 - 9 - 5)/4 = \mathbf{-12}$
+- right leaf (5–8 hours): mean residual $(5 + 7 + 15 + 21)/4 = \mathbf{12}$
+
+Update with $\eta = 0.5$: $F_1 = F_0 + 0.5\, h_1(x)$, so $F_1 = 68 - 6 = \mathbf{62}$ on the left and $68 + 6 = \mathbf{74}$ on the right. The MSE drops from 182 to $\mathbf{74}$.
+
+**Step 4: new residuals, stump 2, update**
+
+| Hours | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| $F_1$ | 62 | 62 | 62 | 62 | 74 | 74 | 74 | 74 |
+| $r = y - F_1$ | −15 | −7 | −3 | 1 | −1 | 1 | 9 | 15 |
+
+The best split for these residuals is at **6.5 hours**: the left leaf (1–6 hours) has mean $(-15 - 7 - 3 + 1 - 1 + 1)/6 = \mathbf{-4}$, and the right leaf (7–8 hours) has mean $(9 + 15)/2 = \mathbf{12}$.
+
+$F_2 = F_1 + 0.5\, h_2(x)$:
+
+| Hours | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| $F_2$ | 60 | 60 | 60 | 60 | 72 | 72 | 80 | 80 |
+| $y - F_2$ | −13 | −5 | −1 | 3 | 1 | 3 | 3 | 9 |
+
+The MSE drops again, from 74 to $\mathbf{38}$. A third stump brings it to 17.75.
+
+**Step 5: predict with the ensemble**
+
+For 6 hours, stump 1 puts the student on the right (12) and stump 2 puts the student on the left (−4):
+
+$$
+F_2(6) = 68 + 0.5 \times 12 + 0.5 \times (-4) = \mathbf{72}
+$$
+
+Now do the same steps in Python. Edit `hours` and `scores`, or change `eta`, and click **Run**.
+
+::: {.code-unit #ex-ml01-11 data-id="Ex#ML01-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Gradient boosting by hand: F0, residuals, stumps and the updates F1 and F2</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">residuals</span> <span class="code-unit-tag">stumps</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#ML01-11](#ex-ml01-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# The 8 students: hours studied and exam score
+hours = np.array([1, 2, 3, 4, 5, 6, 7, 8], dtype=float)
+scores = np.array([47, 55, 59, 63, 73, 75, 83, 89], dtype=float)
+eta = 0.5
+
+def best_stump(x, r):
+    # Try every split between neighbouring x values; keep the one
+    # with the smallest squared error on the residuals r.
+    best = None
+    for k in range(1, len(x)):
+        left, right = r[:k], r[k:]
+        ml, mr = left.mean(), right.mean()
+        sse = ((left - ml) ** 2).sum() + ((right - mr) ** 2).sum()
+        if best is None or sse < best[0]:
+            best = (sse, (x[k - 1] + x[k]) / 2, ml, mr)
+    return best[1], best[2], best[3]
+
+def stump_predict(x, split, left, right):
+    return np.where(x <= split, left, right)
+
+def mse(y, F):
+    return np.mean((y - F) ** 2)
+
+# Step 1: start from the mean
+F = np.full(len(scores), scores.mean())
+print("Step 1: F0 =", F[0], "  MSE =", round(mse(scores, F), 2))
+
+for m in (1, 2):
+    # residuals of the current ensemble
+    r = scores - F
+    print()
+    print("Residuals y - F" + str(m - 1) + ":", np.round(r, 2))
+
+    # fit a stump to the residuals
+    split, left, right = best_stump(hours, r)
+    h = stump_predict(hours, split, left, right)
+    print("Stump", m, ": split at", split, "hours, left leaf", round(left, 2),
+          ", right leaf", round(right, 2))
+
+    # update: add a shrunken copy of the stump
+    F = F + eta * h
+    print("F" + str(m), "=", np.round(F, 2), "  MSE =", round(mse(scores, F), 2))
+
+# Step 5: predict for 6 hours with the two stumps
+print()
+print("Step 5: prediction for 6 hours")
+new_hours = np.array([6.0])
+F0 = scores.mean()
+s1 = best_stump(hours, scores - F0)
+F1 = F0 + eta * stump_predict(hours, *s1)
+s2 = best_stump(hours, scores - F1)
+pred = F0 + eta * stump_predict(new_hours, *s1)[0] + eta * stump_predict(new_hours, *s2)[0]
+print("  F2(6) =", round(pred, 2))
+```
+:::
+
+## Four small examples to try {#small-examples}
+
+The diagram below has the worked example and four more. Pick one with the pills, and the steps redo themselves.
+
+| Example | Data ($x$ → $y$) | $F_0$ | Stump 1 | Stump 2 |
+|:---|:---|:---:|:---|:---|
+| 1. Houses | 40, 50, …, 90 m² → 120, 140, 150, 170, 210, 230 (thousand €) | 170 | split 75, leaves −25 / 50 | split 65, leaves −20.83 / 20.83 |
+| 2. Commute | 5, 10, …, 30 km → 10, 14, 16, 26, 30, 36 min | 22 | split 17.5, leaves −8.67 / 8.67 | split 22.5, leaves −3.33 / 6.67 |
+| 3. Reading | 1–8 books → 50, 54, 56, 60, 72, 76, 84, 88 | 67.5 | split 4.5, leaves −12.5 / 12.5 | split 6.5, leaves −4.08 / 12.25 |
+| 4. Plants | 1–6 weeks of sunlight → 3, 5, 6, 12, 14, 20 cm | 10 | split 3.5, leaves −5.33 / 5.33 | split 5.5, leaves −1.47 / 7.33 |
+
+All examples use $\eta = 0.5$.
+
+::: {.callout-tip}
+## Your turn
+In example 4, what does the ensemble predict for 4 weeks of sunlight after two stumps? Choose **Plants** in the diagram, type your answer and press **Check**, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](gradient-boosting-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="gradient-boosting-by-hand.html" title="Gradient boosting by hand: five steps on 8 students and four small examples, with a live chart of the ensemble and the residuals" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Gradient boosting from scratch {#from-scratch}
+
+The loop is short: residuals, a tree fitted to them, a shrunken update. The cell below writes it in NumPy, using scikit-learn only for the small regression trees, and compares the result with `GradientBoostingRegressor`. Before the code, notice the three choices that control it: how many rounds (`M`), how much of each tree is added (`eta`), and how deep each tree is (`max_depth`).
+
+::: {.code-unit #ex-ml01-12 data-id="Ex#ML01-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Gradient boosting regressor from scratch in NumPy, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">from-scratch</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-12](#ex-ml01-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.metrics import mean_squared_error
+from sklearn.model_selection import train_test_split
+
+# A noisy curve: y = sin(x) + noise
+rng = np.random.default_rng(0)
+X = np.sort(rng.uniform(0, 2 * np.pi, 300)).reshape(-1, 1)
+y = np.sin(X[:, 0]) + rng.normal(0, 0.25, 300)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=0)
+
+M, eta, max_depth = 100, 0.1, 2
+
+# Step 1: start from the mean
+F0 = y_train.mean()
+F_train = np.full(len(y_train), F0)
+F_test = np.full(len(y_test), F0)
+
+for m in range(1, M + 1):
+    # Step 2: residuals of the current ensemble (squared-error loss)
+    residuals = y_train - F_train
+    # Step 3: fit a small tree to the residuals
+    tree = DecisionTreeRegressor(max_depth=max_depth, random_state=0)
+    tree.fit(X_train, residuals)
+    # Step 4: add a shrunken copy of the tree
+    F_train = F_train + eta * tree.predict(X_train)
+    F_test = F_test + eta * tree.predict(X_test)
+    if m in (1, 5, 10, 50, 100):
+        print(f"round {m:3d}   train MSE = {mean_squared_error(y_train, F_train):.4f}"
+              f"   test MSE = {mean_squared_error(y_test, F_test):.4f}")
+
+# scikit-learn with the same settings
+sk = GradientBoostingRegressor(n_estimators=M, learning_rate=eta, max_depth=max_depth,
+                               random_state=0)
+sk.fit(X_train, y_train)
+single = DecisionTreeRegressor(max_depth=2, random_state=0).fit(X_train, y_train)
+
+print()
+print("from scratch: test MSE =", round(mean_squared_error(y_test, F_test), 4))
+print("scikit-learn: test MSE =", round(mean_squared_error(y_test, sk.predict(X_test)), 4))
+print("a single depth-2 tree: test MSE =",
+      round(mean_squared_error(y_test, single.predict(X_test)), 4))
+```
+:::
+
+The from-scratch loop and scikit-learn follow the same recipe, so their test errors are very close. A single shallow tree cannot follow the curve, while the sum of many shallow trees can.
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Choose a dataset, or click to add points and drag them to move them. Set the number of trees $M$, the learning rate $\eta$ and the maximum depth, then press **Step** or **Play** to add trees one round at a time. The left chart shows the ensemble $F_m$, the top-right chart shows the residuals before the latest tree and the tree fitted to them, and the bottom-right chart shows the MSE after each round. Try a large $\eta$ with depth 3 and watch the ensemble start to follow individual points.
+
+[Open full-screen ↗](gradient-boosting-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="gradient-boosting-interactive.html" title="Interactive gradient boosting: datasets, number of trees, learning rate, tree depth, residuals and MSE loss curve" style="width: 100%; height: 760px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Regularisation and hyperparameters {#regularisation-and-hyperparameters}
+
+Boosting can keep reducing the training loss until it memorises the noise. Regularisation controls how fast and how closely it does so[2][3].
+
+| Hyperparameter | scikit-learn name | What it does | Typical effect |
+| --- | --- | --- | --- |
+| Number of trees $M$ | `n_estimators` | How many rounds are added. | Too few: underfitting. Too many: overfitting. Choose with validation or early stopping. |
+| Learning rate $\eta$ | `learning_rate` | Shrinks each tree's contribution. | Smaller $\eta$ needs more trees but usually generalises better. |
+| Tree depth | `max_depth` | Size of each weak learner. | Depth 1 (stumps) gives additive effects only; depths 3–8 allow interactions. Deeper trees overfit sooner. |
+| Subsampling | `subsample` | Fraction of rows used to fit each tree. | Below 1 gives **stochastic gradient boosting**: faster, and the randomness acts as regularisation. |
+| Column sampling | `max_features` | Features considered at each split. | Adds randomness, as in random forests. |
+| Minimum leaf size | `min_samples_leaf` | Smallest number of rows in a leaf. | Larger values make each tree smoother. |
+
+## Learning rate and number of trees
+
+The learning rate and the number of trees work as a pair. With a **small $\eta$**, each tree changes the ensemble only a little, so more trees are needed, but the validation error reaches a lower and flatter minimum. With a **large $\eta$**, the training error falls quickly, but the validation error soon starts to rise: the ensemble begins to fit noise.
+
+::: {.light-only}
+![Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe](/images/algorithms/gradient-boosting-lr-and-trees-light.svg){.lightbox width=100% fig-align="center" fig-alt="Three panels of mean squared error against boosting rounds, for learning rates 0.05, 0.1 and 0.5. In each panel a dashed grey training curve falls towards zero and a solid validation curve falls, reaches a minimum and then rises. The best validation round is marked at round 74 for 0.05, round 28 for 0.1 and round 7 for 0.5; the rise after the minimum is steepest for 0.5."}
+:::
+
+::: {.dark-only}
+![Training and validation MSE across boosting rounds for learning rates 0.05, 0.1 and 0.5. Small learning rates need more rounds and keep the validation error low for longer; a large learning rate reaches its best validation round early and then overfits. Image: Albert Profe](/images/algorithms/gradient-boosting-lr-and-trees-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same three panels on a dark background: training and validation MSE against boosting rounds for learning rates 0.05, 0.1 and 0.5, with the best validation round marked at 74, 28 and 7."}
+:::
+
+## Early stopping
+
+**Early stopping** watches the loss on a validation set and stops adding trees when it has not improved for a number of rounds. In scikit-learn, `GradientBoostingRegressor` and `GradientBoostingClassifier` use `n_iter_no_change` with `validation_fraction`, and `HistGradientBoosting*` can stop early by default on large datasets. The number of rounds actually used is then read from `n_estimators_`.
+
+## Stochastic gradient boosting
+
+If each tree is fitted on a random fraction of the rows (`subsample < 1`, often 0.5–0.8), the method is called **stochastic gradient boosting**[4]. The sampling reduces computation and adds randomness that often improves generalisation, in the same spirit as the bootstrap samples of bagging.
+
+# Classification and modern implementations {#modern-implementations}
+
+Gradient boosting works for classification with the log-loss, as described [above](#loss-functions). Since about 2014, several libraries have made boosted trees much faster and added their own regularisation. They all build trees sequentially on gradients, but differ in how they grow trees and handle features.
+
+| Implementation | How trees grow | What it adds |
+| --- | --- | --- |
+| scikit-learn `GradientBoosting*` | Level by level, exact split search | The classic algorithm; simple and good for small and medium data. |
+| scikit-learn `HistGradientBoosting*` | Leaf-wise, on binned features (histograms) | Much faster on large data; native handling of missing values and categorical features; early stopping. Inspired by LightGBM. |
+| **XGBoost** | Level-wise by default, histogram option | Regularised objective with penalties on leaf weights, second-order (Newton) steps, sparsity-aware split finding for missing values[5]. |
+| **LightGBM** | Leaf-wise: grows the leaf with the largest loss reduction | Histogram binning, Gradient-based One-Side Sampling and Exclusive Feature Bundling for speed; can overfit small data if leaves are not limited[6]. |
+| **CatBoost** | Symmetric (oblivious) trees | Ordered boosting to reduce target leakage, and built-in handling of categorical features with ordered target statistics[7]. |
+
+In practice, the differences in accuracy between these libraries are often smaller than the effect of good features and careful tuning. XGBoost, LightGBM and CatBoost are separate packages; scikit-learn's histogram version is available without extra installs and runs in the browser cells of this wiki.
+
+The cell below compares settings on a classification problem: learning rate, number of trees, depth, and early stopping. It also shows the feature importances, which measure how much each feature reduced the loss across all trees.
+
+::: {.code-unit #ex-ml01-13 data-id="Ex#ML01-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn gradient boosting classifier: learning rate, trees, depth, early stopping and feature importances</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gradient-boosting</span> <span class="code-unit-tag">classification</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">early-stopping</span></div>
+</div>
+
+[Ex#ML01-13](#ex-ml01-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.ensemble import (GradientBoostingClassifier,
+                              HistGradientBoostingClassifier)
+from sklearn.metrics import accuracy_score, log_loss, roc_auc_score
+from sklearn.model_selection import train_test_split
+
+# A yes/no dataset with 8 features, only 4 of them informative
+X, y = make_classification(n_samples=1500, n_features=8, n_informative=4,
+                           n_redundant=2, random_state=3)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=3, stratify=y)
+
+# Learning rate and number of trees work as a pair
+print("learning rate  trees  test accuracy  test log-loss")
+for eta, n_trees in ((0.5, 50), (0.1, 50), (0.1, 200), (0.05, 200)):
+    clf = GradientBoostingClassifier(learning_rate=eta, n_estimators=n_trees,
+                                     max_depth=3, random_state=3)
+    clf.fit(X_train, y_train)
+    proba = clf.predict_proba(X_test)[:, 1]
+    print(f"{eta:13}  {n_trees:5d}  {accuracy_score(y_test, clf.predict(X_test)):13.3f}"
+          f"  {log_loss(y_test, proba):13.3f}")
+
+# Tree depth: deeper trees learn interactions but can overfit
+print()
+for depth in (1, 2, 3, 6):
+    clf = GradientBoostingClassifier(max_depth=depth, n_estimators=100,
+                                     learning_rate=0.1, random_state=3)
+    clf.fit(X_train, y_train)
+    print(f"max_depth {depth}: train accuracy = {clf.score(X_train, y_train):.3f}"
+          f"   test accuracy = {clf.score(X_test, y_test):.3f}")
+
+# Early stopping: keep a validation part of the training data
+early = GradientBoostingClassifier(n_estimators=500, learning_rate=0.1,
+                                   n_iter_no_change=10, validation_fraction=0.2,
+                                   random_state=3)
+early.fit(X_train, y_train)
+print()
+print("early stopping used", early.n_estimators_, "of 500 trees")
+
+# Histogram-based boosting, and the ranking quality (ROC-AUC)
+hist = HistGradientBoostingClassifier(learning_rate=0.1, random_state=3)
+hist.fit(X_train, y_train)
+print("HistGradientBoosting: test accuracy =", round(hist.score(X_test, y_test), 3),
+      "  ROC-AUC =", round(roc_auc_score(y_test, hist.predict_proba(X_test)[:, 1]), 3))
+
+# Feature importances of the classic model
+model = GradientBoostingClassifier(random_state=3).fit(X_train, y_train)
+print()
+print("feature importances")
+for j in np.argsort(model.feature_importances_)[::-1]:
+    print(f"  feature {j}: {model.feature_importances_[j]:.3f}")
+```
+:::
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+Gradient boosting makes few assumptions about the data: trees split on thresholds, so features do not need scaling, and monotone transformations of a feature do not change the splits.
+
+**Strengths**
+
+- Often the most accurate model on tabular data, with mixed feature types.
+- Handles non-linear relations and interactions between features.
+- Works with different losses: squared, absolute and Huber error, log-loss, and ranking losses.
+- Trees ignore feature scales and can use missing values in modern implementations.
+
+**Limits**
+
+- Sequential training: trees cannot be built in parallel, although split finding inside a tree can.
+- Several hyperparameters interact (learning rate, number of trees, depth), so tuning takes care.
+- Can overfit noisy data if too many trees are added without early stopping.
+- Less interpretable than a single tree; feature importances and partial dependence plots help, but they summarise, not explain, each prediction.
+- Trees predict constants outside the range of the training data, so boosted trees **do not extrapolate** trends beyond the data.
+- Sensitive to outliers with squared error; use absolute or Huber loss when outliers matter.
+
+# FAQ
+
+**Why is it called *gradient* boosting?**
+Because each new tree is fitted to the negative gradient of the loss with respect to the current predictions. For squared error that gradient is the ordinary residual; for other losses it is a pseudo-residual.
+
+**How is gradient boosting different from a random forest?**
+A random forest trains deep trees independently on bootstrap samples and averages them, which mainly reduces variance. Gradient boosting trains shallow trees one after another, each correcting the errors of the ensemble so far, which mainly reduces bias.
+
+**Why use a learning rate smaller than 1?**
+Adding only a fraction of each tree makes the ensemble change gradually. It usually needs more trees, but it generalises better, especially together with early stopping.
+
+**Should the trees be deep?**
+Usually not. Depths between 1 and 6 are common. Deeper trees capture more interactions but overfit sooner and cost more to train.
+
+**Do I need to scale the features?**
+No. Trees split on thresholds, so the scale of a feature does not matter.
+
+**Can gradient boosting predict values outside the training range?**
+Not really. Each tree returns constant leaf values, so beyond the largest or smallest training inputs the prediction stays flat. Linear models extrapolate trends; boosted trees do not.
+
+**Which library should I use?**
+For learning and small data, scikit-learn's `GradientBoosting*` is enough. For large data, `HistGradientBoosting*`, XGBoost, LightGBM or CatBoost are faster; CatBoost is convenient when many features are categorical.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example ([Ex#ML01-11](#ex-ml01-11)), gradient boosting from scratch compared with scikit-learn ([Ex#ML01-12](#ex-ml01-12)), and the classifier with learning rate, depth, early stopping and feature importances ([Ex#ML01-13](#ex-ml01-13)). Edit the data and run them again.
+:::
+
+- [Decision tree](algo-decision-tree.qmd): the weak learner that boosting adds.
+- [Random forest](algo-random-forest.qmd): the parallel, bagging way to combine trees.
+- [Linear regression](algo-linear-regression.qmd) and [logistic regression](algo-logistic-regression.qmd): the losses and gradients that boosting reuses.
+- [Model evaluation](/evaluation/evaluation-index.qmd): choosing the number of trees on validation data.
+- Maths behind it: [calculus](/foundations/maths/maths-calculus.qmd), [optimisation](/foundations/maths/maths-optimization.qmd) and [symbols](/foundations/maths/maths-symbols.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict a number or a class by adding many small trees |
+| Ensemble | $F_m(x) = F_{m-1}(x) + \eta\, h_m(x)$, starting from $F_0 = \bar{y}$ |
+| Each tree | Fitted to the pseudo-residuals, the negative gradient of the loss |
+| Squared error | Pseudo-residual = residual $y_i - F_{m-1}(x_i)$; leaf value = mean residual |
+| Log-loss | Pseudo-residual = $y_i - p_i$; the ensemble is a log-odds score |
+| vs bagging | Sequential and corrective (lower bias), not parallel and averaged (lower variance) |
+| Regularise | Small $\eta$, more trees, shallow depth, subsampling, early stopping |
+| Libraries | scikit-learn, HistGradientBoosting, XGBoost, LightGBM, CatBoost |
+| Watch out | Overfitting with too many trees, outliers with squared error, no extrapolation |
+
+# References
+
+- [1] Jerome H. Friedman, *Greedy function approximation: A gradient boosting machine*, Annals of Statistics 29(5), 2001, pp. 1189–1232. [https://doi.org/10.1214/aos/1013203451](https://doi.org/10.1214/aos/1013203451){.external target="_blank"}
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 8, *Tree-Based Methods*, boosting and bagging. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] Trevor Hastie, Robert Tibshirani and Jerome Friedman, *The Elements of Statistical Learning*, 2nd edition, Springer, 2009: chapter 10, *Boosting and Additive Trees*. [https://hastie.su.domains/ElemStatLearn/](https://hastie.su.domains/ElemStatLearn/){.external target="_blank"}
+- [4] Jerome H. Friedman, *Stochastic gradient boosting*, Computational Statistics & Data Analysis 38(4), 2002, pp. 367–378. [https://doi.org/10.1016/S0167-9473(01)00065-2](https://doi.org/10.1016/S0167-9473(01)00065-2){.external target="_blank"}
+- [5] Tianqi Chen and Carlos Guestrin, *XGBoost: A Scalable Tree Boosting System*, KDD 2016. [https://arxiv.org/abs/1603.02754](https://arxiv.org/abs/1603.02754){.external target="_blank"}
+- [6] Guolin Ke, Qi Meng, Thomas Finley, Taifeng Wang, Wei Chen, Weidong Ma, Qiwei Ye and Tie-Yan Liu, *LightGBM: A Highly Efficient Gradient Boosting Decision Tree*, NeurIPS 2017. [https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree](https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree){.external target="_blank"}
+- [7] Liudmila Prokhorenkova, Gleb Gusev, Aleksandr Vorobev, Anna Veronika Dorogush and Andrey Gulin, *CatBoost: unbiased boosting with categorical features*, NeurIPS 2018. [https://arxiv.org/abs/1706.09516](https://arxiv.org/abs/1706.09516){.external target="_blank"}
+- [8] scikit-learn documentation, *Ensemble methods: Gradient Boosted Regression Trees* and *Histogram-Based Gradient Boosting*. [https://scikit-learn.org/stable/modules/ensemble.html#gradient-boosting](https://scikit-learn.org/stable/modules/ensemble.html#gradient-boosting){.external target="_blank"}

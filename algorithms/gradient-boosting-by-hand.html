@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gradient boosting by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Gradient boosting by hand in five steps: start from the mean F0, compute the residuals, fit a depth-1 stump, update F1 = F0 + eta h1, then repeat for the second stump and predict, on 8 students and small examples, with a live chart.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#2b9a3e;--lin:#adb5bd;--stump:#9954bb;--res:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#a6da95;--lin:#6e6a86;--stump:#c4a7e7;--res:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.84rem}
+th,td{padding:3px 5px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.74rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+.scroll{overflow-x:auto}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.step.veil .bd{visibility:hidden}
+.step.veil::after{content:"Hidden until you reveal the steps";display:block;color:var(--muted);font-size:.84rem;font-style:italic}
+.hint{color:var(--muted);font-size:.8rem}
+.tree{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+.leaf{border:1px solid var(--stump);border-radius:8px;padding:3px 10px;font-size:.86rem;background:var(--card)}
+.leaf b{color:var(--stump)}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Gradient boosting by hand</h1>
+    <span class="sub">five steps: <span class="mono">F<sub>m</sub>(x) = F<sub>m−1</sub>(x) + η · h<sub>m</sub>(x)</span>, with stumps <span class="mono">h<sub>m</sub></span> fitted to the residuals and <span class="mono">η = 0.5</span></span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The data, the ensemble and the residuals <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it · click the chart to move the prediction</span></h2>
+        <svg id="chart" viewBox="0 0 640 500" role="img" aria-label="Top: data points and the boosted ensemble as a step function. Bottom: residuals and the stump fitted to them."></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s3" data-step="3" id="st3"></div>
+    <div class="step s4" data-step="4" id="st4"></div>
+  </div>
+  <div class="step s5" data-step="5" id="st5"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+  var ETA = 0.5;
+
+  var PRESETS = [
+    { id: "main", name: "8 students", tag: "★", color: "--s1", xs: [1,2,3,4,5,6,7,8], ys: [47,55,59,63,73,75,83,89],
+      xLab: "Hours studied", yLab: "Exam score", xOne: "hour", xMany: "hours", sub: "Study hours → exam score", pred: 6, step: 0.5 },
+    { id: "houses", name: "Houses", tag: "1", color: "--s2", xs: [40,50,60,70,80,90], ys: [120,140,150,170,210,230],
+      xLab: "Floor area (m²)", yLab: "Price (€1000)", xOne: "m²", xMany: "m²", sub: "Floor area → house price", pred: 75, step: 5 },
+    { id: "commute", name: "Commute", tag: "2", color: "--s4", xs: [5,10,15,20,25,30], ys: [10,14,16,26,30,36],
+      xLab: "Distance (km)", yLab: "Commute (min)", xOne: "km", xMany: "km", sub: "Distance → commute time", pred: 22, step: 1 },
+    { id: "books", name: "Reading", tag: "3", color: "--s5", xs: [1,2,3,4,5,6,7,8], ys: [50,54,56,60,72,76,84,88],
+      xLab: "Books read this year", yLab: "Vocabulary score", xOne: "book", xMany: "books", sub: "Books read → vocabulary score", pred: 5, step: 1 },
+    { id: "plants", name: "Plants", tag: "4", color: "--s3", challenge: true, xs: [1,2,3,4,5,6], ys: [3,5,6,12,14,20],
+      xLab: "Weeks of sunlight", yLab: "Height (cm)", xOne: "week", xMany: "weeks", sub: "Weeks of sunlight → plant height", pred: 4, step: 1 }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, px: 6, revealed: true, gp: "" };
+
+  function r2(v) { return Math.round(v * 100) / 100; }
+  function fmt(v, d) {
+    d = (d === undefined) ? 2 : d;
+    var f = Math.pow(10, d), x = Math.round(v * f) / f;
+    if (x === 0) x = 0;
+    var s = (Math.abs(x - Math.round(x)) < 1e-9) ? String(Math.round(x)) : x.toFixed(d).replace(/0+$/, "");
+    return s.replace("-", "−");
+  }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function mean(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s / a.length; }
+  function mse(y, F) { var s = 0; for (var i = 0; i < y.length; i++) s += (y[i] - F[i]) * (y[i] - F[i]); return s / y.length; }
+
+  // best depth-1 stump on targets t: every split halfway between consecutive distinct x
+  function fitStump(xs, t) {
+    var order = xs.map(function (v, i) { return i; }).sort(function (a, b) { return xs[a] - xs[b]; });
+    var best = null;
+    for (var k = 1; k < order.length; k++) {
+      if (xs[order[k]] === xs[order[k - 1]]) continue;
+      var L = [], R = [];
+      for (var j = 0; j < order.length; j++) (j < k ? L : R).push(t[order[j]]);
+      var ml = mean(L), mr = mean(R), sse = 0;
+      L.forEach(function (v) { sse += (v - ml) * (v - ml); });
+      R.forEach(function (v) { sse += (v - mr) * (v - mr); });
+      if (!best || sse < best.sse - 1e-12) {
+        best = { thr: (xs[order[k - 1]] + xs[order[k]]) / 2, left: ml, right: mr, sse: sse, nl: L.length, nr: R.length,
+                 sumL: L.reduce(function (a, b) { return a + b; }, 0), sumR: R.reduce(function (a, b) { return a + b; }, 0) };
+      }
+    }
+    return best;
+  }
+  function stumpVal(st, x) { return x <= st.thr ? st.left : st.right; }
+
+  function calc() {
+    var P = PRESETS[S.p], n = P.xs.length, i;
+    var F0 = mean(P.ys);
+    var F = P.ys.map(function () { return F0; });
+    var stages = [F.slice()], mses = [mse(P.ys, F)], stumps = [], resBefore = [];
+    for (var m = 1; m <= 3; m++) {
+      var r = P.ys.map(function (y, k) { return y - F[k]; });
+      resBefore.push(r);
+      var st = fitStump(P.xs, r);
+      stumps.push(st);
+      F = F.map(function (f, k) { return f + ETA * stumpVal(st, P.xs[k]); });
+      stages.push(F.slice());
+      mses.push(mse(P.ys, F));
+    }
+    return { P: P, n: n, F0: F0, stages: stages, mses: mses, stumps: stumps, res: resBefore };
+  }
+
+  function predictAt(C, x, m) {
+    var v = C.F0;
+    for (var k = 0; k < m; k++) v += ETA * stumpVal(C.stumps[k], x);
+    return v;
+  }
+
+  // ---------- svg helpers ----------
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y, "font-size": 12, fill: "var(--muted)" };
+    for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+  function niceTicks(lo, hi, count) {
+    var span = hi - lo, raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw))), norm = raw / mag;
+    var step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    var out = [];
+    for (var v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6);
+    return out;
+  }
+
+  // which ensemble stage and which stump the spotlight shows
+  function view(f) {
+    if (f === 1) return { stage: 0, stump: -1 };
+    if (f === 2) return { stage: 0, stump: 0 };
+    if (f === 3) return { stage: 1, stump: 0 };
+    if (f === 4) return { stage: 2, stump: 1 };
+    return { stage: 2, stump: -1 };
+  }
+
+  function stepPath(C, X, Y, vals, xmin, xmax) {
+    var xs = C.P.xs, d = "", prev = null;
+    for (var k = 0; k < xs.length; k++) {
+      var a = k === 0 ? xmin : (xs[k - 1] + xs[k]) / 2;
+      var b = k === xs.length - 1 ? xmax : (xs[k] + xs[k + 1]) / 2;
+      if (k > 0 && prev !== null) d += "L" + X(a).toFixed(1) + " " + Y(vals[k]).toFixed(1);
+      d += (d ? "L" : "M") + X(a).toFixed(1) + " " + Y(vals[k]).toFixed(1) + "L" + X(b).toFixed(1) + " " + Y(vals[k]).toFixed(1);
+      prev = vals[k];
+    }
+    return d;
+  }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var P = C.P, f = S.focus, V = view(f);
+    var W = 640, L = 56, R = 624;
+    var T1 = 24, B1 = 290, T2 = 330, B2 = 462;
+    var xmin = Math.min.apply(null, P.xs), xmax = Math.max.apply(null, P.xs);
+    var span = xmax - xmin || 1;
+    xmin -= span * 0.1; xmax += span * 0.1;
+    if (S.px < xmin) xmin = S.px - span * 0.05;
+    if (S.px > xmax) xmax = S.px + span * 0.05;
+    var ymin = Math.min.apply(null, P.ys), ymax = Math.max.apply(null, P.ys);
+    var pad = (ymax - ymin) * 0.12 || 1;
+    ymin -= pad; ymax += pad;
+    var X = function (v) { return L + (v - xmin) / (xmax - xmin) * (R - L); };
+    var Y = function (v) { return B1 - (v - ymin) / (ymax - ymin) * (B1 - T1); };
+
+    // ---- top panel: data and ensemble
+    niceTicks(ymin, ymax, 5).forEach(function (v) {
+      el("line", { x1: L, x2: R, y1: Y(v), y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, L - 8, Y(v) + 4, fmt(v), { "text-anchor": "end" });
+    });
+    el("line", { x1: L, x2: R, y1: B1, y2: B1, stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, 15, (T1 + B1) / 2, P.yLab, { "text-anchor": "middle", "font-size": 13, transform: "rotate(-90 15 " + (T1 + B1) / 2 + ")" });
+
+    var stage = V.stage;
+    var F = C.stages[stage];
+    // residual stems for the shown stage
+    P.xs.forEach(function (x, k) {
+      el("line", { x1: X(x), x2: X(x), y1: Y(P.ys[k]), y2: Y(F[k]), stroke: "var(--res)", "stroke-width": 1.8, opacity: (f === 2 || f === 4 || f === 0) ? 1 : 0.55 }, svg);
+    });
+    // earlier ensemble, faint, when we moved on
+    if (stage > 0) {
+      el("path", { d: stepPath(C, X, Y, C.stages[stage - 1], xmin, xmax), fill: "none", stroke: "var(--lin)", "stroke-width": 1.8, "stroke-dasharray": "6 4" }, svg);
+    }
+    el("path", { d: stepPath(C, X, Y, F, xmin, xmax), fill: "none", stroke: "var(--fit)", "stroke-width": 3 }, svg);
+    P.xs.forEach(function (x, k) {
+      el("circle", { cx: X(x), cy: Y(P.ys[k]), r: 6, fill: "var(--pt)", stroke: "var(--pt-stroke)", "stroke-width": 1.6 }, svg);
+    });
+    var names = ["F₀ = " + fmt(C.F0), "F₁", "F₂", "F₃"];
+    txt(svg, L + 8, T1 + 4, "ensemble " + names[stage] + "   ·   MSE " + fmt(C.mses[stage]), { fill: "var(--fit)", "font-weight": 700, "font-size": 12.5 });
+
+    // prediction marker (step 5)
+    var pv = predictAt(C, S.px, 2);
+    var hidePred = P.challenge && !S.revealed;
+    var gp = el("g", { opacity: hidePred ? 0 : ((f === 0 || f === 5) ? 1 : 0.35) }, svg);
+    el("line", { x1: X(S.px), x2: X(S.px), y1: B1, y2: Y(pv), stroke: "var(--s5)", "stroke-width": 1.6, "stroke-dasharray": "4 3" }, gp);
+    el("circle", { cx: X(S.px), cy: Y(pv), r: 7, fill: "var(--s5)", stroke: "var(--card)", "stroke-width": 2 }, gp);
+    var anchor = X(S.px) > (L + R) / 2 ? "end" : "start";
+    txt(gp, X(S.px) + (anchor === "end" ? -10 : 10), Y(pv) - 10, "F₂(" + fmt(S.px) + ") = " + fmt(pv), { fill: "var(--s5)", "font-weight": 700, "text-anchor": anchor, "font-size": 12.5 });
+
+    // ---- bottom panel: residuals and stump
+    var resStage = (f === 4) ? 1 : (f === 5 ? 2 : (f === 3 ? 0 : 0));
+    if (f === 0) resStage = 1;
+    var r = C.res[resStage];
+    var rmax = Math.max.apply(null, r.map(Math.abs)) * 1.25 || 1;
+    var Y2 = function (v) { return (T2 + B2) / 2 - v / rmax * ((B2 - T2) / 2); };
+    el("line", { x1: L, x2: R, y1: Y2(0), y2: Y2(0), stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    niceTicks(-rmax, rmax, 4).forEach(function (v) {
+      if (v !== 0) txt(svg, L - 8, Y2(v) + 4, fmt(v), { "text-anchor": "end" });
+    });
+    txt(svg, L - 8, Y2(0) + 4, "0", { "text-anchor": "end" });
+    P.xs.forEach(function (x, k) {
+      el("line", { x1: X(x), x2: X(x), y1: Y2(0), y2: Y2(r[k]), stroke: "var(--res)", "stroke-width": 1.8 }, svg);
+      el("circle", { cx: X(x), cy: Y2(r[k]), r: 4.5, fill: "var(--res)", stroke: "var(--card)", "stroke-width": 1.2 }, svg);
+    });
+    var stumpIdx = (f === 4 || f === 0) ? 1 : (f === 2 || f === 3) ? 0 : 2;
+    if (f === 1) stumpIdx = -1;
+    if (stumpIdx >= 0) {
+      var st = C.stumps[stumpIdx];
+      var gs = el("g", { opacity: f === 5 ? 0.9 : 1 }, svg);
+      el("line", { x1: X(xmin), x2: X(st.thr), y1: Y2(st.left), y2: Y2(st.left), stroke: "var(--stump)", "stroke-width": 3 }, gs);
+      el("line", { x1: X(st.thr), x2: X(xmax), y1: Y2(st.right), y2: Y2(st.right), stroke: "var(--stump)", "stroke-width": 3 }, gs);
+      el("line", { x1: X(st.thr), x2: X(st.thr), y1: Y2(st.left), y2: Y2(st.right), stroke: "var(--stump)", "stroke-width": 1.5, "stroke-dasharray": "3 3" }, gs);
+      txt(gs, X(st.thr), T2 + 2, "split at " + fmt(st.thr), { fill: "var(--stump)", "font-weight": 700, "font-size": 11.5, "text-anchor": "middle" });
+    }
+    var rname = ["residuals y − F₀", "residuals y − F₁", "residuals y − F₂"][resStage];
+    txt(svg, L + 8, T2 + 2, rname + (stumpIdx >= 0 ? "   ·   stump h" + "₁₂₃".charAt(stumpIdx) : ""), { fill: "var(--muted)", "font-weight": 700, "font-size": 12 });
+    txt(svg, 15, (T2 + B2) / 2, "residual", { "text-anchor": "middle", "font-size": 13, transform: "rotate(-90 15 " + (T2 + B2) / 2 + ")" });
+
+    // x ticks under bottom panel
+    niceTicks(xmin, xmax, 6).forEach(function (v) {
+      txt(svg, X(v), B2 + 18, fmt(v), { "text-anchor": "middle" });
+    });
+    el("line", { x1: L, x2: R, y1: B2, y2: B2, stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, (L + R) / 2, B2 + 36, P.xLab, { "text-anchor": "middle", "font-size": 13 });
+
+    svg._scale = { X: X, xmin: xmin, xmax: xmax, L: L, R: R };
+  }
+
+  function renderLegend() {
+    $("legend").innerHTML =
+      '<span><i style="background:var(--pt)"></i>data</span>' +
+      '<span><i class="ln" style="background:var(--fit)"></i>ensemble F</span>' +
+      '<span><i class="ln" style="background:var(--lin)"></i>previous ensemble</span>' +
+      '<span><i class="ln" style="background:var(--res)"></i>residuals</span>' +
+      '<span><i class="ln" style="background:var(--stump)"></i>stump fitted to residuals</span>' +
+      '<span><i style="background:var(--s5)"></i>prediction after 2 trees</span>';
+  }
+
+  // ---------- steps ----------
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+  function sub(n) { return "₀₁₂₃".charAt(n); }
+
+  function tableRows(C, cols) {
+    var h = "";
+    for (var k = 0; k < C.n; k++) {
+      h += "<tr><td>" + (k + 1) + "</td>";
+      cols.forEach(function (c) { h += "<td>" + c(k) + "</td>"; });
+      h += "</tr>";
+    }
+    return h;
+  }
+
+  function stumpBlock(C, m) {
+    var st = C.stumps[m - 1], P = C.P;
+    return '<div class="big mono">split: x ≤ <span class="v">' + fmt(st.thr) + '</span></div>' +
+      '<div class="tree"><span class="leaf">left leaf: mean residual <b>' + fmt(st.left) + '</b> (' + st.nl + ' points)</span>' +
+      '<span class="leaf">right leaf: mean residual <b>' + fmt(st.right) + '</b> (' + st.nr + ' points)</span></div>' +
+      '<div class="note">Of all splits between neighbouring ' + esc(P.xLab.toLowerCase()) + ' values, this one leaves the smallest squared error on the residuals. A leaf predicts the mean of the residuals that fall in it.</div>';
+  }
+
+  function renderSteps(C) {
+    var P = C.P, n = C.n, h;
+    // step 1
+    h = head(1, "Start from the mean", "F₀ = ȳ");
+    h += '<div class="bd"><div class="big mono">F₀ = (' + P.ys.join(" + ") + ') / ' + n + ' = <span class="v">' + fmt(C.F0) + '</span></div>' +
+      '<div class="avgs"><span class="chip">MSE of F₀: <b>' + fmt(C.mses[0]) + '</b></span></div>' +
+      '<div class="note">Before any tree, the best constant prediction for squared error is the average of the targets. Every point gets the same prediction.</div></div>';
+    $("st1").innerHTML = h;
+
+    // step 2
+    h = head(2, "Compute the residuals", "rᵢ = yᵢ − F₀(xᵢ)");
+    h += '<div class="bd scroll"><table><thead><tr><th>#</th><th>' + esc(P.xLab) + '</th><th>y</th><th>F₀</th><th>r = y − F₀</th></tr></thead><tbody>' +
+      tableRows(C, [function (k) { return fmt(P.xs[k]); }, function (k) { return fmt(P.ys[k]); }, function () { return fmt(C.F0); }, function (k) { return fmt(C.res[0][k]); }]) +
+      '</tbody></table></div><div class="note">The residual is what the current model still gets wrong. The first stump will be trained on these residuals, not on y.</div>';
+    $("st2").innerHTML = h;
+
+    // step 3
+    h = head(3, "Fit stump 1 and update", "F₁ = F₀ + η · h₁(x)");
+    h += '<div class="bd">' + stumpBlock(C, 1) +
+      '<div class="scroll"><table><thead><tr><th>#</th><th>x</th><th>h₁(x)</th><th>η · h₁(x)</th><th>F₁</th><th>y − F₁</th></tr></thead><tbody>' +
+      tableRows(C, [function (k) { return fmt(P.xs[k]); },
+        function (k) { return fmt(stumpVal(C.stumps[0], P.xs[k])); },
+        function (k) { return fmt(ETA * stumpVal(C.stumps[0], P.xs[k])); },
+        function (k) { return fmt(C.stages[1][k]); },
+        function (k) { return fmt(C.res[1][k]); }]) +
+      '</tbody></table></div>' +
+      '<div class="avgs" style="margin-top:6px"><span class="chip">MSE: <b>' + fmt(C.mses[0]) + '</b> → <b>' + fmt(C.mses[1]) + '</b></span></div>' +
+      '<div class="note">Only a fraction η = 0.5 of the stump is added. This shrinkage keeps each tree from correcting too much at once.</div></div>';
+    $("st3").innerHTML = h;
+
+    // step 4
+    h = head(4, "New residuals, stump 2, update", "F₂ = F₁ + η · h₂(x)");
+    h += '<div class="bd">' + stumpBlock(C, 2) +
+      '<div class="scroll"><table><thead><tr><th>#</th><th>x</th><th>y − F₁</th><th>h₂(x)</th><th>F₂</th><th>y − F₂</th></tr></thead><tbody>' +
+      tableRows(C, [function (k) { return fmt(P.xs[k]); },
+        function (k) { return fmt(C.res[1][k]); },
+        function (k) { return fmt(stumpVal(C.stumps[1], P.xs[k])); },
+        function (k) { return fmt(C.stages[2][k]); },
+        function (k) { return fmt(C.res[2][k]); }]) +
+      '</tbody></table></div>' +
+      '<div class="avgs" style="margin-top:6px"><span class="chip">MSE: <b>' + fmt(C.mses[1]) + '</b> → <b>' + fmt(C.mses[2]) + '</b></span>' +
+      '<span class="chip">after stump 3: <b>' + fmt(C.mses[3]) + '</b></span></div>' +
+      '<div class="note">The second stump looks at what the first one left behind. Each round repeats the same two moves: fit a small tree to the residuals, then add a shrunken copy of it.</div></div>';
+    $("st4").innerHTML = h;
+
+    // step 5
+    var px = S.px;
+    var h1 = stumpVal(C.stumps[0], px), h2 = stumpVal(C.stumps[1], px);
+    var p2 = C.F0 + ETA * h1 + ETA * h2;
+    h = head(5, "Predict with the ensemble", "F₂(x) = F₀ + η·h₁(x) + η·h₂(x)");
+    h += '<div class="bd pred"><div class="in"><label>' + esc(P.xLab) + ': <input type="number" id="pxNum" step="' + P.step + '" value="' + px + '"></label>' +
+      '<input type="range" id="pxRange" min="' + (Math.min.apply(null, P.xs) - P.step * 2) + '" max="' + (Math.max.apply(null, P.xs) + P.step * 2) + '" step="' + P.step + '" value="' + px + '" aria-label="Input for the prediction"></div>' +
+      '<div><div class="tag mono">' + fmt(C.F0) + ' + 0.5 × (' + fmt(h1) + ') + 0.5 × (' + fmt(h2) + ')</div><div class="result mono">F₂ = ' + fmt(p2) + '</div></div>' +
+      '<div><span class="badge">' + esc(P.yLab) + ': ' + fmt(p2) + '</span></div></div>' +
+      '<div class="note">Move the slider or click the chart. A new input falls into one leaf of each stump; add the starting mean and the shrunken leaf values.</div>';
+    $("st5").innerHTML = h;
+    var setPx = function (v) { v = parseFloat(v); if (isNaN(v)) return; S.px = v; render(); };
+    $("pxNum").addEventListener("change", function (e) { setPx(e.target.value); });
+    $("pxRange").addEventListener("input", function (e) { setPx(e.target.value); });
+    $("pxNum").addEventListener("click", function (e) { e.stopPropagation(); });
+    $("pxRange").addEventListener("click", function (e) { e.stopPropagation(); });
+  }
+
+  function renderTurn(C) {
+    var P = C.P, box = $("turnBox");
+    if (!P.challenge) { box.innerHTML = ""; return; }
+    var h = '<div class="turn"><span class="t">Your turn</span><span>After two stumps, what does the ensemble predict for ' + fmt(P.pred) + ' ' + esc(P.xMany) + '?</span>' +
+      '<span class="guess"><label>F₂ = <input type="number" id="gP" step="0.01" value="' + esc(S.gp) + '"></label>' +
+      '<button class="btn" id="gCheck" type="button">Check</button><button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    box.innerHTML = h;
+    $("gP").addEventListener("input", function (e) { S.gp = e.target.value; });
+    $("gCheck").addEventListener("click", function () {
+      var v = parseFloat($("gP").value), fb = $("gFb");
+      var truth = predictAt(C, P.pred, 2);
+      if (isNaN(v)) { fb.className = "fb mid"; fb.textContent = "Type a prediction first."; return; }
+      if (Math.abs(v - truth) <= 0.05) { fb.className = "fb ok"; fb.textContent = "Correct: F₂ ≈ " + fmt(truth) + "."; }
+      else { fb.className = "fb no"; fb.textContent = "Not yet. Start from F₀, then add 0.5 × h₁ and 0.5 × h₂ for that input."; }
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    var P = C.P;
+    $("dataLine").innerHTML = '<span><b>' + esc(P.sub) + '</b></span><span>' + esc(P.xLab) + ': <b class="mono">' + P.xs.map(function (v) { return fmt(v); }).join(", ") + '</b></span><span>' + esc(P.yLab) + ': <b class="mono">' + P.ys.map(function (v) { return fmt(v); }).join(", ") + '</b></span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (P, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + P.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(P.name) + '<small>' + P.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function selectPreset(k) {
+    S.p = k; S.px = PRESETS[k].pred; S.focus = 0; S.revealed = !PRESETS[k].challenge; S.gp = "";
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderData(C); renderTurn(C);
+    drawChart(C); renderLegend(); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hide = PRESETS[S.p].challenge && !S.revealed;
+    for (var q = 1; q <= 5; q++) { $("st" + q).style.opacity = hide ? 0.35 : 1; $("st" + q).classList.toggle("veil", hide); }
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function () { S.focus = S.focus === k ? 0 : k; render(); });
+    })(s);
+  }
+
+  $("chart").addEventListener("click", function (ev) {
+    var sc = $("chart")._scale; if (!sc) return;
+    var rect = $("chart").getBoundingClientRect();
+    var vx = (ev.clientX - rect.left) / rect.width * 640;
+    var v = sc.xmin + (vx - sc.L) / (sc.R - sc.L) * (sc.xmax - sc.xmin);
+    var st = PRESETS[S.p].step;
+    v = Math.round(v / st) * st;
+    S.px = Math.round(v * 1000) / 1000; render();
+  });
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  // iframe: grow the frame to the diagram's natural height
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  // ---------- go ----------
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  var fq = parseInt(qs.get("step"), 10); if (fq >= 1 && fq <= 5) { S.focus = fq; render(); }
+  window.__byhand = { state: S, calc: calc, predictAt: predictAt };
+})();
+</script>
+</body>
+</html>
