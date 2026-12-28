@@ -1,20 +1,602 @@
 ---
 title: "Algorithms: Decision tree"
-subtitle: "Draft"
-description: "Decision trees split data into more uniform groups with if–then rules, choosing at each step the feature that separates the data best."
+description: "A decision tree predicts by asking a sequence of yes/no questions about the features: impurity, Gini and entropy, information gain, the CART algorithm, pruning and a worked example."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a skeleton for review: a short opening, planned headings, diagrams and references. The article is not written yet. It is listed here so the chapter can be checked as a whole. (Quarto's `draft: true` would hide the page from the preview, so we mark the draft in this callout instead.)
-:::
 
 # Overview
 
-
-`Decision tree` algorithms split the data into two or more homogeneous sets. They use if–then rules to separate the data based on the most significant differentiator between data points.
+A `decision tree` predicts by asking a sequence of **yes/no questions** about the features, such as "did the student study more than 5.5 hours?" or "is the attendance high?". Each question sends an example to the left or to the right, and the questions continue until the example reaches a **leaf**, which holds the prediction: a class, or a number. The questions are chosen from the training data so that each split makes the groups **more uniform** than before[1][2].
 
 ::: {.column-margin}
 ![](/images/algorithms/what-are-machine-learning-algorithms_decision.svg){fig-alt="Decision tree diagram: a root node of mixed points splits by rules into child nodes until each group is more uniform." .lightbox width=100% fig-align="center"}
 :::
+
+Think of the game *20 Questions*. You have to guess an object, and every question you ask cuts the possibilities roughly in half: "Is it alive?", "Is it bigger than a dog?". A good question splits the remaining possibilities evenly; a poor one barely narrows them down. A decision tree plays the same game with data. It looks for the question that separates the classes best, asks it, and then repeats the search inside each of the two groups it created. At the end, each group is mostly one class, and the path of answers is a rule you can read aloud: "if hours studied ≤ 5.5 and attendance is low, predict failed".
+
+Three words will come back all the time:
+
+- **Node**: a group of training examples. The **root** holds all of them; a **leaf** is a node that is not split further.
+- **Split**: a question about one feature that divides a node into two child nodes.
+- **Impurity**: how mixed the classes are inside a node. Pure means one class only.
+
+Trees are easy to read, need almost no preprocessing, and handle numbers and categories together. They are also the building block of the strongest classic models for tabular data: [random forests](algo-random-forest.qmd) average many trees, and [gradient boosting](algo-gradient-boosting.qmd) adds trees one after another, each correcting the errors of the previous ones.
+
+# Intuition: 20 Questions and axis-aligned rectangles {#intuition}
+
+With two numeric features, every question has the form "$x_j \le t$?". Geometrically, that is a straight cut **parallel to one axis**. The first cut divides the plane into two half-planes, the next cut divides one of them again, and so on. The leaves are therefore **rectangles** (boxes in higher dimensions), and inside each rectangle the tree predicts one class.
+
+::: {.light-only}
+![Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe](/images/algorithms/decision-tree-splits-vs-regions-light.svg){.lightbox width=100% fig-align="center" fig-alt="Two panels. Left: a scatter plot of filled blue points for class A and open orange points for class B, divided by a vertical purple line labelled 1, x1 ≤ 5.2, a horizontal green line labelled 2, x2 ≤ 7.6 on the left, and a horizontal orange line labelled 3, x2 ≤ 3.6 on the right, forming four shaded rectangles labelled A, B, A and B. Right: a tree with the root question 1, x1 ≤ 5.2, 29 examples, two child questions 2, x2 ≤ 7.6, 13 examples, and 3, x2 ≤ 3.6, 16 examples, and four leaves labelled class A or class B."}
+:::
+
+::: {.dark-only}
+![Left: three axis-aligned splits cut the plane into four rectangles, each mostly one class. Right: the same splits drawn as a tree; each internal node is one question, and each leaf is one rectangle. Image: Albert Profe](/images/algorithms/decision-tree-splits-vs-regions-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same two panels on a dark background. Left: filled points for class A and open points for class B divided by one vertical and two horizontal splits into four shaded rectangles. Right: the matching tree with a root question, two child questions and four leaves labelled class A or class B."}
+:::
+
+This has two consequences worth remembering:
+
+- **The boundary is a staircase.** A tree can approximate a diagonal or curved boundary, but only with many small steps, because every cut is horizontal or vertical.
+- **The rules are readable.** Each leaf corresponds to a chain of conditions, one per question on the path from the root. This is why trees are popular when a person has to explain or check the decision.
+
+Compare this with [logistic regression](algo-logistic-regression.qmd), whose boundary is one straight line, and with [K-nearest neighbors](algo-k-nearest-neighbor.qmd), which decides from the closest stored examples instead of from rules.
+
+# Impurity: Gini, entropy and information gain {#impurity}
+
+To choose a question, the tree needs a number that says how mixed a node is. For a node with $K$ classes, let $p_k$ be the share of examples of class $k$ in the node.
+
+**Gini impurity** is the chance of mislabelling an example if you label it at random according to the class shares in the node:
+
+$$
+G = 1 - \sum_{k=1}^{K} p_k^2
+$$
+
+For two classes, $G = 1 - p^2 - (1-p)^2$, where $p$ is the share of class 1. It is 0 when the node is pure and $0.5$ when the two classes are equally mixed.
+
+**Entropy** comes from information theory and measures the uncertainty, in bits, of the class of a random example from the node:
+
+$$
+H = -\sum_{k=1}^{K} p_k \log_2 p_k
+$$
+
+For two classes it is 0 for a pure node and 1 bit for a 50/50 node. By convention $0 \log_2 0 = 0$.
+
+**Misclassification error** is the share of examples that do not belong to the majority class, $1 - \max_k p_k$. It looks natural, but it is rarely used for growing trees, for the reason shown below.
+
+::: {.light-only}
+![Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share $p$ of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at $p = 0.5$; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe](/images/algorithms/decision-tree-impurity-curves-light.svg){.lightbox width=100% fig-align="center" fig-alt="A plot of impurity against the share p of class 1 in a node, from 0 to 1. The Gini curve and the scaled entropy curve rise from 0 at p = 0 to a peak of 0.5 at p = 0.5, marked most mixed, and fall back to 0 at p = 1. The dashed misclassification error rises in a straight line to 0.5 and falls in a straight line. The ends are labelled pure, and a legend names the three curves."}
+:::
+
+::: {.dark-only}
+![Gini impurity, entropy (divided by 2 so that it peaks at the same height) and misclassification error, as the share $p$ of class 1 in a node goes from 0 to 1. All three are 0 for a pure node and largest at $p = 0.5$; Gini and entropy are curved, while misclassification error is made of two straight pieces. Image: Albert Profe](/images/algorithms/decision-tree-impurity-curves-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same impurity plot on a dark background: Gini and scaled entropy curves peaking at p = 0.5, and the dashed misclassification error made of two straight pieces, with the ends labelled pure."}
+:::
+
+## Scoring a split
+
+A split sends $n_L$ examples to the left child and $n_R$ to the right child. Its quality is the impurity of the parent minus the **weighted** impurity of the children:
+
+$$
+\Delta = I(\text{parent}) - \left(\frac{n_L}{n}\, I(\text{left}) + \frac{n_R}{n}\, I(\text{right})\right), \qquad n = n_L + n_R
+$$
+
+With entropy, $\Delta$ is called the **information gain**; with Gini, the **Gini decrease**. The tree tries every candidate split and keeps the one with the largest $\Delta$.
+
+**Why the curves matter.** Because Gini and entropy are concave, a split that makes one child much purer is rewarded more than a split that only balances the classes a little. Misclassification error is piecewise linear, so it can give the same score to a split that improves the children and to one that does not, and it is less sensitive to changes in the class shares. It is still useful later, when deciding which branches to prune[2].
+
+## Regression trees
+
+When the target is a number, the same idea works with a different impurity: the **mean squared error** of the node around its own mean,
+
+$$
+I = \frac{1}{n}\sum_{i \in \text{node}} (y_i - \bar{y}_{\text{node}})^2
+$$
+
+A leaf predicts the **mean** of the targets that reached it. See [regression trees](#regression-trees-vs-classification-trees).
+
+# Worked example by hand: 10 students {#worked-example-by-hand}
+
+::: {.column-margin}
+::: {.light-only}
+![The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow.](/images/algorithms/decision-tree-by-hand-light.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Decision tree by hand diagram on a light background. A plot of ten students by hours studied, failed ones as filled dots and passed ones as open dots, with a dashed split at 5.5 hours, above a small tree whose root is hours studied ≤ 5.5 and whose left child is attendance = low. On the right, step cards show the root Gini 0.48, the candidate splits and a table of Gini decrease and information gain."}
+:::
+::: {.dark-only}
+![The worked example as an interactive diagram: the ten students, the first split, the candidate splits with their scores, and the tree that the steps grow.](/images/algorithms/decision-tree-by-hand-dark.png){.lightbox width=100% fig-align="center" fig-alt="Screenshot of the Decision tree by hand diagram on a dark background. A plot of ten students by hours studied with a dashed split at 5.5 hours, a small tree, and step cards with the root impurity and the scores of the candidate splits."}
+:::
+
+The five steps on one screen. Click any card to spotlight it, and click a split in step 3 to preview it.
+:::
+
+Take 10 students. For each one we know the hours studied and whether attendance was low or high, and whether the student passed or failed.
+
+| Student | Hours studied | Attendance | Result |
+|:---:|:---:|:---:|:---:|
+| 1 | 1 | low | failed |
+| 2 | 2 | high | passed |
+| 3 | 3 | low | failed |
+| 4 | 4 | low | failed |
+| 5 | 5 | low | failed |
+| 6 | 6 | low | passed |
+| 7 | 7 | low | passed |
+| 8 | 8 | low | passed |
+| 9 | 9 | high | passed |
+| 10 | 10 | high | passed |
+
+**Step 1: look at the data and measure the root**
+
+Six students passed and four failed, so $p = 6/10 = 0.6$.
+
+$$
+G = 1 - 0.6^2 - 0.4^2 = 1 - 0.36 - 0.16 = \mathbf{0.480}
+$$
+
+$$
+H = -(0.6 \log_2 0.6 + 0.4 \log_2 0.4) = \mathbf{0.971} \text{ bits}
+$$
+
+**Step 2: list the candidate splits**
+
+For hours studied, a threshold is tried halfway between each pair of neighbouring values: 1.5, 2.5, …, 9.5. For attendance, there is one question: "attendance = low?". That gives 10 candidate splits.
+
+**Step 3: score every split and keep the best**
+
+| Split | Left child | Right child | Weighted Gini | Gini decrease | Information gain |
+|:---|:---|:---|:---:|:---:|:---:|
+| hours ≤ 1.5 | 1 student, 0 passed | 9 students, 6 passed | 0.400 | 0.080 | 0.145 |
+| hours ≤ 2.5 | 2 students, 1 passed | 8 students, 5 passed | 0.475 | 0.005 | 0.007 |
+| hours ≤ 3.5 | 3 students, 1 passed | 7 students, 5 passed | 0.419 | 0.061 | 0.091 |
+| hours ≤ 4.5 | 4 students, 1 passed | 6 students, 5 passed | 0.317 | 0.163 | 0.256 |
+| **hours ≤ 5.5** | 5 students, 1 passed | 5 students, 5 passed | 0.160 | **0.320** | **0.610** |
+| hours ≤ 6.5 | 6 students, 2 passed | 4 students, 4 passed | 0.267 | 0.213 | 0.420 |
+| hours ≤ 7.5 | 7 students, 3 passed | 3 students, 3 passed | 0.343 | 0.137 | 0.281 |
+| hours ≤ 8.5 | 8 students, 4 passed | 2 students, 2 passed | 0.400 | 0.080 | 0.171 |
+| hours ≤ 9.5 | 9 students, 5 passed | 1 student, 1 passed | 0.444 | 0.036 | 0.079 |
+| attendance = low | 7 students, 3 passed | 3 students, 3 passed | 0.343 | 0.137 | 0.281 |
+
+Check the best row by hand. The left child, hours ≤ 5.5, has 1 passed out of 5, so its Gini is $1 - 0.2^2 - 0.8^2 = 0.320$. The right child has 5 passed out of 5, so its Gini is 0. The weighted Gini is $(5 \cdot 0.320 + 5 \cdot 0) / 10 = 0.160$, and the Gini decrease is $0.480 - 0.160 = \mathbf{0.320}$. Both criteria choose **hours studied ≤ 5.5**.
+
+**Step 4: split, then repeat on each child**
+
+- The **right** child (more than 5.5 hours) is pure: all 5 students passed. It becomes a leaf, **passed**.
+- The **left** child (5.5 hours or less) has 1 passed out of 5, Gini $0.320$. Inside it, the best question is **attendance = low**, which separates the 4 low-attendance students (all failed) from the 1 high-attendance student (passed). Both children are pure, so both become leaves.
+
+The finished tree has three leaves:
+
+```text
+hours studied ≤ 5.5?
+├── yes: attendance = low?
+│   ├── yes: failed   (4 students)
+│   └── no:  passed   (1 student)
+└── no: passed        (5 students)
+```
+
+**Step 5: predict a new student**
+
+A student who studied 3 hours with high attendance goes left at the root (3 ≤ 5.5), then right at "attendance = low?", and reaches the leaf **passed**. A student who studied 7 hours goes right at the root and reaches **passed**, whatever the attendance.
+
+Now do the same steps in Python. Edit the data, or change `new_hours` and `new_attendance`, and click **Run**.
+
+::: {.code-unit #ex-ml01-8 data-id="Ex#ML01-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Decision tree by hand: Gini, entropy and the best split in pure NumPy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">gini</span> <span class="code-unit-tag">entropy</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#ML01-8](#ex-ml01-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# The 10 students: hours studied, attendance (0 = low, 1 = high), passed (1) or failed (0)
+hours = np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], dtype=float)
+attendance = np.array([0, 1, 0, 0, 0, 0, 0, 0, 1, 1])
+passed = np.array([0, 1, 0, 0, 0, 1, 1, 1, 1, 1])
+
+def gini(y):
+    if len(y) == 0:
+        return 0.0
+    p = np.mean(y)
+    return 1 - p**2 - (1 - p)**2
+
+def entropy(y):
+    if len(y) == 0:
+        return 0.0
+    p = np.mean(y)
+    return -sum(q * np.log2(q) for q in (p, 1 - p) if q > 0)
+
+def score(mask, y):
+    left, right = y[mask], y[~mask]
+    n = len(y)
+    wg = (len(left) * gini(left) + len(right) * gini(right)) / n
+    we = (len(left) * entropy(left) + len(right) * entropy(right)) / n
+    return wg, gini(y) - wg, entropy(y) - we
+
+# Step 1: the root
+print("Step 1: root")
+print("  passed:", passed.sum(), " failed:", len(passed) - passed.sum())
+print("  Gini =", round(gini(passed), 3), "  entropy =", round(entropy(passed), 3))
+
+# Steps 2 and 3: every candidate split, scored
+print("Step 3: candidate splits")
+print("  split                 weighted Gini   Gini decrease   info gain")
+candidates = []
+values = np.unique(hours)
+for a, b in zip(values[:-1], values[1:]):
+    t = (a + b) / 2
+    candidates.append((f"hours <= {t}", hours <= t))
+candidates.append(("attendance = low", attendance == 0))
+
+best = None
+for name, mask in candidates:
+    wg, dg, ig = score(mask, passed)
+    print(f"  {name:20s}  {wg:13.3f}  {dg:14.3f}  {ig:10.3f}")
+    if best is None or dg > best[1]:
+        best = (name, dg, mask)
+print("  best split:", best[0], " with Gini decrease", round(best[1], 3))
+
+# Step 4: look at the children of the best split
+left = best[2]
+print("Step 4: children")
+for name, mask in (("left ", left), ("right", ~left)):
+    print(f"  {name}: n = {mask.sum()}, passed = {passed[mask].sum()}, Gini = {gini(passed[mask]):.3f}")
+inside = left
+low = attendance[inside] == 0
+print("  inside the left child, attendance = low separates",
+      f"{passed[inside][low].sum()} passed of {low.sum()} and",
+      f"{passed[inside][~low].sum()} passed of {(~low).sum()}")
+
+# Step 5: predict a new student by following the questions
+new_hours, new_attendance = 3, 1
+if new_hours > 5.5:
+    prediction = 1
+elif new_attendance == 0:
+    prediction = 0
+else:
+    prediction = 1
+print("Step 5: predict")
+print("  hours", new_hours, "attendance", "high" if new_attendance else "low",
+      "->", "passed" if prediction else "failed")
+```
+:::
+
+## Five basic examples to try {#five-basic-examples}
+
+The diagram below has the main example and five more. Pick one with the pills, and the steps redo themselves.
+
+| Example | What changes | Best first split |
+|:---|:---|:---|
+| 1. Library visits | 9 students, hours studied and attendance | hours studied ≤ 4.5 |
+| 2. Practice tests | attendance replaced by practice tests: none or some | hours studied ≤ 4.5 |
+| 3. Loan approval | 9 applicants, income score and credit, approved or declined | income score ≤ 5.5 |
+| 4. Plant survives | 8 plants, hours of sun and watering | hours of sun ≤ 3.5 |
+| 5. Your turn | 10 students, a different pattern | ? |
+
+::: {.callout-tip}
+## Your turn
+In example 5, which split has the largest Gini decrease at the root? Choose **Your turn** in the diagram, type the split and press **Check**, then **Reveal steps** to compare.
+:::
+
+[Open full-screen ↗](decision-tree-by-hand.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="decision-tree-by-hand.html" title="Decision tree by hand: five steps on 10 students and five basic examples, with the candidate splits and the tree" style="width: 100%; height: 1100px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# The CART algorithm {#cart-algorithm}
+
+**CART** (Classification and Regression Trees)[1] grows a binary tree with a greedy, recursive procedure:
+
+1. Start with all training examples in the root.
+2. For every feature and every candidate threshold (or category split), compute the impurity decrease $\Delta$.
+3. Apply the split with the largest $\Delta$, creating two child nodes.
+4. Repeat steps 2–3 inside each child.
+5. Stop splitting a node when it is pure, when it has too few examples, when the depth limit is reached, or when no split decreases the impurity.
+
+**Greedy** means that each split is the best one *at that node*, without looking ahead. This is what makes trees fast, but it also means the tree is not guaranteed to be the smallest or the most accurate possible tree. Finding the best tree overall is computationally very hard, so every practical algorithm uses this step-by-step search.
+
+**Cost.** For one numeric feature, the candidate thresholds lie between neighbouring sorted values, so the rows are sorted once per feature and each node scans them. Growing a balanced tree costs roughly $O(p\, n \log n)$ for $n$ rows and $p$ features.
+
+The cell below grows a small CART tree from scratch in NumPy, using exactly these steps, and compares its predictions with scikit-learn's `DecisionTreeClassifier`.
+
+::: {.code-unit #ex-ml01-9 data-id="Ex#ML01-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A CART tree from scratch in NumPy, compared with scikit-learn</div>
+<div class="code-unit-tags"><span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">cart</span> <span class="code-unit-tag">numpy</span> <span class="code-unit-tag">scikit-learn</span></div>
+</div>
+
+[Ex#ML01-9](#ex-ml01-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.tree import DecisionTreeClassifier, export_text
+
+# Two features: hours studied and attendance (0 = low, 1 = high)
+X = np.array([[1, 0], [2, 1], [3, 0], [4, 0], [5, 0],
+              [6, 0], [7, 0], [8, 0], [9, 1], [10, 1]], dtype=float)
+y = np.array([0, 1, 0, 0, 0, 1, 1, 1, 1, 1])
+names = ["hours", "attendance"]
+
+def gini(y):
+    if len(y) == 0:
+        return 0.0
+    p = np.mean(y)
+    return 1 - p**2 - (1 - p)**2
+
+def best_split(X, y):
+    n = len(y)
+    best = None
+    for j in range(X.shape[1]):
+        values = np.unique(X[:, j])
+        for a, b in zip(values[:-1], values[1:]):
+            t = (a + b) / 2
+            left = X[:, j] <= t
+            if left.sum() == 0 or left.sum() == n:
+                continue
+            wg = (left.sum() * gini(y[left]) + (~left).sum() * gini(y[~left])) / n
+            gain = gini(y) - wg
+            if best is None or gain > best["gain"]:
+                best = {"feature": j, "threshold": t, "gain": gain}
+    return best
+
+def grow(X, y, depth, max_depth):
+    node = {"n": len(y), "pred": int(np.mean(y) >= 0.5), "gini": gini(y)}
+    if depth >= max_depth or gini(y) == 0 or len(y) < 2:
+        return node
+    split = best_split(X, y)
+    if split is None or split["gain"] <= 0:
+        return node
+    left = X[:, split["feature"]] <= split["threshold"]
+    node["split"] = split
+    node["left"] = grow(X[left], y[left], depth + 1, max_depth)
+    node["right"] = grow(X[~left], y[~left], depth + 1, max_depth)
+    return node
+
+def show(node, indent=""):
+    if "split" not in node:
+        print(f"{indent}leaf: {'passed' if node['pred'] else 'failed'}  (n = {node['n']})")
+        return
+    s = node["split"]
+    print(f"{indent}{names[s['feature']]} <= {s['threshold']}?  (n = {node['n']}, Gini = {node['gini']:.3f})")
+    show(node["left"], indent + "    ")
+    print(f"{indent}{names[s['feature']]} > {s['threshold']}")
+    show(node["right"], indent + "    ")
+
+def predict_one(node, x):
+    while "split" in node:
+        s = node["split"]
+        node = node["left"] if x[s["feature"]] <= s["threshold"] else node["right"]
+    return node["pred"]
+
+tree = grow(X, y, depth=0, max_depth=3)
+print("Tree grown from scratch")
+show(tree)
+
+ours = np.array([predict_one(tree, x) for x in X])
+sk = DecisionTreeClassifier(criterion="gini", random_state=0).fit(X, y)
+print()
+print("from scratch:", ours)
+print("scikit-learn:", sk.predict(X))
+print("same predictions:", bool(np.array_equal(ours, sk.predict(X))))
+print()
+print(export_text(sk, feature_names=names))
+```
+:::
+
+# Interactive playground {#interactive-playground}
+
+Now try it with your hands. Click to add a point of the selected class, click a point to switch its class, and shift-click or right-click to remove it. Move **max depth** from 1 to 6 and watch the rectangles multiply, raise **min samples leaf** to keep the leaves from becoming tiny, and switch the criterion between **Gini** and **Entropy**. The tree on the right shows each question with its sample count and impurity, and the panel below compares training and test accuracy. Try **Diagonal**: a tree needs several steps to follow a boundary that runs diagonally.
+
+[Open full-screen ↗](decision-tree-interactive.html){.external target="_blank"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="decision-tree-interactive.html" title="Interactive decision tree playground: 2D points, axis-aligned decision regions, the live tree, and train and test accuracy" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+# Overfitting and pruning {#overfitting-and-pruning}
+
+If nothing stops it, a tree keeps splitting until every leaf is pure. It then classifies every training example correctly, including the noisy ones: it has **memorised** the training data. Such a tree has low bias but high variance, and small changes in the data can produce a very different tree.
+
+::: {.light-only}
+![Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe](/images/algorithms/decision-tree-depth-overfitting-light.svg){.lightbox width=100% fig-align="center" fig-alt="Four panels. Shallow, depth 1: one horizontal split, train 0.55, test 0.53. Balanced, depth 4: a few rectangular regions matching the two diagonal groups, train 0.88, test 0.83. Deep, depth 12: many small rectangles around individual points, train 1.00, test 0.62. Right: accuracy against maximum depth; the training curve rises to 1, while the test curve peaks at depth 4, marked best test accuracy, and then falls."}
+:::
+
+::: {.dark-only}
+![Three trees on the same training points: depth 1 is too simple, depth 4 follows the pattern, and depth 12 carves small regions around individual points. Right: training accuracy keeps rising with depth, while test accuracy peaks and then falls. Image: Albert Profe](/images/algorithms/decision-tree-depth-overfitting-dark.svg){.lightbox width=100% fig-align="center" fig-alt="The same four panels on a dark background: depth 1 with one split, depth 4 with a few rectangular regions, depth 12 with many small rectangles, and accuracy against maximum depth with the test curve peaking at depth 4."}
+:::
+
+There are two ways to keep a tree from growing too far.
+
+## Pre-pruning: stop early
+
+Pre-pruning stops the growth before the tree is complete. The usual limits in scikit-learn are:
+
+| Parameter | What it limits |
+| --- | --- |
+| `max_depth` | The longest path from the root to a leaf. |
+| `min_samples_split` | The smallest node that may still be split. |
+| `min_samples_leaf` | The smallest number of examples a leaf may contain. |
+| `max_leaf_nodes` | The total number of leaves. |
+| `min_impurity_decrease` | The smallest impurity decrease a split must achieve. |
+
+These limits are simple, but they can stop too early: a split that looks weak may lead to a very useful split below it.
+
+## Post-pruning: grow, then cut back
+
+Post-pruning grows the full tree first and then removes branches that do not help on new data. CART uses **cost-complexity pruning**. For a tree $T$ with $|T|$ leaves, it minimises
+
+$$
+R_\alpha(T) = R(T) + \alpha\, |T|
+$$
+
+where $R(T)$ is the total impurity of the leaves and $\alpha \ge 0$ is the complexity parameter, `ccp_alpha` in scikit-learn. A larger $\alpha$ penalises leaves more, so more branches are pruned. The value of $\alpha$ is chosen on validation data or by [cross-validation](/evaluation/cross-validation-and-tuning.qmd)[3].
+
+# Features, categories and missing values {#features-categories-and-missing-values}
+
+**Numeric features.** The tree only uses the **order** of the values, not their scale. Multiplying a feature by 10 or taking its logarithm (as long as the order is kept) does not change the splits, so trees do **not** need feature scaling.
+
+**Categorical features.** A binary question on a category can test one category against the rest, or, for an unordered category with many levels, one subset of levels against the rest. Some implementations, such as ID3 and C4.5, allow one branch per category. scikit-learn's trees work with numbers, so categories are encoded as numbers before training.
+
+**Missing values.** A tree can send examples with a missing value to the side that decreases the impurity most, or route them with **surrogate splits**: backup questions on other features that imitate the chosen split. scikit-learn's `DecisionTreeClassifier` accepts missing values in numeric features.
+
+**Many categories and identifiers.** A feature with many distinct values, such as an ID, can look informative because it can isolate single rows. Such features should be removed before training.
+
+# Regression trees vs classification trees {#regression-trees-vs-classification-trees}
+
+| | Classification tree | Regression tree |
+| --- | --- | --- |
+| Target | a class | a number |
+| Impurity | Gini or entropy | squared error (or absolute error) |
+| Leaf predicts | the majority class, or the class shares | the mean of the targets in the leaf |
+| Prediction surface | constant inside each rectangle | constant inside each rectangle, a staircase in one dimension |
+| scikit-learn | `DecisionTreeClassifier` | `DecisionTreeRegressor` |
+
+Because a leaf predicts one constant, a regression tree is a **piecewise constant** model: its prediction jumps from one level to the next at each split. It cannot extrapolate beyond the range of the training targets, unlike [linear regression](algo-linear-regression.qmd).
+
+# Assumptions, strengths and limits {#assumptions-strengths-and-limits}
+
+Trees make very few assumptions: no linearity, no scaling, no distribution of the features. Their strengths and limits follow from how they split.
+
+| | What it means |
+| --- | --- |
+| **Strength: readable** | The path to each leaf is a rule that can be written down and checked. |
+| **Strength: mixed features** | Numbers and categories can be used together, and scaling is not needed. |
+| **Strength: interactions** | A split inside a branch depends on the splits above it, so trees capture interactions naturally. |
+| **Limit: high variance** | Small changes in the data can change the chosen splits and the whole tree. |
+| **Limit: axis-aligned cuts** | Diagonal or smooth boundaries need many splits. |
+| **Limit: greedy search** | Each split is locally best, not globally best. |
+| **Limit: bias towards many-valued features** | Features with many possible thresholds have more chances to look good. |
+
+**Why trees lead to ensembles.** The high variance of a single tree is exactly what averaging can reduce. A [random forest](algo-random-forest.qmd) grows many trees on bootstrap samples, each considering a random subset of features, and lets them vote. [Gradient boosting](algo-gradient-boosting.qmd) grows shallow trees in sequence, each one fitted to the remaining errors. Both keep the flexibility of trees while being much more stable and accurate on tabular data.
+
+The cell below uses scikit-learn to see the effect of depth, leaf size and cost-complexity pruning, and to read the feature importances.
+
+::: {.code-unit #ex-ml01-10 data-id="Ex#ML01-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">scikit-learn: depth, leaf size, cost-complexity pruning and feature importances</div>
+<div class="code-unit-tags"><span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">scikit-learn</span> <span class="code-unit-tag">pruning</span> <span class="code-unit-tag">feature-importance</span></div>
+</div>
+
+[Ex#ML01-10](#ex-ml01-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+# A small classification dataset with 6 features, 3 of them informative
+X, y = make_classification(n_samples=600, n_features=6, n_informative=3,
+                           n_redundant=1, class_sep=0.9, flip_y=0.05,
+                           random_state=3)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=3, stratify=y)
+
+# Depth: training accuracy keeps rising, test accuracy does not
+print("max_depth  leaves  train   test")
+for d in (1, 2, 3, 4, 6, 8, None):
+    m = DecisionTreeClassifier(max_depth=d, random_state=0).fit(X_train, y_train)
+    print(f"{str(d):9s}  {m.get_n_leaves():6d}  {m.score(X_train, y_train):.3f}  {m.score(X_test, y_test):.3f}")
+
+# Leaf size: larger leaves, simpler tree
+print()
+print("min_samples_leaf  leaves  train   test")
+for leaf in (1, 5, 10, 20):
+    m = DecisionTreeClassifier(min_samples_leaf=leaf, random_state=0).fit(X_train, y_train)
+    print(f"{leaf:16d}  {m.get_n_leaves():6d}  {m.score(X_train, y_train):.3f}  {m.score(X_test, y_test):.3f}")
+
+# Cost-complexity pruning: grow fully, then cut back
+full = DecisionTreeClassifier(random_state=0).fit(X_train, y_train)
+path = full.cost_complexity_pruning_path(X_train, y_train)
+print()
+print("ccp_alpha  leaves  train   test")
+alphas = path.ccp_alphas[:: max(1, len(path.ccp_alphas) // 6)]
+for a in alphas:
+    m = DecisionTreeClassifier(ccp_alpha=a, random_state=0).fit(X_train, y_train)
+    print(f"{a:9.4f}  {m.get_n_leaves():6d}  {m.score(X_train, y_train):.3f}  {m.score(X_test, y_test):.3f}")
+
+# Feature importance: total impurity decrease brought by each feature
+best = DecisionTreeClassifier(max_depth=4, random_state=0).fit(X_train, y_train)
+print()
+print("feature importances (depth 4)")
+for j, imp in enumerate(best.feature_importances_):
+    print(f"  x{j}: {imp:.3f}")
+```
+:::
+
+# FAQ
+
+**Does a decision tree need scaled features?**
+No. Splits only compare a feature with a threshold, so only the order of the values matters. Scaling, standardising or monotone transformations do not change the tree.
+
+**Gini or entropy?**
+They usually choose the same splits or very similar ones. Gini is slightly cheaper to compute because it has no logarithm, and it is the default in scikit-learn. Entropy is the criterion of ID3 and C4.5.
+
+**Why is the tree different when I shuffle the data?**
+When two splits have the same impurity decrease, the tie is broken by the order of features or by a random choice. In scikit-learn, set `random_state` to get the same tree every time.
+
+**Can a tree predict probabilities?**
+Yes. A leaf can return the share of each class among the training examples that reached it. With small leaves these shares are coarse, often 0 or 1, so they are less smooth than the probabilities of [logistic regression](algo-logistic-regression.qmd).
+
+**How deep should the tree be?**
+Choose the depth, the leaf size or `ccp_alpha` on validation data or by [cross-validation](/evaluation/cross-validation-and-tuning.qmd), never on the training accuracy, which keeps improving as the tree grows.
+
+**When should I move on from a single tree?**
+When accuracy matters more than reading the rules, use an ensemble: a [random forest](algo-random-forest.qmd) or [gradient boosting](algo-gradient-boosting.qmd). Keep a single tree when you need a model that a person can follow step by step.
+
+# Practice and where to go next
+
+::: {.callout-tip}
+## Run it yourself
+The three cells on this page run live in your browser: the worked example ([Ex#ML01-8](#ex-ml01-8)), a CART tree from scratch compared with scikit-learn ([Ex#ML01-9](#ex-ml01-9)), and depth, pruning and feature importances ([Ex#ML01-10](#ex-ml01-10)). Edit the data and run them again.
+:::
+
+- [Logistic regression](algo-logistic-regression.qmd): a linear classifier that gives probabilities.
+- [Random forest](algo-random-forest.qmd): many trees that vote.
+- [Gradient boosting](algo-gradient-boosting.qmd): trees added one after another.
+- [K-nearest neighbors](algo-k-nearest-neighbor.qmd): classification from the closest examples.
+- [Cross-validation and tuning](/evaluation/cross-validation-and-tuning.qmd): choosing depth and pruning.
+- [Classification metrics](/evaluation/classification-metrics.qmd): accuracy, precision, recall and F1.
+- Maths behind it: [probability](/foundations/maths/maths-probability.qmd) and [optimisation](/foundations/maths/maths-optimization.qmd).
+
+# Summary
+
+| Topic | In brief |
+| --- | --- |
+| Goal | Predict a class or a number with a sequence of yes/no questions |
+| Split | One feature and a threshold, $x_j \le t$; axis-aligned cuts, rectangular regions |
+| Impurity | Gini $1 - \sum_k p_k^2$, entropy $-\sum_k p_k \log_2 p_k$, or squared error for regression |
+| Choose the split | Largest impurity decrease: information gain (entropy) or Gini decrease |
+| Grow | CART: greedy and recursive, stop when pure or when a limit is reached |
+| Leaf | Majority class (classification) or mean target (regression) |
+| Control | Pre-pruning (`max_depth`, `min_samples_leaf`) or post-pruning (`ccp_alpha`) |
+| Watch out | Overfitting, high variance, staircase boundaries, features with many values |
+| Next | Random forests and gradient boosting, which combine many trees |
+
+# References
+
+- [1] Leo Breiman, Jerome Friedman, Richard Olshen and Charles Stone, *Classification and Regression Trees*, Wadsworth, 1984.
+- [2] Gareth James, Daniela Witten, Trevor Hastie, Robert Tibshirani and Jonathan Taylor, *An Introduction to Statistical Learning with Python* (ISLP), Springer, 2023: chapter 8, *Tree-Based Methods*, regression trees, classification trees and pruning. [https://www.statlearning.com](https://www.statlearning.com){.external target="_blank"}
+- [3] scikit-learn documentation, *Decision Trees*, including criteria, stopping rules and minimal cost-complexity pruning. [https://scikit-learn.org/stable/modules/tree.html](https://scikit-learn.org/stable/modules/tree.html){.external target="_blank"}
+- [4] J. Ross Quinlan, *Induction of Decision Trees*, Machine Learning 1, 1986: the ID3 algorithm and information gain.

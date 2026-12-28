@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Decision tree by hand · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Decision tree by hand in five steps: the data and the impurity of the root, the candidate splits, scoring each split with the Gini decrease and the information gain, growing the tree, and predicting a new student, on 10 students and five small examples.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--s1:#2780e3;--s2:#9954bb;--s3:#ff7518;--s4:#e0003a;--s5:#2b9a3e;
+--s1b:#e7f0fc;--s2b:#f2eaf8;--s3b:#fff0e5;--s4b:#fde6eb;--s5b:#e5f5e8;
+--pos:#2b9a3e;--neg:#e0003a;--pt:#2780e3;--pt-stroke:#ffffff;--fit:#9954bb;--lin:#adb5bd;--guess:#ff7518;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--s1:#9ccfd8;--s2:#c4a7e7;--s3:#f6c177;--s4:#eb6f92;--s5:#a6da95;
+--s1b:#1f3347;--s2b:#302a4a;--s3b:#3b3030;--s4b:#3a2639;--s5b:#273a34;
+--pos:#a6da95;--neg:#eb6f92;--pt:#9ccfd8;--pt-stroke:#232136;--fit:#c4a7e7;--lin:#6e6a86;--guess:#f6c177;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:14px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:.88rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pp{--c:var(--accent);border:2px solid var(--c);background:transparent;color:var(--fg);border-radius:999px;padding:5px 13px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.pp:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pp.on{background:var(--c);color:var(--bg)}
+.pp small{font-weight:500;opacity:.85;margin-left:4px}
+.data{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.9rem;color:var(--muted)}
+.data b{color:var(--fg)}
+.grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;min-width:0}
+.card h2{font-size:.78rem;margin:0 0 6px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+svg{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{border-radius:2px;height:4px;width:16px;vertical-align:3px}
+.step{--c:var(--accent);--cb:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;min-width:0;transition:box-shadow .15s,background .15s}
+.step:hover{background:var(--cb)}
+.step.act{box-shadow:0 0 0 2px var(--c);background:var(--cb)}
+.step .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.step .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--bg);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:.9rem}
+.step .tt{font-weight:700;font-size:.98rem}
+.step .fm{margin-left:auto;font-size:.78rem;color:var(--muted);text-align:right}
+.step .bd{font-size:.9rem}
+.s1{--c:var(--s1);--cb:var(--s1b)}.s2{--c:var(--s2);--cb:var(--s2b)}.s3{--c:var(--s3);--cb:var(--s3b)}.s4{--c:var(--s4);--cb:var(--s4b)}.s5{--c:var(--s5);--cb:var(--s5b)}
+.avgs{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--c);background:var(--cb);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.chip b{color:var(--c)}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:700;color:var(--muted);font-size:.76rem;line-height:1.2;vertical-align:bottom}
+th:first-child,td:first-child{text-align:center;color:var(--muted)}
+tr.hl td{background:var(--cb)}
+tr.sum td{border-top:2px solid var(--c);border-bottom:0;font-weight:800}
+tr.miss td{color:var(--neg)}
+td.p{color:var(--pos)}td.n{color:var(--neg)}
+.big{font-size:1.02rem;margin:4px 0}
+.big .v{color:var(--c);font-weight:800}
+.note{color:var(--muted);font-size:.84rem;margin-top:4px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:800;font-size:.92rem;border:2px solid var(--c);background:var(--cb);color:var(--c)}
+.pred{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.pred .in{display:flex;flex-direction:column;gap:3px;min-width:260px;flex:1}
+.pred label{font-size:.84rem;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pred input[type=number],.guess input{width:84px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+input[type=range]{width:100%;accent-color:var(--s5)}
+.result{font-size:1.3rem;font-weight:800;color:var(--c)}
+.tag{font-size:.8rem;color:var(--muted)}
+.turn{--c:var(--s3);--cb:var(--s3b);border:2px dashed var(--c);background:var(--cb);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.turn .t{font-weight:800;color:var(--c)}
+.guess{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.guess label{display:flex;gap:5px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.fb{font-weight:700;font-size:.88rem}
+.fb.ok{color:var(--pos)}.fb.no{color:var(--neg)}.fb.mid{color:var(--s3)}
+.hide{display:none!important}
+.hint{color:var(--muted);font-size:.8rem}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.split-pick{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.sp{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:2px 10px;font:inherit;font-size:.8rem;cursor:pointer}
+.sp.on{border-color:var(--s3);background:var(--s3b);font-weight:700}
+td.best,th.best{color:var(--s5);font-weight:800}
+.tree-note{font-size:.82rem;color:var(--muted);margin-top:4px}
+#st3 table{font-size:.78rem}
+#st3 th,#st3 td{padding:3px 6px;white-space:nowrap}
+#st3 td:first-child,#st3 th:first-child{text-align:left;white-space:nowrap}
+.step .fm{max-width:42%}
+#st4 .big{font-size:.95rem}
+select{font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+.guess input[type=text]{width:210px;font:inherit;font-size:.9rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Decision tree by hand</h1>
+    <span class="sub">five steps: measure the impurity, try every split, keep the one that lowers the impurity most, repeat, then predict</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" id="pills" role="tablist" aria-label="Choose an example"></div>
+  <div class="data" id="dataLine" aria-live="polite"></div>
+  <div id="turnBox"></div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>The students and the first split <span class="hint" style="text-transform:none;letter-spacing:0;font-weight:400">click a step to spotlight it · click a split pill in step 3 to preview it</span></h2>
+        <svg id="chart" viewBox="0 0 640 330" role="img" aria-label="Students plotted by hours studied and result, with the chosen first split"></svg>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="card">
+        <h2>The tree that the steps grow</h2>
+        <svg id="tree" viewBox="0 0 640 300" role="img" aria-label="Decision tree grown from the data"></svg>
+        <div class="tree-note" id="treeNote"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="step s1" data-step="1" id="st1"></div>
+      <div class="step s2" data-step="2" id="st2"></div>
+    </div>
+  </div>
+
+  <div class="step s3" data-step="3" id="st3"></div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="step s4" data-step="4" id="st4"></div>
+    <div class="step s5" data-step="5" id="st5"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+
+  // Each row: [hours studied, attendance, passed (1) or failed (0)]
+  var PRESETS = [
+    { id: "main", name: "10 students", tag: "★", color: "--s1",
+      rows: [[1,"low",0],[2,"high",1],[3,"low",0],[4,"low",0],[5,"low",0],[6,"low",1],[7,"low",1],[8,"low",1],[9,"high",1],[10,"high",1]],
+      ask: { hours: 3, att: "high" } },
+    { id: "library", name: "Library visits", tag: "1", color: "--s2",
+      rows: [[1,"low",0],[2,"low",0],[3,"high",0],[4,"low",0],[5,"high",1],[6,"low",1],[7,"high",1],[8,"low",1],[9,"high",1]],
+      ask: { hours: 4, att: "high" } },
+    { id: "practice", name: "Practice tests", tag: "2", color: "--s3",
+      rows: [[1,"none",0],[2,"none",0],[3,"some",0],[4,"none",0],[5,"some",1],[6,"none",0],[7,"some",1],[8,"some",1],[9,"none",1],[10,"some",1]],
+      ask: { hours: 6, att: "none" }, attName: "practice tests", attLow: "none", attHigh: "some" },
+    { id: "loan", name: "Loan approval", tag: "3", color: "--s4",
+      rows: [[1,"low",0],[2,"low",0],[3,"high",1],[4,"low",0],[5,"low",0],[6,"high",1],[7,"low",1],[8,"high",1],[9,"low",1]],
+      ask: { hours: 5, att: "high" }, xName: "income score", attName: "credit", yes: "approved", no: "declined", who: "applicants" },
+    { id: "plant", name: "Plant survives", tag: "4", color: "--s5",
+      rows: [[1,"low",0],[2,"high",0],[3,"low",0],[4,"high",1],[5,"low",0],[6,"high",1],[7,"low",1],[8,"high",1]],
+      ask: { hours: 5, att: "low" }, xName: "hours of sun", attName: "watering", yes: "survived", no: "died", who: "plants" },
+    { id: "quiz", name: "Your turn", tag: "5", color: "--s3", challenge: true,
+      rows: [[1,"low",0],[2,"high",0],[3,"low",0],[4,"low",0],[5,"high",1],[6,"low",0],[7,"high",1],[8,"high",1],[9,"low",1],[10,"high",1]],
+      ask: { hours: 5, att: "low" } }
+  ];
+
+  var qs = new URLSearchParams(location.search);
+  var S = { p: 0, focus: 0, preview: null, revealed: true, answer: "", fb: null,
+            qh: 3, qa: "high" };
+
+  function P() {
+    var p = PRESETS[S.p];
+    return {
+      raw: p,
+      rows: p.rows,
+      xName: p.xName || "hours studied",
+      xShort: p.xShort || (p.xName ? p.xName.split(" ")[0] : "hours"),
+      attName: p.attName || "attendance",
+      attLow: p.attLow || "low",
+      attHigh: p.attHigh || "high",
+      yes: p.yes || "passed",
+      no: p.no || "failed",
+      who: p.who || "students",
+      challenge: !!p.challenge,
+      ask: p.ask
+    };
+  }
+
+  function r3(v) { var x = Math.round(v * 1000) / 1000; if (x === 0) x = 0; return String(x).replace("-", "−"); }
+  function r1(v) { var x = Math.round(v * 10) / 10; return String(x).replace("-", "−"); }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  function gini(rows) {
+    var n = rows.length; if (!n) return 0;
+    var k = 0; rows.forEach(function (r) { if (r[2] === 1) k++; });
+    var p = k / n;
+    return 1 - p * p - (1 - p) * (1 - p);
+  }
+  function entropy(rows) {
+    var n = rows.length; if (!n) return 0;
+    var k = 0; rows.forEach(function (r) { if (r[2] === 1) k++; });
+    var s = 0;
+    [k / n, 1 - k / n].forEach(function (p) { if (p > 0) s -= p * Math.log2(p); });
+    return s;
+  }
+  function counts(rows) {
+    var k = 0; rows.forEach(function (r) { if (r[2] === 1) k++; });
+    return { n: rows.length, yes: k, no: rows.length - k };
+  }
+  function majority(rows) {
+    var c = counts(rows);
+    return c.yes >= c.no ? 1 : 0;
+  }
+
+  // candidate splits of a set of rows
+  function candidates(rows, Q) {
+    var out = [];
+    var hs = rows.map(function (r) { return r[0]; }).sort(function (a, b) { return a - b; });
+    var uniq = [];
+    hs.forEach(function (v) { if (uniq.indexOf(v) < 0) uniq.push(v); });
+    for (var i = 0; i < uniq.length - 1; i++) {
+      var t = (uniq[i] + uniq[i + 1]) / 2;
+      var L = rows.filter(function (r) { return r[0] <= t; });
+      var R = rows.filter(function (r) { return r[0] > t; });
+      out.push(score(Q.xShort + " ≤ " + r1(t), "hours", t, L, R, rows));
+    }
+    var low = Q.attLow;
+    var A = rows.filter(function (r) { return r[1] === low; });
+    var B = rows.filter(function (r) { return r[1] !== low; });
+    if (A.length && B.length) out.push(score(Q.attName + " = " + low, "att", low, A, B, rows));
+    return out;
+  }
+  function score(label, kind, value, L, R, rows) {
+    var n = rows.length;
+    var wg = (L.length * gini(L) + R.length * gini(R)) / n;
+    var we = (L.length * entropy(L) + R.length * entropy(R)) / n;
+    return { label: label, kind: kind, value: value, L: L, R: R,
+             wg: wg, dg: gini(rows) - wg, we: we, ig: entropy(rows) - we };
+  }
+  function bestSplit(rows, Q) {
+    var cs = candidates(rows, Q);
+    if (!cs.length) return null;
+    var best = cs[0];
+    cs.forEach(function (c) { if (c.dg > best.dg + 1e-12) best = c; });
+    return best;
+  }
+
+  // grow a small tree, depth limit 3, stop when pure or no gain
+  function grow(rows, Q, depth) {
+    var node = { rows: rows, n: rows.length, gini: gini(rows), pred: majority(rows), leaf: true };
+    if (depth >= 3 || gini(rows) === 0 || rows.length < 2) return node;
+    var b = bestSplit(rows, Q);
+    if (!b || b.dg <= 1e-12) return node;
+    node.leaf = false; node.split = b;
+    node.left = grow(b.L, Q, depth + 1);
+    node.right = grow(b.R, Q, depth + 1);
+    return node;
+  }
+  function goesLeft(split, hours, att) {
+    if (split.kind === "hours") return hours <= split.value;
+    return att === split.value;
+  }
+  function predict(node, hours, att, path) {
+    path.push(node);
+    if (node.leaf) return node;
+    var left = goesLeft(node.split, hours, att);
+    path.push(left ? "yes" : "no");
+    return predict(left ? node.left : node.right, hours, att, path);
+  }
+
+  function calc() {
+    var Q = P();
+    var rows = Q.rows;
+    var cands = candidates(rows, Q);
+    var best = bestSplit(rows, Q);
+    var tree = grow(rows, Q, 0);
+    return { Q: Q, rows: rows, c: counts(rows), gini: gini(rows), ent: entropy(rows),
+             cands: cands, best: best, tree: tree };
+  }
+
+  // ---------- svg helpers ----------
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, attrs) {
+    var a = { x: x, y: y, "font-size": 12, fill: "var(--muted)" };
+    for (var k in (attrs || {})) a[k] = attrs[k];
+    var t = el("text", a, parent); t.textContent = s; return t;
+  }
+
+  function shownSplit(C) {
+    if (S.preview !== null && C.cands[S.preview]) return C.cands[S.preview];
+    return C.best;
+  }
+
+  function drawChart(C) {
+    var svg = $("chart"); svg.innerHTML = "";
+    var Q = C.Q, f = S.focus;
+    var W = 640, H = 330, L = 54, R = 620, T = 26, B = 280;
+    var xs = C.rows.map(function (r) { return r[0]; });
+    var xmin = Math.min.apply(null, xs) - 0.8, xmax = Math.max.apply(null, xs) + 0.8;
+    var X = function (v) { return L + (v - xmin) / (xmax - xmin) * (R - L); };
+    var Y = function (v) { return B - (v + 0.35) / 1.7 * (B - T); };
+
+    [0, 1].forEach(function (v) {
+      el("line", { x1: L, x2: R, y1: Y(v), y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }, svg);
+      txt(svg, L - 8, Y(v) + 4, v === 1 ? Q.yes : Q.no, { "text-anchor": "end", "font-size": 11.5 });
+    });
+    for (var v = Math.ceil(xmin); v <= Math.floor(xmax); v++) {
+      txt(svg, X(v), B + 18, String(v), { "text-anchor": "middle" });
+    }
+    el("line", { x1: L, x2: R, y1: B, y2: B, stroke: "var(--axis)", "stroke-width": 1 }, svg);
+    txt(svg, (L + R) / 2, H - 6, Q.xName, { "text-anchor": "middle", "font-size": 13 });
+
+    var sp = shownSplit(C);
+    if (sp && sp.kind === "hours") {
+      el("rect", { x: L, y: T, width: Math.max(0, X(sp.value) - L), height: B - T, fill: "var(--s1)", opacity: 0.07 }, svg);
+      el("rect", { x: X(sp.value), y: T, width: Math.max(0, R - X(sp.value)), height: B - T, fill: "var(--s3)", opacity: 0.08 }, svg);
+      el("line", { x1: X(sp.value), x2: X(sp.value), y1: T, y2: B, stroke: "var(--s2)", "stroke-width": 2.4, "stroke-dasharray": "6 4" }, svg);
+      txt(svg, X(sp.value), T - 8, sp.label, { fill: "var(--s2)", "font-weight": 700, "text-anchor": "middle", "font-size": 12.5 });
+    } else if (sp) {
+      txt(svg, (L + R) / 2, T - 8, "preview: " + sp.label + "  (squares vs circles)", { fill: "var(--s2)", "font-weight": 700, "text-anchor": "middle", "font-size": 12.5 });
+    }
+
+    // points: jitter duplicates slightly by index
+    var seen = {};
+    C.rows.forEach(function (r) {
+      var key = r[0] + "|" + r[2];
+      seen[key] = (seen[key] || 0) + 1;
+      var dx = (seen[key] - 1) * 9;
+      var cx = X(r[0]) + dx, cy = Y(r[2]);
+      var high = r[1] !== Q.attLow;
+      var fill = r[2] === 1 ? "var(--card)" : "var(--pt)";
+      var stroke = r[2] === 1 ? "var(--s3)" : "var(--pt-stroke)";
+      if (high) {
+        el("rect", { x: cx - 6.5, y: cy - 6.5, width: 13, height: 13, rx: 2, fill: fill, stroke: r[2] === 1 ? "var(--s3)" : "var(--s2)", "stroke-width": 2.2 }, svg);
+      } else {
+        el("circle", { cx: cx, cy: cy, r: 6.5, fill: fill, stroke: stroke, "stroke-width": 2.2 }, svg);
+      }
+    });
+
+    // prediction marker
+    if (f === 0 || f === 5) {
+      var qx = X(S.qh);
+      el("line", { x1: qx, x2: qx, y1: T, y2: B, stroke: "var(--s5)", "stroke-width": 1.5, "stroke-dasharray": "3 3", opacity: 0.9 }, svg);
+      txt(svg, qx + 5, B - 8, "new", { fill: "var(--s5)", "font-weight": 700, "text-anchor": "start", "font-size": 11 });
+    }
+  }
+
+  function renderLegend(C) {
+    var Q = C.Q;
+    $("legend").innerHTML =
+      '<span><i style="background:var(--pt)"></i>' + esc(Q.no) + '</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--s3)"></i>' + esc(Q.yes) + '</span>' +
+      '<span><i style="border-radius:2px;background:var(--card);border:2px solid var(--s2)"></i>' + esc(Q.attName) + ' ' + esc(Q.attHigh) + ' (square)</span>' +
+      '<span><i style="background:var(--card);border:2px solid var(--axis)"></i>' + esc(Q.attName) + ' ' + esc(Q.attLow) + ' (circle)</span>' +
+      '<span><i class="ln" style="background:var(--s2)"></i>split</span>';
+  }
+
+  function leafLabel(node, Q) {
+    var c = counts(node.rows);
+    return { title: node.pred === 1 ? Q.yes : Q.no, sub: c.yes + " " + Q.yes + ", " + c.no + " " + Q.no };
+  }
+
+  function drawTree(C) {
+    var svg = $("tree"); svg.innerHTML = "";
+    var Q = C.Q, root = C.tree;
+    var f = S.focus;
+    svg.setAttribute("opacity", (f && f !== 4 && f !== 5) ? 0.55 : 1);
+
+    function box(x, y, w, h, fill, stroke) {
+      el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 8, fill: fill, stroke: stroke, "stroke-width": 1.8 }, svg);
+    }
+    function link(x1, y1, x2, y2, label) {
+      el("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: "var(--axis)", "stroke-width": 1.5 }, svg);
+      if (label) txt(svg, (x1 + x2) / 2 + (x2 < x1 ? -12 : 12), (y1 + y2) / 2 + 4, label, { "text-anchor": "middle", "font-size": 11.5 });
+    }
+    function nodeText(x, y, node, isLeaf) {
+      var c = counts(node.rows);
+      if (isLeaf) {
+        var lab = leafLabel(node, Q);
+        txt(svg, x, y - 4, lab.title, { fill: node.pred === 1 ? "var(--s3)" : "var(--pt)", "font-weight": 800, "text-anchor": "middle", "font-size": 13 });
+        txt(svg, x, y + 13, c.n + " " + Q.who, { "text-anchor": "middle", "font-size": 11 });
+      } else {
+        txt(svg, x, y - 5, node.split.label + " ?", { fill: "var(--fg)", "font-weight": 700, "text-anchor": "middle", "font-size": 12.5 });
+        txt(svg, x, y + 13, "n = " + c.n + " · Gini " + r3(node.gini), { "text-anchor": "middle", "font-size": 11 });
+      }
+    }
+
+    // layout: root at top, children, grandchildren
+    var positions = [];
+    function place(node, depth, x0, x1) {
+      var x = (x0 + x1) / 2;
+      var y = 46 + depth * 100;
+      positions.push({ node: node, x: x, y: y });
+      node._x = x; node._y = y;
+      if (!node.leaf) {
+        place(node.left, depth + 1, x0, x);
+        place(node.right, depth + 1, x, x1);
+      }
+    }
+    place(root, 0, 10, 630);
+
+    function drawLinks(node) {
+      if (node.leaf) return;
+      link(node._x, node._y + 24, node.left._x, node.left._y - 24, "yes");
+      link(node._x, node._y + 24, node.right._x, node.right._y - 24, "no");
+      drawLinks(node.left); drawLinks(node.right);
+    }
+    drawLinks(root);
+    positions.forEach(function (p) {
+      var n = p.node;
+      var w = n.leaf ? 118 : 168, h = 48;
+      if (n.leaf) {
+        box(p.x, p.y, w, h, n.pred === 1 ? "var(--s3b)" : "var(--s1b)", n.pred === 1 ? "var(--s3)" : "var(--s1)");
+      } else {
+        box(p.x, p.y, w, h, "var(--card)", "var(--s2)");
+      }
+      nodeText(p.x, p.y, n, n.leaf);
+    });
+
+    var leaves = positions.filter(function (p) { return p.node.leaf; }).length;
+    $("treeNote").textContent = leaves + " leaves. A leaf predicts the majority class of the " + Q.who + " that reach it. Left branch = yes, right branch = no.";
+  }
+
+  function head(n, title, formula) {
+    return '<div class="hd"><span class="no">' + n + '</span><span class="tt">' + title + '</span><span class="fm mono">' + formula + '</span></div>';
+  }
+  function side(rows, Q) {
+    var c = counts(rows);
+    return c.yes + "/" + c.n + " " + Q.yes;
+  }
+
+  function renderSteps(C) {
+    var Q = C.Q, h;
+    // step 1
+    h = head(1, "Look at the data and the root", "Gini, entropy");
+    h += '<div class="bd"><div class="avgs">' +
+      '<span class="chip"><b>' + C.c.yes + '</b> ' + esc(Q.yes) + '</span>' +
+      '<span class="chip"><b>' + C.c.no + '</b> ' + esc(Q.no) + '</span>' +
+      '<span class="chip">n = <b>' + C.c.n + '</b></span></div>' +
+      '<div class="big mono">Gini = 1 − (' + C.c.yes + '/' + C.c.n + ')² − (' + C.c.no + '/' + C.c.n + ')² = <span class="v">' + r3(C.gini) + '</span></div>' +
+      '<div class="big mono">Entropy = <span class="v">' + r3(C.ent) + '</span> bits</div>' +
+      '<div class="note">The root holds every ' + esc(Q.who.slice(0, -1)) + '. Impurity is 0 when a node is pure, and largest when the two classes are equally mixed.</div>' +
+      '<table><thead><tr><th>#</th><th>' + esc(Q.xName) + '</th><th>' + esc(Q.attName) + '</th><th>result</th></tr></thead><tbody>';
+    C.rows.forEach(function (r, i) {
+      h += '<tr><td>' + (i + 1) + '</td><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td><td class="' + (r[2] ? "p" : "n") + '">' + esc(r[2] ? Q.yes : Q.no) + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    $("st1").innerHTML = h;
+
+    // step 2
+    h = head(2, "List the candidate splits", "one question per split");
+    h += '<div class="bd"><div class="note">For ' + esc(Q.xName) + ', try a threshold halfway between each pair of neighbouring values. For ' + esc(Q.attName) + ', try the one question “' + esc(Q.attName) + ' = ' + esc(Q.attLow) + '?”. Each split sends some ' + esc(Q.who) + ' left and the rest right.</div>' +
+      '<div class="big mono"><span class="v">' + C.cands.length + '</span> candidate splits</div></div>';
+    $("st2").innerHTML = h;
+
+    // step 3
+    var sp = shownSplit(C);
+    h = head(3, "Score every split, keep the best", "Gini decrease · information gain");
+    h += '<div class="bd"><div class="split-pick">';
+    C.cands.forEach(function (c, i) {
+      var on = (S.preview === null ? c === C.best : S.preview === i);
+      h += '<button type="button" class="sp' + (on ? " on" : "") + '" data-i="' + i + '">' + esc(c.label) + '</button>';
+    });
+    h += '</div><table><thead><tr><th>split</th><th>left</th><th>right</th><th>weighted<br>Gini</th><th>Gini<br>decrease</th><th>info.<br>gain</th></tr></thead><tbody>';
+    C.cands.forEach(function (c, i) {
+      var isBest = c === C.best;
+      h += '<tr class="' + ((S.preview === i || (S.preview === null && isBest)) ? "hl" : "") + '">' +
+        '<td class="' + (isBest ? "best" : "") + '">' + esc(c.label) + '</td>' +
+        '<td>' + side(c.L, Q) + '</td><td>' + side(c.R, Q) + '</td>' +
+        '<td>' + r3(c.wg) + '</td><td class="' + (isBest ? "best" : "") + '">' + r3(c.dg) + '</td><td>' + r3(c.ig) + '</td></tr>';
+    });
+    h += '</tbody></table><div class="note">Best split: <b>' + esc(C.best.label) + '</b>, Gini decrease <b>' + r3(C.best.dg) + '</b>, information gain <b>' + r3(C.best.ig) + '</b>. ' +
+      'Weighted Gini = (n<sub>L</sub>·Gini<sub>L</sub> + n<sub>R</sub>·Gini<sub>R</sub>) / n. The decrease is the root Gini minus that weighted Gini.</div>';
+    if (sp !== C.best) h += '<div class="note">Previewing <b>' + esc(sp.label) + '</b>, which is not the best split.</div>';
+    h += '</div>';
+    $("st3").innerHTML = h;
+    Array.prototype.forEach.call($("st3").querySelectorAll(".sp"), function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var i = parseInt(b.getAttribute("data-i"), 10);
+        S.preview = (C.cands[i] === C.best) ? null : i;
+        render();
+      });
+    });
+
+    // step 4
+    h = head(4, "Split, then repeat on each child", "stop when pure");
+    h += '<div class="bd">';
+    h += '<div class="big mono">left: ' + esc(C.best.label) + ' → <span class="v">' + side(C.best.L, Q) + '</span>, Gini ' + r3(gini(C.best.L)) + '</div>';
+    h += '<div class="big mono">right: otherwise → <span class="v">' + side(C.best.R, Q) + '</span>, Gini ' + r3(gini(C.best.R)) + '</div>';
+    function childNote(node, name) {
+      if (node.leaf && node.gini === 0) return '<div class="note">The ' + name + ' child is pure, so it becomes a leaf: <b>' + esc(node.pred ? Q.yes : Q.no) + '</b>.</div>';
+      if (node.leaf) return '<div class="note">The ' + name + ' child is not split further.</div>';
+      return '<div class="note">The ' + name + ' child is still mixed, so the same search runs again inside it. Best question there: <b>' + esc(node.split.label) + '</b> (Gini decrease ' + r3(node.split.dg) + ').</div>';
+    }
+    if (C.tree.left) h += childNote(C.tree.left, "left");
+    if (C.tree.right) h += childNote(C.tree.right, "right");
+    h += '<div class="note">The finished tree is drawn under the chart.</div></div>';
+    $("st4").innerHTML = h;
+
+    // step 5
+    var path = [];
+    var leaf = predict(C.tree, S.qh, S.qa, path);
+    var story = [];
+    for (var i = 0; i < path.length; i++) {
+      if (typeof path[i] === "string") continue;
+      var node = path[i];
+      if (node.leaf) story.push("leaf → " + (node.pred ? Q.yes : Q.no));
+      else {
+        var ans = path[i + 1];
+        story.push(node.split.label + "? " + ans);
+      }
+    }
+    h = head(5, "Predict a new " + Q.who.slice(0, -1), "follow the questions");
+    h += '<div class="bd pred"><div class="in">' +
+      '<label>' + esc(Q.xName) + ': <input type="number" id="qh" step="0.5" min="0" max="12" value="' + S.qh + '"></label>' +
+      '<label>' + esc(Q.attName) + ': <select id="qa"><option value="' + esc(Q.attLow) + '"' + (S.qa === Q.attLow ? " selected" : "") + '>' + esc(Q.attLow) + '</option>' +
+      '<option value="' + esc(Q.attHigh) + '"' + (S.qa === Q.attHigh ? " selected" : "") + '>' + esc(Q.attHigh) + '</option></select></label></div>' +
+      '<div><span class="badge">predicted: ' + esc(leaf.pred ? Q.yes : Q.no) + '</span></div></div>' +
+      '<div class="note mono">' + esc(story.join("  →  ")) + '</div>' +
+      '<div class="note">Start at the root and answer each question. The leaf you reach gives the prediction.</div>';
+    $("st5").innerHTML = h;
+    $("qh").addEventListener("change", function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { S.qh = v; render(); } });
+    $("qa").addEventListener("change", function (e) { S.qa = e.target.value; render(); });
+    $("qh").addEventListener("click", function (e) { e.stopPropagation(); });
+    $("qa").addEventListener("click", function (e) { e.stopPropagation(); });
+  }
+
+  function renderTurn(C) {
+    var box = $("turnBox");
+    var Q = C.Q;
+    if (!Q.challenge) { box.innerHTML = ""; return; }
+    box.innerHTML = '<div class="turn"><span class="t">Your turn</span><span>Which split has the largest Gini decrease at the root? Type the split, for example “hours studied ≤ 5.5”.</span>' +
+      '<span class="guess"><label><input type="text" id="gA" size="22" value="' + esc(S.answer) + '" aria-label="Your answer"></label>' +
+      '<button class="btn" id="gCheck" type="button">Check</button><button class="btn alt" id="gReveal" type="button">' + (S.revealed ? "Hide steps" : "Reveal steps") + '</button></span>' +
+      '<span class="fb" id="gFb"></span></div>';
+    $("gA").addEventListener("input", function (e) { S.answer = e.target.value; });
+    $("gCheck").addEventListener("click", function () {
+      var fb = $("gFb");
+      var v = ($("gA").value || "").toLowerCase().replace(/,/g, ".").replace(/\s+/g, " ");
+      var want = C.best.label.toLowerCase();
+      var num = (want.match(/[0-9.]+/) || [])[0];
+      var ok = v.indexOf(want) >= 0 || (num && v.indexOf(num) >= 0 && (want.indexOf("≤") < 0 || v.indexOf("hour") >= 0 || v.indexOf("sun") >= 0 || v.indexOf("income") >= 0 || v.indexOf("<") >= 0 || v.indexOf("≤") >= 0));
+      if (!v.trim()) { fb.className = "fb mid"; fb.textContent = "Type a split first."; return; }
+      if (ok) { fb.className = "fb ok"; fb.textContent = "Correct: " + C.best.label + ", Gini decrease " + r3(C.best.dg) + "."; }
+      else { fb.className = "fb no"; fb.textContent = "Not yet. Compare the Gini decrease column in step 3."; }
+    });
+    $("gReveal").addEventListener("click", function () { S.revealed = !S.revealed; render(); });
+  }
+
+  function renderData(C) {
+    var Q = C.Q;
+    $("dataLine").innerHTML = '<span><b>' + C.c.n + ' ' + esc(Q.who) + '</b></span>' +
+      '<span>' + esc(Q.xName) + ' and ' + esc(Q.attName) + ' → ' + esc(Q.yes) + ' or ' + esc(Q.no) + '</span>' +
+      '<span>' + C.c.yes + ' ' + esc(Q.yes) + ', ' + C.c.no + ' ' + esc(Q.no) + '</span>';
+  }
+
+  function renderPills() {
+    var h = "";
+    PRESETS.forEach(function (p, k) {
+      h += '<button class="pp' + (k === S.p ? " on" : "") + '" style="--c:var(' + p.color + ')" data-k="' + k + '" type="button" role="tab" aria-selected="' + (k === S.p) + '">' + esc(p.name) + '<small>' + p.tag + '</small></button>';
+    });
+    $("pills").innerHTML = h;
+    Array.prototype.forEach.call($("pills").querySelectorAll(".pp"), function (b) {
+      b.addEventListener("click", function () { selectPreset(parseInt(b.getAttribute("data-k"), 10)); });
+    });
+  }
+
+  function selectPreset(k) {
+    S.p = k; S.focus = 0; S.preview = null; S.answer = ""; S.fb = null;
+    S.revealed = !PRESETS[k].challenge;
+    S.qh = PRESETS[k].ask.hours; S.qa = PRESETS[k].ask.att;
+    render();
+  }
+
+  function render() {
+    var C = calc();
+    renderPills(); renderData(C); renderTurn(C);
+    drawChart(C); renderLegend(C); drawTree(C); renderSteps(C);
+    for (var s = 1; s <= 5; s++) $("st" + s).classList.toggle("act", S.focus === s);
+    var hide = PRESETS[S.p].challenge && !S.revealed;
+    for (var q = 1; q <= 5; q++) $("st" + q).style.opacity = hide ? 0.35 : 1;
+    $("tree").style.opacity = hide ? 0.35 : "";
+  }
+
+  for (var s = 1; s <= 5; s++) {
+    (function (k) {
+      $("st" + k).addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest("button, input, select")) return;
+        S.focus = S.focus === k ? 0 : k; render();
+      });
+    })(s);
+  }
+
+  // ---------- theme ----------
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  var pq = qs.get("preset");
+  var k0 = PRESETS.map(function (q) { return q.id; }).indexOf(pq);
+  selectPreset(k0 >= 0 ? k0 : 0);
+  window.__byhand = { state: S, calc: calc };
+})();
+</script>
+</body>
+</html>

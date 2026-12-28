@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Decision tree playground · Wiki-ML</title>
+<link rel="icon" href="../images/home/favicon.ico">
+<meta name="description" content="Interactive CART decision tree: add and toggle class A and class B points, change max depth, min samples per leaf and the impurity criterion, and watch the axis-aligned regions and the tree update.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#eef0f3;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;--pt:#2780e3;--pt-stroke:#ffffff;--one:#ff7518;--fit:#9954bb;--res:#ff0039;--bnd:#9954bb;--thr:#2b9a3e;--star:#f0ad4e;--loss:#2780e3;--danger:#ff0039;--ok:#3fb618;--zone1:rgba(255,117,24,.08);--zone0:rgba(39,128,227,.08);color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;--pt:#9ccfd8;--pt-stroke:#232136;--one:#f6c177;--fit:#c4a7e7;--res:#eb6f92;--bnd:#c4a7e7;--thr:#a6da95;--star:#f6c177;--loss:#9ccfd8;--danger:#eb6f92;--ok:#9ccfd8;--zone1:rgba(246,193,119,.08);--zone0:rgba(156,207,216,.08);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer;text-decoration:none}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.mono,.pill span,.sl .lab span{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:.85rem;white-space:nowrap}
+.pill b{font-weight:600;color:var(--muted);margin-right:5px}
+.pill.bad{border-color:var(--danger);color:var(--danger);font-weight:600}
+.pill.good{border-color:var(--ok);color:var(--ok);font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 4px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:400;font-size:.95em}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#cData{aspect-ratio:1.35/1;cursor:copy}
+#cLoss{aspect-ratio:2.3/1}
+#cThr{aspect-ratio:2.3/1}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--fg);padding:4px 10px;font:inherit;font-size:.85rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+label.tg{display:inline-flex;gap:5px;align-items:center;font-size:.85rem;cursor:pointer;padding:2px 4px;border-radius:6px}
+label.tg input{accent-color:var(--accent);margin:0}
+.hint{color:var(--muted);font-size:.78rem}
+.controls{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:8px 16px;align-items:center}
+.btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer;min-width:66px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;font-size:.82rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted);white-space:nowrap}
+.sl .lab span{color:var(--fg)}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.hide{display:none!important}
+.cm{display:grid;grid-template-columns:auto 1fr 1fr;gap:3px;font-size:.82rem;margin-top:6px;text-align:center}
+.cm div{padding:3px 6px;border-radius:5px;background:var(--surface)}
+.cm .h{background:transparent;color:var(--muted);font-weight:600}
+.cm .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}
+@media (max-width:980px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.btns{grid-column:1/-1}}
+@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+#cData{aspect-ratio:1.15/1;cursor:crosshair}
+#cTree{aspect-ratio:1.35/1}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px}
+.stats div{background:var(--surface);border-radius:6px;padding:5px 8px;font-size:.84rem;color:var(--muted)}
+.stats b{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.05rem;margin-top:2px;color:var(--fg)}
+.controls{grid-template-columns:auto repeat(3,minmax(0,1fr))}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Decision tree playground</h1>
+    <span class="sub">CART: binary splits on one feature, chosen by the largest impurity decrease</span>
+    <span class="sp"></span>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="pills" aria-live="polite">
+    <div class="pill"><b>depth</b><span id="rDepth">0</span></div>
+    <div class="pill"><b>leaves</b><span id="rLeaves">0</span></div>
+    <div class="pill"><b>train accuracy</b><span id="rTrain">–</span></div>
+    <div class="pill"><b>test accuracy</b><span id="rTest">–</span></div>
+    <div class="pill"><b>root impurity</b><span id="rImp">–</span></div>
+    <div class="pill"><b>criterion</b><span id="rCrit">Gini</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Feature space and decision regions <small class="hint">click: add a point of the selected class · click a point: switch its class · shift-click or right-click: remove</small></h2>
+        <canvas id="cData" aria-label="Two-dimensional points of class A and class B with the decision regions of the tree"></canvas>
+        <div class="row">
+          <span class="hint">Add</span>
+          <div class="seg" id="cls">
+            <button type="button" data-c="0" class="on">Class A</button><button type="button" data-c="1">Class B</button>
+          </div>
+          <span class="hint">Dataset</span>
+          <div class="seg" id="presets">
+            <button type="button" data-p="blobs" class="on">Two groups</button><button type="button" data-p="xor">Diagonal</button><button type="button" data-p="moons">Moons</button>
+          </div>
+          <button class="ghost" id="bClear" type="button">Clear points</button>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>The tree <small class="hint">each node shows its question, sample count and impurity</small></h2>
+        <canvas id="cTree" aria-label="The decision tree grown from the training points"></canvas>
+      </div>
+      <div class="card">
+        <h2>Train and test</h2>
+        <div class="stats">
+          <div>Training points<b id="sTrain">0</b></div>
+          <div>Test points<b id="sTest">0</b></div>
+          <div>Training accuracy<b id="sAccTr">–</b></div>
+          <div>Test accuracy<b id="sAccTe">–</b></div>
+        </div>
+        <div class="hint" style="margin-top:6px">Every fourth point is held out as a test point (drawn with a ring). Test accuracy is the honest score: it can fall while training accuracy keeps rising.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <div class="btns">
+      <div class="seg" id="crit">
+        <button type="button" data-k="gini" class="on">Gini</button><button type="button" data-k="entropy">Entropy</button>
+      </div>
+    </div>
+    <div class="sl">
+      <div class="lab">max depth<span id="lDepth">3</span></div>
+      <input type="range" id="sDepth" min="1" max="6" step="1" value="3" aria-label="Maximum depth">
+    </div>
+    <div class="sl">
+      <div class="lab">min samples leaf<span id="lLeaf">1</span></div>
+      <input type="range" id="sLeaf" min="1" max="10" step="1" value="1" aria-label="Minimum samples per leaf">
+    </div>
+    <div class="sl">
+      <div class="lab">points<span id="lN">0</span></div>
+      <input type="range" id="sN" min="20" max="160" step="4" value="80" aria-label="Number of points in the preset">
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var X0 = 0, X1 = 10, Y0 = 0, Y1 = 10;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(rng) {
+    var u = Math.max(1e-9, rng()), v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  function makePreset(name, n) {
+    var rng = mulberry32(name === "blobs" ? 11 : name === "xor" ? 23 : 37);
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var x, y, c;
+      if (name === "blobs") {
+        c = i % 2;
+        if (c === 0) { x = 3.2 + gauss(rng) * 1.3; y = 3.4 + gauss(rng) * 1.4; }
+        else { x = 6.8 + gauss(rng) * 1.3; y = 6.6 + gauss(rng) * 1.4; }
+        if (rng() < 0.08) c = 1 - c;
+      } else if (name === "xor") {
+        x = 0.6 + rng() * 8.8; y = 0.6 + rng() * 8.8;
+        c = ((x - 5) * (y - 5) > 0) ? 1 : 0;
+        if (rng() < 0.1) c = 1 - c;
+      } else {
+        c = i % 2;
+        var t = rng() * Math.PI;
+        if (c === 0) { x = 5 + 3.1 * Math.cos(t) + gauss(rng) * 0.45; y = 5.6 + 3.1 * Math.sin(t) + gauss(rng) * 0.45; }
+        else { x = 6.6 + 3.1 * Math.cos(t) + gauss(rng) * 0.45; y = 4.4 - 3.1 * Math.sin(t) + gauss(rng) * 0.45; }
+      }
+      pts.push({ x: clamp(x, 0.3, 9.7), y: clamp(y, 0.3, 9.7), c: c, test: (i % 4 === 3) });
+    }
+    return pts;
+  }
+
+  var S = { pts: [], cls: 0, preset: "blobs", depth: 3, leaf: 1, crit: "gini", n: 80, tree: null };
+
+  function impurity(counts, n) {
+    if (!n) return 0;
+    if (S.crit === "gini") {
+      var s = 0;
+      for (var k = 0; k < 2; k++) { var p = counts[k] / n; s += p * p; }
+      return 1 - s;
+    }
+    var h = 0;
+    for (var j = 0; j < 2; j++) {
+      var q = counts[j] / n;
+      if (q > 0) h -= q * Math.log2(q);
+    }
+    return h;
+  }
+  function countClasses(rows) {
+    var c = [0, 0];
+    rows.forEach(function (r) { c[r.c]++; });
+    return c;
+  }
+  function majority(rows) {
+    var c = countClasses(rows);
+    return c[1] > c[0] ? 1 : 0;
+  }
+
+  function bestSplit(rows) {
+    var n = rows.length;
+    var parent = impurity(countClasses(rows), n);
+    var best = null;
+    [0, 1].forEach(function (f) {
+      var sorted = rows.slice().sort(function (a, b) { return (f === 0 ? a.x - b.x : a.y - b.y); });
+      for (var i = 0; i < sorted.length - 1; i++) {
+        var v1 = f === 0 ? sorted[i].x : sorted[i].y;
+        var v2 = f === 0 ? sorted[i + 1].x : sorted[i + 1].y;
+        if (v1 === v2) continue;
+        var thr = (v1 + v2) / 2;
+        var L = [], R = [];
+        rows.forEach(function (r) { ((f === 0 ? r.x : r.y) <= thr ? L : R).push(r); });
+        if (L.length < S.leaf || R.length < S.leaf) continue;
+        var w = (L.length * impurity(countClasses(L), L.length) + R.length * impurity(countClasses(R), R.length)) / n;
+        var gain = parent - w;
+        if (!best || gain > best.gain + 1e-12) best = { f: f, thr: thr, gain: gain, L: L, R: R };
+      }
+    });
+    return best;
+  }
+
+  function build(rows, depth, box) {
+    var counts = countClasses(rows);
+    var node = { rows: rows, n: rows.length, counts: counts, imp: impurity(counts, rows.length), pred: majority(rows),
+                 leaf: true, depth: depth, box: box };
+    if (depth >= S.depth || rows.length < 2 * S.leaf || node.imp === 0) return node;
+    var b = bestSplit(rows);
+    if (!b || b.gain <= 1e-12) return node;
+    node.leaf = false; node.f = b.f; node.thr = b.thr; node.gain = b.gain;
+    var lb = { x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1 };
+    var rb = { x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1 };
+    if (b.f === 0) { lb.x1 = b.thr; rb.x0 = b.thr; }
+    else { lb.y1 = b.thr; rb.y0 = b.thr; }
+    node.left = build(b.L, depth + 1, lb);
+    node.right = build(b.R, depth + 1, rb);
+    return node;
+  }
+
+  function predict(node, x, y) {
+    while (!node.leaf) {
+      var v = node.f === 0 ? x : y;
+      node = v <= node.thr ? node.left : node.right;
+    }
+    return node.pred;
+  }
+  function leavesOf(node, out) {
+    if (node.leaf) out.push(node);
+    else { leavesOf(node.left, out); leavesOf(node.right, out); }
+    return out;
+  }
+  function depthOf(node) {
+    if (node.leaf) return node.depth;
+    return Math.max(depthOf(node.left), depthOf(node.right));
+  }
+
+  function trainRows() { return S.pts.filter(function (p) { return !p.test; }); }
+  function testRows() { return S.pts.filter(function (p) { return p.test; }); }
+  function accuracy(rows) {
+    if (!rows.length || !S.tree) return null;
+    var ok = 0;
+    rows.forEach(function (p) { if (predict(S.tree, p.x, p.y) === p.c) ok++; });
+    return ok / rows.length;
+  }
+  function refit() {
+    var tr = trainRows();
+    if (!tr.length) { S.tree = null; return; }
+    S.tree = build(tr, 0, { x0: X0, x1: X1, y0: Y0, y1: Y1 });
+  }
+
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function pct(v) { return v === null ? "–" : Math.round(v * 1000) / 10 + "%"; }
+  function f3(v) { return (Math.round(v * 1000) / 1000).toFixed(3); }
+
+  function fitCanvas(cv) {
+    var dpr = window.devicePixelRatio || 1;
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx, w: w, h: h };
+  }
+
+  function drawData() {
+    var cv = $("cData"), g = fitCanvas(cv), ctx = g.ctx, w = g.w, h = g.h;
+    var L = 36, R = w - 10, T = 10, B = h - 30;
+    var X = function (v) { return L + (v - X0) / (X1 - X0) * (R - L); };
+    var Y = function (v) { return B - (v - Y0) / (Y1 - Y0) * (B - T); };
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = css("--card"); ctx.fillRect(0, 0, w, h);
+
+    if (S.tree) {
+      leavesOf(S.tree, []).forEach(function (lf) {
+        ctx.fillStyle = lf.pred === 1 ? css("--one") : css("--pt");
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(X(lf.box.x0), Y(lf.box.y1), X(lf.box.x1) - X(lf.box.x0), Y(lf.box.y0) - Y(lf.box.y1));
+        ctx.globalAlpha = 1;
+      });
+      // boundaries
+      (function edges(node) {
+        if (node.leaf) return;
+        ctx.strokeStyle = css("--fit"); ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        if (node.f === 0) { ctx.moveTo(X(node.thr), Y(node.box.y0)); ctx.lineTo(X(node.thr), Y(node.box.y1)); }
+        else { ctx.moveTo(X(node.box.x0), Y(node.thr)); ctx.lineTo(X(node.box.x1), Y(node.thr)); }
+        ctx.stroke();
+        edges(node.left); edges(node.right);
+      })(S.tree);
+    }
+
+    ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+    ctx.strokeRect(L, T, R - L, B - T);
+    ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
+    for (var t = 0; t <= 10; t += 2) {
+      ctx.fillText(String(t), X(t), B + 14);
+      ctx.textAlign = "right"; ctx.fillText(String(t), L - 5, Y(t) + 4); ctx.textAlign = "center";
+    }
+    ctx.fillText("feature x₁", (L + R) / 2, h - 4);
+    ctx.save(); ctx.translate(12, (T + B) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("feature x₂", 0, 0); ctx.restore();
+
+    S.pts.forEach(function (p) {
+      var cx = X(p.x), cy = Y(p.y);
+      ctx.beginPath(); ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+      if (p.c === 1) { ctx.fillStyle = css("--card"); ctx.fill(); ctx.lineWidth = 2.2; ctx.strokeStyle = css("--one"); ctx.stroke(); }
+      else { ctx.fillStyle = css("--pt"); ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = css("--pt-stroke"); ctx.stroke(); }
+      if (p.test) {
+        ctx.beginPath(); ctx.arc(cx, cy, 8.2, 0, Math.PI * 2);
+        ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1.1; ctx.setLineDash([2, 2]); ctx.stroke(); ctx.setLineDash([]);
+      }
+    });
+    cv._map = { X: X, Y: Y, L: L, R: R, T: T, B: B };
+  }
+
+  function layoutTree(node, depth, counter, pos) {
+    if (!node.leaf) {
+      layoutTree(node.left, depth + 1, counter, pos);
+    }
+    if (node.leaf) { node._x = counter.i++; }
+    else {
+      node._x = (node.left._x + node.right._x) / 2;
+      layoutTree(node.right, depth + 1, counter, pos);
+      node._x = (node.left._x + node.right._x) / 2;
+    }
+    node._d = depth;
+    pos.maxDepth = Math.max(pos.maxDepth, depth);
+    pos.n = Math.max(pos.n, counter.i);
+  }
+
+  function drawTree() {
+    var cv = $("cTree"), g = fitCanvas(cv), ctx = g.ctx, w = g.w, h = g.h;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = css("--card"); ctx.fillRect(0, 0, w, h);
+    if (!S.tree) {
+      ctx.fillStyle = css("--muted"); ctx.font = "13px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("Add some training points to grow a tree.", w / 2, h / 2);
+      return;
+    }
+    var counter = { i: 0 }, pos = { maxDepth: 0, n: 0 };
+    layoutTree(S.tree, 0, counter, pos);
+    var leaves = Math.max(1, counter.i);
+    var levels = pos.maxDepth + 1;
+    var padX = 8, padY = 12;
+    var colW = (w - padX * 2) / leaves;
+    var rowH = (h - padY * 2) / levels;
+    var bw = Math.min(118, colW * 0.92), bh = Math.min(46, rowH * 0.72);
+    function px(node) { return padX + (node._x + 0.5) * colW; }
+    function py(node) { return padY + node._d * rowH + rowH / 2; }
+
+    function links(node) {
+      if (node.leaf) return;
+      [node.left, node.right].forEach(function (ch, idx) {
+        ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(px(node), py(node) + bh / 2); ctx.lineTo(px(ch), py(ch) - bh / 2); ctx.stroke();
+        ctx.fillStyle = css("--muted"); ctx.font = "10px system-ui, sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(idx === 0 ? "yes" : "no", (px(node) + px(ch)) / 2, (py(node) + py(ch)) / 2 + 3);
+      });
+      links(node.left); links(node.right);
+    }
+    links(S.tree);
+
+    function box(node) {
+      var x = px(node), y = py(node);
+      ctx.beginPath();
+      var r = 7;
+      ctx.moveTo(x - bw / 2 + r, y - bh / 2);
+      ctx.arcTo(x + bw / 2, y - bh / 2, x + bw / 2, y + bh / 2, r);
+      ctx.arcTo(x + bw / 2, y + bh / 2, x - bw / 2, y + bh / 2, r);
+      ctx.arcTo(x - bw / 2, y + bh / 2, x - bw / 2, y - bh / 2, r);
+      ctx.arcTo(x - bw / 2, y - bh / 2, x + bw / 2, y - bh / 2, r);
+      ctx.closePath();
+      if (node.leaf) {
+        ctx.fillStyle = node.pred === 1 ? css("--one") : css("--pt");
+        ctx.globalAlpha = 0.18; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = node.pred === 1 ? css("--one") : css("--pt");
+      } else {
+        ctx.fillStyle = css("--surface"); ctx.fill();
+        ctx.strokeStyle = css("--fit");
+      }
+      ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.textAlign = "center";
+      var fs = Math.max(8.5, Math.min(12, bw / 9));
+      if (node.leaf) {
+        ctx.fillStyle = node.pred === 1 ? css("--one") : css("--pt");
+        ctx.font = "700 " + fs + "px system-ui, sans-serif";
+        ctx.fillText(node.pred === 1 ? "class B" : "class A", x, y - 2);
+        ctx.fillStyle = css("--muted"); ctx.font = (fs - 1) + "px system-ui, sans-serif";
+        ctx.fillText("n = " + node.n, x, y + fs + 1);
+      } else {
+        ctx.fillStyle = css("--fg"); ctx.font = "600 " + fs + "px system-ui, sans-serif";
+        var q = (node.f === 0 ? "x₁" : "x₂") + " ≤ " + (Math.round(node.thr * 10) / 10);
+        ctx.fillText(q, x, y - 2);
+        ctx.fillStyle = css("--muted"); ctx.font = (fs - 1) + "px system-ui, sans-serif";
+        ctx.fillText("n = " + node.n + " · " + f3(node.imp), x, y + fs + 1);
+      }
+      if (!node.leaf) { box(node.left); box(node.right); }
+    }
+    box(S.tree);
+  }
+
+  function render() {
+    refit();
+    drawData(); drawTree();
+    var tr = trainRows(), te = testRows();
+    var leaves = S.tree ? leavesOf(S.tree, []).length : 0;
+    $("rDepth").textContent = S.tree ? depthOf(S.tree) : 0;
+    $("rLeaves").textContent = leaves;
+    $("rTrain").textContent = pct(accuracy(tr));
+    $("rTest").textContent = pct(accuracy(te));
+    $("rImp").textContent = S.tree ? f3(S.tree.imp) : "–";
+    $("rCrit").textContent = S.crit === "gini" ? "Gini" : "Entropy";
+    $("sTrain").textContent = tr.length;
+    $("sTest").textContent = te.length;
+    $("sAccTr").textContent = pct(accuracy(tr));
+    $("sAccTe").textContent = pct(accuracy(te));
+    $("lDepth").textContent = S.depth;
+    $("lLeaf").textContent = S.leaf;
+    $("lN").textContent = S.pts.length;
+    $("sDepth").value = S.depth;
+    $("sLeaf").value = S.leaf;
+  }
+
+  function loadPreset(name) {
+    S.preset = name;
+    S.pts = makePreset(name, S.n);
+    Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-p") === name);
+    });
+    render();
+  }
+
+  // interactions
+  $("cData").addEventListener("click", function (ev) {
+    var m = $("cData")._map; if (!m) return;
+    var rect = $("cData").getBoundingClientRect();
+    var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    var hit = -1, best = 12;
+    S.pts.forEach(function (p, i) {
+      var d = Math.hypot(m.X(p.x) - mx, m.Y(p.y) - my);
+      if (d < best) { best = d; hit = i; }
+    });
+    if (hit >= 0) {
+      if (ev.shiftKey) S.pts.splice(hit, 1);
+      else S.pts[hit].c = 1 - S.pts[hit].c;
+    } else {
+      if (mx < m.L || mx > m.R || my < m.T || my > m.B) return;
+      var x = X0 + (mx - m.L) / (m.R - m.L) * (X1 - X0);
+      var y = Y0 + (m.B - my) / (m.B - m.T) * (Y1 - Y0);
+      S.pts.push({ x: x, y: y, c: S.cls, test: false });
+    }
+    render();
+  });
+  $("cData").addEventListener("contextmenu", function (ev) {
+    ev.preventDefault();
+    var m = $("cData")._map; if (!m) return;
+    var rect = $("cData").getBoundingClientRect();
+    var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    var hit = -1, best = 12;
+    S.pts.forEach(function (p, i) {
+      var d = Math.hypot(m.X(p.x) - mx, m.Y(p.y) - my);
+      if (d < best) { best = d; hit = i; }
+    });
+    if (hit >= 0) { S.pts.splice(hit, 1); render(); }
+  });
+
+  Array.prototype.forEach.call($("cls").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.cls = parseInt(b.getAttribute("data-c"), 10);
+      Array.prototype.forEach.call($("cls").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+    });
+  });
+  Array.prototype.forEach.call($("presets").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () { loadPreset(b.getAttribute("data-p")); });
+  });
+  Array.prototype.forEach.call($("crit").querySelectorAll("button"), function (b) {
+    b.addEventListener("click", function () {
+      S.crit = b.getAttribute("data-k");
+      Array.prototype.forEach.call($("crit").querySelectorAll("button"), function (o) { o.classList.toggle("on", o === b); });
+      render();
+    });
+  });
+  $("sDepth").addEventListener("input", function (e) { S.depth = parseInt(e.target.value, 10); render(); });
+  $("sLeaf").addEventListener("input", function (e) { S.leaf = parseInt(e.target.value, 10); render(); });
+  $("sN").addEventListener("input", function (e) { S.n = parseInt(e.target.value, 10); loadPreset(S.preset); });
+  $("bClear").addEventListener("click", function () { S.pts = []; render(); });
+  window.addEventListener("resize", render);
+
+  // ---------- theme ----------
+  var qs = new URLSearchParams(location.search);
+  var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  if (embedded || qs.get("shot") === "1") document.body.classList.add("embedded");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  var tp = qs.get("theme");
+  if (tp === "dark" || tp === "light") userChoice = tp === "dark";
+  function setTheme(dark) {
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    $("themeBtn").textContent = dark ? "Light" : "Dark";
+    render();
+  }
+  function standaloneDark() {
+    if (userChoice !== null) return userChoice;
+    try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+    return !!(mq && mq.matches);
+  }
+  if (embedded && userChoice === null) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+  if (parentBody) {
+    var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+    try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+    sync();
+  } else {
+    setTheme(standaloneDark());
+    if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+  }
+  $("themeBtn").addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+
+  if (embedded) {
+    try {
+      var fe = window.frameElement;
+      if (fe) {
+        var fitFrame = function () {
+          var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+          if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+        };
+        if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+        window.addEventListener("load", fitFrame); fitFrame();
+      }
+    } catch (e) {}
+  }
+
+  loadPreset(["blobs", "xor", "moons"].indexOf(qs.get("preset")) >= 0 ? qs.get("preset") : "blobs");
+  window.__dt = { state: S, render: render };
+})();
+</script>
+</body>
+</html>
