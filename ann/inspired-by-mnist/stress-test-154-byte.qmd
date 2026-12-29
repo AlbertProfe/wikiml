@@ -1,14 +1,8 @@
 ---
-title: "Stress-testing the 154-byte classifier"
+title: "154-byte stress test"
 subtitle: "Valeriy M. (@predict_addict)"
 description: "Robustness tests of Cranmer's 154-byte classifier, compared with a 1962 perceptron."
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -18,39 +12,81 @@ This page is a placeholder: the planned outline, not the article yet.
 
 :::
 
-# Overview
+# The question
 
-Valeriy M. reports stress tests of Cranmer's 154-byte classifier against a 1962 perceptron associated with Alexey Ivakhnenko. Among the reported figures: at 10% pixel noise, 44.1% against 79.0%; at 20% pixel noise, 20.6% against 56.6%; and 10.65% for the 154-byte classifier with int64 wraparound turned off. The post also audits citations in PySR. The article will present these claims neutrally and attribute them to the author.
+A classifier that scores 95% on the MNIST test set has passed one exam: clean, centred digits written in the same way as the training digits. Valeriy M. asks what happens when the exam changes. His post says of Cranmer's 154-byte classifier: "Nobody stress-tested it. So we did." He compares it with a perceptron from 1962 associated with Alexey Ivakhnenko, and links a longer teardown on his site, hiddenrussianmath.com.
+
+The post is written in a strong tone. This page reports what the author says and measured, as his claims, and keeps the wording neutral.
+
+The post has no video or image of its own.
 
 # What was tested
 
-Planned section.
+According to the linked teardown, the author first checked that his copy of Cranmer's program gives the same predictions as the original on all 70,000 MNIST images. He then ran it, and the 1962 perceptron, through a set of harder conditions:
+
+- **Pixel-flip noise**, where a share of the pixels is replaced by random black or white values, at 10%, 20% and 35%.
+- **Gaussian noise** with $\sigma = 80$.
+- **Occlusion**, covering the bottom 45% of the image.
+- **Small shifts and rotations**: 2 pixels to the right, and 15 degrees.
+- **Unseen digits** from another source, 1,797 digits from the UCI optical recognition dataset, which the post calls "true OOD" (out of distribution).
+- **A change to the arithmetic**: running the program without the wraparound of 64-bit signed integers.
 
 # The reported results
 
-Planned section.
+The figures below are the author's, from the post and the linked teardown. "154-byte" is Cranmer's classifier; "1962 Alpha" is the perceptron with positive feedback that the post compares it with.
 
-# Why the author says the classifier is sensitive to noise
+::: {.table-responsive}
 
-Planned section.
+| Condition | 154-byte classifier | 1962 Alpha perceptron |
+|---|---:|---:|
+| Clean MNIST test set (10,000) | 95.11% | 88.40% |
+| 10% pixel-flip noise | 44.1% | 79.0% |
+| 20% pixel-flip noise | 20.6% | 56.6% |
+| 35% pixel-flip noise | 15.1% | 26.2% |
+| Gaussian noise, $\sigma = 80$ | 76.6% | 82.8% |
+| Bottom 45% occluded | 46.0% | 55.1% |
+| Shift 2 px right / rotate 15° | 87.0% / 87.9% | 62.5% / 78.9% |
+| 1,797 unseen UCI/NIST digits | 49.3% | 55.7% |
+| Without int64 wraparound | 10.65% | 88.40% |
+
+:::
+
+Two points stand out in the author's own table. On clean digits, and under small shifts and rotations, the 154-byte classifier scores higher than the 1962 perceptron. Under noise, occlusion, unseen digits, and with the integer wraparound switched off, the 1962 perceptron scores higher. The post highlights the second group.
+
+The teardown also reports a control: a plain logistic regression in 64-bit floating point on the same 57 features reaches 96.87% on the clean test set, 1.76 points above the 154-byte program.
+
+# Why the author says the classifier is sensitive
+
+The post gives two reasons.
+
+First, the features. Cranmer's program computes a second derivative of the image, written in the post as $X \cdot d(d(X))$. The author argues that differentiating twice "blows up impulse noise quadratically", so a few flipped pixels become large spikes in the features.
+
+Second, the weights. The 57-character weight string is decoded by raising byte values to powers, and in NumPy those powers overflow 64-bit signed integers. The author describes the result as "an int64 wraparound hash table — not portable math". His evidence is the last row of the table: with the wraparound disabled, he reports 10.65%, which is chance level for ten classes.
+
+For the 1962 machine, the teardown says that Ivakhnenko's Alpha perceptron feeds its current guess back to the input over several cycles, which the author says helps cancel corrupted pixels.
 
 # The citation audit
 
-Planned section.
+The second half of the post is about history, not about the classifier. The author says he checked the bibliography of Cranmer's PySR paper (arXiv:2305.01582) for Soviet researchers who worked on symbolic regression, and found none. He names Ivakhnenko and Lapa (GMDH, 1965), Kantorovich (1957), Kolmogorov (1957 and 1965), Zagoruiko (1971) and Vapnik and Chervonenkis (1974), among others. Some readers in the replies thanked him for the tests but questioned the tone of this part.
 
 # Reading the claims
 
-Planned section.
+A few things help to read these results fairly.
+
+- The numbers are the author's own measurements. We have not rerun them.
+- The 154-byte program was built to be small and accurate on the standard MNIST test set, not to resist noise. Some replies make this point, calling the comparison one between different goals.
+- Robustness and size are different qualities. A small model can be accurate on clean data and still fragile, and a test on noisy or shifted data shows something the clean test score does not.
+- The comparison model is a reconstruction of a 1962 design, as described by the author, and it scores lower on clean MNIST.
 
 # Links
 
-- [Post](https://x.com/predict_addict/status/2137595088150647179){.external target="_blank"}
-- [Site](https://hiddenrussianmath.com/soviet-origins-of-symbolic-regression-and-154-byte-mnist-teardown){.external target="_blank"}
-- [Original](https://x.com/MilesCranmer/status/2137236204248764563){.external target="_blank"}
+- [Valeriy M.'s post on X](https://x.com/predict_addict/status/2137595088150647179){.external target="_blank"}
+- [The teardown on hiddenrussianmath.com](https://hiddenrussianmath.com/soviet-origins-of-symbolic-regression-and-154-byte-mnist-teardown){.external target="_blank"}
+- [Miles Cranmer's 154-byte post](https://x.com/MilesCranmer/status/2137236204248764563){.external target="_blank"}
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [A 32-byte MNIST classifier](32-byte-mnist.qmd)
-- [A 398-byte diffusion model that draws digits](398-byte-diffusion-digits.qmd)
+- [32-byte classifier](32-byte-mnist.qmd)
+- [398-byte diffusion](398-byte-diffusion-digits.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.

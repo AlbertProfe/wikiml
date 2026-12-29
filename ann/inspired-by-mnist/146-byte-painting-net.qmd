@@ -1,14 +1,25 @@
 ---
-title: "A 146-byte network that learns to paint"
+title: "146-byte painter"
 subtitle: "@Fromotherstar (@Fromotherstar)"
 description: "A small NumPy network, with training and backpropagation, in 146 bytes."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -17,33 +28,139 @@ This page is a placeholder: the planned outline, not the article yet.
 
 :::
 
-# Overview
+# The idea
 
-The post presents a neural net that learns to paint, in 146 bytes, training and backprop included, and gives the NumPy code. The code builds features with a sine of the pixel coordinates times random weights, combines them with an output layer, and updates both with gradient steps. The target image is not named in the post text.
+Most of the tiny programs in this collection classify digits. This one paints. @Fromotherstar writes: "I made a neural net that learns to paint, in 146 bytes. Training and backprop included!" The network does not learn to recognise an image; it learns to reproduce one. It treats the picture as a function that takes a pixel position and returns a colour, and it learns that function by gradient descent.
+
+Think of a sound made of many pure tones. A few low tones give the rough shape, and higher tones add the detail. This network paints in the same way, with 2,000 waves spread over the image.
+
+# The video
+
+![](/videos/inspired-by-mnist/146-byte-painting-net.mp4){fig-alt="@Fromotherstar's video, titled A neural net that learns to paint, 146 bytes. It shows the training on several target pictures, a cat, a cup of coffee and a tall monument, with the step counter and the error, and the code beside them. Later frames explain the method: every pixel becomes a question, how bright is it here; start with 2,000 random waves, each wave is a neuron; add them up, slow waves give shape and fast waves give detail; compare with the real picture, the gap is the error; nudge every weight to shrink the error, repeat 2,000 times. It ends with the painted cat and the formula of the painting as a sum of 2,000 sine waves."}
+
+::: {.shot-credit}
+@Fromotherstar, from [the post on X](https://x.com/Fromotherstar/status/2137654060836950245){.external target="_blank"}, 28 December 2026.
+:::
+
+The video trains the same code on several pictures: a cat's face, a cup of coffee and a tall monument, among others. For each one it shows the output as training goes on, from random noise to the picture, with the step number and the error. The second half explains the method in captions, from "Every pixel becomes a question: how bright is it here?" to "Nudge every weight to shrink the error. Repeat 2,000 times."
 
 # The 146 bytes
 
-Planned section.
+The post gives the code:
 
-# The features
+``` python
+from numpy import*
+x=argwhere(Y>-1)
+A=random.randn(3,2000)/2
+B=A[0]/9
+for _ in B:e=sin(x@A)@ B-Y.flat;A-=(x.T*e)@ cos(x@A)*B/2e7;B-=e@sin(x@A)/3e5
+```
 
-Planned section.
+The code is 146 bytes long. It expects the target image `Y` to exist already; loading the image is not part of the 146 bytes. The photo attached to the post shows how `Y` can be prepared: a picture is read with OpenCV, resized to 96 × 96, and scaled to values between 0 and 1.
 
-# Training and backprop in the loop
+![The photo attached to the post: code that reads cat.png with OpenCV, resizes it to 96 × 96 and scales it, followed by the 146-byte training code and two lines that save the painting.](/images/inspired-by-mnist/146-byte-painting-net/painting-net-code.webp){fig-alt="Screenshot of Python code on a dark background. It imports cv2 and numpy, reads cat.png, resizes it to 96 by 96 and divides by 255. Then the 146-byte code builds x, A and B and runs the training loop, and two final lines compute the painting and write painting.png." width="90%" fig-align="center"}
 
-Planned section.
+::: {.shot-credit}
+@Fromotherstar, photo attached to [the post on X](https://x.com/Fromotherstar/status/2137654060836950245){.external target="_blank"}, 28 December 2026.
+:::
 
-# What it paints
+The photo also shows that the target is a colour image of a cat, `cat.png`, and that the colour channels are reversed when preparing `Y`. The post text does not name the target.
 
-Planned section.
+# How it works, step by step
+
+## 1. Every pixel becomes a coordinate
+
+`x = argwhere(Y > -1)` lists the positions of all values in `Y`, because pixel values are not negative. For a colour image, each position has three numbers: row, column and colour channel. So `x` has three columns, which matches the 3 rows of `A`.
+
+## 2. Start with 2,000 random waves
+
+`A = random.randn(3, 2000) / 2` creates 2,000 random frequency vectors. Each column of `A` defines one wave over the image: `sin(x @ A)` gives, for every position, the value of each of the 2,000 waves. The video captions call each wave a neuron.
+
+`B = A[0] / 9` sets the starting weight of each wave from the first row of `A`, divided by 9.
+
+## 3. Add them up
+
+The prediction is `sin(x @ A) @ B`: the 2,000 waves, each multiplied by its weight in `B`, added together. As the video says, "Slow waves give shape, fast waves give detail."
+
+## 4. Compare with the picture
+
+`e = sin(x @ A) @ B - Y.flat` is the error at every value of the image: the prediction minus the target.
+
+## 5. Nudge every weight
+
+The loop updates both sets of weights by gradient descent:
+
+- `A -= (x.T * e) @ cos(x @ A) * B / 2e7` changes the frequencies, using the derivative of the sine, which is the cosine.
+- `B -= e @ sin(x @ A) / 3e5` changes how much of each wave is used.
+
+The two updates are the backpropagation step, written by hand. The loop `for _ in B` runs once for each element of `B`, so 2,000 times, as the video caption says.
+
+# Try it
+
+The cell below is our own small version of the same idea, not the author's code, whose license is not stated. It uses a grey 32 × 32 image made from one 8 × 8 digit of the scikit-learn digits dataset, 300 waves, and coordinates with two columns instead of three. It prints the error during training and then draws the target and the painting with characters.
+
+::: {.code-unit #ex-dl07-12 data-id="Ex#DL07-12"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Painting a small image with a sum of sine waves</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">sine-waves</span> <span class="code-unit-tag">gradient-descent</span></div>
+</div>
+
+[Ex#DL07-12](#ex-dl07-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import load_digits
+
+# Our own target: one 8 x 8 digit, enlarged to 32 x 32 by linear interpolation.
+img = load_digits().images[0] / 16.0
+n = 32
+t = (np.arange(n) + 0.5) * 8 / n - 0.5
+i0 = np.clip(np.floor(t).astype(int), 0, 7); i1 = np.clip(i0 + 1, 0, 7)
+fr = np.clip(t - np.floor(t), 0, 1)
+rows = img[i0] * (1 - fr)[:, None] + img[i1] * fr[:, None]
+Y = rows[:, i0] * (1 - fr)[None, :] + rows[:, i1] * fr[None, :]
+
+r, c = np.mgrid[:n, :n]
+x = np.c_[r.ravel(), c.ravel()] / n          # pixel coordinates
+
+rng = np.random.default_rng(0)
+N = 300
+A = rng.normal(0, 8, (2, N))                 # frequencies of the waves
+B = np.zeros(N)                             # weight of each wave
+
+for step in range(2001):
+    waves = np.sin(x @ A)
+    e = waves @ B - Y.ravel()               # error at every pixel
+    if step in (0, 100, 500, 2000):
+        print(f"step {step:4d}: mean squared error {np.mean(e ** 2):.4f}")
+    gA = x.T @ ((np.cos(x @ A) * e[:, None]) * B)
+    B -= 0.5 * waves.T @ e / len(e)
+    A -= 20 * gA / len(e)
+
+painting = np.clip((np.sin(x @ A) @ B).reshape(n, n), 0, 1)
+chars = " .:-=+*#%@"
+print("target            painting")
+for rt, rp in zip(Y[::2], painting[::2]):
+    left = "".join(chars[min(int(v * 10), 9)] for v in rt[::2])
+    right = "".join(chars[min(int(v * 10), 9)] for v in rp[::2])
+    print(left, "  ", right)
+```
+
+:::
+
+# Results
+
+The post reports the size, 146 bytes with training and backpropagation included, and shows the paintings in the video and the photo. It gives no numeric quality score.
 
 # Links
 
-- [Post](https://x.com/Fromotherstar/status/2137654060836950245){.external target="_blank"}
+- [@Fromotherstar's post on X](https://x.com/Fromotherstar/status/2137654060836950245){.external target="_blank"}
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [Watching a NumPy network learn, animated](numpy-net-training-animated.qmd)
-- [How many bytes to speak English? Tiny text-to-speech](tiny-tts.qmd)
+- [NumPy training](numpy-net-training-animated.qmd)
+- [Tiny text-to-speech](tiny-tts.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.

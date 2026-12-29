@@ -1,14 +1,25 @@
 ---
-title: "Watching a NumPy network learn, animated"
+title: "NumPy training"
 subtitle: "Umesh Kumar Yadav (@Umesh__digital)"
 description: "A 64 → 64 → 32 → 10 network trained with NumPy, with the training animated."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+    - scikit-learn
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -17,37 +28,125 @@ This page is a placeholder: the planned outline, not the article yet.
 
 :::
 
-# Overview
+# The idea
 
-Umesh Kumar Yadav trained a neural network with NumPy and animated what happens inside. The network is 64 → 64 → 32 → 10, and test accuracy goes from 6.2% to 96.4%. The post walks through the forward pass, cross-entropy loss, backpropagation and the update with learning rate 0.1 on batches of 64, and says that by epoch 5 test accuracy is already 93.1%. The inputs are 8 × 8 digits, so this is probably the scikit-learn digits dataset rather than 28 × 28 MNIST.
+A neural network learns by repeating four steps: compute a prediction, measure how wrong it is, work out how each weight contributed to the error, and nudge every weight a little. Frameworks hide these steps. Umesh Kumar Yadav wrote them in plain NumPy and animated them, so the reader can watch the network change while it learns. His post says: "I trained a neural network with NumPy and animated what happens inside."
 
-# The network
+The network is written 64 → 64 → 32 → 10: 64 inputs, two hidden layers of 64 and 32 units, and 10 outputs, one per digit. He reports that test accuracy goes from 6.2% to 96.4%.
 
-Planned section.
+# The video
 
-# Forward pass and loss
+![](/videos/inspired-by-mnist/numpy-net-training-animated.mp4){fig-alt="Umesh Kumar Yadav's vertical animation of a NumPy network learning handwritten digits. At the top, the epoch counter runs from 0 to 300 of 300, with the loss falling from 4.071 to 0.001 and test accuracy rising from 6.2% to 96.4%. The live signal flow shows an 8 by 8 input digit, two hidden layers of 64 and 32 units joined by coloured connections, and ten softmax bars. Below, a PCA plot of the test digits in the second hidden layer shows the ten classes moving apart, next to the learning curves, and at the bottom the training code neural_network.py with the line being executed highlighted."}
 
-Planned section.
+::: {.shot-credit}
+Umesh Kumar Yadav, from [his post on X](https://x.com/Umesh__digital/status/2137466080637440022){.external target="_blank"}, 28 December 2026.
+:::
 
-# Backpropagation
+The animation is a dashboard. At the top right, the epoch counter, the loss and the test accuracy change as training goes on. In the middle, one test digit is drawn as an 8 × 8 grid, and its signal flows through the two hidden layers to the ten output bars; the connections are coloured by weight, and the strongest ones are shown. Below, a plot called "Test digits separating in h₂" shows the test digits projected to two dimensions: at the start the colours are mixed, and later they form groups by digit. Next to it, the learning curves show the training loss going down and the test accuracy going up. At the bottom, the code is shown with the line being executed highlighted.
 
-Planned section.
+# Which digits?
 
-# The update step
+The input is an 8 × 8 digit, 64 numbers. MNIST images are 28 × 28, so this is not MNIST. The code in the video loads the digits with `load_digits` from `sklearn.datasets`, and a comment says "1797 images, 8x8". That is the small digits dataset that ships with scikit-learn. The post does not name the dataset in its text.
 
-Planned section.
+# How it works, step by step
 
-# What the animation shows
+The post explains the training in four steps.
 
-Planned section.
+## 1. Forward pass
+
+"Each 8×8 digit becomes 64 numbers. They pass through two ReLU layers, and softmax turns the output into 10 probabilities." The post writes the layer as $h = \mathrm{ReLU}(xW + b)$. ReLU keeps positive values and turns negative ones into zero. Softmax turns the ten output scores into ten positive numbers that add up to 1, which can be read as probabilities.
+
+## 2. Loss
+
+"Cross-entropy asks one thing: how much probability did you give the right answer?" The loss for one digit is $L = -\log p[\text{label}]$. If the network gives the right digit a probability close to 1, the loss is close to 0; if it gives it a small probability, the loss is large. The post reports that the training loss goes from 4.071 to 0.001. For comparison, a network that gives every digit a probability of $1/10$ has a loss of $-\log(1/10) \approx 2.30$. The reported starting loss of 4.071 is higher than that, which means the untrained network was, on average, giving the right digit less than a tenth of the probability.
+
+## 3. Backpropagation
+
+"Start with the error at the output: p − t". Here $p$ is the vector of predicted probabilities and $t$ is the one-hot target, 1 for the right digit and 0 elsewhere. "Then push it back through each layer with the chain rule. That gives every weight its share of the blame." The result is the gradient: for every weight, how much the loss would change if that weight changed a little.
+
+## 4. Update
+
+"W ← W − 0.1 × gradient". Each weight moves a small step against its gradient, with learning rate 0.1. The post adds: "Repeat on batches of 64. By epoch 5, test accuracy is already 93.1%. The next 295 epochs add only about 3 points."
+
+# Try it
+
+The cell below is our own NumPy implementation of the same idea, not the author's code, which is not linked from the post. It uses the same dataset as the video, the same layer sizes, ReLU, softmax, cross-entropy, batches of 64 and learning rate 0.1. Other choices, such as the initial weights and the split, are ours, so the numbers will be close to the author's but not identical.
+
+::: {.code-unit #ex-dl07-11 data-id="Ex#DL07-11"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A 64 → 64 → 32 → 10 network in NumPy</div>
+<div class="code-unit-tags"><span class="code-unit-tag">numpy</span> <span class="code-unit-tag">backpropagation</span> <span class="code-unit-tag">digits</span></div>
+</div>
+
+[Ex#DL07-11](#ex-dl07-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
+
+# The scikit-learn digits dataset: 1,797 images of 8 x 8 pixels.
+digits = load_digits()
+X = digits.data / 16.0                      # pixel values 0..16, scaled to 0..1
+y = digits.target
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=0)
+T_tr = np.eye(10)[y_tr]                      # labels as one-hot rows
+
+rng = np.random.default_rng(0)
+W1 = rng.normal(0, 0.1, (64, 64)); b1 = np.zeros(64)
+W2 = rng.normal(0, 0.1, (64, 32)); b2 = np.zeros(32)
+W3 = rng.normal(0, 0.1, (32, 10)); b3 = np.zeros(10)
+lr, batch = 0.1, 64
+
+def forward(X):
+    h1 = np.maximum(0, X @ W1 + b1)          # ReLU
+    h2 = np.maximum(0, h1 @ W2 + b2)         # ReLU
+    z = h2 @ W3 + b3
+    z = z - z.max(axis=1, keepdims=True)
+    p = np.exp(z); p /= p.sum(axis=1, keepdims=True)   # softmax
+    return h1, h2, p
+
+def test_accuracy():
+    return (forward(X_te)[2].argmax(1) == y_te).mean()
+
+print(f"epoch   0: test accuracy {test_accuracy():.1%}")
+for epoch in range(1, 301):
+    order = rng.permutation(len(X_tr))
+    loss_sum = 0.0
+    for i in range(0, len(order), batch):
+        idx = order[i:i + batch]
+        xb, tb = X_tr[idx], T_tr[idx]
+        h1, h2, p = forward(xb)
+        loss_sum += -np.log(p[np.arange(len(idx)), y_tr[idx]] + 1e-12).sum()
+        # backpropagation
+        d3 = (p - tb) / len(idx)
+        d2 = (d3 @ W3.T) * (h2 > 0)
+        d1 = (d2 @ W2.T) * (h1 > 0)
+        # update
+        W3 -= lr * h2.T @ d3; b3 -= lr * d3.sum(0)
+        W2 -= lr * h1.T @ d2; b2 -= lr * d2.sum(0)
+        W1 -= lr * xb.T @ d1; b1 -= lr * d1.sum(0)
+    if epoch in (1, 5, 14, 50, 300):
+        print(f"epoch {epoch:3d}: train loss {loss_sum / len(X_tr):.3f}, test accuracy {test_accuracy():.1%}")
+```
+
+:::
+
+Run locally, this cell starts at 6.2% test accuracy, the same as the author's starting point, and ends at 96.4% after 300 epochs. At epoch 5 it is at 51.3%, not the 93.1% the author reports, so the author's network learns faster in the first epochs. The reason is not stated in the post; the initial weights, the scaling of the pixels or the optimiser could differ.
+
+# Results
+
+As reported by Umesh Kumar Yadav: a 64 → 64 → 32 → 10 network, test accuracy from 6.2% to 96.4%, training loss from 4.071 to 0.001, and 93.1% test accuracy by epoch 5.
 
 # Links
 
-- [Post](https://x.com/Umesh__digital/status/2137466080637440022){.external target="_blank"}
+- [Umesh Kumar Yadav's post on X](https://x.com/Umesh__digital/status/2137466080637440022){.external target="_blank"}
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [The 398-byte diffusion model, explained in a post](diffusion-digits-explained.qmd)
-- [A 146-byte network that learns to paint](146-byte-painting-net.qmd)
+- [146-byte painter](146-byte-painting-net.qmd)
+- [Diffusion, explained](diffusion-digits-explained.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.

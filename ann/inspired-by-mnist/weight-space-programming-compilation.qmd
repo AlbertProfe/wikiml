@@ -1,53 +1,80 @@
 ---
-title: "Weight-space programming as compilation"
+title: "Compiling to weights"
 subtitle: "Ahmed Bahloul (@abahloul8)"
 description: "Plain Python compiled deterministically into network weights, without gradient descent."
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
-
 ::: {.callout-note}
 # Credit
 
-- Ahmed Bahloul ([@abahloul8](https://x.com/abahloul8){.external target="_blank"}) and co-authors: [the post on X](https://x.com/abahloul8/status/2137625694058193211){.external target="_blank"}, 28 December 2026.
+- Ahmed Bahloul ([@abahloul8](https://x.com/abahloul8){.external target="_blank"}): [his post on X](https://x.com/abahloul8/status/2137625694058193211){.external target="_blank"} and thread, 28 December 2026.
+- Blog: [Weight-Space Programming as Compilation](https://ahmedehabb.github.io/blog/2026/weight-space-programming-as-compilation/){.external target="_blank"}.
 - Code (MIT): [ahmedehabb/wsp-compiler](https://github.com/ahmedehabb/wsp-compiler){.external target="_blank"}.
+- Paper: [alphaXiv](https://www.alphaxiv.org/abs/2612.weight-space-programming-compilation){.external target="_blank"}. The blog's citation lists Ahmed Bahloul as the author.
 
 :::
 
-# Overview
+# The idea
 
-Ahmed Bahloul presents "Weight-Space Programming as Compilation": plain Python compiled deterministically into PyTorch MLPs, looped transformers and a 1-neuron safety LoRA on Qwen2.5-0.5B. The post says the approach beats GPT-6.1-sol and Claude Opus 5.5 on WeightBench with zero SGD and zero forward passes. The blog shows 39 live models, and the code is released under the MIT license.
+A neural network is a large set of numbers, its weights, and those numbers decide what the network does. Usually the weights are found by training: show examples, measure the mistakes, and adjust the numbers. Recent work on *weight-space programming* tries something different and asks a large language model to write the weights directly.
+
+Ahmed Bahloul's post proposes another route: "We wrote plain Python and compiled it deterministically into PyTorch MLPs, Looped Transformers, and a 1-neuron Qwen2.5-0.5B safety LoRA". The name is "Weight-Space Programming as Compilation".
+
+The comparison with ordinary programming helps. Nobody finds a sorting program by trying random instructions and keeping the ones that happen to sort. We write the steps, and a compiler turns them into something the machine runs. If we already know the rule a network should follow, the post argues, the weights can be produced the same way: write the rule in Python, and let a compiler work out the weights.
+
+# The animation
+
+![](/videos/inspired-by-mnist/weight-space-programming-compilation.mp4){fig-alt="Animation from Ahmed Bahloul's post, titled 'Python -> PyTorch Weights: 4 Real Compiled Networks Running Live (0 SGD, 0 LLM Weight-Writing)'. Four panels: a 1-bit detour A* looped transformer on a grid maze, with its live residual channels; a 3-layer frozen RISC CPU running a stored program, with its live registers; XOR backpropagation with momentum inside a 7-layer looped transformer, with the inner weights and velocities stored in tokens; and a frozen Dijkstra solver used for zero-label vision, with a terrain grid and a confusion matrix for wall, road and mud."}
+
+::: {.shot-credit}
+Ahmed Bahloul, from [his post on X](https://x.com/abahloul8/status/2137625694058193211){.external target="_blank"}, 28 December 2026.
+:::
+
+The animation is titled "Python -> PyTorch Weights: 4 Real Compiled Networks Running Live (0 SGD, 0 LLM Weight-Writing)". It shows four compiled networks: a detour A* search on a grid, a small RISC CPU running a stored program, XOR training with momentum inside a looped transformer, and a compiled Dijkstra solver used to classify terrain.
 
 # Weights by training, by prompting, by compiling
 
-Planned section.
+The blog describes the starting point. Weight-space programming asks frontier language models to read, edit or write weights "as if they were code". It lists three drawbacks of that approach: the models are closed, so the logic that produced the weights is not visible; writing weights directly "carries no formal guarantees"; and repeated calls are expensive.
+
+The proposed split is between two jobs. Writing the logic stays with a person, or a coding model, in readable Python. Turning that logic into weights is left to a deterministic compiler, "with zero SGD and no LLM float-writing".
+
+The blog is also careful about the limits: "compilation is not a replacement for pretraining or SGD" on problems such as vision, audio and language, where we do not know how to write the algorithm by hand.
 
 # How the compiler works
 
-Planned section.
+For looped transformers, the blog gives a four-part picture, building on earlier work such as RASP/Tracr:
+
+1. **Residual channels are registers.** They store the program's variables.
+2. **Attention heads are memory reads.** They look up values, for example at neighbouring cells of a grid.
+3. **Feed-forward activations are logic gates.** Two ReLUs can form a hard step that outputs exactly 0 or 1 outside a narrow transition.
+4. **Recurrent loops are clock cycles.** The same frozen block is repeated, and each repetition moves the program one step forward.
+
+With these pieces, a loop written in Python becomes one transformer block that is run again and again until the computation is finished.
 
 # Examples from the thread
 
-Planned section.
+The thread gives several results, all reported by the author.
+
+- **Policy fixing.** Instead of reverse-engineering a failing policy, a 3 to 8 line Python recovery rule is compiled into a small ReLU network and spliced into unused or lowest-norm neurons. The blog reports an average of 0.980 on the WeightBench control tasks, editing 0.02% to 0.10% of the weights.
+- **Weight reading.** A fingerprint made from the norms of the weights identifies "4/4" trained game policies by comparing them with 12 candidates compiled from simple Python.
+- **Algorithms as looped transformers.** The blog says 26 discrete looped transformers were compiled and verified, including maze search, a detour version of A*, Dijkstra, flood fill, Sudoku, sorting, plain Python functions such as `binary_search`, and a frozen 3-layer transformer that runs stored programs like a small CPU.
+- **A safety LoRA.** A single neuron compiled into a LoRA adapter on Qwen2.5-0.5B, 0.0035% of its parameters, "refuses 99% of unseen WMDP-Bio questions with 0% benign false positives".
+- **Learning through compiled weights.** Because the compiled models are ordinary PyTorch, gradients can flow through them. The thread mentions learning terrain types through a frozen compiled Dijkstra solver "at 99.9% with zero terrain labels".
+
+# Results
+
+The blog reports that across eight WeightBench tasks, wsp-compiler averages 0.962, against 0.938 for GPT-6.1-sol and 0.764 for Claude Opus 5.5, with zero forward passes. The post states the same comparison as beating those two models "with zero SGD and zero forward passes". The blog also shows a boundary case: a plain-Python math LoRA raised accuracy from 15.0% to 46.7% without solving the task.
 
 # Links and license
 
-Planned section.
-
-# Links
-
-- [Post](https://x.com/abahloul8/status/2137625694058193211){.external target="_blank"}
-- [Blog](https://ahmedehabb.github.io/blog/2026/weight-space-programming-as-compilation/){.external target="_blank"}
-- [Repo](https://github.com/ahmedehabb/wsp-compiler){.external target="_blank"}
-- [Paper](https://www.alphaxiv.org/abs/2612.weight-space-programming-compilation){.external target="_blank"}
+- [Ahmed Bahloul's post on X](https://x.com/abahloul8/status/2137625694058193211){.external target="_blank"}
+- [Blog: Weight-Space Programming as Compilation](https://ahmedehabb.github.io/blog/2026/weight-space-programming-as-compilation/){.external target="_blank"}, with live compiled models in the browser
+- [Repository: ahmedehabb/wsp-compiler](https://github.com/ahmedehabb/wsp-compiler){.external target="_blank"}, MIT license
+- [Paper on alphaXiv](https://www.alphaxiv.org/abs/2612.weight-space-programming-compilation){.external target="_blank"}
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [A 398-byte hot dog classifier](hot-dog-398-bytes.qmd)
-- [Programmed looped transformers that solve mazes](looped-transformer-maze.qmd)
+- [Maze transformers](looped-transformer-maze.qmd), where a language model writes the weights of a looped transformer.
+- [Hot dog classifier](hot-dog-398-bytes.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.

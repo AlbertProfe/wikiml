@@ -1,14 +1,8 @@
 ---
-title: "A 398-byte diffusion model that draws digits"
+title: "398-byte diffusion"
 subtitle: "Xingyi Yang (@yxy2168)"
 description: "The inverse problem: a 398-byte diffusion model that generates handwritten digits, with no neural network."
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -18,38 +12,70 @@ This page is a placeholder: the planned outline, not the article yet.
 
 :::
 
-# Overview
-
-Xingyi Yang saw Cranmer's 154-byte classifier and tried the inverse problem: a 398-byte diffusion model that generates handwritten digits, with no neural networks and no external weights. In his thread he explains that 90 bytes encode 10 digit shapes fitted on MNIST, 21 Gaussian variables control stroke geometry, a closed-form score function denoises them in 6 steps, and cubic splines render the final image.
-
 # The inverse problem
 
-Planned section.
+Cranmer's 154-byte program goes from a picture of a digit to a label. Xingyi Yang asked the opposite question: can a program just as small go from a label to a picture? He writes: "I saw @MilesCranmer's 154-byte MNIST classifier and thought, why not try the inverse problem?" The result he presents is "a 398-byte diffusion model that generates handwritten digits. No neural networks. No external weights."
 
-# Digit shapes in 90 bytes
+A usual diffusion model learns to turn noise into an image step by step, and stores what it learned in millions of weights. Here there are no learned weights at all. The knowledge of what digits look like is stored as ten small pen strokes, and the variation between handwritings is described by 21 numbers.
 
-Planned section.
+# The video
 
-# Diffusion in 21 dimensions
+![](/videos/inspired-by-mnist/398-byte-diffusion-digits.mp4){fig-alt="Xingyi Yang's video of the 398-byte latent diffusion model: a chosen class such as 6, 8 or 3 drawn as a curve and rendered as a 28 by 28 digit, a slide comparing the 784-dimensional pixel space with a 21-dimensional curve latent space, the nine knots of a digit decoded from bytes, the six denoising steps shown as a narrowing distribution, the cubic spline and the slant and scale warp, and generated samples of digits 0 to 9 above the full code."}
 
-Planned section.
+::: {.shot-credit}
+Xingyi Yang, from [his post on X](https://x.com/yxy2168/status/2137592769610916151){.external target="_blank"}, 28 December 2026. The video has a soundtrack.
+:::
 
-# Drawing the digit with splines
+The video shows the full code and walks through it in four steps: the 90-byte knots, the latent diffusion, the curve decoder and the SDF render. It ends with generated samples of every digit from 0 to 9.
 
-Planned section.
+# How it works
+
+In his thread, the author sums up the method in four lines:
+
+- "90 bytes encode 10 digit shapes fitted on MNIST."
+- "21 Gaussian variables control stroke geometry."
+- "A closed-form score function denoises them in 6 steps."
+- "Cubic splines render the final image."
+
+The repository README fills in the details. The repository shows no license, so the code is described here and not copied.
+
+## 1. Digit shapes in 90 bytes
+
+Each digit from 0 to 9 is stored as a skeleton of 9 control points on a grid of 9 × 10 positions. A point on that grid needs two small integers, and both fit in one printable character: the README gives the rule $b_k = u_k + 9 v_k + 36$. Ten digits times nine points gives 90 bytes, which the author posted in the thread as a "magic string". The program picks the 9 characters for the requested class $c$.
+
+## 2. Diffusion in 21 dimensions
+
+The program starts from 21 random numbers, drawn from a Gaussian. The README explains what they mean: 9 horizontal and 9 vertical offsets for the nine knots, plus a slant $a$, a horizontal scale $h$ and a stroke width $w$.
+
+These 21 numbers are then denoised in 6 steps, with noise levels $s$ going from 64 down to 0.0625. Because the assumed distribution of the clean values is simple, the best denoising step can be written as a formula instead of learned by a network. That is the "closed-form score function". Each step moves the 21 numbers a little towards values that look like real handwriting variation: some knots shift, the digit leans a bit, gets wider or narrower, and the stroke gets thicker or thinner.
+
+## 3. Drawing the digit with splines
+
+The denoised offsets are added to the nine knots of the chosen digit. The knots are then turned into a smooth curve: SciPy's `zoom` upsamples them six times into a 54-point cubic spline. The slant and scale values warp the pixel grid, and each pixel is coloured by how close it is to the curve. Pixels near the curve are dark, pixels farther than the stroke width are white, and the edge is soft. The result is a 28 × 28 image with values between 0 and 1.
+
+## How the shapes were fitted
+
+The README says the ten skeletons started as hand-sketched knots. They were then improved by a discrete search: each knot could move by one grid step, and a move was kept if it made generated digits look more like real MNIST training images, measured by a distribution distance (RBF-MMD). There is no backpropagation and no gradient descent in this fitting.
 
 # Results
 
-Planned section.
+The repository reports an evaluation on 1,000 generated images, 100 per digit. Two of its figures are:
+
+- **1-NN accuracy 94.6%**: a nearest-neighbour classifier trained on real MNIST labels 94.6% of the generated images as the digit they were meant to be.
+- **Cranmer 154B accuracy 82.1%**: Cranmer's 154-byte classifier gives the intended label for 82.1% of the generated images.
+
+For comparison, the README reports 97.8% (1-NN) and 96.1% (Cranmer) on real MNIST test images. It also notes that sampling the 21 numbers directly from their assumed distribution, without the 6 diffusion steps, gives a slightly better distribution score, and says the point of the project is "showing how far representation compression in a 21D curve latent space can push generative modeling below 400 bytes".
+
+The author adds in the thread that it was "Built entirely with Astra 6.3".
 
 # Links
 
-- [Post](https://x.com/yxy2168/status/2137592769610916151){.external target="_blank"}
-- [Repo](https://github.com/Adamdad/curve398_latent_diffusion){.external target="_blank"}
+- [Xingyi Yang's post on X](https://x.com/yxy2168/status/2137592769610916151){.external target="_blank"}
+- [Repository: Adamdad/curve398_latent_diffusion](https://github.com/Adamdad/curve398_latent_diffusion){.external target="_blank"}
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [Stress-testing the 154-byte classifier](stress-test-154-byte.qmd)
-- [The 398-byte diffusion model, explained in a post](diffusion-digits-explained.qmd)
+- [Diffusion, explained](diffusion-digits-explained.qmd), a summary of this model by Lovislexus.
+- [154-byte stress test](stress-test-154-byte.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.

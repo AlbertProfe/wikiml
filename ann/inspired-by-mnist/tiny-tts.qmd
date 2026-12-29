@@ -1,50 +1,88 @@
 ---
-title: "How many bytes to speak English? Tiny text-to-speech"
+title: "Tiny text-to-speech"
 subtitle: "Bojian Yin (@CastileYin)"
 description: "A single 10,176-byte NumPy file that turns phonemes into speech."
 ---
 
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
-
 ::: {.callout-note}
 # Credit
 
-- Bojian Yin ([@CastileYin](https://x.com/CastileYin){.external target="_blank"}): [his post on X](https://x.com/CastileYin/status/2137859217197601148){.external target="_blank"}, 29 December 2026, and [the earlier 687-byte version](https://x.com/CastileYin/status/2137418386745569451){.external target="_blank"}.
+- Bojian Yin ([@CastileYin](https://x.com/CastileYin){.external target="_blank"}): [his post on X](https://x.com/CastileYin/status/2137859217197601148){.external target="_blank"}, 29 December 2026, and [the earlier 687-byte version](https://x.com/CastileYin/status/2137418386745569451){.external target="_blank"}, 28 December 2026.
+- The earlier post says the 687-byte voice was inspired by Miles Cranmer's 154-byte MNIST classifier and built on sanoTTS.
 
 :::
 
-# Overview
+# The idea
 
-Bojian Yin asks how many bytes it takes to speak English clearly. His earlier voice was 687 bytes; this one is a single 10,176-byte Python file, with weights, network and synthesizer included, that takes phonemes in and gives audio out, using only NumPy. The earlier post says it was inspired by Cranmer's 154-byte MNIST classifier and built on sanoTTS.
+Miles Cranmer's 154-byte classifier showed that a model can be squeezed into a file smaller than this paragraph. Bojian Yin asked the same question about speech: "How many bytes does it take to speak English clearly?"
+
+His first answer, posted on 28 December 2026, was a neural text-to-speech model in 687 bytes, weights included. The next day he posted a larger one: "a single 10,176-byte Python file: weights, network and synthesizer included. Phonemes in, audio out, only NumPy." He describes the earlier voice as having "sounded like a mosquito". The new file is about fifteen times bigger, and in exchange it holds a much larger network.
+
+Think of a recipe card. The 687-byte version is a card so small that it only stores a few seeds, and the recipe has to be grown from them. The 10,176-byte version stores the recipe itself, written in a compact code.
+
+# The video
+
+![](/videos/inspired-by-mnist/tiny-tts.mp4){fig-alt="Bojian Yin's video 'A voice in 10,176 bytes': NumPy pseudocode that reads picotts10k.py, decodes the weights, runs the layers on phonemes and synthesizes audio; a split of the file into 1,697 bytes of Python and 8,479 bytes of weights; the weights shown as one 20,377-digit number unpacked by remainders; 21,571 weights drawn as matrices E (63 by 8), B (ten 40 by 40) and O (40 by 66); the phonemes of 'Hello, world!' with durations and 40 numbers per sound; 40 channels turned into 66 sound controls; waveforms for 'Hello, world!' and 'This is a tiny voice.' compared with the 687-byte version; and the closing line that the whole voice fits in one file."}
+
+::: {.shot-credit}
+Bojian Yin, "A voice in 10,176 bytes", from [his post on X](https://x.com/CastileYin/status/2137859217197601148){.external target="_blank"}, 29 December 2026. The video has sound: the synthesized voice says "Hello, world!", "This is a tiny voice." and "This whole voice fits in one file."
+:::
+
+The video is labelled "PicoTTS 10K / NumPy pseudocode". It shows the outline of the program, how the weights are packed, and how phonemes become audio, and it plays samples of the voice.
 
 # From 687 bytes to 10,176 bytes
 
-Planned section.
+The earlier post explains the trick behind the 687-byte voice: "610 bytes of seeds → 2,438 weights via integer overflow." Its video shows the split: 687 bytes = 77 + 610, that is 77 bytes of metadata and biases plus 610 one-byte seeds. Each seed is turned into a 64-bit integer and raised to several powers, and the video describes the result as a signed 64-bit overflow followed by a division by $2^{44}$. It notes that each row is summed to get four weights before scaling. In this way a short list of seeds expands into thousands of weights, but the weights are not stored directly, so the network they can describe is limited.
+
+![](/videos/inspired-by-mnist/tiny-tts-687-bytes.mp4){fig-alt="Bojian Yin's video 'A voice in 687 bytes': NumPy pseudocode that reads seed.bin, expands the seeds with integer powers, unpacks embeddings, a hidden layer, an output layer and biases, builds the phoneme context and synthesizes audio; the split 687 bytes = 77 + 610; a seed expanded by signed 64-bit overflow; the phonemes of 'Hello, world!' with previous, current and next context; 18 hidden units producing 66 acoustic controls; and waveforms labelled seed.bin, 687 bytes, 24 kHz."}
+
+::: {.shot-credit}
+Bojian Yin, "A voice in 687 bytes", from [his earlier post on X](https://x.com/CastileYin/status/2137418386745569451){.external target="_blank"}, 28 December 2026. The video has sound.
+:::
+
+The 10,176-byte file takes the other route: it stores the weights themselves, compressed. The video splits it into 1,697 bytes of Python and 8,479 bytes of weights.
 
 # How the weights are packed
 
-Planned section.
+In the pseudocode, the program reads its own file, `picotts10k.py`, and takes the characters from position 77 to 8556. It reads that text as one big number written in base 253. The video calls the result "one 20,377-digit number".
+
+The weights are then unpacked one at a time, like digits pulled out of a long number:
+
+1. Take a remainder of the big number. The remainder tells which level the weight is on.
+2. Multiply the level by a step. The video shows a step of 0.0526, so a level of $-19$ gives $-0.999$ and a level of $+6$ gives $+0.315$.
+3. Divide the big number down and repeat for the next weight.
+
+The caption in the video sums it up: "Take a remainder, read a weight, divide, repeat." Because each weight is one of a small set of levels, many weights fit into the characters of the file. The video counts "21,571 weights, about 3 bits each".
 
 # From phonemes to audio
 
-Planned section.
+The unpacked weights are split into three groups, drawn in the video as matrices:
 
-# Listening notes
+- **E**, 63 × 8: an embedding table that turns each phoneme symbol into 8 numbers.
+- **B**, ten matrices of 40 × 40: the hidden layers of the network.
+- **O**, 40 × 66: the output layer.
 
-Planned section.
+The pseudocode shows the flow. The phonemes are looked up in E and passed through the first layers to get a hidden state $h$. From $h$ the network predicts a duration $n$ for each sound, measured in frames. The hidden state is repeated for as many frames as the sound lasts, and the later layers turn it into 40 numbers for each frame.
+
+The input is not just the current phoneme. The video notes: "Each sound sees four symbols on either side." Neighbouring sounds change how a letter is spoken, so the network looks at the context around each phoneme.
+
+The 40 numbers per frame are then expanded into "66 sound controls": 40 harmonic bands, 24 noise bands, and pitch and voicing. The synthesizer, written in NumPy like the rest, turns these controls into the waveform.
+
+# Listening
+
+The video plays the new voice saying "Hello, world!", "This is a tiny voice." and "This whole voice fits in one file." For "This is a tiny voice." it shows the waveform of the 687-byte version, labelled "before", next to the waveform of the new file. The post gives no quality score, and neither post names a listening test, so the comparison here is the author's own description.
 
 # Links
 
-- [Post](https://x.com/CastileYin/status/2137859217197601148){.external target="_blank"}
-- [Quoted](https://x.com/CastileYin/status/2137418386745569451){.external target="_blank"}
+- [Bojian Yin's post on X, 10,176 bytes](https://x.com/CastileYin/status/2137859217197601148){.external target="_blank"}
+- [Bojian Yin's earlier post on X, 687 bytes](https://x.com/CastileYin/status/2137418386745569451){.external target="_blank"}
+- [Miles Cranmer's 154-byte classifier](https://x.com/MilesCranmer/status/2137236204248764563){.external target="_blank"}, the inspiration named in the earlier post
+
+No code repository or license is linked from either post.
 
 # See also
 
 - [Inspired by MNIST](inspired-by-mnist-index.qmd), the hub with the comparison table.
-- [A 146-byte network that learns to paint](146-byte-painting-net.qmd)
-- [A 99-byte inverse optics solver](inverse-optics-99-bytes.qmd)
+- [146-byte painter](146-byte-painting-net.qmd)
+- [99-byte optics solver](inverse-optics-99-bytes.qmd)
 - [ANN: Neural Net Playground](../neural-net-playground.qmd), which explains Miles Cranmer's 154-byte classifier.
