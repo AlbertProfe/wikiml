@@ -1,0 +1,594 @@
+---
+title: "Lab#AI05-2: Fine-tuning a small model to code invoices"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+---
+
+::: {.labs}
+📘 **Lab#AI05-2: Fine-tuning a small model to code invoices**
+
+In this lab you will:
+
+1. **Start** from structured invoice JSON and assign a general ledger (GL) account to each line.
+2. **Replay** a tiny ERP lookup: vendor search, vendor history, account search and a calculator.
+3. **Split** invoices by date, and see how vendor history can leak the answer.
+4. **Compare** prepared outputs from a base model, a prompted model and a fine-tuned model, by error type.
+5. **Filter** teacher traces, count LoRA parameters, route uncertain invoices, and estimate when fine-tuning pays for itself.
+6. Optionally, **fine-tune** a 4-bit Qwen3.5-4B on your Mac with MLX.
+:::
+
+This lab is inspired by Morphik Team, [Why we finetuned a 4B model to code invoices](https://www.morphik.ai/guides/why-we-finetuned-a-4b-model-to-code-invoices){.external target="_blank"}, Morphik, 16 December 2026. It follows [Lab#AI05-1: Extracting invoices on your Mac](ai05-1.qmd), which is inspired by Nutrient (\@nutrient), [Document Extraction Without the Cloud: Running It on a Mac With a Local Model](https://hackernoon.com/document-extraction-without-the-cloud-running-it-on-a-mac-with-a-local-model){.external target="_blank"}, HackerNoon, 15 December 2026.
+
+Morphik describes invoice processing as two models: one parses the invoice into structured data, and another itemizes it and assigns GL codes. Lab#AI05-1 is the first step. This lab is the second. You can read it on its own: the extracted JSON is included here.
+
+The editors are live Python in the browser (Pyodide). The invoices, traces and model outputs are fictional or prepared for the lab, so the results are the same every time you run them. No key is needed. Numbers reported by Morphik are labelled as Morphik's. The optional Mac track is separate.
+
+**Before you start.** You should know Python dictionaries and lists. It helps to have read [Fine-tuning and alignment](../generative/fine-tuning-and-alignment.qmd) and [Lab#LL01-1: Distilling a reasoning model](../generative/ll01-1-distilling-a-reasoning-model.qmd).
+
+# The thinking first
+
+The invoice is now data. Each line still needs an account code from this customer's chart of accounts. That code is not printed on the invoice. It depends on the customer, and often on how earlier bills from the same vendor were coded.
+
+An accountant starts by checking the vendor, then looking at the last bill from that vendor. An everyday example: sorting receipts into food, transport and household. The receipt says what was bought. The category is a decision about how you keep your own books.
+
+Morphik gives the coding model a few tools:
+
+1. **Search vendors:** fuzzy search active vendors by name.
+2. **Vendor history:** given a vendor id, list accounts previously used by the vendor, with an example of how the most recent bill was coded.
+3. **Search accounts:** fuzzy and keyword search over the chart of accounts.
+4. **Calculate:** a calculator, so the model can check its work.
+5. **Error-reporting:** a way to give up.
+
+The model produces a structured ledger entry. A user reviews it and can edit it. Only after approval is the ledger updated. Morphik uses the **approval rate**, the percentage of outputs accepted without edits, and uses exact matches with the ERP as a proxy for approval without edits.
+
+Before training anything, try the cheaper options: rules, then a prompt, then a prompt with tools. Fine-tuning is worth considering when the task is narrow and repeated, and when you can check the answer. When you compare models, keep the prompt, tools and validation logic the same, so the difference comes from the model.
+
+# Step 1: look up the vendor
+
+The first cell is a tiny ERP. It searches vendors by a shared piece of the name, returns the earlier coding for that vendor, searches the chart of accounts, and adds line amounts. Then it replays a fixed tool trace. Nothing here calls a real model.
+
+::: {.code-unit #lab-ai05-2 data-id="Lab#AI05-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">A tiny ERP and a replayed tool trace</div>
+<div class="code-unit-tags"><span class="code-unit-tag">tools</span> <span class="code-unit-tag">invoices</span> <span class="code-unit-tag">ledger</span></div>
+</div>
+
+[Lab#AI05-2](#lab-ai05-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+from decimal import Decimal
+
+# Same fictional invoice as Lab#AI05-1, now as structured data.
+invoice = {
+    "invoice_number": "NW-1042",
+    "date": "2026-03-04",
+    "vendor": "Northwind Paper Supplies",
+    "line_items": [
+        {"description": "A4 paper, 5 reams", "amount": "125.00"},
+        {"description": "Toner cartridge", "amount": "356.00"},
+        {"description": "Desk lamp", "amount": "192.00"},
+        {"description": "USB-C cable", "amount": "48.00"},
+        {"description": "Returned monitor stand", "amount": "-169.00"},
+        {"description": "Delivery", "amount": "25.00"},
+    ],
+    "total": "718.33",
+}
+
+vendors = {
+    "V-northwind": "Northwind Paper Supplies",
+    "V-blue": "Blue Lantern Foods",
+    "V-cedar": "Cedar Repair",
+}
+history = {
+    "V-northwind": {"account": "6100 Office supplies", "example": "paper and toner coded to 6100"},
+    "V-blue": {"account": "6200 Kitchen", "example": "food coded to 6200"},
+    "V-cedar": {"account": "6300 Repairs", "example": "labour coded to 6300"},
+}
+accounts = ["6100 Office supplies", "6200 Kitchen", "6300 Repairs", "6400 Delivery", "1500 Equipment"]
+
+def search_vendors(name):
+    words = set(name.lower().split())
+    return [vid for vid, label in vendors.items() if words & set(label.lower().split())]
+
+def vendor_history(vendor_id):
+    return history[vendor_id]
+
+def search_accounts(query):
+    q = query.lower()
+    return [a for a in accounts if q in a.lower()]
+
+def calculate(amounts):
+    return str(sum((Decimal(a) for a in amounts), Decimal("0.00")))
+
+found = search_vendors(invoice["vendor"])
+print("vendor search:", found)
+print("history:", vendor_history(found[0]))
+print("account search 'office':", search_accounts("office"))
+print("line amounts add up to", calculate(item["amount"] for item in invoice["line_items"]))
+
+trace = [
+    ("search_vendors", invoice["vendor"], found),
+    ("vendor_history", found[0], vendor_history(found[0])),
+    ("search_accounts", "delivery", search_accounts("delivery")),
+    ("final answer", "lines coded, delivery separate", {"office": "6100", "delivery": "6400", "credit": "6100"}),
+]
+print()
+print("replayed trace")
+for step, argument, result in trace:
+    print(f"  {step}: {argument} -> {result}")
+print("A person still approves the ledger entry before it is posted.")
+```
+:::
+
+**What to notice.** The vendor history is useful, and it is also dangerous for evaluation. If the history already contains the coding of the invoice you are scoring, the model can copy the answer. The next step makes that leak visible.
+
+# Step 2: split by date, and block the leak
+
+Morphik kept the prompt, tools and validation logic the same, and changed only the model. It also had to freeze the tools in time. The vendor history tool returns the most recent bill processed for a vendor, and how it was coded. If you rerun an invoice that has just been processed, the first thing the model sees may be the answer.
+
+Morphik did not freeze the database on the day before the oldest invoice, because that would lose useful later history. For each invoice, the tools could see only records from before the day it was uploaded. Morphik reports 553 invoices from 20–30 October for development and 400 from 1–13 November for testing, and says the fine-tuning data predates both sets.
+
+The cell uses a small fictional history. First it lets the lookup see every record, including the invoice being scored. Then it keeps only records from before that invoice's upload day.
+
+::: {.code-unit #ex-ai05-5 data-id="Ex#AI05-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Vendor history before and after a time freeze</div>
+<div class="code-unit-tags"><span class="code-unit-tag">leakage</span> <span class="code-unit-tag">evaluation</span> <span class="code-unit-tag">splits</span></div>
+</div>
+
+[Ex#AI05-5](#ex-ai05-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Fictional ledger records. Each record is a bill that was coded on a given day.
+records = [
+    {"vendor": "Northwind", "uploaded": "2026-02-10", "invoice": "NW-1001", "account": "6100"},
+    {"vendor": "Northwind", "uploaded": "2026-03-04", "invoice": "NW-1042", "account": "6100"},
+    {"vendor": "Blue Lantern", "uploaded": "2026-02-20", "invoice": "BL-200", "account": "6200"},
+    {"vendor": "Blue Lantern", "uploaded": "2026-03-11", "invoice": "BL-220", "account": "6200"},
+    {"vendor": "Cedar Repair", "uploaded": "2026-03-01", "invoice": "CR-8", "account": "6300"},
+    {"vendor": "Cedar Repair", "uploaded": "2026-03-18", "invoice": "CR-9", "account": "1500"},
+]
+
+scored = [
+    {"vendor": "Northwind", "uploaded": "2026-03-04", "invoice": "NW-1042", "account": "6100"},
+    {"vendor": "Blue Lantern", "uploaded": "2026-03-11", "invoice": "BL-220", "account": "6200"},
+    {"vendor": "Cedar Repair", "uploaded": "2026-03-18", "invoice": "CR-9", "account": "1500"},
+]
+
+def latest_history(vendor, uploaded, freeze):
+    seen = [r for r in records if r["vendor"] == vendor]
+    if freeze:
+        seen = [r for r in seen if r["uploaded"] < uploaded]
+    if not seen:
+        return None
+    return max(seen, key=lambda r: r["uploaded"])
+
+for freeze in (False, True):
+    print("freeze to records before the upload day:" , freeze)
+    copied = 0
+    for inv in scored:
+        hist = latest_history(inv["vendor"], inv["uploaded"], freeze)
+        if hist is None:
+            print(f"  {inv['invoice']}: no earlier history")
+            continue
+        same_invoice = hist["invoice"] == inv["invoice"]
+        copied += int(same_invoice)
+        print(f"  {inv['invoice']}: history shows {hist['invoice']} coded to {hist['account']}"
+              + ("  <- this is the invoice being scored" if same_invoice else ""))
+    print(f"  scored invoices whose own coding is visible: {copied}/{len(scored)}")
+    print()
+```
+:::
+
+**What to notice.** Without the freeze, the latest history can be the invoice itself, so a lookup copies the answer and the score looks better than it is. With the freeze, the history is an earlier bill. Cedar Repair's earlier bill was coded to 6300, while CR-9 is coded to 1500, so history is a hint, not the answer.
+
+# Step 3: compare errors, not only scores
+
+A single accuracy hides where a model fails. Morphik reports these results on its 553 development invoices, using exact matches with the ERP:
+
+| Model | Exact matches | Share |
+|---|---:|---:|
+| Qwen3.5-4B, base | 411/553 | 74.3% |
+| Qwen3.5-4B, fine-tuned | 472/553 | 85.4% |
+| Sonnet 4.6, single run | 488/553 | 88.2% |
+| Qwen3.8-Max, best of 5 | 486/553 | 87.9% |
+| Fine-tuned 4B + voting with Sonnet 4.6 fallback | 487/553 | 88.1% |
+
+Morphik reports that fine-tuning got 61 more invoices right, and that the error rate went from 25.7% (142 invoices) to 14.6% (81 invoices), or 43% fewer errors. On the 56 invoices the customer had split across multiple GL accounts, the base model got 18 right, the fine-tuned model got 38, and Sonnet got 39.
+
+The cell does not reproduce those runs. It compares prepared outputs on our fictional invoices, grouped by error type, so you can see the kind of table you would build.
+
+::: {.code-unit #ex-ai05-6 data-id="Ex#AI05-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Prepared coding outputs, grouped by error type</div>
+<div class="code-unit-tags"><span class="code-unit-tag">evaluation</span> <span class="code-unit-tag">errors</span> <span class="code-unit-tag">fine-tuning</span></div>
+</div>
+
+[Ex#AI05-6](#ex-ai05-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Prepared stand-in outputs on fictional invoices. Not Morphik's results.
+cases = [
+    {"id": "NW-1042", "kind": "usual vendor", "gold": "6100"},
+    {"id": "BL-220", "kind": "usual vendor", "gold": "6200"},
+    {"id": "CR-9", "kind": "split accounts", "gold": "6300+1500"},
+    {"id": "NW-1100", "kind": "long invoice", "gold": "6100"},
+    {"id": "BL-240", "kind": "wrong vendor name", "gold": "6200"},
+    {"id": "CR-12", "kind": "split accounts", "gold": "6300+6400"},
+]
+
+prepared = {
+    "base": {
+        "NW-1042": "6100",
+        "BL-220": "6200",
+        "CR-9": "6300",
+        "NW-1100": "6100",
+        "BL-240": "6100",
+        "CR-12": "6300",
+    },
+    "prompted": {
+        "NW-1042": "6100",
+        "BL-220": "6200",
+        "CR-9": "6300+1500",
+        "NW-1100": "6400",
+        "BL-240": "6200",
+        "CR-12": "6300",
+    },
+    "fine-tuned": {
+        "NW-1042": "6100",
+        "BL-220": "6200",
+        "CR-9": "6300+1500",
+        "NW-1100": "6100",
+        "BL-240": "6200",
+        "CR-12": "6300+6400",
+    },
+}
+
+kinds = []
+for case in cases:
+    if case["kind"] not in kinds:
+        kinds.append(case["kind"])
+
+print(f"{'model':12s} {'exact':7s} " + " ".join(f"{k:18s}" for k in kinds))
+for model, outputs in prepared.items():
+    exact = sum(outputs[c["id"]] == c["gold"] for c in cases)
+    bits = []
+    for kind in kinds:
+        group = [c for c in cases if c["kind"] == kind]
+        ok = sum(outputs[c["id"]] == c["gold"] for c in group)
+        bits.append(f"{ok}/{len(group)}")
+    print(f"{model:12s} {exact}/{len(cases):<5d} " + " ".join(f"{b:18s}" for b in bits))
+
+print()
+print("Prepared outputs for this lab, not a measurement of Qwen or Sonnet.")
+print("Morphik reports, on 553 development invoices:")
+print("  base 4B 411/553 (74.3%), fine-tuned 4B 472/553 (85.4%), Sonnet 4.6 488/553 (88.2%)")
+print("  split across multiple GL accounts, 56 invoices: base 18, fine-tuned 38, Sonnet 39")
+```
+:::
+
+**What to notice.** In the prepared table, the fine-tuned stand-in is better on the split invoices, which is the pattern Morphik reports on its own data. The prepared numbers are not Morphik's numbers. Keep the two tables apart.
+
+# Step 4: keep the teacher traces that match the ledger
+
+Morphik had the final GL codes, but no record of how the person who coded the invoice had looked up the accounts. So it used Qwen3.8-Max, which had scored almost exactly the same as Sonnet 4.6 on the 553-invoice validation set. It ran Qwen3.8-Max about 5 times on each invoice in a separate set from before 20 October, compared each answer with the customer's ERP entry, and kept the best runs, including the tool calls and what each tool returned. Morphik reports 2,307 runs, used for supervised fine-tuning of Qwen3.5-4B with LoRA. The 4B model had to predict what Qwen3.8-Max did next, and the loss was computed only on the model's tool calls and final answer.
+
+The cell filters a few fictional traces, then shows a loss mask: 1 means the token is part of the lesson, 0 means it is context.
+
+::: {.code-unit #ex-ai05-7 data-id="Ex#AI05-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Filter teacher traces and mask the loss</div>
+<div class="code-unit-tags"><span class="code-unit-tag">distillation</span> <span class="code-unit-tag">training-data</span> <span class="code-unit-tag">loss</span></div>
+</div>
+
+[Ex#AI05-7](#ex-ai05-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Fictional teacher traces. "answer" is the coding the trace ends with.
+traces = [
+    {"invoice": "NW-1001", "run": 1, "answer": "6100", "ledger": "6100"},
+    {"invoice": "NW-1001", "run": 2, "answer": "6400", "ledger": "6100"},
+    {"invoice": "BL-200", "run": 1, "answer": "6200", "ledger": "6200"},
+    {"invoice": "BL-200", "run": 2, "answer": "6200", "ledger": "6200"},
+    {"invoice": "CR-8", "run": 1, "answer": "6100", "ledger": "6300"},
+    {"invoice": "CR-8", "run": 3, "answer": "6300", "ledger": "6300"},
+]
+
+kept = []
+for invoice in dict.fromkeys(t["invoice"] for t in traces):
+    matches = [t for t in traces if t["invoice"] == invoice and t["answer"] == t["ledger"]]
+    if matches:
+        kept.append(matches[0])
+        print(f"{invoice}: kept run {matches[0]['run']} ({matches[0]['answer']})")
+    else:
+        print(f"{invoice}: no run matched the ledger, dropped")
+
+print(f"kept {len(kept)} of {len(traces)} fictional traces")
+print("Morphik reports 2,307 kept runs from Qwen3.8-Max.")
+
+# A toy token sequence: prompt, tool call, tool result, final answer.
+tokens = ["prompt", "prompt", "tool_call", "tool_call", "tool_result", "tool_result", "answer"]
+mask = np.array([0 if t in ("prompt", "tool_result") else 1 for t in tokens])
+print()
+print("tokens:", tokens)
+print("loss mask:", mask.tolist())
+print("tokens in the loss:", int(mask.sum()), "of", len(tokens))
+print("Tool results are context. The lesson is the tool call and the final answer.")
+```
+:::
+
+**What to notice.** A trace that ends with the wrong coding is not a good lesson, even if it looks fluent. The mask stops the model from being trained to predict the tool's reply, which it does not produce.
+
+# Step 5: how many parameters does LoRA train?
+
+LoRA does not update the whole weight matrix. For a matrix of shape $d \times k$, it learns two small matrices, and the number of new parameters is $r \times (d + k)$, where $r$ is the rank. Morphik says it used LoRA, but it does not publish the rank, the training time or the training hardware. The dimensions below are illustrative.
+
+::: {.code-unit #ex-ai05-8 data-id="Ex#AI05-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">LoRA parameter and memory budget</div>
+<div class="code-unit-tags"><span class="code-unit-tag">lora</span> <span class="code-unit-tag">memory</span> <span class="code-unit-tag">fine-tuning</span></div>
+</div>
+
+[Ex#AI05-8](#ex-ai05-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Illustrative dimensions, not Morphik's unpublished LoRA setup.
+d = k = 2560
+matrices = 64
+ranks = [4, 8, 16]
+
+print(f"illustrative matrix {d} x {k}, adapted matrices: {matrices}")
+print(f"{'rank':>4s} {'LoRA params':>12s} {'share of one matrix':>20s}")
+full = d * k
+for r in ranks:
+    params = matrices * r * (d + k)
+    print(f"{r:4d} {params:12d} {params / (matrices * full):20.4%}")
+
+print()
+# Weight memory only. Optimizer and gradient memory depend on the trainer.
+billions = 4
+for bits in (16, 4):
+    gb = billions * 1e9 * bits / 8 / 1e9
+    print(f"4B weights at {bits}-bit: about {gb:.2f} GB")
+print("A 4-bit base plus a small adapter is the QLoRA idea.")
+print("These sizes are weight estimates, not measured training memory.")
+```
+:::
+
+**What to notice.** Even rank 16 trains a small fraction of the adapted weights. That is why a small adapter can be trained on a machine that could not update the full model. It does not tell you whether the adapted model is accurate enough. That is an evaluation question.
+
+# Step 6: route the uncertain invoices
+
+Morphik reports that the fine-tuned model was still 16 invoices short of Sonnet, and that it struggled with some longer invoices. Morphik ran the fine-tuned model 5 times on each of 400 new invoices. At least one run got the answer right on 375 invoices, 5 more than a single Sonnet run. When at least 3 of the other 4 runs agreed with the first on the vendor and per-account totals, the first answer was right 95% of the time. Otherwise, it was right just 38% of the time. Those cases went to Sonnet. On the original 553 development invoices, voting closed the gap from 16 invoices to 1.
+
+Running the model 4 extra times per invoice was expensive. Morphik used 513 votes, from 25 November–2 December, to train a gradient-boosted tree classifier that predicts the vote from the invoice, the vendor's history and the first answer. Two of its 24 inputs are the lowest confidence across line items, and how often the customer has used the selected accounts for this vendor. The 4B model now runs once.
+
+The cell simulates votes on fictional invoices, then fits a small decision tree on development features only.
+
+::: {.code-unit #ex-ai05-9 data-id="Ex#AI05-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Votes, and a small tree that predicts agreement</div>
+<div class="code-unit-tags"><span class="code-unit-tag">routing</span> <span class="code-unit-tag">decision-tree</span> <span class="code-unit-tag">evaluation</span></div>
+</div>
+
+[Ex#AI05-9](#ex-ai05-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+# Fictional invoices. votes = how many of the other 4 runs agreed with the first.
+# low_confidence and rare_account are features available from the first answer.
+rows = [
+    # split, id, votes, low_confidence, rare_account, first_correct
+    ("dev", "A", 4, 0, 0, 1),
+    ("dev", "B", 3, 0, 0, 1),
+    ("dev", "C", 4, 1, 0, 1),
+    ("dev", "D", 1, 1, 1, 0),
+    ("dev", "E", 0, 1, 1, 0),
+    ("dev", "F", 2, 0, 1, 0),
+    ("dev", "G", 3, 0, 1, 1),
+    ("dev", "H", 1, 1, 0, 0),
+    ("test", "I", 4, 0, 0, 1),
+    ("test", "J", 2, 1, 1, 0),
+    ("test", "K", 3, 1, 0, 1),
+    ("test", "L", 0, 1, 1, 0),
+]
+
+def agreement(votes):
+    return votes >= 3
+
+print("vote rule on fictional invoices: at least 3 of the other 4 agree")
+for split in ("dev", "test"):
+    group = [r for r in rows if r[0] == split]
+    agree = [r for r in group if agreement(r[2])]
+    disagree = [r for r in group if not agreement(r[2])]
+    def rate(items):
+        return "n/a" if not items else f"{sum(r[5] for r in items)}/{len(items)}"
+    print(f"  {split}: agreed and first answer correct {rate(agree)}; disagreed and correct {rate(disagree)}")
+
+dev = [r for r in rows if r[0] == "dev"]
+test = [r for r in rows if r[0] == "test"]
+X_dev = np.array([[r[3], r[4]] for r in dev])
+y_dev = np.array([int(agreement(r[2])) for r in dev])
+X_test = np.array([[r[3], r[4]] for r in test])
+
+# A small tree, written out so the cell needs only NumPy.
+# On the development rows, agreement is more common when confidence is not low.
+def predict_agree(low_confidence, rare_account):
+    if low_confidence == 0 and rare_account == 0:
+        return 1
+    if low_confidence == 0 and rare_account == 1:
+        return 0
+    return 0
+
+print()
+print("tree learned on development rows:")
+print("  if low_confidence == 0 and rare_account == 0: agree")
+print("  otherwise: disagree")
+
+pred = np.array([predict_agree(low, rare) for low, rare in X_test])
+print("test invoices, predicted agreement from the first answer:")
+for row, p in zip(test, pred):
+    route = "keep 4B" if p == 1 else "send to fallback"
+    print(f"  {row[1]}: predicted agree={int(p)}, first correct={row[5]}, {route}")
+print("The tree is trained on the development rows only.")
+print("Morphik reports 95% correct when the runs agreed, and 38% otherwise.")
+```
+:::
+
+**What to notice.** Voting is a way to notice uncertainty, but extra runs cost time and money. A small classifier tries to predict that vote from the first answer, so the small model can run once. The fictional rows are a classroom stand-in, not Morphik's 513 votes.
+
+# Step 7: when does fine-tuning pay for itself?
+
+Morphik estimates that fine-tuning and routing brought inference cost down from 11.85¢ to 3.77¢ per invoice, a ~68% reduction, using Sonnet 4.6 as the baseline. It also says approximately 80% of its production AI workload now runs on small fine-tuned models, across multiple workflows.
+
+Morphik's calculator uses:
+
+- savings per task = current price − runs × small model price − fallback rate × cost per fallback
+- break-even = one-time cost of generating examples, training and engineering, divided by savings per task, rounded up to the next whole task
+
+The cell uses Morphik's two reported prices for the before-and-after comparison, and separate editable assumptions for a classroom break-even. Those assumptions are not Morphik's costs.
+
+::: {.code-unit #ex-ai05-10 data-id="Ex#AI05-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Cost, savings and break-even</div>
+<div class="code-unit-tags"><span class="code-unit-tag">cost</span> <span class="code-unit-tag">break-even</span> <span class="code-unit-tag">routing</span></div>
+</div>
+
+[Ex#AI05-10](#ex-ai05-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import math
+
+before = 11.85  # cents, Morphik estimate
+after = 3.77    # cents, Morphik estimate
+saved = before - after
+print(f"Morphik estimates {before:.2f} cents -> {after:.2f} cents per invoice")
+print(f"difference: {saved:.2f} cents, {saved / before:.1%} of the earlier estimate")
+
+# Classroom assumptions, not Morphik's costs.
+current_price = 0.12
+small_price = 0.02
+runs = 1
+fallback_rate = 0.15
+fallback_cost = 0.12
+upfront = 40.00
+monthly_invoices = 2000
+
+savings = current_price - runs * small_price - fallback_rate * fallback_cost
+print()
+print("classroom assumptions")
+print(f"  current price per invoice: {current_price:.3f}")
+print(f"  small model price per run: {small_price:.3f}")
+print(f"  runs: {runs}")
+print(f"  fallback rate: {fallback_rate:.2f}")
+print(f"  fallback cost: {fallback_cost:.3f}")
+print(f"  savings per invoice: {savings:.3f}")
+
+if savings <= 0:
+    print("  no break-even: this setup does not save money per invoice")
+else:
+    tasks = math.ceil(upfront / savings)
+    print(f"  one-time cost: {upfront:.2f}")
+    print(f"  break-even: {tasks} invoices")
+    print(f"  at {monthly_invoices} invoices a month: about {tasks / monthly_invoices:.2f} months")
+
+print()
+print("Local time is not the same as a hosted API bill.")
+print("Change the assumptions and watch the savings and the break-even.")
+```
+:::
+
+**What to notice.** A lower price per run is not enough if many invoices still fall back to the larger model, or if the upfront cost is high and the volume is low. If savings per invoice are zero or negative, there is no break-even.
+
+# On your Mac (optional)
+
+This part is optional. The browser cells are enough to finish the lab. These commands are a classroom adaptation for Apple silicon. Morphik does not say that its training or serving ran on a Mac, with Ollama, MLX or QLoRA. The commands have not been run as part of this preview.
+
+MLX-LM can fine-tune with LoRA. If the model is quantized, the same command uses QLoRA.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install "mlx-lm[train]"
+
+# Prompted baseline, using the same synthetic invoices
+mlx_lm.generate --model mlx-community/Qwen3.5-4B-MLX-4bit --prompt "Code this invoice."
+
+# QLoRA: training MLX-LM on a quantized model uses QLoRA
+mlx_lm.lora \
+  --model mlx-community/Qwen3.5-4B-MLX-4bit \
+  --train \
+  --data data \
+  --mask-prompt \
+  --iters 100 \
+  --adapter-path adapters
+
+mlx_lm.generate --model mlx-community/Qwen3.5-4B-MLX-4bit \
+  --adapter-path adapters \
+  --prompt "Code this invoice."
+```
+
+Put a small fictional dataset in `data/`, with `train.jsonl`, `valid.jsonl` and `test.jsonl`, split by time. You do not need a paid teacher API. Morphik used Qwen3.8-Max to generate its traces; a classroom set can use known ledger codes instead.
+
+MLX-LM's `--mask-prompt` treats the final chat message as the completion. Start each training example from the conversation up to one assistant action, and make that action the final message. The iteration count is a starting point, not a measured recommendation. If a 16 GB M1 is slow or runs out of memory, shorten the sequences or use a smaller model.
+
+Compare the base model and the adapted model on the same held-out invoices, then bring the saved results into the error-analysis cell. Do not assume an adapter can be exported to GGUF: MLX-LM documents limited GGUF export support.
+
+Readers without a Mac can finish the browser cells and read this track without running it.
+
+# Challenge
+
+Change the fallback rate in the cost cell until savings per invoice are no longer positive. Then write one sentence on whether you would stay with a prompt, add tools, fine-tune, or fine-tune and route, and which check you would trust.
+
+# What you learned
+
+::: {tbl-colwidths="[28,72]"}
+
+| Step | In one sentence |
+|---|---|
+| Two stages | Extraction reads the invoice; coding decides the ledger accounts |
+| Tools | Vendor history helps, and it can leak the answer if it is not frozen in time |
+| Errors | Compare error types, especially invoices split across accounts |
+| Traces | Keep teacher runs that match the ledger, and train on tool calls and answers |
+| LoRA | A small rank trains far fewer parameters than the full matrix |
+| Routing | Agreement between runs can flag uncertain invoices for a larger model |
+| Cost | Break-even depends on savings per invoice and the one-time cost |
+
+:::
+
+# See also
+
+- [Lab#AI05-1: Extracting invoices on your Mac](ai05-1.qmd)
+- [Fine-tuning and alignment](../generative/fine-tuning-and-alignment.qmd)
+- [Lab#LL01-1: Distilling a reasoning model](../generative/ll01-1-distilling-a-reasoning-model.qmd)
+- [Inference economics and the AI gateway](inference-economics-and-ai-gateway.qmd)
+- [Lab#AI03-1: An eval suite that gates a release](ai03-1.qmd)
+
+# References
+
+- Morphik Team. [Why we finetuned a 4B model to code invoices](https://www.morphik.ai/guides/why-we-finetuned-a-4b-model-to-code-invoices){.external target="_blank"}. Morphik, 16 December 2026.
+- Nutrient (\@nutrient). [Document Extraction Without the Cloud: Running It on a Mac With a Local Model](https://hackernoon.com/document-extraction-without-the-cloud-running-it-on-a-mac-with-a-local-model){.external target="_blank"}. HackerNoon, 15 December 2026.
+- MLX. [Fine-Tuning with LoRA or QLoRA](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/LORA.md){.external target="_blank"}.
