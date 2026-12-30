@@ -1,0 +1,626 @@
+---
+title: "Lab#AI05-1: Extracting invoices on your Mac"
+subtitle: Lab
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+number-sections: true
+---
+
+::: {.labs}
+📘 **Lab#AI05-1: Extracting invoices on your Mac**
+
+In this lab you will:
+
+1. **Separate** the two jobs in document extraction: reading the page, and filling in the fields.
+2. **Parse** a few prepared model replies and see which ones are not JSON at all.
+3. **Validate** the shape of an extracted invoice, then **check** the values against the invoice itself.
+4. **Score** extraction across a small set of synthetic invoices, and estimate memory and time on a 16 GB Mac.
+5. Optionally, **run** the same extraction on your own Mac with Ollama, and try Nutrient's SDK as a second route.
+:::
+
+This lab is inspired by Nutrient (\@nutrient), [Document Extraction Without the Cloud: Running It on a Mac With a Local Model](https://hackernoon.com/document-extraction-without-the-cloud-running-it-on-a-mac-with-a-local-model){.external target="_blank"}, HackerNoon, 15 December 2026. The next lab, [Lab#AI05-2: Fine-tuning a small model to code invoices](ai05-2.qmd), starts from the JSON this lab produces and is inspired by Morphik Team, [Why we finetuned a 4B model to code invoices](https://www.morphik.ai/guides/why-we-finetuned-a-4b-model-to-code-invoices){.external target="_blank"}, Morphik, 16 December 2026.
+
+The editors are live Python in the browser (Pyodide). The invoices are fictional, and the "model" is a stand-in with prepared replies, so the results are the same every time you run them. No key, no account and no network are needed. The optional Mac track is separate, and you can finish the lab without it.
+
+**Before you start.** You should know Python dictionaries and lists, and have read [Lab#AI01-2: Validating structured output against a schema](ai01-2.qmd), or the article [Structured output](structured-output.qmd).
+
+# The thinking first
+
+A small shop receives a supplier invoice as a PDF. Before anyone can pay it, or enter it in the books, someone has to read it: who sent it, which number it has, what was bought, and what is owed.
+
+That reading looks like one job. It is two.
+
+1. **Read the page.** A PDF may be real text, or a scan, which is only a picture of text. Something has to recover the words, find the tables, and work out the reading order. This is the extraction engine: PDF text, OCR, tables.
+2. **Fill in the form.** Once the content is known, a model copies the requested fields into a fixed shape, usually JSON. This is the model.
+
+Nutrient's article makes the same split, and adds the question people ask first about contracts, patient forms or bank statements: **where does the PDF go?** If both the engine and the model run on your own Mac, the document does not have to leave it.
+
+An everyday example: copying a paper receipt into a household budget. First you read the receipt, including the faint lines. Then you write the date, the shop and the amounts into the right columns. A neat column is not yet a correct amount.
+
+The invoices in this lab are ours. They are fictional, and they are not the invoice in Nutrient's article. Nutrient reports a fictional one-page supplier invoice with six line items, one of them a −$169 credit, tax on some items only, and a total of $1,997.91. Our classroom invoice also has six lines and a −169.00 credit, so the same kind of check applies, but its other amounts are different.
+
+![](/images/aidev/ai05-1-sample-invoice.webp){fig-alt="Fictional invoice HTS-26-1187 from Halvorsen Tool & Supply Co. to Cedar Ridge Builders LLC, with six line items including a credit of -169.00, and a total due of 1,997.91 US dollars." .lightbox width="80%" fig-align="center"}
+
+::: {.shot-credit}
+Nutrient's fictional one-page supplier invoice, with six line items and a negative credit line.<br>Image: Nutrient, [HackerNoon guide](https://hackernoon.com/document-extraction-without-the-cloud-running-it-on-a-mac-with-a-local-model){.external target="_blank"}, 15 December 2026.
+:::
+
+# Discovery by hand
+
+Here is one of our invoices, as text.
+
+~~~text
+Northwind Paper Supplies
+Invoice NW-1042
+Date 2026-03-04
+
+A4 paper, 5 reams          5 x 25.00     125.00   taxable
+Toner cartridge            2 x 178.00    356.00   taxable
+Desk lamp                  6 x 32.00     192.00   taxable
+USB-C cable                4 x 12.00      48.00
+Returned monitor stand     1 x -169.00  -169.00
+Delivery                   1 x 25.00      25.00
+
+Subtotal                                 577.00
+Tax 21% on taxable lines                 141.33
+Total                                    718.33
+~~~
+
+Before running anything, fill in the JSON yourself: invoice number, date, vendor, and for each line the description, quantity, unit price and amount, then subtotal, tax and total. That is 30 values, the same count Nutrient asked for.
+
+Two things are easy to get wrong by hand, and a model can get them wrong too:
+
+- The credit is **negative**. Dropping the minus sign makes the total too high.
+- A field that is not on the page should stay empty. Guessing a value turns a visible gap into a hidden error.
+
+Check the arithmetic: 125.00 + 356.00 + 192.00 + 48.00 − 169.00 + 25.00 = 577.00. Tax is 21% of the taxable lines only: 21% of 673.00 = 141.33. Total: 718.33.
+
+# Step 1: parse the reply
+
+The first question is the one from [Lab#AI01-2](ai01-2.qmd): is the reply data at all? `json.loads` answers that. We keep this step short, because that lab already covers repair and retry.
+
+The cell also holds the shared synthetic invoices used by both AI05 labs. Each invoice has the text a reader would see, and the values a correct extraction should return. Amounts are stored as strings with two decimals, so a credit keeps its minus sign and cents are not changed by floating-point rounding.
+
+::: {.code-unit #lab-ai05-1 data-id="Lab#AI05-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Parse prepared extraction replies</div>
+<div class="code-unit-tags"><span class="code-unit-tag">json</span> <span class="code-unit-tag">parsing</span> <span class="code-unit-tag">invoices</span></div>
+</div>
+
+[Lab#AI05-1](#lab-ai05-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+# Shared fictional invoices for Lab#AI05-1 and Lab#AI05-2.
+# Amounts are strings with two decimals. "taxable" says whether the line is in the tax base.
+INVOICES = [
+    {
+        "id": "NW-1042",
+        "gold": {
+            "invoice_number": "NW-1042",
+            "date": "2026-03-04",
+            "vendor": "Northwind Paper Supplies",
+            "line_items": [
+                {"description": "A4 paper, 5 reams", "quantity": "5", "unit_price": "25.00", "amount": "125.00", "taxable": True},
+                {"description": "Toner cartridge", "quantity": "2", "unit_price": "178.00", "amount": "356.00", "taxable": True},
+                {"description": "Desk lamp", "quantity": "6", "unit_price": "32.00", "amount": "192.00", "taxable": True},
+                {"description": "USB-C cable", "quantity": "4", "unit_price": "12.00", "amount": "48.00", "taxable": False},
+                {"description": "Returned monitor stand", "quantity": "1", "unit_price": "-169.00", "amount": "-169.00", "taxable": False},
+                {"description": "Delivery", "quantity": "1", "unit_price": "25.00", "amount": "25.00", "taxable": False},
+            ],
+            "subtotal": "577.00",
+            "tax": "141.33",
+            "total": "718.33",
+        },
+    },
+    {
+        "id": "BL-220",
+        "gold": {
+            "invoice_number": "BL-220",
+            "date": "2026-03-11",
+            "vendor": "Blue Lantern Foods",
+            "line_items": [
+                {"description": "Olive oil", "quantity": "1", "unit_price": "86.40", "amount": "86.40", "taxable": True},
+                {"description": "Bread", "quantity": "1", "unit_price": "24.00", "amount": "24.00", "taxable": False},
+            ],
+            "subtotal": "110.40",
+            "tax": "18.14",
+            "total": "128.54",
+        },
+    },
+    {
+        "id": "CR-9",
+        "gold": {
+            "invoice_number": "CR-9",
+            "date": "2026-03-18",
+            "vendor": "Cedar Repair",
+            "line_items": [
+                {"description": "Labour", "quantity": "1", "unit_price": "140.00", "amount": "140.00", "taxable": True},
+                {"description": "Parts", "quantity": "1", "unit_price": "60.00", "amount": "60.00", "taxable": True},
+            ],
+            "subtotal": "200.00",
+            "tax": "42.00",
+            "total": "242.00",
+        },
+    },
+]
+
+fence = chr(96) * 3
+replies = {
+    "clean": json.dumps(INVOICES[0]["gold"]),
+    "chatty": "Here is the invoice: " + json.dumps({"invoice_number": "BL-220", "total": "128.54"}),
+    "fenced": fence + "json\n" + json.dumps({"invoice_number": "CR-9", "total": "242.00"}) + "\n" + fence,
+    "cut off": '{"invoice_number": "NW-1042", "total": "718.',
+}
+
+for name, text in replies.items():
+    try:
+        obj = json.loads(text)
+        print(f"{name:8s} parsed, keys: {', '.join(obj)}")
+    except json.JSONDecodeError as err:
+        print(f"{name:8s} JSONDecodeError: {err.msg} (line {err.lineno}, column {err.colno})")
+
+print("synthetic invoices:", ", ".join(inv["id"] for inv in INVOICES))
+```
+:::
+
+**What to notice.** Only the clean reply parses as it is. The chatty and fenced replies contain JSON, wrapped in something else; [Lab#AI01-2](ai01-2.qmd) shows how to repair that. The cut-off reply cannot be repaired, because the missing end is not there. A parsed reply is only the start: it may still have the wrong shape, or the right shape and the wrong amounts.
+
+# Step 2: validate the shape
+
+Parsing tells you that you have data. The validator tells you whether it has the shape you asked for: the required fields, the right types, and a list of line items.
+
+A missing field and a field written as the wrong type are different problems. A total sent as the number `718.33` may look harmless, but the rest of the program may expect a string, and a later check may compare it with `"718.33"`. The validator reports both, in words a person can read.
+
+::: {.code-unit #ex-ai05-1 data-id="Ex#AI05-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Validate the shape of an extracted invoice</div>
+<div class="code-unit-tags"><span class="code-unit-tag">validation</span> <span class="code-unit-tag">schema</span> <span class="code-unit-tag">json</span></div>
+</div>
+
+[Ex#AI05-1](#ex-ai05-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+REQUIRED = ["invoice_number", "date", "vendor", "line_items", "subtotal", "tax", "total"]
+LINE_FIELDS = ["description", "quantity", "unit_price", "amount", "taxable"]
+TEXT_FIELDS = ["invoice_number", "date", "vendor", "subtotal", "tax", "total"]
+
+def validate(obj):
+    """Return clear messages about the shape. An empty list means the shape is valid."""
+    if not isinstance(obj, dict):
+        return [f"expected a JSON object, got {type(obj).__name__}"]
+    errors = [f"missing field '{k}'" for k in REQUIRED if k not in obj]
+    for key in TEXT_FIELDS:
+        if key in obj and not isinstance(obj[key], str):
+            errors.append(f"'{key}' should be a string, got {type(obj[key]).__name__}")
+    if "line_items" in obj:
+        items = obj["line_items"]
+        if not isinstance(items, list):
+            errors.append("'line_items' should be a list")
+        else:
+            for i, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    errors.append(f"line {i} should be an object")
+                    continue
+                for key in LINE_FIELDS:
+                    if key not in item:
+                        errors.append(f"line {i} is missing '{key}'")
+                for key in ("description", "quantity", "unit_price", "amount"):
+                    if key in item and not isinstance(item[key], str):
+                        errors.append(f"line {i} '{key}' should be a string")
+                if "taxable" in item and not isinstance(item["taxable"], bool):
+                    errors.append(f"line {i} 'taxable' should be true or false")
+    return errors
+
+good = {
+    "invoice_number": "NW-1042",
+    "date": "2026-03-04",
+    "vendor": "Northwind Paper Supplies",
+    "line_items": [
+        {"description": "A4 paper, 5 reams", "quantity": "5", "unit_price": "25.00", "amount": "125.00", "taxable": True},
+        {"description": "Returned monitor stand", "quantity": "1", "unit_price": "-169.00", "amount": "-169.00", "taxable": False},
+    ],
+    "subtotal": "577.00",
+    "tax": "141.33",
+    "total": "718.33",
+}
+cases = {
+    "good shape": good,
+    "total as number": {**good, "total": 718.33},
+    "missing vendor": {k: v for k, v in good.items() if k != "vendor"},
+    "lines as text": {**good, "line_items": "six lines"},
+    "not an object": ["NW-1042", "718.33"],
+}
+
+for name, obj in cases.items():
+    errors = validate(obj)
+    print(f"{name:16s}", "valid shape" if not errors else "; ".join(errors))
+```
+:::
+
+**What to notice.** The good shape passes even though this short example has only two of the six lines. Shape does not know how many lines the invoice has, and it does not know whether 718.33 is the right total. Those are content checks.
+
+# Step 3: check the values against the invoice
+
+A reply can have the right shape and still be wrong. The credit may have lost its minus sign. Tax may have been charged on every line. A total may not equal subtotal plus tax. The schema cannot see any of that.
+
+So the next check compares the extracted values with the invoice text, and with arithmetic:
+
+- Each amount should appear in the source text.
+- The line amounts should add up to the subtotal.
+- Tax should be 21% of the taxable lines only.
+- The total should be subtotal plus tax.
+- A field marked `not_found` should go to a person, not be filled in.
+
+Nutrient's article says that `result.json` holds the values and, for each one, a match label and the page and position it came from, and that a `not_found` label is the strongest hint that a field needs a person to look at it. Our classroom check uses the same idea, with a label we add ourselves.
+
+::: {.code-unit #ex-ai05-2 data-id="Ex#AI05-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Check extracted values against the invoice</div>
+<div class="code-unit-tags"><span class="code-unit-tag">grounding</span> <span class="code-unit-tag">arithmetic</span> <span class="code-unit-tag">review</span></div>
+</div>
+
+[Ex#AI05-2](#ex-ai05-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+from decimal import Decimal, ROUND_HALF_UP
+
+SOURCE = """Northwind Paper Supplies
+Invoice NW-1042
+Date 2026-03-04
+A4 paper, 5 reams 125.00 taxable
+Toner cartridge 356.00 taxable
+Desk lamp 192.00 taxable
+USB-C cable 48.00
+Returned monitor stand -169.00
+Delivery 25.00
+Subtotal 577.00
+Tax 141.33
+Total 718.33"""
+
+def money(value):
+    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+def content_errors(obj, source):
+    errors = []
+    review = []
+    if obj.get("match") == "not_found" or obj.get("vendor") in (None, ""):
+        review.append("vendor needs a person to look at it")
+    items = obj["line_items"]
+    for item in items:
+        amount = item["amount"]
+        # "-169.00" contains "169.00", so match the signed amount as its own token.
+        tokens = source.replace("\n", " ").split()
+        if amount not in tokens:
+            errors.append(f"amount {amount} for '{item['description']}' is not in the invoice text")
+        qty = Decimal(item["quantity"])
+        unit = money(item["unit_price"])
+        if money(qty * unit) != money(item["amount"]):
+            errors.append(f"line '{item['description']}' quantity times unit price is not the amount")
+    line_sum = sum((money(item["amount"]) for item in items), Decimal("0.00"))
+    if line_sum != money(obj["subtotal"]):
+        errors.append(f"line amounts add up to {line_sum}, not subtotal {obj['subtotal']}")
+    taxable = sum((money(item["amount"]) for item in items if item["taxable"]), Decimal("0.00"))
+    expected_tax = money(taxable * Decimal("0.21"))
+    if expected_tax != money(obj["tax"]):
+        errors.append(f"tax on taxable lines should be {expected_tax}, not {obj['tax']}")
+    if money(obj["subtotal"]) + money(obj["tax"]) != money(obj["total"]):
+        errors.append("subtotal plus tax is not the total")
+    for key in ("invoice_number", "date", "vendor", "subtotal", "tax", "total"):
+        value = obj.get(key)
+        if isinstance(value, str) and value not in source:
+            errors.append(f"{key} '{value}' is not in the invoice text")
+    return errors, review
+
+correct = {
+    "invoice_number": "NW-1042",
+    "date": "2026-03-04",
+    "vendor": "Northwind Paper Supplies",
+    "line_items": [
+        {"description": "A4 paper, 5 reams", "quantity": "5", "unit_price": "25.00", "amount": "125.00", "taxable": True},
+        {"description": "Toner cartridge", "quantity": "2", "unit_price": "178.00", "amount": "356.00", "taxable": True},
+        {"description": "Desk lamp", "quantity": "6", "unit_price": "32.00", "amount": "192.00", "taxable": True},
+        {"description": "USB-C cable", "quantity": "4", "unit_price": "12.00", "amount": "48.00", "taxable": False},
+        {"description": "Returned monitor stand", "quantity": "1", "unit_price": "-169.00", "amount": "-169.00", "taxable": False},
+        {"description": "Delivery", "quantity": "1", "unit_price": "25.00", "amount": "25.00", "taxable": False},
+    ],
+    "subtotal": "577.00",
+    "tax": "141.33",
+    "total": "718.33",
+}
+
+lost_minus = {
+    **correct,
+    "line_items": [dict(item) for item in correct["line_items"]],
+}
+lost_minus["line_items"][4]["amount"] = "169.00"
+lost_minus["line_items"][4]["unit_price"] = "169.00"
+
+tax_on_all = {**correct, "tax": "121.17", "total": "698.17"}
+missing_vendor = {**correct, "vendor": None, "match": "not_found"}
+
+for name, obj in {
+    "correct": correct,
+    "credit lost its minus": lost_minus,
+    "tax charged on every line": tax_on_all,
+    "vendor not found": missing_vendor,
+}.items():
+    errors, review = content_errors(obj, SOURCE)
+    print(name)
+    if not errors and not review:
+        print("  ok")
+    for err in errors:
+        print("  error:", err)
+    for note in review:
+        print("  review:", note)
+```
+:::
+
+**What to notice.** The reply that lost the minus sign can still be valid JSON with the right fields. Only the comparison with the invoice and the arithmetic catch it. A `not_found` vendor is not repaired here: it is sent to a person. Valid JSON is not a true invoice.
+
+# Step 4: score a small set
+
+One invoice is a demonstration, not a benchmark. Nutrient reports that all 30 values came back correct on its one fictional invoice, including the negative credit line, and that each value came with the page and position it was read from. That is a useful check of one run. It does not say how the same setup behaves on a blurry scan, a missing field, or a longer invoice.
+
+So we score several prepared outputs, labelled as prepared, across our synthetic invoices. We count:
+
+- whether the reply is JSON,
+- whether the shape is valid,
+- how many fields match the expected values,
+- whether the whole invoice matches exactly.
+
+::: {.code-unit #ex-ai05-3 data-id="Ex#AI05-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Score prepared extractions across synthetic invoices</div>
+<div class="code-unit-tags"><span class="code-unit-tag">evaluation</span> <span class="code-unit-tag">accuracy</span> <span class="code-unit-tag">invoices</span></div>
+</div>
+
+[Ex#AI05-3](#ex-ai05-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import json
+
+gold = {
+    "NW-1042": {
+        "invoice_number": "NW-1042", "date": "2026-03-04", "vendor": "Northwind Paper Supplies",
+        "subtotal": "577.00", "tax": "141.33", "total": "718.33",
+        "lines": ["125.00", "356.00", "192.00", "48.00", "-169.00", "25.00"],
+    },
+    "BL-220": {
+        "invoice_number": "BL-220", "date": "2026-03-11", "vendor": "Blue Lantern Foods",
+        "subtotal": "110.40", "tax": "18.14", "total": "128.54",
+        "lines": ["86.40", "24.00"],
+    },
+    "CR-9": {
+        "invoice_number": "CR-9", "date": "2026-03-18", "vendor": "Cedar Repair",
+        "subtotal": "200.00", "tax": "42.00", "total": "242.00",
+        "lines": ["140.00", "60.00"],
+    },
+}
+
+# Prepared stand-in outputs, not results from a real model.
+prepared = {
+    "NW-1042": json.dumps({
+        "invoice_number": "NW-1042", "date": "2026-03-04", "vendor": "Northwind Paper Supplies",
+        "subtotal": "577.00", "tax": "141.33", "total": "718.33",
+        "lines": ["125.00", "356.00", "192.00", "48.00", "-169.00", "25.00"],
+    }),
+    "BL-220": json.dumps({
+        "invoice_number": "BL-220", "date": "2026-03-11", "vendor": "Blue Lantern Foods",
+        "subtotal": "110.40", "tax": "18.14", "total": "128.54",
+        "lines": ["86.40", "42.00"],
+    }),
+    "CR-9": '{"invoice_number": "CR-9", "date": "2026-03-18", "vendor": "Cedar Repair"',
+}
+
+FIELDS = ["invoice_number", "date", "vendor", "subtotal", "tax", "total"]
+
+def score(invoice_id, text):
+    expected = gold[invoice_id]
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        return {"json": False, "shape": False, "fields": 0, "of": len(FIELDS) + len(expected["lines"]), "exact": False}
+    shape = isinstance(obj, dict) and all(k in obj for k in FIELDS + ["lines"]) and isinstance(obj.get("lines"), list)
+    matched = 0
+    total = len(FIELDS) + len(expected["lines"])
+    if shape:
+        matched += sum(obj.get(k) == expected[k] for k in FIELDS)
+        got = obj["lines"]
+        matched += sum(i < len(got) and got[i] == value for i, value in enumerate(expected["lines"]))
+    exact = shape and matched == total and len(obj["lines"]) == len(expected["lines"])
+    return {"json": True, "shape": shape, "fields": matched, "of": total, "exact": exact}
+
+print(f"{'invoice':8s} {'json':5s} {'shape':6s} {'fields':8s} exact")
+exact_count = 0
+for invoice_id, text in prepared.items():
+    s = score(invoice_id, text)
+    exact_count += int(s["exact"])
+    print(f"{invoice_id:8s} {str(s['json']):5s} {str(s['shape']):6s} {s['fields']}/{s['of']:<6d} {s['exact']}")
+print(f"whole-invoice exact matches: {exact_count}/{len(prepared)}")
+print("These outputs are prepared for the lab. They are not a measurement of a model.")
+```
+:::
+
+**What to notice.** One prepared output matches exactly, one has the right shape and one wrong line, and one is cut off before it is JSON. A single perfect invoice would hide the other two. Score the fields, and also the whole invoice, because a ledger entry with one wrong line is still wrong.
+
+# Step 5: memory and time on a laptop
+
+A local model has to fit in memory, and it is slower than a hosted API. Nutrient reports that `qwen2.5vl:7b` is a 6 GB download and fits in 16 GB of memory with room to spare. On its one-page invoice, the first run took about four and a half minutes, because the SDK downloads its resources once. After that, each run took 38 to 52 seconds. Those are Nutrient's reported times, not a measurement from this lab.
+
+The cell estimates weight size from the number of parameters and the bits per weight. It then adds a labelled allowance for context and runtime, and compares the result with 16 GB. The seconds per page are editable assumptions, so you can see how a batch grows. They are not timings.
+
+::: {.code-unit #ex-ai05-4 data-id="Ex#AI05-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Estimate model memory and batch time</div>
+<div class="code-unit-tags"><span class="code-unit-tag">memory</span> <span class="code-unit-tag">latency</span> <span class="code-unit-tag">local</span></div>
+</div>
+
+[Ex#AI05-4](#ex-ai05-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Weight size only: parameters times bits per weight, in GB (1 GB = 1e9 bytes).
+# The allowance is an assumption for context and runtime, not a measured overhead.
+
+def weight_gb(billions, bits):
+    return billions * 1e9 * bits / 8 / 1e9
+
+allowance_gb = 2.0
+mac_gb = 16
+
+print(f"{'model':8s} {'bits':4s} {'weights GB':>10s} {'+ allowance':>12s} {'fits 16 GB':>10s}")
+for name, billions in (("4B", 4), ("7B", 7)):
+    for bits in (16, 4):
+        weights = weight_gb(billions, bits)
+        total = weights + allowance_gb
+        print(f"{name:8s} {bits:<4d} {weights:10.2f} {total:12.2f} {str(total < mac_gb):>10s}")
+
+print()
+print("Nutrient reports qwen2.5vl:7b as a 6 GB download, fitting in 16 GB with room to spare.")
+print("Nutrient reports 38 to 52 seconds per later run on its one-page invoice.")
+
+# Editable assumptions for a classroom estimate, not measured timings.
+seconds_per_page = 45
+pages = 12
+first_run_extra_seconds = 4.5 * 60
+batch_seconds = first_run_extra_seconds + pages * seconds_per_page
+print()
+print(f"assumed seconds per page: {seconds_per_page}")
+print(f"pages: {pages}")
+print(f"assumed first-run extra: {first_run_extra_seconds:.0f} s")
+print(f"assumed batch time: {batch_seconds:.0f} s ({batch_seconds/60:.1f} min)")
+print("Change seconds_per_page and pages to see the estimate move.")
+```
+:::
+
+**What to notice.** A 7B model at 16 bits is about 14 GB of weights, before context and runtime, so it is tight on a 16 GB Mac. At 4 bits the weights are much smaller. Nutrient's 6 GB download is the model file it used, not a figure this cell measured. Laptop time is the trade-off for keeping the document on the machine.
+
+# On your Mac (optional)
+
+This part is optional. The browser cells above are enough to finish the lab. The commands are for an Apple silicon Mac, such as an M1 with 16 GB. They have not been run as part of this preview, so treat timings on your machine as your own measurements.
+
+## First route: Ollama
+
+This is the main local route. It needs no account and no per-page fee. Use a fictional invoice, never a real customer's document, while you are learning.
+
+```bash
+brew install ollama
+ollama serve
+# in a second terminal, or use: brew services start ollama
+ollama pull qwen2.5vl:7b
+ollama ps
+```
+
+Nutrient's article uses the same model, `qwen2.5vl:7b`, and says Ollama serves an OpenAI-compatible API at `http://localhost:11434/v1`.
+
+Save the invoice as a page image, for example `invoice.png`. Ollama's structured-output documentation shows that a vision model can take images and a JSON schema in `format`. A small script can post to `http://localhost:11434/api/chat`:
+
+```python
+import base64, json, urllib.request
+
+schema = {
+    "type": "object",
+    "properties": {
+        "invoice_number": {"type": "string"},
+        "date": {"type": "string"},
+        "vendor": {"type": "string"},
+        "line_items": {"type": "array"},
+        "subtotal": {"type": "string"},
+        "tax": {"type": "string"},
+        "total": {"type": "string"},
+    },
+    "required": ["invoice_number", "date", "vendor", "line_items", "subtotal", "tax", "total"],
+}
+
+with open("invoice.png", "rb") as f:
+    image = base64.b64encode(f.read()).decode()
+
+body = {
+    "model": "qwen2.5vl:7b",
+    "stream": False,
+    "format": schema,
+    "options": {"temperature": 0},
+    "messages": [{
+        "role": "user",
+        "content": "Extract the invoice fields. Use a minus sign for a credit. Do not guess a missing field.",
+        "images": [image],
+    }],
+}
+req = urllib.request.Request(
+    "http://localhost:11434/api/chat",
+    data=json.dumps(body).encode(),
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req) as resp:
+    result = json.loads(resp.read())
+print(result["message"]["content"])
+```
+
+Save the JSON, then run the same checks as in the browser: shape, amounts, the credit, tax on taxable lines only, and the total. Compare a clean page with a blurry scan.
+
+After the model is downloaded, you can check that the document stays local: disconnect Wi-Fi and run the extraction again. Nutrient did a stricter check with macOS `sandbox-exec`, blocking outbound network access except port 11434 and Unix sockets. Nutrient reports that an outside request failed, and that extraction still finished in 40 seconds with the same 30 values. If you use that profile, keep Ollama bound to `127.0.0.1`, because the published rule allows port 11434 on any remote IP.
+
+Nutrient also notes three settings for a local model: thinking is off by default for a custom endpoint, strict schema output needs support from both the server and the model, and the biggest model that fits in memory is the one to pick.
+
+## Second route: Nutrient SDK
+
+The article runs Nutrient Python SDK against the model in Ollama. This route follows that article. The SDK runs in trial mode without a license key, which Nutrient says is enough to test with. Check the current license terms before using it beyond a trial.
+
+```bash
+brew install ollama && brew services start ollama
+ollama pull qwen2.5vl:7b
+pip install nutrient-sdk
+```
+
+The script in the article opens `invoice.pdf`, sets a custom vision-language provider, points it at `http://localhost:11434/v1`, passes a JSON schema, and prints `result.json`. Nutrient's Mac app, Nutrient Extract Studio, wraps the same engine, but the article says it needs macOS Tahoe 26.4 or later, and the author's M1 Pro was on Sequoia, so the author used the SDK.
+
+"Local" does not automatically mean free. Nutrient says the local model is free to run, but the app bills the engine per page even with a local model, and the free plan includes $5 of usage a month. The app's table also says that every run records usage for billing: the operation, the mode, the time and the page count. A model on the same Mac sends no document content; a hosted key sends page images, the schema and the instructions to that provider.
+
+# Challenge
+
+Add one harder synthetic invoice to the scoring cell: a blurry line, or a missing date. Decide whether the right result is an error, or a `not_found` that sends the invoice to a person. Then write one sentence on which check caught it: JSON, shape, or content.
+
+# What you learned
+
+::: {tbl-colwidths="[28,72]"}
+
+| Step | In one sentence |
+|---|---|
+| Two jobs | Reading the page and filling in the fields can run in different places |
+| Parse | `json.loads` tells you whether the reply is data |
+| Shape | A validator checks fields and types, not whether the amounts are true |
+| Content | Compare values with the invoice, keep the minus sign, and check tax and totals |
+| Score | One perfect invoice is a demonstration; score fields and whole invoices |
+| Local | A model that fits in memory can keep the document on the Mac, at the cost of laptop time |
+
+:::
+
+# See also
+
+- [Lab#AI05-2: Fine-tuning a small model to code invoices](ai05-2.qmd)
+- [Lab#AI01-2: Validating structured output against a schema](ai01-2.qmd)
+- [Structured output](structured-output.qmd)
+- [Calling a model from code](calling-a-model-from-code.qmd)
+
+# References
+
+- Nutrient (\@nutrient). [Document Extraction Without the Cloud: Running It on a Mac With a Local Model](https://hackernoon.com/document-extraction-without-the-cloud-running-it-on-a-mac-with-a-local-model){.external target="_blank"}. HackerNoon, 15 December 2026.
+- Morphik Team. [Why we finetuned a 4B model to code invoices](https://www.morphik.ai/guides/why-we-finetuned-a-4b-model-to-code-invoices){.external target="_blank"}. Morphik, 16 December 2026.
+- Ollama. [Structured outputs](https://docs.ollama.com/capabilities/structured-outputs){.external target="_blank"}.
