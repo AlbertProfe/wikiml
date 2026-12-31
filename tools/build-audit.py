@@ -11,6 +11,7 @@ Writes:
 Usage:
   python3 tools/build-audit.py
   python3 tools/build-audit.py --check-external-links
+  python3 tools/build-audit.py --stamp-published /path/to/gh-pages
   python3 tools/build-audit.py --seed-ships
   python3 tools/build-audit.py --append-ship --commit abc1234 --summary "Ship ..."
 """
@@ -1558,8 +1559,65 @@ def build_project_tree(inv: dict) -> dict:
     return out
 
 
+def stamp_published(site: Path) -> int:
+    """Record master and the final commit in the published audit copies only.
+
+    A source commit cannot contain its own hash. Run this after the final source
+    commit, copying audit data to the published site first.
+    """
+    site = site.resolve()
+    if site == ROOT.resolve():
+        print("error: --stamp-published needs a separate published or preview site", file=sys.stderr)
+        return 2
+    inv_path = site / "audit" / "data" / "site-inventory.json"
+    tree_path = site / "audit" / "data" / "project-tree.json"
+    if not inv_path.is_file():
+        print(f"error: {inv_path} not found", file=sys.stderr)
+        return 2
+    commit = git_output(["rev-parse", "--short", "HEAD"]).strip()
+    if not commit:
+        print("error: could not read HEAD", file=sys.stderr)
+        return 2
+    inv = json.loads(inv_path.read_text(encoding="utf-8"))
+    previous = inv.get("git_commit", "")
+    if previous and previous != commit:
+        try:
+            subprocess.check_call(
+                ["git", "merge-base", "--is-ancestor", previous, "HEAD"],
+                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            changed = subprocess.check_output(
+                ["git", "diff", "--name-only", previous, "HEAD"], cwd=ROOT, text=True
+            ).splitlines()
+        except subprocess.CalledProcessError:
+            print(f"error: audit data commit {previous} is not an ancestor of {commit}", file=sys.stderr)
+            return 2
+        unexpected = [f for f in changed if f not in (
+            "audit/data/site-inventory.json", "audit/data/project-tree.json", "audit/data/ship-log.json"
+        )]
+        if unexpected:
+            print("error: content changed after the audit data was built; rebuild the audit first", file=sys.stderr)
+            return 2
+    inv.setdefault("git_built_from", previous)
+    inv["git_commit"] = commit
+    inv["git_branch"] = "master"
+    count = git_output(["rev-list", "--count", "HEAD"]).strip()
+    if count:
+        inv["summary"]["git_commits"] = int(count)
+        if isinstance(inv.get("totals"), dict):
+            inv["totals"]["git_commits"] = int(count)
+    inv_path.write_text(json.dumps(inv, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if tree_path.is_file():
+        tree = json.loads(tree_path.read_text(encoding="utf-8"))
+        tree["git_commit"] = commit
+        tree_path.write_text(json.dumps(tree, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"Published audit header: master ({commit})")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build ml.albertprofe.dev Site Audit JSON")
+    parser.add_argument("--stamp-published", metavar="SITE", help="After the final commit, record master and HEAD in the published site's audit data")
     parser.add_argument("--seed-ships", action="store_true", help="Re-seed audit/data/ship-log.json from _archive/BACKLOG-2026-12.md")
     parser.add_argument("--append-ship", action="store_true", help="Append a new ship row to audit/data/ship-log.json")
     parser.add_argument("--commit", default="", help="Short commit hash for --append-ship")
@@ -1567,6 +1625,8 @@ def main() -> int:
     parser.add_argument("--note", default="", help="Optional note for --append-ship")
     parser.add_argument("--check-external-links", action="store_true", help="Fetch every external URL and write audit/data/external-links.json (slow, network)")
     args = parser.parse_args()
+    if args.stamp_published:
+        return stamp_published(Path(args.stamp_published))
 
     t0 = time.perf_counter()
     AUDIT_DATA_DIR.mkdir(parents=True, exist_ok=True)
