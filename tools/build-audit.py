@@ -363,6 +363,59 @@ def inspect_mermaid_blocks(body: str) -> list[dict[str, Any]]:
     return blocks
 
 
+
+def list_interactive_diagram_files(all_files: list[str]) -> list[str]:
+    """Standalone interactive diagram HTML files (Albert, 31 Dec 2026).
+
+    Committed .html files outside audit/ and tools/, and not under a path part that starts with _.
+    """
+    out = []
+    for f in all_files:
+        if not f.endswith(".html"):
+            continue
+        if f.startswith(("tools/", "audit/")):
+            continue
+        if any(part.startswith("_") for part in f.split("/")):
+            continue
+        out.append(f)
+    return out
+
+
+def strip_front_matter(text: str) -> str:
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            nl = text.find("\n", end + 1)
+            return text[nl + 1:] if nl != -1 else ""
+    return text
+
+
+REF_ATTR_RE = re.compile(r"""(?:src|href)\s*=\s*["']([^"']+)["']""", re.I)
+MD_ANY_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def diagram_embeds_on_page(page_rel: str, text: str, diagrams: set[str]) -> list[str]:
+    """Diagram files this page embeds or opens: iframes, links and plain references."""
+    body = strip_front_matter(text)
+    found: list[str] = []
+    refs = REF_ATTR_RE.findall(body) + MD_ANY_LINK_RE.findall(body)
+    for raw in refs:
+        r = resolve_local_ref(page_rel, raw)
+        if not r:
+            continue
+        if r.endswith("/"):
+            r = r + "index.html"
+        if r == "playgrounds/mnist":
+            r = "playgrounds/mnist/index.html"
+        if r in diagrams and r not in found:
+            found.append(r)
+    # Directory form of the MNIST playground, with or without a trailing slash.
+    if "playgrounds/mnist/index.html" in diagrams and "playgrounds/mnist/index.html" not in found:
+        if re.search(r"playgrounds/mnist/?(?:index\.html)?", body):
+            found.append("playgrounds/mnist/index.html")
+    return found
+
+
 def inspect_html_diagrams(body: str) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     # Strip fenced code blocks so examples inside code blocks aren't counted
@@ -673,8 +726,8 @@ def build_inventory() -> dict[str, Any]:
         mermaid_blocks = inspect_mermaid_blocks(body)
         mermaid_warn_count = sum(1 for b in mermaid_blocks if b["warnings"])
 
-        # HTML diagrams / embeds
-        html_diagrams = inspect_html_diagrams(body)
+        # Inline widgets, videos and other embeds. Interactive diagram files are counted separately.
+        html_diagrams = inspect_html_diagrams(text)
 
         # Code cells (pyodide chunks + {{< ex ... >}} shortcodes)
         pyodide_count = len(PYODIDE_RE.findall(body))
@@ -748,6 +801,105 @@ def build_inventory() -> dict[str, Any]:
         d["mermaid_warnings"] += mermaid_warn_count
         d["code_cells"] += cell_count
 
+    # Interactive diagram files are pages (Albert, 31 Dec 2026).
+    # Each one counts in the section of the article that embeds it, and is always done.
+    diagram_files = list_interactive_diagram_files(all_files)
+    diagram_set = set(diagram_files)
+    listing_pages = {"index.qmd", "diagrams/diagrams-index.qmd"}
+    embed_map: dict[str, list[str]] = {f: [] for f in diagram_files}
+    inline_widgets = 0
+    media_embeds = 0
+    for a in articles:
+        text_a = (ROOT / a["path"]).read_text(encoding="utf-8", errors="replace")
+        widgets = a["html_diagrams"]["items"]
+        if a["path"] == "index.qmd":
+            inline_widgets += len(widgets)
+        else:
+            media_embeds += sum(1 for it in widgets if it["kind"] in ("youtube", "video"))
+            inline_widgets += sum(1 for it in widgets if it["kind"] not in ("youtube", "video"))
+        embeds = [] if a["path"] in listing_pages else diagram_embeds_on_page(a["path"], text_a, diagram_set)
+        a["html_diagrams"] = {
+            "count": len(embeds),
+            "items": [{"kind": "interactive-diagram", "label": f} for f in embeds],
+        }
+        a["inline_widgets"] = widgets
+        if a["path"] not in listing_pages:
+            for f in embeds:
+                embed_map[f].append(a["path"])
+
+    by_path = {a["path"]: a for a in articles}
+    diagram_pages = []
+    for f in diagram_files:
+        hosts = embed_map.get(f) or []
+        host = hosts[0] if hosts else ""
+        # Prefer the article in the same folder when a diagram is embedded in more than one article.
+        same = [h for h in hosts if posixpath.dirname(h) == posixpath.dirname(f)]
+        if same:
+            host = same[0]
+        elif f == "foundations/linear-regression-interactive.html" and "foundations/mlab02-6.qmd" in hosts:
+            host = "foundations/mlab02-6.qmd"
+        host_article = by_path.get(host)
+        if host_article:
+            domain_id = host_article["domain_id"]
+            domain_name = host_article["domain"]
+            section = host_article["section"]
+        else:
+            meta = sidebar_meta.get(f, {"domain_id": "unlisted", "domain": DOMAIN_LABELS["unlisted"], "section": ""})
+            domain_id = meta["domain_id"]
+            domain_name = meta["domain"]
+            section = meta["section"]
+        title = posixpath.basename(f)
+        try:
+            raw_html = (ROOT / f).read_text(encoding="utf-8", errors="replace")
+            tm = re.search(r"<title>(.*?)</title>", raw_html, re.I | re.S)
+            if tm:
+                title = re.sub(r"\s+", " ", tm.group(1)).strip()
+        except OSError:
+            pass
+        rec = {
+            "path": f,
+            "url": f"{SITE_BASE_URL}/{f}",
+            "rel_url": f"../{f}",
+            "domain_id": domain_id,
+            "domain": domain_name,
+            "section": section,
+            "title": title,
+            "type": "diagram",
+            "is_lab": False,
+            "status": "done",
+            "size_bytes": (ROOT / f).stat().st_size,
+            "word_count": 0,
+            "hero": None,
+            "images": {"count": 0, "total_kb": 0.0, "max_kb": 0.0, "files": []},
+            "html_diagrams": {"count": 0, "items": []},
+            "inline_widgets": [],
+            "mermaids": {"count": 0, "warnings_count": 0, "blocks": []},
+            "code_cells": {"count": 0, "ids": []},
+            "broken_links": [],
+            "last_modified": last_mod_map.get(f, ""),
+            "has_description": True,
+            "empty_alt_count": 0,
+            "embedded_in": hosts,
+            "counted_with": host,
+        }
+        diagram_pages.append(rec)
+        articles.append(rec)
+        d = by_domain[domain_id]
+        d["total"] += 1
+        d["done"] += 1
+
+    pages_set |= diagram_set
+
+    # Gallery thumbnails are referenced from diagrams/diagrams.json.
+    gallery_json = ROOT / "diagrams" / "diagrams.json"
+    if gallery_json.is_file():
+        for m in re.finditer(r'"(images/diagrams/[^"]+\.webp)"', gallery_json.read_text(encoding="utf-8")):
+            ref = m.group(1)
+            if ref in image_meta:
+                image_meta[ref]["is_orphan"] = False
+                if "diagrams/diagrams.json" not in image_meta[ref]["used_by"]:
+                    image_meta[ref]["used_by"].append("diagrams/diagrams.json")
+
     # Mark site-level asset refs (favicon, CSS urls) as non-orphan
     for ref in extra_asset_refs:
         if ref in image_meta:
@@ -772,6 +924,22 @@ def build_inventory() -> dict[str, Any]:
             "total": sum(by_ext.values()),
             "by_ext": by_ext,
         }
+    downloads = other_files.get("downloads", {"total": 0, "by_ext": {}})
+    if "html" in downloads.get("by_ext", {}):
+        downloads["by_ext"].pop("html", None)
+        downloads["total"] = sum(downloads["by_ext"].values())
+    helpers = [f for f in all_files if f.startswith("tools/") and f.endswith(".html")]
+    other_files["interactive diagrams"] = {
+        "total": len(diagram_files),
+        "by_ext": {"html": len(diagram_files)},
+        "note": "counted as pages",
+    }
+    other_files["site helpers"] = {
+        "total": len(helpers),
+        "by_ext": {"html": len(helpers)},
+        "note": "tools/ helpers, not pages",
+    }
+
     rest_ext = {e: n for e, n in sorted(ext_counter.items()) if e not in seen_exts}
     if rest_ext:
         other_files["other"] = {
@@ -824,7 +992,9 @@ def build_inventory() -> dict[str, Any]:
         "zero_cell_articles_count": zero_cell_articles_count,
         "mermaid_total": sum(a["mermaids"]["count"] for a in articles),
         "mermaid_warnings_count": sum(a["mermaids"]["warnings_count"] for a in articles),
-        "html_diagrams_total": sum(a["html_diagrams"]["count"] for a in articles),
+        "html_diagrams_total": len(diagram_files),
+        "inline_widgets_total": inline_widgets,
+        "media_embeds_total": media_embeds,
         "code_cells_total": sum(a["code_cells"]["count"] for a in articles),
         "broken_links_count": sum(len(a["broken_links"]) for a in articles),
         "missing_description_count": sum(1 for a in articles if not a["has_description"]),
@@ -836,6 +1006,8 @@ def build_inventory() -> dict[str, Any]:
     now_madrid = dt.datetime.now(MADRID_TZ).isoformat(timespec="seconds")
     git_commit = git_output(["rev-parse", "--short", "HEAD"]).strip()
     git_branch = git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+    if git_branch == "HEAD":
+        git_branch = git_output(["name-rev", "--name-only", "--exclude=tags/*", "HEAD"]).strip() or "HEAD"
 
     return {
         "schema_version": 1,
@@ -982,12 +1154,17 @@ def enrich_home_numbers(inv: dict[str, Any]) -> None:
             live.append({"domain_id": d["domain_id"], "domain": d["domain"], "short": SHORT_DOMAIN.get(d["domain_id"], d["domain"]), "labs_done": d["labs_done"]})
     inv["live_labs_by_domain"] = live
     s["live_labs_total"] = sum(x["labs_done"] for x in live)
-    inter = []
-    for f in get_repo_files():
-        if f.endswith(".html") and not f.startswith(("tools/", "audit/")):
-            inter.append(f)
+    inter = list_interactive_diagram_files(get_repo_files())
     inv["interactive_diagrams"] = inter
     s["interactive_diagrams"] = len(inter)
+    qmd_md = [a for a in inv["articles"] if a.get("type") != "diagram"]
+    s["pages_breakdown"] = {
+        "articles": sum(1 for a in qmd_md if a["type"] == "article"),
+        "labs": sum(1 for a in qmd_md if a["type"] == "lab"),
+        "interactive_diagrams": sum(1 for a in inv["articles"] if a.get("type") == "diagram"),
+        "hubs_and_resources": sum(1 for a in qmd_md if a["type"] in ("index", "resources") and a["path"] != "index.qmd"),
+        "home_and_404": sum(1 for a in qmd_md if a["path"] in ("index.qmd", "404.qmd")),
+    }
     now = dt.datetime.now(MADRID_TZ)
     inv["generated_date_human"] = f"{now.day} {now.strftime('%B %Y')}"
 
