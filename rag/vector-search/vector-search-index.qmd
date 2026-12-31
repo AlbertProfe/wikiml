@@ -2,13 +2,23 @@
 title: "Vector search"
 subtitle: "Six ways to find the closest vector, on the same 60 points and one query"
 description: "Hub of the Vector search section: flat search as the baseline, and how IVF, HNSW, random trees, product quantization and LSH each pick the candidates they compare, inspired by a video from AI Engineering."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,7 +29,11 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-When a RAG app looks for the passages closest to a question, it rarely compares the question with every stored vector. It first picks a shortlist, and each search method picks that shortlist in its own way. AI Engineering's video runs six methods on the same 60 vectors and one query: five of them find the closest match, and locality-sensitive hashing misses it, even though it compares more vectors in full than product quantization. This section explains how each method chooses its candidates, and why a match that never made the shortlist cannot be recovered later.
+When a RAG app looks for the passages closest to a question, it rarely compares the question with every stored vector. It first picks a **shortlist**, and each search method picks that shortlist in its own way. Only the vectors on the shortlist are then compared in full.
+
+AI Engineering's video runs six methods on the same 60 vectors and one query. Five of them find the closest match. Locality-sensitive hashing misses it, even though it compares more vectors in full than product quantization. The difference is not how many vectors a method checks, but **which** ones it chooses to check.
+
+This section explains how each method chooses its candidates, and why a match that never made the shortlist cannot be recovered later.
 
 # The video
 
@@ -31,31 +45,236 @@ Video by AI Engineering ([@AIEngineering_](https://x.com/AIEngineering_){.extern
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+You want the bakery closest to your hotel. The sure way is to walk to every bakery in the city and compare the distances. It always works, and it takes all day.
+
+Most people use a shortcut. They look only in the neighbourhoods around the hotel, or they ask someone who knows the area, or they check the bakeries listed under the same postcode. Each shortcut looks at a few bakeries instead of all of them. Most of the time the closest bakery is among them. Sometimes it is just across a boundary that the shortcut did not cross, and you end up with the second or third closest.
+:::
+
+Vector search works the same way. The stored vectors are the bakeries, the query is your hotel, and the shortcut decides which vectors make the shortlist.
+
+# From query to answer
+
+Every method on this page follows the same path. It builds a shortlist, compares the query in full with the vectors on it, and returns the best few. In a RAG app, a reranker may then reorder those few before they reach the language model.
+
+```{mermaid}
+flowchart TD
+    Q["Query vector"] --> S["Shortlist: candidates chosen by the index"]
+    S --> C["Full comparison with each candidate"]
+    C --> K["Top-k results"]
+    K --> R["Optional reranker"]
+    R --> A["Passages sent to the model"]
+    S -.-> M["A match left out here cannot come back later"]
+```
+
+The dotted note is the point of the post. Whatever happens after the shortlist, it can only work with the vectors that are on it.
 
 # The six methods at a glance
 
-Planned section: one row per method, with how it picks candidates, the full comparisons in the video and whether it found the closest match.
+| Method | How it picks the shortlist | Compared in full, in the video | Result in the video |
+| --- | --- | --- | --- |
+| Flat | No shortlist: every vector is compared | 60 / 60 | Found the closest match |
+| [IVF](vs-ivf.qmd) | Groups the vectors into clusters; opens the clusters whose centres are closest to the query | 16 / 60 | Found the closest match |
+| [HNSW](vs-hnsw.qmd) | Follows links between vectors: long hops in the upper layers, then nearby points in the lower layers | 15 / 60 | Found the closest match |
+| [Random trees](vs-random-trees.qmd) | Several trees split the space in different ways; the search merges the candidates from each tree | 13 / 60 | Found the closest match |
+| [Product quantization](vs-pq.qmd) | Estimates the distance to every vector from short codes, then keeps the most promising | 6 / 60 | Found the closest match |
+| [Locality-sensitive hashing](vs-lsh.qmd) | Hashes vectors into buckets; opens the bucket of the query | 7 / 60 | Missed it, returned the 3rd closest |
+
+The video adds a note under the panels: "2D sketch. Real vectors have hundreds of dimensions." The drawings make the ideas visible; the methods are built for vectors with hundreds of numbers.
 
 # Flat search: compare with every vector
 
-Planned section: the exact baseline, which compares the query with all 60 vectors.
+Flat search is the baseline. It computes the distance from the query to every stored vector, sorts them, and returns the closest. The answer is exact, and the cost grows with the number of vectors and their dimension: $O(N \cdot d)$ for $N$ vectors of $d$ dimensions.
+
+For a few thousand vectors this is fine, and it is the reference that the other methods are measured against. For millions of vectors, or many queries per second, it becomes slow, which is why the approximate methods exist.
+
+The cell below uses the same 60 points as the diagrams on this page, in two dimensions so the results are easy to check. It computes the distance from the query to every point and prints the five closest.
+
+::: {.code-unit #ex-ra02-1 data-id="Ex#RA02-1"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Flat search: compare the query with all 60 points</div>
+<div class="code-unit-tags"><span class="code-unit-tag">vector search</span> <span class="code-unit-tag">flat</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-1](#ex-ra02-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Flat search on the 60 points of the Vector search diagrams.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+query = np.array([50.0, 46.0])
+
+# one distance per stored point: N comparisons
+distances = np.sqrt(((points - query) ** 2).sum(axis=1))
+order = np.argsort(distances)
+
+print(f"{len(points)} points, {len(distances)} full comparisons")
+print("the five closest points:")
+for rank, i in enumerate(order[:5], start=1):
+    x, y = points[i]
+    print(f"  {rank}. point {i:2d} at ({x:5.1f}, {y:5.1f}), distance {distances[i]:5.2f}")
+```
+:::
+
+Point numbers start at 0. Try moving the query, for example to `[75.0, 55.0]`, and run the cell again.
 
 # Playground: the same 60 points, six methods
 
-Planned section: an interactive diagram with the same 60 points and one query run through all six methods side by side, counting full comparisons and showing hit or miss.
+The diagram below uses the same 60 points and one query. Choose a method to see which vectors it compares in full, and whether the closest match is among them. Drag the query to see how the shortlists change. The table on the right shows all six methods for the current position of the query.
+
+[Open full-screen ↗](vector-search-playground.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="vector-search-playground.html" title="Vector search playground: the same 60 points and one query, with buttons for flat search, IVF, HNSW, random trees, product quantization and LSH, showing which vectors each method compares in full and whether it finds the closest match" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+The diagram is our own 2D sketch, built to show the same pattern as the video, so its counts are not the video's. With the default query, flat search compares all 60 points, IVF 12, HNSW 13, random trees 14 and PQ 6, and all five find the closest match. LSH compares 8 points from the query's bucket and misses it, returning the 3rd closest, because the closest point lies across a hash boundary.
+
+Things to try: choose **LSH** and drag the query a little to the left, until it crosses into the bucket of the closest point. Then choose **IVF** and look at the two shaded clusters: the closest match is found as long as it lies in one of them.
 
 # Ranked too low, or never shortlisted
 
-Planned section: a reranker can fix a match that was ranked too low, but not one that never made the shortlist.
+The post ends with a practical check. When a RAG app keeps returning the wrong document, there are two different problems:
+
+- **The right passage was found, but ranked too low.** It was on the shortlist, below passages that are less useful. A **reranker** reads the query together with each shortlisted passage and can move the right one to the top.
+- **The right passage never made the shortlist.** The index did not compare it in full, so it is not among the results at all. A reranker only sees the shortlist, so it cannot bring back a passage it never saw.
+
+The second problem is fixed earlier: by opening more clusters, probing more buckets, searching more of the graph, or choosing another index. This is why the quality of an approximate index is measured by **recall**: the share of the true closest vectors that appear in its results.
+
+The next cell builds a shortlist with LSH, the method that misses in the video, and measures its recall against flat search. It then shows what a reranker can and cannot do with that shortlist.
+
+::: {.code-unit #ex-ra02-2 data-id="Ex#RA02-2"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of a shortlist, and what a reranker can fix</div>
+<div class="code-unit-tags"><span class="code-unit-tag">recall</span> <span class="code-unit-tag">shortlist</span> <span class="code-unit-tag">reranker</span></div>
+</div>
+
+[Ex#RA02-2](#ex-ra02-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# An LSH shortlist on the same 60 points, its recall against flat search,
+# and what a reranker can change.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+query = np.array([50.0, 46.0])
+k = 5
+
+def distances(q, X):
+    return np.sqrt(((X - q) ** 2).sum(axis=1))
+
+# flat search gives the true answer
+true_order = np.argsort(distances(query, points))
+true_top = list(true_order[:k])
+
+# LSH: two hash lines; a bucket is the pair of sides a point falls on
+rng = np.random.default_rng(9)
+normals = rng.normal(size=(2, 2))
+rng.uniform(0, 100, 2)
+offsets = rng.uniform(-60, 60, 2)
+
+def bucket(X):
+    return (X @ normals.T + offsets > 0).astype(int)
+
+codes = bucket(points)
+shortlist = [i for i in range(len(points)) if (codes[i] == bucket(query)).all()]
+shortlist = sorted(shortlist, key=lambda i: distances(query, points)[i])
+approx_top = shortlist[:k]
+
+found = [i for i in true_top if i in shortlist]
+recall = len(found) / k
+
+print(f"shortlist: {len(shortlist)} points from the query's bucket {tuple(bucket(query))}")
+print(f"true top {k} (flat):      {true_top}")
+print(f"top {k} from the shortlist: {approx_top}")
+print(f"recall@{k}: {len(found)} of {k} = {recall:.2f}")
+
+closest = true_top[0]
+if closest in shortlist:
+    print(f"the closest point, {closest}, is on the shortlist")
+else:
+    print(f"the closest point, {closest}, is not on the shortlist: it fell across a hash boundary")
+    print("a reranker can reorder the shortlist, but it cannot add this point")
+```
+:::
+
+With the default query, the closest point is not on the LSH shortlist, so no reordering of that shortlist can return it. Change the query or the hash seed to find cases where the closest point is on the shortlist but not first.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What does flat search do? | Compares the query with every vector; exact, and slow for large collections |
+| What do the other five methods do? | Pick a shortlist, then compare only the shortlist in full |
+| Why can a method miss with more comparisons? | Because of which vectors it picks, not how many; LSH in the video checks one bucket |
+| What is recall? | The share of the true closest vectors that the index returns |
+| What can a reranker fix? | A right passage that was found but ranked too low |
+| What can a reranker not fix? | A right passage that never made the shortlist |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## Is an approximate result a wrong result?
+
+Not usually. An approximate index returns the true closest vectors most of the time, and when it misses, it often returns vectors that are almost as close. The settings of each index trade recall for speed.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does the diagram not show the same counts as the video?
+
+The diagram is our own 2D sketch with its own 60 points, built to show the same pattern: the approximate methods compare a fraction of the points, and LSH can miss the closest match near a boundary. The exact counts depend on the points, the query and the settings.
+:::
+
+::: {.callout-note collapse="true"}
+## When is flat search enough?
+
+When the collection is small, or when every answer must be exact. Many vector databases use flat search below a size threshold and switch to an approximate index above it.
+:::
+
+::: {.callout-note collapse="true"}
+## Does a larger shortlist always help?
+
+A larger shortlist raises recall and costs more comparisons. Each method has a setting for this: the number of clusters opened in IVF, the search width in HNSW, the number of buckets probed in LSH.
+:::
 
 # See also
 
@@ -64,5 +283,7 @@ Planned section.
 - [Random trees](vs-random-trees.qmd)
 - [Product quantization](vs-pq.qmd)
 - [Locality-sensitive hashing](vs-lsh.qmd)
-- [Indexing for RAG](../rag-indexing.qmd)
-- [Embeddings](../../generative/embeddings.qmd)
+- [Indexing for RAG](../rag-indexing.qmd), for chunking and where the vector index fits.
+- [Retrievers for RAG](../rag-retrieval.qmd), for hybrid search and reranking.
+- [Embeddings](../../generative/embeddings.qmd), for what the vectors are and how search stays fast.
+- [K-nearest neighbor](../../algorithms/algo-k-nearest-neighbor.qmd), the same nearest-neighbour question in Classic ML.

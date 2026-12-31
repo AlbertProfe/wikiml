@@ -1,14 +1,24 @@
 ---
 title: "IVF"
 subtitle: "Inverted file index: cluster the vectors, then search the nearest clusters"
-description: "IVF groups the stored vectors into clusters and compares the query only with the vectors in the clusters whose centres are closest to it."
+description: "IVF groups the stored vectors into clusters with k-means and compares the query only with the vectors in the clusters whose centres are closest to it, with step-by-step diagrams and runnable cells."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,42 +29,471 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-IVF, the inverted file index, groups the stored vectors into clusters. For a query, it finds the clusters whose centres are closest to the query and compares the query in full only with the vectors in those clusters. In AI Engineering's video, it checks the 16 vectors in the two closest clusters and finds the closest match.
+IVF, the **inverted file index**, groups the stored vectors into clusters. Each cluster keeps a list of the vectors that belong to it. For a query, the index finds the clusters whose centres are closest to the query and compares the query in full only with the vectors in those clusters.
+
+In AI Engineering's video, IVF checks the 16 vectors in the two closest clusters and finds the closest match. The name comes from the lists: instead of asking each vector which cluster it belongs to, the index keeps, for each cluster, the vectors in it. That is an inverted file.
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+A library sorts its books into sections: cooking, history, travel, and so on. Each section has a sign at the entrance that describes it.
+
+To find a book about bread, you do not walk past every shelf. You read the signs, go to the cooking section, and look there. If the book could also be in the travel section, next to the baking traditions of other countries, you check that section too. Reading a few signs and searching one or two sections is much faster than walking the whole library. The risk is a book that was placed in a section you did not visit.
+:::
+
+The signs are the cluster centres, the sections are the lists, and the number of sections you visit is the setting called **nprobe**.
 
 # Source
 
-Planned section.
+The idea of searching only the nearest clusters goes back to the inverted file used in information retrieval. For vectors, IVF is described with product quantization by Jégou, Douze and Schmid in [Product quantization for nearest neighbor search](https://doi.org/10.1109/TPAMI.2010.57){.external target="_blank"} (IEEE Transactions on Pattern Analysis and Machine Intelligence, 2011). It is one of the main indexes in [Faiss](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes){.external target="_blank"}, and the diagrams on this page are inspired by AI Engineering's video.
 
 # How it picks candidates
 
-Planned section.
+IVF has two phases.
 
-# Step by step, by hand
+**Build.** The stored vectors are grouped into `nlist` clusters with k-means. k-means repeats two steps until the centres stop moving: assign each vector to its nearest centre, then move each centre to the average position of its vectors. After that, each vector is stored in the list of its cluster.
 
-Planned section: a step-by-step diagram on a small set of points.
+**Search.** The query is compared with the `nlist` centres. The `nprobe` clusters with the closest centres are opened, and the query is compared in full with every vector in their lists. The closest of those vectors are returned.
 
-# Interactive diagram
+```{mermaid}
+flowchart TD
+    subgraph B["Build the index"]
+        V["Stored vectors"] --> KM["k-means: nlist clusters"]
+        KM --> CE["Cluster centres"]
+        KM --> IL["Inverted lists: one list of vectors per cluster"]
+    end
+    subgraph S["Search with a query"]
+        Q["Query vector"] --> NC["Compare with the centres"]
+        NC --> NP["Open the nprobe nearest lists"]
+        NP --> FC["Full comparison with their vectors"]
+        FC --> TK["Top-k results"]
+    end
+    CE --> NC
+    IL --> NP
+```
 
-Planned section.
+The trade-off is in `nprobe`. With `nprobe = 1`, only one list is searched, which is fast, but a closest vector that lies just across a cluster boundary is missed. Raising `nprobe` opens more lists, compares more vectors and raises recall. With `nprobe = nlist`, IVF becomes flat search.
+
+# Clusters, centres and the nearest lists
+
+The diagram shows the same 60 points as the hub, grouped into 8 clusters. The ✕ marks are the centres, and the thin lines are the boundaries between clusters. The shaded clusters are the `nprobe` clusters whose centres are closest to the query, and their points are the vectors compared in full. Drag the query and move the nprobe slider.
+
+[Open full-screen ↗](ivf-clusters.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="ivf-clusters.html" title="IVF: 60 points grouped into 8 clusters, their centres, and a query; the nprobe clusters whose centres are closest to the query are shaded, with the number of vectors compared and whether the closest match is found" style="width: 100%; height: 820px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+With the default query and `nprobe = 2`, IVF compares 16 of the 60 points and finds the closest match, as in the video. Press **Query near a boundary** in the next diagram, or drag the query to (75, 55) and set `nprobe = 1`: the closest point is just across the boundary, in a cluster that is not opened, and the search returns the 2nd closest.
+
+# Step by step: building the clusters, then searching
+
+The second diagram follows the whole life of the index. It starts with 8 centres placed on 8 stored points, then alternates **Assign** and **Move centres** until the centres stop moving. The next step stores the inverted lists, and the last step searches. In the search step, the nprobe slider shows how many vectors are compared, the recall@5 for this query, and the average recall over 400 queries spread across the square.
+
+[Open full-screen ↗](ivf-build-and-search.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="ivf-build-and-search.html" title="IVF step by step: k-means starts from 8 centres, assigns points and moves centres until they stop, stores the inverted lists, then searches with an nprobe slider showing the vectors compared, recall and misses near a boundary" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+Things to try: step through the build and watch the **spread**, the sum of squared distances from each point to its centre, go down after each move. Then go to **Search**, press **Query near a boundary**, and raise nprobe from 1 to 2 to see the missed match come back.
 
 # Try it in Python
 
-Planned section: a runnable cell.
+The cells use the same 60 points and the same 8 starting centres as the diagrams, with NumPy only.
+
+## k-means
+
+The first cell runs k-means: it starts from 8 stored points, then repeats assign and move until the centres stop changing.
+
+::: {.code-unit #ex-ra02-3 data-id="Ex#RA02-3"}
+<div class="code-unit-meta">
+<div class="code-unit-name">k-means: group the 60 points into 8 clusters</div>
+<div class="code-unit-tags"><span class="code-unit-tag">IVF</span> <span class="code-unit-tag">k-means</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-3](#ex-ra02-3){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# k-means on the 60 points of the Vector search diagrams.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+query = np.array([50.0, 46.0])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans(X, start, max_iter=50):
+    centres = X[start].copy()
+    for it in range(1, max_iter + 1):
+        labels = sqdist(X, centres).argmin(axis=1)          # assign
+        new = np.array([X[labels == j].mean(axis=0) if (labels == j).any() else centres[j]
+                        for j in range(len(centres))])        # move centres
+        spread = ((X - centres[labels]) ** 2).sum()
+        print(f"round {it}: spread {spread:8.0f}")
+        if np.allclose(new, centres):
+            return centres, labels, it
+        centres = new
+    return centres, labels, max_iter
+
+start = [1, 42, 7, 34, 33, 43, 6, 27]
+centres, labels, rounds = kmeans(points, start)
+print(f"centres stopped moving after {rounds} rounds")
+for j, c in enumerate(centres):
+    print(f"  cluster {j + 1}: centre ({c[0]:5.1f}, {c[1]:5.1f}), {(labels == j).sum():2d} vectors")
+```
+:::
+
+## Inverted lists
+
+The next cell turns the clusters into lists: for each cluster, the numbers of the points that belong to it.
+
+::: {.code-unit #ex-ra02-4 data-id="Ex#RA02-4"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Inverted lists: one list of points per cluster</div>
+<div class="code-unit-tags"><span class="code-unit-tag">IVF</span> <span class="code-unit-tag">inverted list</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-4](#ex-ra02-4){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Build the inverted lists from the k-means clusters.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans(X, start, max_iter=50):
+    centres = X[start].copy()
+    for _ in range(max_iter):
+        labels = sqdist(X, centres).argmin(axis=1)
+        new = np.array([X[labels == j].mean(axis=0) if (labels == j).any() else centres[j]
+                        for j in range(len(centres))])
+        if np.allclose(new, centres):
+            return centres, labels
+        centres = new
+    return centres, labels
+
+start = [1, 42, 7, 34, 33, 43, 6, 27]
+centres, labels = kmeans(points, start)
+
+lists = {j: [int(i) for i in np.where(labels == j)[0]] for j in range(len(centres))}
+for j, ids in lists.items():
+    print(f"list {j + 1}: {len(ids):2d} points  {ids}")
+print(f"{sum(len(v) for v in lists.values())} points stored in {len(lists)} lists")
+```
+:::
+
+## Search with nprobe
+
+The search compares the query with the centres, opens the `nprobe` nearest lists, and compares the query in full only with the points in those lists.
+
+::: {.code-unit #ex-ra02-5 data-id="Ex#RA02-5"}
+<div class="code-unit-meta">
+<div class="code-unit-name">IVF search: open the nprobe nearest lists</div>
+<div class="code-unit-tags"><span class="code-unit-tag">IVF</span> <span class="code-unit-tag">nprobe</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-5](#ex-ra02-5){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# IVF search with nprobe, compared with flat search.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+query = np.array([50.0, 46.0])
+nprobe = 2
+k = 5
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans(X, start, max_iter=50):
+    centres = X[start].copy()
+    for _ in range(max_iter):
+        labels = sqdist(X, centres).argmin(axis=1)
+        new = np.array([X[labels == j].mean(axis=0) if (labels == j).any() else centres[j]
+                        for j in range(len(centres))])
+        if np.allclose(new, centres):
+            return centres, labels
+        centres = new
+    return centres, labels
+
+start = [1, 42, 7, 34, 33, 43, 6, 27]
+centres, labels = kmeans(points, start)
+lists = {j: np.where(labels == j)[0] for j in range(len(centres))}
+
+def ivf_search(q, nprobe, k):
+    centre_order = np.argsort(sqdist(q[None, :], centres)[0])
+    opened = centre_order[:nprobe]
+    candidates = np.concatenate([lists[j] for j in opened])
+    d = sqdist(q[None, :], points[candidates])[0]
+    best = candidates[np.argsort(d)[:k]]
+    return [int(j) for j in opened], [int(i) for i in candidates], [int(i) for i in best]
+
+opened, candidates, best = ivf_search(query, nprobe, k)
+flat = [int(i) for i in np.argsort(sqdist(query[None, :], points)[0])[:k]]
+
+print(f"opened lists: {[j + 1 for j in opened]}")
+print(f"compared in full: {len(candidates)} of {len(points)} points")
+print(f"IVF top {k}:  {best}")
+print(f"flat top {k}: {flat}")
+print("closest match found" if flat[0] in candidates else "closest match missed")
+```
+:::
+
+Try `nprobe = 1` with the query at `[75.0, 55.0]`: the closest match is missed. Then set `nprobe = 2`.
+
+## Recall against flat search
+
+For one query, recall@k is the share of the true top k that the index returns. To judge an index, the recall is averaged over many queries. The cell compares IVF with flat search for 400 queries spread across the square.
+
+::: {.code-unit #ex-ra02-6 data-id="Ex#RA02-6"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of IVF against flat search, over 400 queries</div>
+<div class="code-unit-tags"><span class="code-unit-tag">IVF</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-6](#ex-ra02-6){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Recall@5 of IVF with nprobe = 2, measured against flat search.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+nprobe = 2
+k = 5
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans(X, start, max_iter=50):
+    centres = X[start].copy()
+    for _ in range(max_iter):
+        labels = sqdist(X, centres).argmin(axis=1)
+        new = np.array([X[labels == j].mean(axis=0) if (labels == j).any() else centres[j]
+                        for j in range(len(centres))])
+        if np.allclose(new, centres):
+            return centres, labels
+        centres = new
+    return centres, labels
+
+start = [1, 42, 7, 34, 33, 43, 6, 27]
+centres, labels = kmeans(points, start)
+lists = {j: np.where(labels == j)[0] for j in range(len(centres))}
+
+def ivf_candidates(q, nprobe):
+    opened = np.argsort(sqdist(q[None, :], centres)[0])[:nprobe]
+    return np.concatenate([lists[j] for j in opened])
+
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+recalls, compared, closest_found = [], [], 0
+for q in grid:
+    full = np.argsort(sqdist(q[None, :], points)[0])
+    cand = ivf_candidates(q, nprobe)
+    got = cand[np.argsort(sqdist(q[None, :], points[cand])[0])[:k]]
+    recalls.append(len(set(got.tolist()) & set(full[:k].tolist())) / k)
+    compared.append(len(cand))
+    closest_found += int(full[0] in cand)
+
+print(f"{len(grid)} queries, nprobe = {nprobe}")
+print(f"average recall@{k}:          {np.mean(recalls):.3f}")
+print(f"closest match found:        {closest_found} of {len(grid)} queries")
+print(f"average comparisons in full: {np.mean(compared):.1f} of {len(points)}")
+```
+:::
+
+## nprobe sweep
+
+The last cell repeats the measurement for every value of `nprobe`, from 1 to 8. It shows the trade-off: more lists opened means more comparisons and higher recall.
+
+::: {.code-unit #ex-ra02-7 data-id="Ex#RA02-7"}
+<div class="code-unit-meta">
+<div class="code-unit-name">nprobe sweep: comparisons and recall from 1 to 8 lists</div>
+<div class="code-unit-tags"><span class="code-unit-tag">IVF</span> <span class="code-unit-tag">nprobe</span> <span class="code-unit-tag">recall</span></div>
+</div>
+
+[Ex#RA02-7](#ex-ra02-7){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Sweep nprobe and measure comparisons and recall against flat search.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+k = 5
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans(X, start, max_iter=50):
+    centres = X[start].copy()
+    for _ in range(max_iter):
+        labels = sqdist(X, centres).argmin(axis=1)
+        new = np.array([X[labels == j].mean(axis=0) if (labels == j).any() else centres[j]
+                        for j in range(len(centres))])
+        if np.allclose(new, centres):
+            return centres, labels
+        centres = new
+    return centres, labels
+
+start = [1, 42, 7, 34, 33, 43, 6, 27]
+centres, labels = kmeans(points, start)
+lists = {j: np.where(labels == j)[0] for j in range(len(centres))}
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+print("nprobe  compared  closest found  recall@5")
+for nprobe in range(1, len(centres) + 1):
+    recalls, compared, hits = [], [], 0
+    for q in grid:
+        full = np.argsort(sqdist(q[None, :], points)[0])
+        opened = np.argsort(sqdist(q[None, :], centres)[0])[:nprobe]
+        cand = np.concatenate([lists[j] for j in opened])
+        got = cand[np.argsort(sqdist(q[None, :], points[cand])[0])[:k]]
+        recalls.append(len(set(got.tolist()) & set(full[:k].tolist())) / k)
+        compared.append(len(cand))
+        hits += int(full[0] in cand)
+    bar = "#" * int(round(np.mean(compared)))
+    print(f"{nprobe:6d}  {np.mean(compared):8.1f}  {hits / len(grid):13.3f}  {np.mean(recalls):8.3f}  {bar}")
+```
+:::
+
+With `nprobe = 1`, the closest match is found for about 90% of the queries. With `nprobe = 2`, it is found for almost all of them, while comparing about a quarter of the points. With `nprobe = 8`, every list is opened and IVF does the same work as flat search.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What does IVF store? | `nlist` centres and one inverted list of vectors per cluster |
+| How is it built? | k-means groups the vectors; each vector goes into the list of its nearest centre |
+| How does it search? | Compare the query with the centres, open the `nprobe` nearest lists, compare their vectors in full |
+| What does `nprobe` control? | How many lists are opened: more lists, more comparisons, higher recall |
+| When does it miss? | When the closest vector lies across a boundary, in a cluster that was not opened |
+| Where is it used? | Faiss and many vector databases, often combined with product quantization to save memory |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## How many clusters should there be?
+
+A common starting point is `nlist` around the square root of the number of vectors, so each list holds a similar number. More clusters make each list shorter, but the query must compare against more centres, and more lists may need to be opened to keep recall.
+:::
+
+::: {.callout-note collapse="true"}
+## Why is it called an inverted file?
+
+In text search, an inverted file stores, for each word, the list of documents that contain it. IVF stores, for each cluster, the list of vectors that belong to it. The lists are the inverse of "which cluster is this vector in".
+:::
+
+::: {.callout-note collapse="true"}
+## What is IVF-PQ?
+
+A combination where the vectors in the lists are stored as short product quantization codes instead of full vectors. It saves a lot of memory, and the shortlist is often re-ranked with the full vectors. Product quantization has its own page in this section.
+:::
+
+::: {.callout-note collapse="true"}
+## Does k-means always find the same clusters?
+
+Not always. The result depends on the starting centres, so libraries usually run k-means a few times and keep the best clustering. The cells and diagrams on this page use fixed starting centres so that every run gives the same result.
+:::
 
 # See also
 
 - [Vector search](vector-search-index.qmd), the hub with the video and the six methods side by side.
 - [HNSW](vs-hnsw.qmd)
 - [Product quantization](vs-pq.qmd)
+- [K-means](../../algorithms/algo-k-means.qmd), the clustering algorithm that builds the lists.
+- [Vector databases at scale](../../sysdesign/vector-databases-at-scale.qmd), for choosing an index when memory is the limit.

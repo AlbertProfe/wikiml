@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vector search: six ways to pick a shortlist · Wiki-ML</title>
+<link rel="icon" href="../../images/home/favicon.ico">
+<meta name="description" content="Simple interactive diagram: the same 60 points and one query, with buttons for flat search, IVF, HNSW, random trees, product quantization and LSH, showing which vectors each method compares in full and whether it finds the closest match.">
+<style>
+:root{--bg:#ffffff;--surface:#f8f9fa;--card:#ffffff;--fg:#373a3c;--muted:#6c757d;--line:#dee2e6;--grid:#e9ecef;--axis:#adb5bd;--accent:#2780e3;--accent-fg:#ffffff;
+--cmp:#2780e3;--skip:#c9ced4;--faint:rgba(39,128,227,.18);--edge:rgba(120,128,138,.35);--path:#9954bb;--probe:rgba(39,128,227,.13);--truth:#ff7518;--ok:#2b9a3e;--danger:#e0003a;--query:#2780e3;--cent:#9954bb;color-scheme:light}
+:root[data-theme="dark"]{--bg:#232136;--surface:#2a273f;--card:#2a273f;--fg:#e0def4;--muted:#908caa;--line:#44415a;--grid:#34314c;--axis:#6e6a86;--accent:#3e8fb0;--accent-fg:#ffffff;
+--cmp:#9ccfd8;--skip:#56526e;--faint:rgba(156,207,216,.16);--edge:rgba(144,140,170,.35);--path:#c4a7e7;--probe:rgba(156,207,216,.14);--truth:#f6c177;--ok:#a6da95;--danger:#eb6f92;--query:#9ccfd8;--cent:#c4a7e7;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:12px}
+.wrap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+header{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:.85rem}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:3px 9px;font:inherit;font-size:.82rem;cursor:pointer}
+.ghost:hover{border-color:var(--accent);color:var(--accent)}
+body.embedded .standalone-only{display:none!important}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--fg);padding:5px 12px;font:inherit;font-size:.88rem;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:var(--accent-fg)}
+.methods{align-self:flex-start}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px;min-width:0}
+.card h2{font-size:.8rem;margin:0 0 6px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend .sw{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.sw.cmp{background:var(--cmp)}
+.sw.skip{background:var(--skip)}
+.sw.dia{background:var(--query);transform:rotate(45deg);border-radius:2px}
+.sw.tru{background:transparent;border:2px solid var(--truth)}
+.sw.ret{background:transparent;border:2px solid var(--ok)}
+.sw.cx{background:transparent;border-radius:0;position:relative}
+.big{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+.verdict{font-weight:600;margin-top:2px}
+.verdict.good,.good{color:var(--ok)}
+.verdict.bad,.bad{color:var(--danger)}
+.how{margin:6px 0 0;font-size:.88rem}
+table.cmp{width:100%;border-collapse:collapse;font-size:.86rem}
+table.cmp th{color:var(--muted);font-weight:600;text-align:left;border-bottom:1px solid var(--line);padding:4px 6px}
+table.cmp td{padding:4px 6px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums}
+table.cmp tr[data-m]{cursor:pointer}
+table.cmp tr.on td{background:var(--probe);font-weight:600}
+.hint{color:var(--muted);font-size:.78rem;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:6px;padding:5px 12px;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:160px;flex:1}
+.sl .lab{display:flex;justify-content:space-between;gap:6px;font-size:.82rem;color:var(--muted)}
+.sl .lab span{color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+input[type=range]{width:100%;margin:2px 0;accent-color:var(--accent)}
+.steps{display:flex;flex-wrap:wrap;gap:6px}
+.steps button{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:3px 10px;font:inherit;font-size:.82rem;cursor:pointer}
+.steps button.on{border-color:var(--accent);background:var(--accent);color:var(--accent-fg)}
+@media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.hide{display:none!important}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Vector search: six ways to pick a shortlist</h1>
+    <span class="sub">the same 60 points and one query · drag the query ◆</span>
+    <span class="sp"></span>
+    <button class="ghost" id="resetBtn" type="button">Reset query</button>
+    <button class="ghost standalone-only" id="themeBtn" type="button">Dark</button>
+  </header>
+
+  <div class="seg methods" id="mSeg" role="group" aria-label="Search method">
+    <button type="button" data-m="flat">1 Flat</button>
+    <button type="button" data-m="ivf">2 IVF</button>
+    <button type="button" data-m="hnsw">3 HNSW</button>
+    <button type="button" data-m="trees">4 Random trees</button>
+    <button type="button" data-m="pq">5 PQ</button>
+    <button type="button" data-m="lsh">6 LSH</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2 id="plotTitle">Flat</h2>
+      <canvas id="cPlot" aria-label="Scatter of 60 points with a query diamond; the vectors compared in full by the chosen method are highlighted"></canvas>
+      <div class="legend">
+        <span><i class="sw dia"></i>query</span>
+        <span><i class="sw cmp"></i>compared in full</span>
+        <span><i class="sw skip"></i>not compared</span>
+        <span><i class="sw tru"></i>true closest</span>
+        <span><i class="sw ret"></i>returned</span>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card result" id="resCard" aria-live="polite">
+        <h2>Result</h2>
+        <div class="big" id="rCount">–</div>
+        <div class="verdict" id="rVerdict">–</div>
+        <p class="how" id="rHow"></p>
+      </div>
+      <div class="card">
+        <h2>All six methods for this query</h2>
+        <table class="cmp" id="cmpTable"></table>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Our own 2D sketch, built to show the same pattern as AI Engineering's video; the counts are not the video's. Real vectors have hundreds of dimensions.</p>
+</div>
+
+<script>
+window.VS_DATA = {"points": [[18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711], [14.801, 67.967], [21.184, 74.32], [38.685, 77.952], [37.81, 88.519], [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763], [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895], [55.64, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274], [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776], [17.83, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439], [21.568, 44.337], [31.35, 35.608], [46.32, 48.989], [45.827, 44.283], [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049], [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903], [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117], [93.58, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792], [31.609, 20.253], [29.027, 4.77], [38.021, 12.15], [41.066, 32.591], [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379], [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253]], "query": [50.0, 46.0], "ivf": {"centroids": [[55.608, 77.531], [20.664, 46.382], [44.971, 48.221], [64.823, 18.391], [77.232, 69.567], [33.124, 33.468], [31.743, 12.989], [86.637, 29.516], [39.678, 16.678], [24.236, 76.671], [89.045, 63.045], [70.153, 47.433]], "labels": [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0, 0, 0, 0, 0, 4, 4, 4, 10, 4, 10, 10, 1, 5, 1, 1, 1, 5, 2, 2, 2, 2, 2, 2, 11, 11, 11, 11, 11, 11, 7, 7, 7, 7, 7, 7, 6, 6, 8, 5, 6, 8, 3, 3, 3, 3, 3, 3], "nprobe": 2}, "ivf8": {"centroids": [[18.39, 69.666], [67.665, 18.73], [32.31, 83.146], [43.342, 43.745], [82.22, 64.079], [78.765, 38.503], [56.825, 74.55], [29.772, 27.266]], "labels": [0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 2, 2, 6, 6, 6, 6, 6, 6, 4, 4, 4, 4, 4, 4, 0, 7, 7, 7, 7, 7, 3, 3, 3, 6, 3, 3, 5, 5, 5, 4, 5, 5, 1, 5, 5, 5, 5, 5, 7, 7, 7, 3, 7, 7, 1, 1, 1, 1, 1, 1], "init": [1, 42, 7, 34, 33, 43, 6, 27], "k": 8}, "trees": [{"n": [-36.76453599123616, -35.64952078525525], "t": -3746.550904602166, "l": {"n": [-3.7453081909307713, -21.279919390512518], "t": -1694.605709546588, "l": {"n": [22.292519653599015, -8.868614626561609], "t": 577.4845133532197, "l": {"n": [-9.422587175839375, 3.073539843841914], "t": -104.56238163132114, "l": {"leaf": [6, 13, 15, 16]}, "r": {"leaf": [7, 8, 10, 11]}}, "r": {"leaf": [12, 14, 17, 18, 20, 21, 23]}}, "r": {"n": [1.1558920233571257, 11.876863627335787], "t": 600.5882808496012, "l": {"n": [18.091790087078707, -11.812271386177578], "t": 1175.3582114028534, "l": {"leaf": [38, 40, 45, 46]}, "r": {"leaf": [42, 43, 44, 47]}}, "r": {"leaf": [19, 22, 33, 36, 37, 39, 41]}}}, "r": {"n": [55.517775972044426, -46.71406471923741], "t": 180.12720747012665, "l": {"n": [-0.9167180679857125, 0.5886268515669215], "t": 14.85332812702867, "l": {"n": [-6.181771943330496, 12.234294600452792], "t": 380.95869311509455, "l": {"leaf": [25, 29, 32, 34]}, "r": {"leaf": [24, 26, 27, 28]}}, "r": {"leaf": [0, 1, 2, 3, 4, 5, 9]}}, "r": {"n": [16.484081907656126, -24.62598850451332], "t": 327.5222865598292, "l": {"leaf": [30, 31, 35, 48, 51, 52, 53]}, "r": {"n": [1.4595896380837843, 1.277432941671682], "t": 112.42257510566921, "l": {"leaf": [49, 50, 56, 57]}, "r": {"leaf": [54, 55, 58, 59]}}}}}, {"n": [-11.415390119776063, -16.294675813317866], "t": -1468.7741540714155, "l": {"n": [-16.147430709156964, 14.076308065307437], "t": -304.4772945993053, "l": {"n": [-2.176293937780301, 39.95654883581794], "t": 1666.9455066251307, "l": {"n": [-16.57301004058816, 9.1872561458541], "t": -925.6424405608122, "l": {"leaf": [44, 45, 46, 47]}, "r": {"leaf": [36, 38, 40, 41]}}, "r": {"leaf": [18, 19, 20, 22, 23, 37, 39]}}, "r": {"n": [-31.085977898020793, 13.768446153636205], "t": -365.5316153863908, "l": {"n": [7.21109719711648, -5.985483798678828], "t": -27.781565348801745, "l": {"leaf": [13, 14, 15, 16]}, "r": {"leaf": [12, 17, 21, 33]}}, "r": {"leaf": [3, 6, 7, 8, 9, 10, 11]}}}, "r": {"n": [-37.21561236251854, 12.228795727742916], "t": -1069.4081262736247, "l": {"n": [-31.0951548335619, -0.4789162102378519], "t": -1790.4967303427284, "l": {"n": [-2.835593582770798, 4.238169955001627], "t": -117.23008400759166, "l": {"leaf": [42, 43, 57, 58]}, "r": {"leaf": [54, 55, 56, 59]}}, "r": {"leaf": [30, 31, 35, 50, 51, 52, 53]}}, "r": {"n": [2.3237236086475086, 30.837833510572818], "t": 1528.8612534933795, "l": {"n": [-2.071985108566853, 27.434260278425608], "t": 1032.773472331146, "l": {"leaf": [25, 29, 48, 49]}, "r": {"leaf": [26, 27, 28, 34]}}, "r": {"leaf": [0, 1, 2, 4, 5, 24, 32]}}}}, {"n": [57.72224170015403, 21.52545503384676], "t": 4010.083219912023, "l": {"n": [0.38366409282501124, -29.98265640761727], "t": -1357.3475777667422, "l": {"n": [31.5197433381161, -18.978412398670088], "t": -689.5717999343144, "l": {"n": [2.963356100439835, 8.387548601282063], "t": 679.8456169676062, "l": {"leaf": [0, 1, 2, 4]}, "r": {"leaf": [3, 5, 10, 11]}}, "r": {"leaf": [6, 8, 9, 24, 30, 32, 34]}}, "r": {"n": [-19.49870575310065, 11.746191073263802], "t": -417.92139094053636, "l": {"n": [12.039669935011972, 27.820556214268887], "t": 1113.304931968442, "l": {"leaf": [49, 50, 52, 53]}, "r": {"leaf": [35, 51, 56, 57]}}, "r": {"leaf": [25, 26, 27, 28, 29, 31, 48]}}}, "r": {"n": [-2.054457597581319, 39.4040574867529], "t": 1921.1230473076275, "l": {"n": [4.418716168798511, 1.6107354185877725], "t": 392.26646263531484, "l": {"n": [-9.438468365741656, -26.55353925358395], "t": -1533.2147421552588, "l": {"leaf": [36, 38, 40, 41]}, "r": {"leaf": [54, 55, 58, 59]}}, "r": {"leaf": [37, 42, 43, 44, 45, 46, 47]}}, "r": {"n": [-15.414879021220628, -15.845593035025587], "t": -2225.754576441122, "l": {"n": [-14.35239327339196, 14.241596911570937], "t": -201.15244326430832, "l": {"leaf": [19, 20, 22, 23]}, "r": {"leaf": [14, 17, 18, 21]}}, "r": {"leaf": [7, 12, 13, 15, 16, 33, 39]}}}}], "hnsw": {"layers": [{"0": [5, 3, 4, 9, 1, 2], "1": [0, 2, 3, 4, 24, 25], "2": [1, 4, 0, 24, 3, 26], "3": [0, 5, 10, 8, 1, 2], "4": [1, 2, 0, 5, 24], "5": [0, 9, 3, 4, 8, 6], "6": [13, 8, 7, 5, 3, 0], "7": [6, 3, 5, 11, 12, 13], "8": [10, 11, 9, 6, 5, 3], "9": [5, 8, 0, 10], "10": [8, 9, 3, 11], "11": [8, 10, 7], "12": [14, 17, 16, 15, 19, 18], "13": [6, 7, 8, 14, 15], "14": [12, 16, 17, 15, 13, 6], "15": [13, 14, 12, 16], "16": [15, 12, 14, 17], "17": [12, 14, 16, 18, 19, 20], "18": [20, 19, 23, 21, 17, 22], "19": [21, 20, 18, 23, 17, 37], "20": [19, 18, 17, 21, 22, 23], "21": [19, 20, 18, 37, 38, 39], "22": [20, 19, 18, 37, 44], "23": [20, 18, 19], "24": [27, 28, 26, 2, 1, 4], "25": [29, 26, 48, 27, 31, 24], "26": [28, 27, 24, 29, 25, 2], "27": [26, 24, 25, 28], "28": [27, 26, 24, 29, 30], "29": [25, 51, 26, 28, 48, 31], "30": [31, 32, 34, 35, 33, 29], "31": [30, 35, 32, 34, 51, 33], "32": [30, 31, 29, 33, 34, 35], "33": [30, 32, 31], "34": [32, 31, 30], "35": [31, 30, 32, 36, 51, 54], "36": [35, 30, 31], "37": [41, 39, 38, 40, 19, 22], "38": [40, 41, 39, 37, 21, 19], "39": [37, 38, 21, 40], "40": [38, 39, 37, 41, 42], "41": [38, 40, 37, 42, 43], "42": [43, 45, 44, 55, 58, 57], "43": [42, 47, 45, 46, 44, 55], "44": [43, 42, 22, 45, 46], "45": [43, 44, 42, 46, 47], "46": [45, 43, 44, 47, 55], "47": [45, 46, 43], "48": [52, 53, 50, 25, 29, 49], "49": [48, 25, 29, 50, 52], "50": [52, 53, 48, 49, 56, 25], "51": [29, 35, 31], "52": [50, 48, 49, 53], "53": [50, 48, 52, 54, 56], "54": [53, 35, 50, 56], "55": [42, 43, 46, 57, 58, 59], "56": [54, 53, 50], "57": [55, 42, 43, 58, 59], "58": [57, 55, 42, 59], "59": [55, 58, 57]}, {"4": [3, 24, 10], "3": [10, 11, 4], "6": [11, 10, 3], "10": [11, 3, 6], "11": [10, 6, 3], "12": [6, 11, 10], "20": [6, 11, 10], "21": [6, 11, 10], "23": [37, 39, 6], "24": [4, 32, 3], "31": [35, 32, 33], "32": [31, 33, 35], "33": [32, 31, 39], "35": [31, 32, 40], "37": [39, 40, 46], "39": [37, 40, 33], "40": [39, 37, 35], "46": [37, 40, 55], "52": [35, 31, 32], "54": [35, 40, 46], "55": [46, 40, 35]}, {"23": [37, 46, 32], "6": [32, 24, 37], "24": [32, 6, 52], "32": [24, 6, 37], "37": [46, 23, 32], "46": [37, 23, 32], "52": [32, 24, 46]}, {"24": [6, 32, 37], "6": [24, 32, 37], "32": [24, 6, 37], "37": [32, 6, 24]}, {"32": [6, 37], "6": [32, 37], "37": [32, 6]}, {}], "entry": 37, "top": 5, "levels": [0, 0, 0, 1, 1, 0, 4, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 2, 3, 0, 0, 0, 0, 0, 0, 1, 4, 1, 0, 1, 0, 5, 0, 1, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 1, 1, 0, 0, 0, 0], "ef": 4}, "pq": {"cx": [23.108, 42.788, 65.395, 85.012], "cy": [21.651, 45.911, 66.209, 78.849], "codes": [[0, 3], [0, 2], [0, 2], [0, 3], [0, 2], [0, 3], [1, 3], [1, 3], [0, 3], [0, 3], [0, 3], [0, 3], [2, 3], [1, 3], [2, 3], [1, 3], [2, 3], [2, 3], [3, 2], [3, 2], [3, 2], [3, 2], [3, 1], [3, 2], [0, 1], [0, 0], [0, 1], [0, 1], [0, 1], [0, 1], [1, 1], [1, 1], [1, 1], [1, 2], [1, 1], [1, 1], [2, 1], [3, 1], [2, 1], [2, 1], [2, 1], [2, 1], [3, 0], [3, 0], [3, 0], [3, 0], [3, 1], [3, 0], [0, 0], [0, 0], [1, 0], [1, 0], [1, 0], [1, 0], [2, 0], [2, 0], [2, 0], [2, 0], [2, 0], [2, 0]], "top": 6}, "lsh": {"N": [[-0.8028369359828766, 0.2428499070790021], [-1.656345427042233, 0.656104877556666]], "off": [43.24723790194615, 50.18851548585148]}};
+</script>
+<script>
+/* Shared drawing and index code for the Vector search diagrams (hub and IVF). */
+var VS = (function () {
+  "use strict";
+  function d2(a, b) { var dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
+  function order(P, q) { return P.map(function (p, i) { return i; }).sort(function (i, j) { return d2(P[i], q) - d2(P[j], q) || i - j; }); }
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  /* canvas setup with device pixel ratio; square plot with margins */
+  function setup(cv, W, H) {
+    var r = window.devicePixelRatio || 1;
+    var cw = cv.clientWidth || W;
+    var ch = cw * H / W;
+    cv.style.height = ch + "px";
+    cv.width = Math.round(cw * r); cv.height = Math.round(ch * r);
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+    return { ctx: ctx, w: cw, h: ch };
+  }
+  function plot(cv, W, H, m) {
+    var s = setup(cv, W, H);
+    var size = Math.min(s.w - m.l - m.r, s.h - m.t - m.b);
+    var ox = m.l + (s.w - m.l - m.r - size) / 2, oy = m.t;
+    return {
+      ctx: s.ctx, w: s.w, h: s.h, size: size, ox: ox, oy: oy,
+      X: function (x) { return ox + x / 100 * size; },
+      Y: function (y) { return oy + (100 - y) / 100 * size; },
+      ix: function (px) { return (px - ox) / size * 100; },
+      iy: function (py) { return 100 - (py - oy) / size * 100; }
+    };
+  }
+  function frame(g) {
+    var c = g.ctx;
+    c.fillStyle = css("--surface");
+    c.fillRect(g.ox, g.oy, g.size, g.size);
+    c.strokeStyle = css("--grid"); c.lineWidth = 1;
+    for (var v = 0; v <= 100; v += 20) {
+      c.beginPath(); c.moveTo(g.X(v), g.Y(0)); c.lineTo(g.X(v), g.Y(100)); c.stroke();
+      c.beginPath(); c.moveTo(g.X(0), g.Y(v)); c.lineTo(g.X(100), g.Y(v)); c.stroke();
+    }
+    c.strokeStyle = css("--line");
+    c.strokeRect(g.ox, g.oy, g.size, g.size);
+  }
+  function dot(g, p, r, fill, stroke, lw) {
+    var c = g.ctx;
+    c.beginPath(); c.arc(g.X(p[0]), g.Y(p[1]), r, 0, 2 * Math.PI);
+    if (fill) { c.fillStyle = fill; c.fill(); }
+    if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); }
+  }
+  function ring(g, p, r, color, lw, dash) {
+    var c = g.ctx;
+    c.save(); c.beginPath(); c.arc(g.X(p[0]), g.Y(p[1]), r, 0, 2 * Math.PI);
+    c.strokeStyle = color; c.lineWidth = lw || 2; if (dash) c.setLineDash(dash); c.stroke(); c.restore();
+  }
+  function diamond(g, p, r, fill, stroke) {
+    var c = g.ctx, x = g.X(p[0]), y = g.Y(p[1]);
+    c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath();
+    c.fillStyle = fill; c.fill(); c.strokeStyle = stroke; c.lineWidth = 1.5; c.stroke();
+  }
+  function cross(g, p, r, color, lw) {
+    var c = g.ctx, x = g.X(p[0]), y = g.Y(p[1]);
+    c.save(); c.strokeStyle = color; c.lineWidth = lw || 2.5; c.lineCap = "round";
+    c.beginPath(); c.moveTo(x - r, y - r); c.lineTo(x + r, y + r); c.moveTo(x + r, y - r); c.lineTo(x - r, y + r); c.stroke(); c.restore();
+  }
+  function line(g, a, b, color, lw, dash) {
+    var c = g.ctx;
+    c.save(); c.beginPath(); c.moveTo(g.X(a[0]), g.Y(a[1])); c.lineTo(g.X(b[0]), g.Y(b[1]));
+    c.strokeStyle = color; c.lineWidth = lw || 1.5; if (dash) c.setLineDash(dash); c.stroke(); c.restore();
+  }
+  function label(g, text, x, y, color, font, align) {
+    var c = g.ctx;
+    c.save(); c.font = font || "600 12px system-ui, sans-serif"; c.fillStyle = color; c.textAlign = align || "left"; c.textBaseline = "middle";
+    c.fillText(text, x, y); c.restore();
+  }
+
+  /* clip polygon (data coords) by half-plane n.x <= t (side<=0) or >= t (side>0) */
+  function clipHalf(poly, n, t, side) {
+    var out = [];
+    for (var i = 0; i < poly.length; i++) {
+      var a = poly[i], b = poly[(i + 1) % poly.length];
+      var fa = (n[0] * a[0] + n[1] * a[1] - t) * (side > 0 ? 1 : -1);
+      var fb = (n[0] * b[0] + n[1] * b[1] - t) * (side > 0 ? 1 : -1);
+      if (fa >= -1e-9) out.push(a);
+      if ((fa > 1e-9 && fb < -1e-9) || (fa < -1e-9 && fb > 1e-9)) {
+        var u = fa / (fa - fb);
+        out.push([a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]);
+      }
+    }
+    return out;
+  }
+  var BOX = [[-20, -20], [120, -20], [120, 120], [-20, 120]];
+  function polygon(g, poly, fill, stroke, lw) {
+    if (poly.length < 3) return;
+    var c = g.ctx;
+    c.save(); c.beginPath();
+    c.rect(g.ox, g.oy, g.size, g.size); c.clip();
+    c.beginPath();
+    poly.forEach(function (p, i) { if (i) c.lineTo(g.X(p[0]), g.Y(p[1])); else c.moveTo(g.X(p[0]), g.Y(p[1])); });
+    c.closePath();
+    if (fill) { c.fillStyle = fill; c.fill(); }
+    if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw || 1.2; c.stroke(); }
+    c.restore();
+  }
+  /* Voronoi cell of centroid j: box clipped by bisectors with every other centroid */
+  function voronoi(C, j) {
+    var poly = BOX.slice();
+    for (var k = 0; k < C.length; k++) {
+      if (k === j) continue;
+      var n = [C[k][0] - C[j][0], C[k][1] - C[j][1]];
+      var t = (C[k][0] * C[k][0] + C[k][1] * C[k][1] - C[j][0] * C[j][0] - C[j][1] * C[j][1]) / 2;
+      poly = clipHalf(poly, n, t, -1);
+    }
+    return poly;
+  }
+  /* leaves of a tree with their polygons */
+  function leaves(node, poly, out) {
+    out = out || [];
+    if (node.leaf) { out.push({ poly: poly, ids: node.leaf }); return out; }
+    leaves(node.l, clipHalf(poly, node.n, node.t, -1), out);
+    leaves(node.r, clipHalf(poly, node.n, node.t, 1), out);
+    return out;
+  }
+  function walk(node, q) {
+    while (!node.leaf) node = (q[0] * node.n[0] + q[1] * node.n[1] <= node.t) ? node.l : node.r;
+    return node.leaf;
+  }
+
+  /* theme sync, same approach as the Classic ML diagrams */
+  function themeSync(onChange) {
+    var root = document.documentElement, embedded = false, parentBody = null, userChoice = null;
+    var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+    if (embedded) document.body.classList.add("embedded");
+    function setTheme(dark) {
+      root.setAttribute("data-theme", dark ? "dark" : "light");
+      var b = document.getElementById("themeBtn"); if (b) b.textContent = dark ? "Light" : "Dark";
+      onChange();
+    }
+    function standaloneDark() {
+      if (userChoice !== null) return userChoice;
+      try { var q = localStorage.getItem("quarto-color-scheme"); if (q === "alternate") return true; if (q === "default") return false; } catch (e) {}
+      return !!(mq && mq.matches);
+    }
+    if (embedded) { try { parentBody = window.parent.document.body; } catch (e) { parentBody = null; } }
+    if (parentBody) {
+      var sync = function () { setTheme(parentBody.classList.contains("quarto-dark")); };
+      try { new MutationObserver(sync).observe(parentBody, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
+      sync();
+    } else {
+      setTheme(standaloneDark());
+      if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (userChoice === null) setTheme(standaloneDark()); });
+    }
+    var b = document.getElementById("themeBtn");
+    if (b) b.addEventListener("click", function () { userChoice = root.getAttribute("data-theme") !== "dark"; setTheme(userChoice); });
+    if (embedded) {
+      try {
+        var fe = window.frameElement;
+        if (fe) {
+          var fitFrame = function () {
+            var h = Math.ceil(document.body.getBoundingClientRect().height) + 28;
+            if (h > 50 && Math.abs(fe.getBoundingClientRect().height - h) > 2) fe.style.height = h + "px";
+          };
+          if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(document.body);
+          window.addEventListener("load", fitFrame); fitFrame();
+        }
+      } catch (e) {}
+    }
+  }
+  /* drag helper: calls onDrag(x, y) in data coords */
+  function draggable(cv, getG, onDrag) {
+    var down = false;
+    function pos(e) {
+      var g = getG(); var r = cv.getBoundingClientRect();
+      var x = g.ix(e.clientX - r.left), y = g.iy(e.clientY - r.top);
+      onDrag(Math.max(0, Math.min(100, x)), Math.max(0, Math.min(100, y)));
+    }
+    cv.addEventListener("pointerdown", function (e) { down = true; cv.setPointerCapture(e.pointerId); pos(e); });
+    cv.addEventListener("pointermove", function (e) { if (down) pos(e); });
+    cv.addEventListener("pointerup", function () { down = false; });
+    cv.addEventListener("pointercancel", function () { down = false; });
+  }
+  return { d2: d2, order: order, css: css, plot: plot, frame: frame, dot: dot, ring: ring, diamond: diamond, cross: cross, line: line, label: label,
+    clipHalf: clipHalf, polygon: polygon, voronoi: voronoi, leaves: leaves, walk: walk, themeSync: themeSync, draggable: draggable, BOX: BOX };
+})();
+
+</script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var D = window.VS_DATA, P = D.points;
+  var S = { m: "flat", q: D.query.slice() };
+  var cv = $("cPlot"), G = null;
+  var NAMES = { flat: "Flat", ivf: "IVF", hnsw: "HNSW", trees: "Random trees", pq: "PQ", lsh: "LSH" };
+
+  function flat(q) { return { cand: P.map(function (_, i) { return i; }) }; }
+  function ivf(q) {
+    var C = D.ivf.centroids, lab = D.ivf.labels;
+    var ord = C.map(function (_, j) { return j; }).sort(function (a, b) { return VS.d2(C[a], q) - VS.d2(C[b], q); });
+    var probe = ord.slice(0, D.ivf.nprobe);
+    var cand = [];
+    for (var i = 0; i < P.length; i++) if (probe.indexOf(lab[i]) >= 0) cand.push(i);
+    return { cand: cand, probe: probe };
+  }
+  function hnsw(q) {
+    var H = D.hnsw, L = H.layers, compared = {}, ep = H.entry, path = [ep];
+    compared[ep] = 1;
+    function dd(i) { compared[i] = 1; return VS.d2(P[i], q); }
+    for (var l = H.top; l >= 1; l--) {
+      var improved = true;
+      while (improved) {
+        improved = false;
+        var nbs = L[l][ep] || [];
+        for (var k = 0; k < nbs.length; k++) {
+          if (dd(nbs[k]) < VS.d2(P[ep], q)) { ep = nbs[k]; improved = true; path.push(ep); }
+        }
+      }
+    }
+    var ef = H.ef, visited = {}; visited[ep] = 1;
+    var cand = [[VS.d2(P[ep], q), ep]], best = [[VS.d2(P[ep], q), ep]];
+    function worst() { return Math.max.apply(null, best.map(function (b) { return b[0]; })); }
+    while (cand.length) {
+      cand.sort(function (a, b) { return a[0] - b[0]; });
+      var c = cand.shift();
+      if (c[0] > worst() && best.length >= ef) break;
+      var ns = L[0][c[1]] || [];
+      for (var j = 0; j < ns.length; j++) {
+        var nb = ns[j];
+        if (visited[nb]) continue;
+        visited[nb] = 1; compared[nb] = 1;
+        var dn = VS.d2(P[nb], q);
+        if (best.length < ef || dn < worst()) {
+          cand.push([dn, nb]); best.push([dn, nb]);
+          if (best.length > ef) { var w = worst(); for (var z = 0; z < best.length; z++) if (best[z][0] === w) { best.splice(z, 1); break; } }
+        }
+      }
+    }
+    return { cand: Object.keys(compared).map(Number), path: path };
+  }
+  function trees(q) {
+    var set = {}, per = [];
+    D.trees.forEach(function (t) { var lf = VS.walk(t, q); per.push(lf); lf.forEach(function (i) { set[i] = 1; }); });
+    return { cand: Object.keys(set).map(Number), per: per };
+  }
+  function pq(q) {
+    var Q = D.pq;
+    var est = P.map(function (_, i) {
+      var c = Q.codes[i]; var ax = Q.cx[c[0]], ay = Q.cy[c[1]];
+      return (ax - q[0]) * (ax - q[0]) + (ay - q[1]) * (ay - q[1]);
+    });
+    var ord = P.map(function (_, i) { return i; }).sort(function (a, b) { return est[a] - est[b] || a - b; });
+    return { cand: ord.slice(0, Q.top), est: est };
+  }
+  function lshHash(x) {
+    var L = D.lsh;
+    return L.N.map(function (n, b) { return (n[0] * x[0] + n[1] * x[1] + L.off[b]) > 0 ? 1 : 0; });
+  }
+  function lsh(q) {
+    var hq = lshHash(q).join(""), cand = [];
+    for (var i = 0; i < P.length; i++) if (lshHash(P[i]).join("") === hq) cand.push(i);
+    return { cand: cand, hash: hq };
+  }
+  var RUN = { flat: flat, ivf: ivf, hnsw: hnsw, trees: trees, pq: pq, lsh: lsh };
+
+  function evaluate(m, q) {
+    var r = RUN[m](q), ord = VS.order(P, q), truth = ord[0];
+    var hit = r.cand.indexOf(truth) >= 0;
+    var ret = r.cand.length ? r.cand.slice().sort(function (a, b) { return VS.d2(P[a], q) - VS.d2(P[b], q); })[0] : null;
+    var rank = ret === null ? null : ord.indexOf(ret) + 1;
+    r.hit = hit; r.ret = ret; r.rank = rank; r.truth = truth;
+    return r;
+  }
+  function ordinal(n) { return n === 1 ? "closest" : n === 2 ? "2nd closest" : n === 3 ? "3rd closest" : n + "th closest"; }
+
+  function drawOverlay(g, m, r, q) {
+    var i, c;
+    if (m === "ivf") {
+      var C = D.ivf.centroids;
+      for (var j = 0; j < C.length; j++) {
+        var on = r.probe.indexOf(j) >= 0;
+        VS.polygon(g, VS.voronoi(C, j), on ? VS.css("--probe") : null, VS.css("--axis"), 1);
+      }
+      C.forEach(function (cc, j) { VS.cross(g, cc, 5, r.probe.indexOf(j) >= 0 ? VS.css("--accent") : VS.css("--muted"), 2); });
+    } else if (m === "hnsw") {
+      var L = D.hnsw.layers[0];
+      Object.keys(L).forEach(function (a) { L[a].forEach(function (b) { if (+a < b) VS.line(g, P[+a], P[b], VS.css("--edge"), 1); }); });
+      for (i = 1; i < r.path.length; i++) VS.line(g, P[r.path[i - 1]], P[r.path[i]], VS.css("--path"), 3);
+    } else if (m === "trees") {
+      D.trees.forEach(function (t) {
+        VS.leaves(t, VS.BOX.slice()).forEach(function (lf) {
+          var on = lf.ids.length > 0 && lf.ids.every(function (id) { return r.per[D.trees.indexOf(t)].indexOf(id) >= 0; });
+          if (on) VS.polygon(g, lf.poly, VS.css("--probe"), VS.css("--accent"), 1.6);
+        });
+      });
+    } else if (m === "pq") {
+      var Q = D.pq;
+      for (i = 0; i < Q.cx.length - 1; i++) { var bx = (Q.cx[i] + Q.cx[i + 1]) / 2; VS.line(g, [bx, 0], [bx, 100], VS.css("--axis"), 1, [4, 4]); }
+      for (i = 0; i < Q.cy.length - 1; i++) { var by = (Q.cy[i] + Q.cy[i + 1]) / 2; VS.line(g, [0, by], [100, by], VS.css("--axis"), 1, [4, 4]); }
+      Q.cx.forEach(function (x) { Q.cy.forEach(function (y) { VS.dot(g, [x, y], 2.5, VS.css("--muted")); }); });
+    } else if (m === "lsh") {
+      var H = D.lsh;
+      H.N.forEach(function (n, b) {
+        // n.x + off = 0 clipped to box
+        var pts = [];
+        [[0, null], [100, null]].forEach(function (e) { if (Math.abs(n[1]) > 1e-9) { var y = -(n[0] * e[0] + H.off[b]) / n[1]; if (y >= 0 && y <= 100) pts.push([e[0], y]); } });
+        [[0, null], [100, null]].forEach(function (e) { if (Math.abs(n[0]) > 1e-9) { var x = -(n[1] * e[0] + H.off[b]) / n[0]; if (x >= 0 && x <= 100) pts.push([x, e[0]]); } });
+        if (pts.length >= 2) VS.line(g, pts[0], pts[1], VS.css("--axis"), 1.5);
+      });
+      // shade bucket polygon of query
+      var poly = VS.BOX.slice(), hq = lshHash(q);
+      H.N.forEach(function (n, b) { poly = VS.clipHalf(poly, n, -H.off[b], hq[b] ? 1 : -1); });
+      VS.polygon(g, poly, VS.css("--probe"));
+    }
+  }
+
+  function draw() {
+    G = VS.plot(cv, 560, 560, { l: 8, r: 8, t: 8, b: 8 });
+    var g = G;
+    VS.frame(g);
+    var r = evaluate(S.m, S.q);
+    drawOverlay(g, S.m, r, S.q);
+    var cmp = VS.css("--cmp"), skip = VS.css("--skip");
+    P.forEach(function (p, i) {
+      if (r.cand.indexOf(i) >= 0) VS.dot(g, p, 5.5, cmp, VS.css("--bg"), 1.2);
+      else VS.dot(g, p, 4, skip);
+    });
+    if (S.m === "flat") P.forEach(function (p) { VS.line(g, S.q, p, VS.css("--faint"), 0.6); });
+    VS.ring(g, P[r.truth], 9, VS.css("--truth"), 2.2);
+    if (r.ret !== null) VS.ring(g, P[r.ret], 12.5, r.hit ? VS.css("--ok") : VS.css("--danger"), 2.2, r.hit ? null : [4, 3]);
+    VS.diamond(g, S.q, 8, VS.css("--query"), VS.css("--bg"));
+    return r;
+  }
+
+  function render() {
+    var r = draw();
+    $("plotTitle").textContent = NAMES[S.m] + ": " + HOWSHORT[S.m];
+    $("rCount").textContent = r.cand.length + " / " + P.length + " compared in full";
+    var v = $("rVerdict");
+    if (!r.cand.length) { v.textContent = "Empty shortlist: nothing to return"; v.className = "verdict bad"; }
+    else if (r.hit) { v.textContent = "✓ Found the closest match"; v.className = "verdict good"; }
+    else { v.textContent = "✗ Missed it, returned the " + ordinal(r.rank); v.className = "verdict bad"; }
+    $("rHow").textContent = HOW[S.m](r);
+    var rows = '<tr><th>Method</th><th>Compared</th><th>Result</th></tr>';
+    ["flat", "ivf", "hnsw", "trees", "pq", "lsh"].forEach(function (m) {
+      var e = evaluate(m, S.q);
+      rows += '<tr class="' + (m === S.m ? "on" : "") + '" data-m="' + m + '"><td>' + NAMES[m] + '</td><td>' + e.cand.length + ' / ' + P.length + '</td><td class="' + (e.hit ? "good" : "bad") + '">' + (e.hit ? "found" : (e.cand.length ? "missed, " + ordinal(e.rank) : "empty")) + '</td></tr>';
+    });
+    $("cmpTable").innerHTML = rows;
+    Array.prototype.forEach.call($("mSeg").children, function (b) { b.classList.toggle("on", b.dataset.m === S.m); });
+  }
+  var HOWSHORT = { flat: "compares every vector", ivf: "opens the nearest clusters", hnsw: "follows links between vectors", trees: "merges leaves from several trees", pq: "scans short codes, then checks the top 6", lsh: "opens the query's bucket" };
+  var HOW = {
+    flat: function () { return "Flat search compares the query with all 60 vectors, so it always finds the exact closest match."; },
+    ivf: function (r) { return "IVF groups the vectors into 12 clusters. It opens the " + r.probe.length + " clusters whose centres (✕) are closest to the query and compares only their vectors."; },
+    hnsw: function (r) { return "HNSW follows links between vectors: long hops across the upper layers, then nearby points in the bottom layer. The thick line is the path of the long hops."; },
+    trees: function () { return "Each random tree splits the space into small regions. The search takes the region that holds the query in each of the 3 trees and merges their vectors."; },
+    pq: function () { return "PQ stores each vector as a short code. It estimates the distance to all 60 from the codes, then compares only the 6 most promising in full."; },
+    lsh: function (r) { return "LSH hashes vectors into buckets (bucket " + r.hash + " here). It compares only the vectors in the query's bucket, so a closest match across a boundary is missed. Drag the query to see when that happens."; }
+  };
+
+  $("mSeg").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) { S.m = b.dataset.m; render(); } });
+  $("cmpTable").addEventListener("click", function (e) { var tr = e.target.closest("tr[data-m]"); if (tr) { S.m = tr.dataset.m; render(); } });
+  $("resetBtn").addEventListener("click", function () { S.q = D.query.slice(); render(); });
+  VS.draggable(cv, function () { return G; }, function (x, y) { S.q = [x, y]; render(); });
+  window.addEventListener("resize", render);
+  VS.themeSync(render);
+  window.__vsHub = { state: S, evaluate: evaluate };
+})();
+
+</script>
+</body>
+</html>
