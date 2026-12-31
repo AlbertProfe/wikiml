@@ -1,14 +1,24 @@
 ---
 title: "HNSW"
 subtitle: "Hierarchical navigable small world graphs: long hops first, then nearby points"
-description: "HNSW links vectors into a layered graph; a search takes long hops across the upper layers, then explores nearby points in the lower layers."
+description: "HNSW links vectors into a layered graph; a search takes long hops across the upper layers, then explores nearby points in the lower layers, with step-by-step diagrams and runnable cells."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,42 +29,790 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-HNSW, hierarchical navigable small world, links the stored vectors into a layered graph. A search starts at the top, takes long hops across the graph in the upper layers, and then explores nearby points in the lower layers. In AI Engineering's video, it makes 15 full comparisons and finds the closest match.
+HNSW, **hierarchical navigable small world**, links the stored vectors into a graph. Each vector is a node, and each node is linked to a few nearby nodes. Some nodes also appear in upper layers, where the links are longer. A search starts at an entry point in the top layer, takes long hops across the upper layers, and then explores nearby points in the bottom layer, where every vector is present.
+
+In AI Engineering's video, HNSW makes 15 full comparisons and finds the closest match. On the same 60 points as the hub, with the default query, our sketch compares 13 of 60 and also finds it.
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+You want to travel from a small village to a street in another city. You do not follow village roads all the way. You take a motorway, which crosses long distances with few exits. Closer to the city you move to main roads, and in the last part you follow the streets.
+
+The motorway is an upper layer of the graph: few places, long links. The streets are the bottom layer: every place, short links. The long hops get you near the destination quickly, and the short links find the exact street.
+:::
+
+The places are the stored vectors, the roads are the links, and the destination is the query.
 
 # Source
 
-Planned section.
+HNSW was introduced by Malkov and Yashunin in [Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs](https://arxiv.org/abs/1603.09320){.external target="_blank"} (2016, published in IEEE TPAMI in 2018). It is the default index in several vector databases, and the diagrams on this page are inspired by AI Engineering's video.
 
 # How it picks candidates
 
-Planned section.
+HNSW has two phases.
 
-# Step by step, by hand
+**Build.** Each vector draws a top layer at random. Most vectors stay in the bottom layer only, fewer reach the next layer, and very few reach the top. The vectors are inserted one by one. A new vector is linked to its nearest neighbours among the vectors already in the graph, on every layer up to its own top layer. The number of links per node is limited by the setting **M**: at most `M` links on the upper layers, and at most `2M` on the bottom layer. When a node has too many links, its longest links are dropped.
 
-Planned section: a step-by-step diagram on a small set of points.
+**Search.** The search starts at the **entry point**, the vector with the highest layer. On each upper layer, it moves to a linked node closer to the query, and when no neighbour is closer, it drops one layer. In the bottom layer it keeps a list of the best candidates found so far and follows their links. The size of that list is the setting **ef**. Every node the search looks at is compared in full with the query, and the closest of them are returned.
 
-# Interactive diagram
+```{mermaid}
+flowchart TD
+    subgraph B["Build the index"]
+        V["Stored vectors"] --> LV["Give each vector a top layer"]
+        LV --> INS["Insert vectors one by one"]
+        INS --> LK["Link each vector to its nearest neighbours, up to M links"]
+        LK --> GR["Layered graph and entry point"]
+    end
+    subgraph S["Search with a query"]
+        Q["Query vector"] --> EP["Start at the entry point"]
+        EP --> LH["Long hops through the upper layers"]
+        LH --> BL["Explore the bottom layer with a list of size ef"]
+        BL --> FC["Full comparison with the nodes visited"]
+        FC --> TK["Top-k results"]
+    end
+    GR --> EP
+```
 
-Planned section.
+The trade-off is in `M` and `ef`. A larger `M` gives each node more links, which makes the graph better connected and uses more memory. A larger `ef` keeps a longer candidate list in the bottom layer, so the search explores more nodes, compares more vectors and raises recall. With a very small `ef`, the search can stop before it reaches the closest vector.
+
+# The layered graph and the path of a search
+
+The diagram shows the same 60 points as the hub, linked into the same graph as the hub playground. The thin lines are the links of the bottom layer. Points with a ring also live in an upper layer. The thick line is the path of the long hops from the entry point, and the blue points are the vectors compared in full. Drag the query, move the ef slider, and choose a layer to see its links.
+
+[Open full-screen ↗](hnsw-graph.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="hnsw-graph.html" title="HNSW: 60 points linked into a layered graph, the path of long hops from the entry point, and the points compared in full, with an ef slider and buttons for each layer" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+With the default query and `ef = 4`, the search starts at point 37, hops to 32 and then to 31, and compares 13 of the 60 points in full, including the closest match. This is our own sketch, built to show the same pattern as the video, so its counts are not the video's.
+
+# Step by step: building the graph, then searching
+
+The second diagram follows the whole life of the index. It starts by giving each point its top layer, then shows the graph after 15, 30, 45 and 60 points have been inserted, and then the finished layers together. The next step follows the long hops of a search, and the last step explores the bottom layer. In the search step, the ef slider shows how many vectors are compared, the recall@5 for this query, and the average recall over 400 queries spread across the square.
+
+[Open full-screen ↗](hnsw-build-and-search.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="hnsw-build-and-search.html" title="HNSW step by step: each point gets a top layer, points are inserted and linked, the layers are shown together, then a search takes long hops and explores the bottom layer with an ef slider showing the vectors compared and the recall" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+Things to try: step through the insertions and watch the links appear, and notice how few points reach the upper layers. Then go to **Search**, press **A query where ef = 2 misses**, and raise ef to see the missed match come back.
 
 # Try it in Python
 
-Planned section: a runnable cell.
+The cells use the same 60 points and the same graph as the diagrams, with NumPy only.
+
+## Build the graph
+
+The first cell draws a top layer for each point, inserts the points one by one and links each one to its nearest neighbours. It prints how many points and links each layer holds.
+
+::: {.code-unit #ex-ra02-8 data-id="Ex#RA02-8"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Build an HNSW graph: layers, links and the entry point</div>
+<div class="code-unit-tags"><span class="code-unit-tag">HNSW</span> <span class="code-unit-tag">graph</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-8](#ex-ra02-8){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Build an HNSW graph on the 60 points of the Vector search diagrams.
+import numpy as np
+import math
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def draw_levels(n, M=3, seed=7):
+    rng = np.random.default_rng(seed)
+    ml = 1 / math.log(M)
+    return [int(-math.log(max(rng.random(), 1e-12)) * ml) for _ in range(n)]
+
+def build_hnsw(X, M=3, levels=None, ef_construction=16):
+    import heapq
+    n = len(X)
+    levels = draw_levels(n, M) if levels is None else levels
+    layers = [dict() for _ in range(max(levels) + 1)]
+
+    def d(a, b):
+        return float(((X[a] - X[b]) ** 2).sum())
+
+    def dq(i, q):
+        return float(((X[i] - q) ** 2).sum())
+
+    def greedy(q, ep, l):
+        cur, cd, improved = ep, dq(ep, q), True
+        while improved:
+            improved = False
+            for nb in layers[l].get(cur, []):
+                dd = dq(nb, q)
+                if dd < cd:
+                    cur, cd, improved = nb, dd, True
+        return cur
+
+    def search_layer(q, ep, l, ef):
+        visited = {ep}
+        cand = [(dq(ep, q), ep)]
+        best = [(dq(ep, q), ep)]
+        while cand:
+            dd, c = heapq.heappop(cand)
+            if dd > max(b[0] for b in best) and len(best) >= ef:
+                break
+            for nb in layers[l].get(c, []):
+                if nb in visited:
+                    continue
+                visited.add(nb)
+                dn = dq(nb, q)
+                if len(best) < ef or dn < max(b[0] for b in best):
+                    heapq.heappush(cand, (dn, nb))
+                    best.append((dn, nb))
+                    if len(best) > ef:
+                        best.remove(max(best))
+        return sorted(best)
+
+    def connect(i, neigh, l):
+        layers[l].setdefault(i, [])
+        for j in neigh:
+            if j not in layers[l][i]:
+                layers[l][i].append(j)
+            layers[l].setdefault(j, [])
+            if i not in layers[l][j]:
+                layers[l][j].append(i)
+        for node in [i] + neigh:
+            limit = M * 2 if l == 0 else M
+            if len(layers[l][node]) > limit:
+                layers[l][node] = sorted(layers[l][node], key=lambda j: d(j, node))[:limit]
+
+    entry = 0
+    layers[levels[0]].setdefault(0, [])
+    top = levels[0]
+    for i in range(1, n):
+        L = levels[i]
+        ep = entry
+        for l in range(top, L, -1):
+            ep = greedy(X[i], ep, l)
+        for l in range(min(L, top), -1, -1):
+            best = search_layer(X[i], ep, l, ef_construction)
+            connect(i, [b[1] for b in best[:M]], l)
+            ep = best[0][1]
+        if L > top:
+            top, entry = L, i
+    return layers, levels, entry, top
+
+M = 3
+layers, levels, entry, top = build_hnsw(points, M)
+print(f"entry point: {entry}, top layer: {top}")
+for l in range(top, -1, -1):
+    links = sum(len(v) for v in layers[l].values()) // 2
+    print(f"layer {l}: {len(layers[l]):2d} points, {links:3d} links")
+print("links of point 31 in the bottom layer:", sorted(layers[0][31]))
+```
+:::
+
+
+The top layer has no points in this graph: the entry point drew that layer, but no links were drawn there, so the search starts from the entry point and moves down.
+
+## Search with ef
+
+The search follows the links from the entry point, first through the upper layers and then in the bottom layer, where the candidate list has size `ef`.
+
+::: {.code-unit #ex-ra02-9 data-id="Ex#RA02-9"}
+<div class="code-unit-meta">
+<div class="code-unit-name">HNSW search: long hops, then the bottom layer</div>
+<div class="code-unit-tags"><span class="code-unit-tag">HNSW</span> <span class="code-unit-tag">ef</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-9](#ex-ra02-9){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# HNSW search: long hops through the upper layers, then the bottom layer.
+import numpy as np
+import math
+import heapq
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+query = np.array([50.0, 46.0])
+ef = 4
+k = 5
+
+def draw_levels(n, M=3, seed=7):
+    rng = np.random.default_rng(seed)
+    ml = 1 / math.log(M)
+    return [int(-math.log(max(rng.random(), 1e-12)) * ml) for _ in range(n)]
+
+def build_hnsw(X, M=3, levels=None, ef_construction=16):
+    import heapq
+    n = len(X)
+    levels = draw_levels(n, M) if levels is None else levels
+    layers = [dict() for _ in range(max(levels) + 1)]
+
+    def d(a, b):
+        return float(((X[a] - X[b]) ** 2).sum())
+
+    def dq(i, q):
+        return float(((X[i] - q) ** 2).sum())
+
+    def greedy(q, ep, l):
+        cur, cd, improved = ep, dq(ep, q), True
+        while improved:
+            improved = False
+            for nb in layers[l].get(cur, []):
+                dd = dq(nb, q)
+                if dd < cd:
+                    cur, cd, improved = nb, dd, True
+        return cur
+
+    def search_layer(q, ep, l, ef):
+        visited = {ep}
+        cand = [(dq(ep, q), ep)]
+        best = [(dq(ep, q), ep)]
+        while cand:
+            dd, c = heapq.heappop(cand)
+            if dd > max(b[0] for b in best) and len(best) >= ef:
+                break
+            for nb in layers[l].get(c, []):
+                if nb in visited:
+                    continue
+                visited.add(nb)
+                dn = dq(nb, q)
+                if len(best) < ef or dn < max(b[0] for b in best):
+                    heapq.heappush(cand, (dn, nb))
+                    best.append((dn, nb))
+                    if len(best) > ef:
+                        best.remove(max(best))
+        return sorted(best)
+
+    def connect(i, neigh, l):
+        layers[l].setdefault(i, [])
+        for j in neigh:
+            if j not in layers[l][i]:
+                layers[l][i].append(j)
+            layers[l].setdefault(j, [])
+            if i not in layers[l][j]:
+                layers[l][j].append(i)
+        for node in [i] + neigh:
+            limit = M * 2 if l == 0 else M
+            if len(layers[l][node]) > limit:
+                layers[l][node] = sorted(layers[l][node], key=lambda j: d(j, node))[:limit]
+
+    entry = 0
+    layers[levels[0]].setdefault(0, [])
+    top = levels[0]
+    for i in range(1, n):
+        L = levels[i]
+        ep = entry
+        for l in range(top, L, -1):
+            ep = greedy(X[i], ep, l)
+        for l in range(min(L, top), -1, -1):
+            best = search_layer(X[i], ep, l, ef_construction)
+            connect(i, [b[1] for b in best[:M]], l)
+            ep = best[0][1]
+        if L > top:
+            top, entry = L, i
+    return layers, levels, entry, top
+
+def hnsw_search(X, index, q, ef=4):
+    layers, levels, entry, top = index
+
+    def dq(i):
+        return float(((X[i] - q) ** 2).sum())
+
+    compared = {entry}
+    ep = entry
+    path = [ep]
+
+    def dd(i):
+        compared.add(i)
+        return dq(i)
+
+    for l in range(top, 0, -1):
+        improved = True
+        while improved:
+            improved = False
+            for nb in layers[l].get(ep, []):
+                if dd(nb) < dq(ep):
+                    ep = nb
+                    improved = True
+                    path.append(ep)
+
+    visited = {ep}
+    cand = [(dq(ep), ep)]
+    best = [(dq(ep), ep)]
+    while cand:
+        dd_, c = heapq.heappop(cand)
+        if dd_ > max(b[0] for b in best) and len(best) >= ef:
+            break
+        for nb in layers[0].get(c, []):
+            if nb in visited:
+                continue
+            visited.add(nb)
+            compared.add(nb)
+            dn = dq(nb)
+            if len(best) < ef or dn < max(b[0] for b in best):
+                heapq.heappush(cand, (dn, nb))
+                best.append((dn, nb))
+                if len(best) > ef:
+                    best.remove(max(best))
+    shortlist = sorted(compared, key=dq)
+    return shortlist, shortlist[:k], path
+
+index = build_hnsw(points, M=3)
+shortlist, best, path = hnsw_search(points, index, query, ef)
+flat = [int(i) for i in np.argsort(((points - query) ** 2).sum(axis=1))[:k]]
+
+print("path of the long hops:", " -> ".join(str(i) for i in path))
+print(f"compared in full: {len(shortlist)} of {len(points)} points")
+print(f"HNSW top {k}:  {best}")
+print(f"flat top {k}: {flat}")
+print("closest match found" if flat[0] in shortlist else "closest match missed")
+```
+:::
+
+
+Try `ef = 2` with the query at `[52.5, 27.5]`: the closest match is missed, and the search returns the 2nd closest. Then set `ef = 4`.
+
+## Recall against flat search
+
+For one query, recall@k is the share of the true top k that the index returns. To judge an index, the recall is averaged over many queries. The cell compares HNSW with flat search for 400 queries spread across the square.
+
+::: {.code-unit #ex-ra02-10 data-id="Ex#RA02-10"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of HNSW against flat search, over 400 queries</div>
+<div class="code-unit-tags"><span class="code-unit-tag">HNSW</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-10](#ex-ra02-10){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Recall@5 of HNSW with ef = 4, measured against flat search.
+import numpy as np
+import math
+import heapq
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+ef = 4
+k = 5
+
+def draw_levels(n, M=3, seed=7):
+    rng = np.random.default_rng(seed)
+    ml = 1 / math.log(M)
+    return [int(-math.log(max(rng.random(), 1e-12)) * ml) for _ in range(n)]
+
+def build_hnsw(X, M=3, levels=None, ef_construction=16):
+    import heapq
+    n = len(X)
+    levels = draw_levels(n, M) if levels is None else levels
+    layers = [dict() for _ in range(max(levels) + 1)]
+
+    def d(a, b):
+        return float(((X[a] - X[b]) ** 2).sum())
+
+    def dq(i, q):
+        return float(((X[i] - q) ** 2).sum())
+
+    def greedy(q, ep, l):
+        cur, cd, improved = ep, dq(ep, q), True
+        while improved:
+            improved = False
+            for nb in layers[l].get(cur, []):
+                dd = dq(nb, q)
+                if dd < cd:
+                    cur, cd, improved = nb, dd, True
+        return cur
+
+    def search_layer(q, ep, l, ef):
+        visited = {ep}
+        cand = [(dq(ep, q), ep)]
+        best = [(dq(ep, q), ep)]
+        while cand:
+            dd, c = heapq.heappop(cand)
+            if dd > max(b[0] for b in best) and len(best) >= ef:
+                break
+            for nb in layers[l].get(c, []):
+                if nb in visited:
+                    continue
+                visited.add(nb)
+                dn = dq(nb, q)
+                if len(best) < ef or dn < max(b[0] for b in best):
+                    heapq.heappush(cand, (dn, nb))
+                    best.append((dn, nb))
+                    if len(best) > ef:
+                        best.remove(max(best))
+        return sorted(best)
+
+    def connect(i, neigh, l):
+        layers[l].setdefault(i, [])
+        for j in neigh:
+            if j not in layers[l][i]:
+                layers[l][i].append(j)
+            layers[l].setdefault(j, [])
+            if i not in layers[l][j]:
+                layers[l][j].append(i)
+        for node in [i] + neigh:
+            limit = M * 2 if l == 0 else M
+            if len(layers[l][node]) > limit:
+                layers[l][node] = sorted(layers[l][node], key=lambda j: d(j, node))[:limit]
+
+    entry = 0
+    layers[levels[0]].setdefault(0, [])
+    top = levels[0]
+    for i in range(1, n):
+        L = levels[i]
+        ep = entry
+        for l in range(top, L, -1):
+            ep = greedy(X[i], ep, l)
+        for l in range(min(L, top), -1, -1):
+            best = search_layer(X[i], ep, l, ef_construction)
+            connect(i, [b[1] for b in best[:M]], l)
+            ep = best[0][1]
+        if L > top:
+            top, entry = L, i
+    return layers, levels, entry, top
+
+def hnsw_search(X, index, q, ef=4):
+    layers, levels, entry, top = index
+
+    def dq(i):
+        return float(((X[i] - q) ** 2).sum())
+
+    compared = {entry}
+    ep = entry
+    path = [ep]
+
+    def dd(i):
+        compared.add(i)
+        return dq(i)
+
+    for l in range(top, 0, -1):
+        improved = True
+        while improved:
+            improved = False
+            for nb in layers[l].get(ep, []):
+                if dd(nb) < dq(ep):
+                    ep = nb
+                    improved = True
+                    path.append(ep)
+
+    visited = {ep}
+    cand = [(dq(ep), ep)]
+    best = [(dq(ep), ep)]
+    while cand:
+        dd_, c = heapq.heappop(cand)
+        if dd_ > max(b[0] for b in best) and len(best) >= ef:
+            break
+        for nb in layers[0].get(c, []):
+            if nb in visited:
+                continue
+            visited.add(nb)
+            compared.add(nb)
+            dn = dq(nb)
+            if len(best) < ef or dn < max(b[0] for b in best):
+                heapq.heappush(cand, (dn, nb))
+                best.append((dn, nb))
+                if len(best) > ef:
+                    best.remove(max(best))
+    shortlist = sorted(compared, key=dq)
+    return shortlist, shortlist[:k], path
+
+index = build_hnsw(points, M=3)
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+recalls, compared, closest_found = [], [], 0
+for q in grid:
+    shortlist, best, path = hnsw_search(points, index, q, ef)
+    full = np.argsort(((points - q) ** 2).sum(axis=1))
+    recalls.append(len(set(best) & set(full[:k].tolist())) / k)
+    compared.append(len(shortlist))
+    closest_found += int(full[0] in shortlist)
+
+print(f"{len(grid)} queries, M = 3, ef = {ef}")
+print(f"average recall@{k}:           {np.mean(recalls):.3f}")
+print(f"closest match found:         {closest_found} of {len(grid)} queries")
+print(f"average comparisons in full: {np.mean(compared):.1f} of {len(points)}")
+```
+:::
+
+
+## M and ef sweep
+
+The last cell builds the graph for several values of `M` and searches with several values of `ef`. It shows the trade-off: more links and a wider search mean more comparisons and higher recall.
+
+::: {.code-unit #ex-ra02-11 data-id="Ex#RA02-11"}
+<div class="code-unit-meta">
+<div class="code-unit-name">M and ef sweep: comparisons and recall</div>
+<div class="code-unit-tags"><span class="code-unit-tag">HNSW</span> <span class="code-unit-tag">M</span> <span class="code-unit-tag">ef</span> <span class="code-unit-tag">recall</span></div>
+</div>
+
+[Ex#RA02-11](#ex-ra02-11){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Sweep M and ef, and measure comparisons and recall against flat search.
+import numpy as np
+import math
+import heapq
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+k = 5
+
+def draw_levels(n, M=3, seed=7):
+    rng = np.random.default_rng(seed)
+    ml = 1 / math.log(M)
+    return [int(-math.log(max(rng.random(), 1e-12)) * ml) for _ in range(n)]
+
+def build_hnsw(X, M=3, levels=None, ef_construction=16):
+    import heapq
+    n = len(X)
+    levels = draw_levels(n, M) if levels is None else levels
+    layers = [dict() for _ in range(max(levels) + 1)]
+
+    def d(a, b):
+        return float(((X[a] - X[b]) ** 2).sum())
+
+    def dq(i, q):
+        return float(((X[i] - q) ** 2).sum())
+
+    def greedy(q, ep, l):
+        cur, cd, improved = ep, dq(ep, q), True
+        while improved:
+            improved = False
+            for nb in layers[l].get(cur, []):
+                dd = dq(nb, q)
+                if dd < cd:
+                    cur, cd, improved = nb, dd, True
+        return cur
+
+    def search_layer(q, ep, l, ef):
+        visited = {ep}
+        cand = [(dq(ep, q), ep)]
+        best = [(dq(ep, q), ep)]
+        while cand:
+            dd, c = heapq.heappop(cand)
+            if dd > max(b[0] for b in best) and len(best) >= ef:
+                break
+            for nb in layers[l].get(c, []):
+                if nb in visited:
+                    continue
+                visited.add(nb)
+                dn = dq(nb, q)
+                if len(best) < ef or dn < max(b[0] for b in best):
+                    heapq.heappush(cand, (dn, nb))
+                    best.append((dn, nb))
+                    if len(best) > ef:
+                        best.remove(max(best))
+        return sorted(best)
+
+    def connect(i, neigh, l):
+        layers[l].setdefault(i, [])
+        for j in neigh:
+            if j not in layers[l][i]:
+                layers[l][i].append(j)
+            layers[l].setdefault(j, [])
+            if i not in layers[l][j]:
+                layers[l][j].append(i)
+        for node in [i] + neigh:
+            limit = M * 2 if l == 0 else M
+            if len(layers[l][node]) > limit:
+                layers[l][node] = sorted(layers[l][node], key=lambda j: d(j, node))[:limit]
+
+    entry = 0
+    layers[levels[0]].setdefault(0, [])
+    top = levels[0]
+    for i in range(1, n):
+        L = levels[i]
+        ep = entry
+        for l in range(top, L, -1):
+            ep = greedy(X[i], ep, l)
+        for l in range(min(L, top), -1, -1):
+            best = search_layer(X[i], ep, l, ef_construction)
+            connect(i, [b[1] for b in best[:M]], l)
+            ep = best[0][1]
+        if L > top:
+            top, entry = L, i
+    return layers, levels, entry, top
+
+def hnsw_search(X, index, q, ef=4):
+    layers, levels, entry, top = index
+
+    def dq(i):
+        return float(((X[i] - q) ** 2).sum())
+
+    compared = {entry}
+    ep = entry
+    path = [ep]
+
+    def dd(i):
+        compared.add(i)
+        return dq(i)
+
+    for l in range(top, 0, -1):
+        improved = True
+        while improved:
+            improved = False
+            for nb in layers[l].get(ep, []):
+                if dd(nb) < dq(ep):
+                    ep = nb
+                    improved = True
+                    path.append(ep)
+
+    visited = {ep}
+    cand = [(dq(ep), ep)]
+    best = [(dq(ep), ep)]
+    while cand:
+        dd_, c = heapq.heappop(cand)
+        if dd_ > max(b[0] for b in best) and len(best) >= ef:
+            break
+        for nb in layers[0].get(c, []):
+            if nb in visited:
+                continue
+            visited.add(nb)
+            compared.add(nb)
+            dn = dq(nb)
+            if len(best) < ef or dn < max(b[0] for b in best):
+                heapq.heappush(cand, (dn, nb))
+                best.append((dn, nb))
+                if len(best) > ef:
+                    best.remove(max(best))
+    shortlist = sorted(compared, key=dq)
+    return shortlist, shortlist[:k], path
+
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+ef_values = [2, 4, 8, 16]
+
+print("M    ef   compared  closest found  recall@5")
+for M in [2, 3, 4, 6]:
+    index = build_hnsw(points, M=M)
+    for ef in ef_values:
+        recalls, compared, hits = [], [], 0
+        for q in grid:
+            shortlist, best, path = hnsw_search(points, index, q, ef)
+            full = np.argsort(((points - q) ** 2).sum(axis=1))
+            recalls.append(len(set(best) & set(full[:k].tolist())) / k)
+            compared.append(len(shortlist))
+            hits += int(full[0] in shortlist)
+        bar = "#" * int(round(np.mean(compared)))
+        print(f"{M:1d}  {ef:4d}  {np.mean(compared):9.1f}  {hits / len(grid):13.3f}  {np.mean(recalls):8.3f}  {bar}")
+```
+:::
+
+
+With `M = 2`, the graph is sparse, and even a wide search misses some closest matches. With `M = 3`, the setting of the diagrams, the closest match is found for most queries. With `M = 4` or more, and `ef = 4` or more, it is found for every query in this small set, at the cost of more links and more comparisons.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What does HNSW store? | A graph: each vector is linked to a few nearby vectors, and some vectors also appear in upper layers with longer links |
+| How is it built? | Vectors are inserted one by one and linked to their nearest neighbours, up to `M` links per node on the upper layers |
+| How does it search? | Start at the entry point, take long hops through the upper layers, then explore the bottom layer with a candidate list of size `ef` |
+| What do `M` and `ef` control? | `M` sets how many links each node keeps; `ef` sets how wide the search is in the bottom layer |
+| When does it miss? | When the search stops or turns away before reaching the closest vector, often with a small `ef` or a sparse graph |
+| Where is it used? | The default index in several vector databases, including those used for RAG |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## Why are the layers hierarchical?
+
+The upper layers have few nodes and long links, so a few hops cross a large part of the space. The lower layers add more nodes and shorter links, so the search can get closer and closer to the query. Without the upper layers, the search would need many short hops from wherever it started.
+:::
+
+::: {.callout-note collapse="true"}
+## How is the top layer of each vector chosen?
+
+At random, with a distribution that makes high layers rare. Most vectors are only in the bottom layer. This is why the upper layers are sparse and their links are long.
+:::
+
+::: {.callout-note collapse="true"}
+## Does HNSW need the full vectors?
+
+Yes. The graph stores links, but every comparison uses the full vectors, so HNSW keeps all the vectors in memory. When memory is the limit, it is sometimes combined with compressed vectors, such as product quantization.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does the diagram not show the same counts as the video?
+
+The diagrams are our own 2D sketch with the same 60 points as the hub, built to show the same pattern: long hops through the upper layers, then a small neighbourhood in the bottom layer. The exact counts depend on the points, the query and the settings.
+:::
 
 # See also
 
 - [Vector search](vector-search-index.qmd), the hub with the video and the six methods side by side.
 - [IVF](vs-ivf.qmd)
 - [Random trees](vs-random-trees.qmd)
+- [K-nearest neighbor](../../algorithms/algo-k-nearest-neighbor.qmd), the same nearest-neighbour question in Classic ML.
+- [Vector databases at scale](../../sysdesign/vector-databases-at-scale.qmd), for choosing an index when memory is the limit.

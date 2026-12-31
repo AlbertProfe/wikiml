@@ -1,14 +1,24 @@
 ---
 title: "Random trees"
 subtitle: "Annoy-style trees: split the space in different ways and merge the candidates"
-description: "Random trees split the search space with random cuts; the search walks down several trees, combines their candidates and compares them with the query."
+description: "Random trees split the search space with random cuts; the search walks down several trees, combines their candidates and compares them with the query, with step-by-step diagrams and runnable cells."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,42 +29,506 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-Random trees split the search space with cuts chosen at random, and each tree splits it in a different way. The search walks down several trees to their small regions, combines the candidates from all of them and compares them with the query. In AI Engineering's video, it makes 13 full comparisons and finds the closest match.
+Random trees split the search space with cuts chosen at random. Each cut is a line placed between two points, so that about half of the points fall on each side. The cuts are repeated until every region holds only a few points. Each final region is a **leaf**, and it stores the points inside it.
+
+One tree splits the space in one way. A forest builds several trees, each with its own random cuts. A search walks down each tree to the leaf that holds the query, merges the points from those leaves, and compares the query in full only with the merged points.
+
+In AI Engineering's video, random trees make 13 full comparisons and find the closest match. On the same 60 points as the hub, with the default query, our sketch compares 14 of 60 and also finds it.
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+A town is divided into delivery zones, and each zone has a list of the shops in it. To find the shop closest to your home, you look up your zone and check the shops on its list.
+
+One division of the town can put the closest shop just across a zone border. If the town is divided again in a different way, that shop is often in the same zone as your home. Checking the lists of your zone in several divisions, and merging them, makes it much more likely that the closest shop is included.
+:::
+
+The zones are the leaves, the divisions are the trees, and your home is the query.
 
 # Source
 
-Planned section.
+Random projection trees are the index used by [Annoy](https://github.com/spotify/annoy){.external target="_blank"} (Approximate Nearest Neighbors Oh Yeah), the library released by Spotify. In Annoy, the number of candidates collected during the search is the setting `search_k`. The diagrams on this page are inspired by AI Engineering's video.
 
 # How it picks candidates
 
-Planned section.
+Random trees have two phases.
 
-# Step by step, by hand
+**Build.** For each tree, two points are chosen at random, and a cut is placed halfway between them, perpendicular to the line that joins them. The points on one side go to the left branch, and the points on the other side go to the right branch. Each side is split again, until a region holds 7 points or fewer. The process is repeated with new random choices to build several trees.
 
-Planned section: a step-by-step diagram on a small set of points.
+**Search.** The query walks down each tree: at every cut, it goes to the side where it falls. It ends in one leaf per tree. The points of those leaves are merged, and duplicates are removed. Only the merged points are compared in full.
 
-# Interactive diagram
+Annoy can also collect more candidates than the leaves of the query. The setting **search_k** tells the search how many candidates to collect. When the leaves of the query hold fewer points than `search_k`, the search also visits neighbouring leaves, starting with those across the cuts closest to the query.
 
-Planned section.
+```{mermaid}
+flowchart TD
+    subgraph B["Build the index"]
+        V["Stored vectors"] --> SP["Split with a random cut between two points"]
+        SP --> RP["Repeat until each region holds a few points"]
+        RP --> LF["Leaves: the points of each final region"]
+        LF --> FO["Several trees, each with its own cuts"]
+    end
+    subgraph S["Search with a query"]
+        Q["Query vector"] --> WK["Walk down each tree to the leaf of the query"]
+        WK --> MG["Merge the points of those leaves"]
+        MG --> NB["Optional: visit neighbouring leaves up to search_k"]
+        NB --> FC["Full comparison with the candidates"]
+        FC --> TK["Top-k results"]
+    end
+    FO --> WK
+```
+
+The trade-off is in the number of trees and in `search_k`. More trees give more leaves that hold the query, so more candidates and higher recall, at the cost of more comparisons and more memory. A larger `search_k` adds neighbouring leaves, which helps when the closest vector lies just across a cut.
+
+# The leaf of each tree that holds the query
+
+The diagram shows the same 60 points as the hub, split by the same random trees as the hub playground. The shaded regions are the leaves that contain the query, one per tree. Their points are merged, and the blue points are the vectors compared in full. Drag the query and move the slider for the number of trees.
+
+[Open full-screen ↗](trees-leaves.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="trees-leaves.html" title="Random trees: 60 points split by random trees; the leaf of each tree that holds the query is shaded, and the merged candidates are compared in full, with a slider for the number of trees" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+With the default query and 3 trees, the leaves hold 7, 7 and 7 points, and after merging duplicates the search compares 14 of the 60 points and finds the closest match. This is our own sketch, built to show the same pattern as the video, so its counts are not the video's.
+
+# Step by step: splitting the space, then searching
+
+The second diagram follows the whole life of the index. It starts with the stored points, then shows the cuts of the first tree level by level, until its leaves are finished. The next steps show the second and third trees, each split in a different way, and then the three trees together. The last step searches. In the search step, sliders for the number of trees and for `search_k` show how many vectors are compared, the recall@5 for this query, and the average recall over 400 queries spread across the square.
+
+[Open full-screen ↗](trees-build-and-search.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="trees-build-and-search.html" title="Random trees step by step: the random cuts of the first tree level by level, then the other trees, then a search with sliders for the number of trees and search_k showing the vectors compared and the recall" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+Things to try: step through the cuts of tree 1 and watch the regions get smaller. Then go to **Search**, press **A query near a cut**, and raise `search_k` from "leaves only" to 15 to see the missed match come back.
 
 # Try it in Python
 
-Planned section: a runnable cell.
+The cells use the same 60 points and the same trees as the diagrams, with NumPy only. The trees are built from the points before they are rounded to 3 decimals, as in the diagrams, so the cells generate the points from the same seed.
+
+## Build the trees
+
+The first cell builds 3 trees. Each cut is placed between two points chosen at random, and the splitting stops when a region holds 7 points or fewer.
+
+::: {.code-unit #ex-ra02-12 data-id="Ex#RA02-12"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Build random trees: cuts, leaves and the points in each leaf</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random trees</span> <span class="code-unit-tag">Annoy</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-12](#ex-ra02-12){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Build random projection trees on the 60 points of the Vector search diagrams.
+import numpy as np
+
+# the same 60 points as the diagrams, before rounding to 3 decimals
+rng = np.random.default_rng(7)
+centres = np.array([[18, 72], [38, 84], [62, 80], [84, 66], [22, 40],
+                    [45, 52], [70, 46], [86, 28], [40, 18], [64, 20]])
+points = np.vstack([c + rng.normal(0, 6.5, (6, 2)) for c in centres])
+points = np.clip(points, 4, 96)
+
+def build_tree(idx, rng, leaf):
+    if len(idx) <= leaf:
+        return ("leaf", list(idx))
+    X = points[idx]
+    a, b = rng.choice(len(idx), 2, replace=False)
+    n = X[a] - X[b]
+    t = float(np.median(X @ n))
+    left = [i for i in idx if points[i] @ n <= t]
+    right = [i for i in idx if points[i] @ n > t]
+    if not left or not right:
+        return ("leaf", list(idx))
+    return ("node", n, t, build_tree(left, rng, leaf), build_tree(right, rng, leaf))
+
+def build_forest(n_trees, leaf=7, seed=5):
+    rng = np.random.default_rng(seed)
+    return [build_tree(list(range(len(points))), rng, leaf) for _ in range(n_trees)]
+
+def leaves(node):
+    if node[0] == "leaf":
+        return [node[1]]
+    return leaves(node[3]) + leaves(node[4])
+
+def walk(node, q):
+    while node[0] != "leaf":
+        node = node[3] if q @ node[1] <= node[2] else node[4]
+    return node[1]
+
+forest = build_forest(3)
+for t, tree in enumerate(forest, start=1):
+    ls = leaves(tree)
+    sizes = [len(l) for l in ls]
+    print(f"tree {t}: {len(ls)} leaves, {min(sizes)} to {max(sizes)} points each")
+
+print("leaves of tree 1:")
+for l in leaves(forest[0]):
+    print("  ", sorted(l))
+```
+:::
+
+
+## Search the trees
+
+The search walks down each tree to the leaf that holds the query and merges the leaves. The cell also shows a query near a cut, and how `search_k` brings the missed match back.
+
+::: {.code-unit #ex-ra02-13 data-id="Ex#RA02-13"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Random tree search: merge the leaf of each tree</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random trees</span> <span class="code-unit-tag">search_k</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-13](#ex-ra02-13){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Random tree search: the leaf of each tree, merged, compared with flat search.
+import numpy as np
+
+# the same 60 points as the diagrams, before rounding to 3 decimals
+rng = np.random.default_rng(7)
+centres = np.array([[18, 72], [38, 84], [62, 80], [84, 66], [22, 40],
+                    [45, 52], [70, 46], [86, 28], [40, 18], [64, 20]])
+points = np.vstack([c + rng.normal(0, 6.5, (6, 2)) for c in centres])
+points = np.clip(points, 4, 96)
+
+def build_tree(idx, rng, leaf):
+    if len(idx) <= leaf:
+        return ("leaf", list(idx))
+    X = points[idx]
+    a, b = rng.choice(len(idx), 2, replace=False)
+    n = X[a] - X[b]
+    t = float(np.median(X @ n))
+    left = [i for i in idx if points[i] @ n <= t]
+    right = [i for i in idx if points[i] @ n > t]
+    if not left or not right:
+        return ("leaf", list(idx))
+    return ("node", n, t, build_tree(left, rng, leaf), build_tree(right, rng, leaf))
+
+def build_forest(n_trees, leaf=7, seed=5):
+    rng = np.random.default_rng(seed)
+    return [build_tree(list(range(len(points))), rng, leaf) for _ in range(n_trees)]
+
+def leaves(node):
+    if node[0] == "leaf":
+        return [node[1]]
+    return leaves(node[3]) + leaves(node[4])
+
+def walk(node, q):
+    while node[0] != "leaf":
+        node = node[3] if q @ node[1] <= node[2] else node[4]
+    return node[1]
+
+def leaf_union(forest, q, n_trees):
+    cand = set()
+    for tree in forest[:n_trees]:
+        cand.update(walk(tree, q))
+    return sorted(cand)
+
+def priority_search(forest, q, n_trees, search_k):
+    import heapq
+    pq, cand, seq = [], set(), 0
+    for ti, tree in enumerate(forest[:n_trees]):
+        heapq.heappush(pq, (0.0, seq, tree))
+        seq += 1
+    while pq and len(cand) < search_k:
+        pr, _, node = heapq.heappop(pq)
+        if node[0] == "leaf":
+            cand.update(node[1])
+            continue
+        _, n, t, left, right = node
+        dist = abs(q @ n - t) / np.sqrt((n ** 2).sum())
+        near, far = (left, right) if q @ n <= t else (right, left)
+        heapq.heappush(pq, (pr, seq, near))
+        seq += 1
+        heapq.heappush(pq, (max(pr, dist), seq, far))
+        seq += 1
+    return sorted(cand)
+
+query = np.array([50.0, 46.0])
+n_trees = 3
+k = 5
+
+forest = build_forest(n_trees)
+cand = leaf_union(forest, query, n_trees)
+for t, tree in enumerate(forest, start=1):
+    print(f"tree {t} leaf: {sorted(walk(tree, query))}")
+
+got = sorted(cand, key=lambda i: ((points[i] - query) ** 2).sum())[:k]
+flat = [int(i) for i in np.argsort(((points - query) ** 2).sum(axis=1))[:k]]
+print(f"merged candidates: {len(cand)} of {len(points)} points")
+print(f"trees top {k}: {got}")
+print(f"flat top {k}:  {flat}")
+print("closest match found" if flat[0] in cand else "closest match missed")
+
+edge = np.array([77.5, 27.5])
+cand_edge = leaf_union(forest, edge, n_trees)
+flat_edge = int(np.argmin(((points - edge) ** 2).sum(axis=1)))
+print(f"query near a cut {tuple(edge)}: {len(cand_edge)} candidates, closest match",
+      "found" if flat_edge in cand_edge else "missed")
+wider = priority_search(forest, edge, n_trees, 15)
+print(f"same query with search_k = 15: {len(wider)} candidates, closest match",
+      "found" if flat_edge in wider else "missed")
+```
+:::
+
+
+## Recall against flat search
+
+The cell compares random trees with flat search for 400 queries spread across the square.
+
+::: {.code-unit #ex-ra02-14 data-id="Ex#RA02-14"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of random trees against flat search, over 400 queries</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random trees</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-14](#ex-ra02-14){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Recall@5 of random trees, measured against flat search.
+import numpy as np
+
+# the same 60 points as the diagrams, before rounding to 3 decimals
+rng = np.random.default_rng(7)
+centres = np.array([[18, 72], [38, 84], [62, 80], [84, 66], [22, 40],
+                    [45, 52], [70, 46], [86, 28], [40, 18], [64, 20]])
+points = np.vstack([c + rng.normal(0, 6.5, (6, 2)) for c in centres])
+points = np.clip(points, 4, 96)
+
+def build_tree(idx, rng, leaf):
+    if len(idx) <= leaf:
+        return ("leaf", list(idx))
+    X = points[idx]
+    a, b = rng.choice(len(idx), 2, replace=False)
+    n = X[a] - X[b]
+    t = float(np.median(X @ n))
+    left = [i for i in idx if points[i] @ n <= t]
+    right = [i for i in idx if points[i] @ n > t]
+    if not left or not right:
+        return ("leaf", list(idx))
+    return ("node", n, t, build_tree(left, rng, leaf), build_tree(right, rng, leaf))
+
+def build_forest(n_trees, leaf=7, seed=5):
+    rng = np.random.default_rng(seed)
+    return [build_tree(list(range(len(points))), rng, leaf) for _ in range(n_trees)]
+
+def leaves(node):
+    if node[0] == "leaf":
+        return [node[1]]
+    return leaves(node[3]) + leaves(node[4])
+
+def walk(node, q):
+    while node[0] != "leaf":
+        node = node[3] if q @ node[1] <= node[2] else node[4]
+    return node[1]
+
+def leaf_union(forest, q, n_trees):
+    cand = set()
+    for tree in forest[:n_trees]:
+        cand.update(walk(tree, q))
+    return sorted(cand)
+
+def priority_search(forest, q, n_trees, search_k):
+    import heapq
+    pq, cand, seq = [], set(), 0
+    for ti, tree in enumerate(forest[:n_trees]):
+        heapq.heappush(pq, (0.0, seq, tree))
+        seq += 1
+    while pq and len(cand) < search_k:
+        pr, _, node = heapq.heappop(pq)
+        if node[0] == "leaf":
+            cand.update(node[1])
+            continue
+        _, n, t, left, right = node
+        dist = abs(q @ n - t) / np.sqrt((n ** 2).sum())
+        near, far = (left, right) if q @ n <= t else (right, left)
+        heapq.heappush(pq, (pr, seq, near))
+        seq += 1
+        heapq.heappush(pq, (max(pr, dist), seq, far))
+        seq += 1
+    return sorted(cand)
+
+n_trees = 3
+k = 5
+forest = build_forest(6)
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+recalls, compared, closest_found = [], [], 0
+for q in grid:
+    cand = leaf_union(forest, q, n_trees)
+    full = np.argsort(((points - q) ** 2).sum(axis=1))
+    got = sorted(cand, key=lambda i: ((points[i] - q) ** 2).sum())[:k]
+    recalls.append(len(set(got) & set(full[:k].tolist())) / k)
+    compared.append(len(cand))
+    closest_found += int(full[0] in cand)
+
+print(f"{len(grid)} queries, {n_trees} trees, leaves only")
+print(f"average recall@{k}:           {np.mean(recalls):.3f}")
+print(f"closest match found:         {closest_found} of {len(grid)} queries")
+print(f"average comparisons in full: {np.mean(compared):.1f} of {len(points)}")
+```
+:::
+
+
+## Trees and search_k sweep
+
+The last cell repeats the measurement for several numbers of trees, with the leaves only and with several values of `search_k`.
+
+::: {.code-unit #ex-ra02-15 data-id="Ex#RA02-15"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Trees and search_k sweep: comparisons and recall</div>
+<div class="code-unit-tags"><span class="code-unit-tag">random trees</span> <span class="code-unit-tag">search_k</span> <span class="code-unit-tag">recall</span></div>
+</div>
+
+[Ex#RA02-15](#ex-ra02-15){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Sweep the number of trees and search_k, and measure comparisons and recall.
+import numpy as np
+
+# the same 60 points as the diagrams, before rounding to 3 decimals
+rng = np.random.default_rng(7)
+centres = np.array([[18, 72], [38, 84], [62, 80], [84, 66], [22, 40],
+                    [45, 52], [70, 46], [86, 28], [40, 18], [64, 20]])
+points = np.vstack([c + rng.normal(0, 6.5, (6, 2)) for c in centres])
+points = np.clip(points, 4, 96)
+
+def build_tree(idx, rng, leaf):
+    if len(idx) <= leaf:
+        return ("leaf", list(idx))
+    X = points[idx]
+    a, b = rng.choice(len(idx), 2, replace=False)
+    n = X[a] - X[b]
+    t = float(np.median(X @ n))
+    left = [i for i in idx if points[i] @ n <= t]
+    right = [i for i in idx if points[i] @ n > t]
+    if not left or not right:
+        return ("leaf", list(idx))
+    return ("node", n, t, build_tree(left, rng, leaf), build_tree(right, rng, leaf))
+
+def build_forest(n_trees, leaf=7, seed=5):
+    rng = np.random.default_rng(seed)
+    return [build_tree(list(range(len(points))), rng, leaf) for _ in range(n_trees)]
+
+def leaves(node):
+    if node[0] == "leaf":
+        return [node[1]]
+    return leaves(node[3]) + leaves(node[4])
+
+def walk(node, q):
+    while node[0] != "leaf":
+        node = node[3] if q @ node[1] <= node[2] else node[4]
+    return node[1]
+
+def leaf_union(forest, q, n_trees):
+    cand = set()
+    for tree in forest[:n_trees]:
+        cand.update(walk(tree, q))
+    return sorted(cand)
+
+def priority_search(forest, q, n_trees, search_k):
+    import heapq
+    pq, cand, seq = [], set(), 0
+    for ti, tree in enumerate(forest[:n_trees]):
+        heapq.heappush(pq, (0.0, seq, tree))
+        seq += 1
+    while pq and len(cand) < search_k:
+        pr, _, node = heapq.heappop(pq)
+        if node[0] == "leaf":
+            cand.update(node[1])
+            continue
+        _, n, t, left, right = node
+        dist = abs(q @ n - t) / np.sqrt((n ** 2).sum())
+        near, far = (left, right) if q @ n <= t else (right, left)
+        heapq.heappush(pq, (pr, seq, near))
+        seq += 1
+        heapq.heappush(pq, (max(pr, dist), seq, far))
+        seq += 1
+    return sorted(cand)
+
+k = 5
+forest = build_forest(6)
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+def measure(n_trees, search_k):
+    recalls, compared, hits = [], [], 0
+    for q in grid:
+        cand = leaf_union(forest, q, n_trees) if search_k == 0 else priority_search(forest, q, n_trees, search_k)
+        full = np.argsort(((points - q) ** 2).sum(axis=1))
+        got = sorted(cand, key=lambda i: ((points[i] - q) ** 2).sum())[:k]
+        recalls.append(len(set(got) & set(full[:k].tolist())) / k)
+        compared.append(len(cand))
+        hits += int(full[0] in cand)
+    return np.mean(compared), hits / len(grid), np.mean(recalls)
+
+print("trees  search_k     compared  closest found  recall@5")
+for n_trees in [1, 2, 3, 6]:
+    for search_k in [0, 10, 20, 30]:
+        comp, hit, rec = measure(n_trees, search_k)
+        label = "leaves" if search_k == 0 else str(search_k)
+        bar = "#" * int(round(comp))
+        print(f"{n_trees:5d}  {label:>8s}  {comp:11.1f}  {hit:13.3f}  {rec:8.3f}  {bar}")
+```
+:::
+
+
+With one tree and the leaves only, the closest match is found for about 71% of the queries. With 3 trees it is found for almost every query, and with 6 trees for every one. A small `search_k` can collect fewer candidates than the leaves of several trees, so it does not always help; a larger `search_k` raises recall and the number of comparisons.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What do random trees store? | Several trees; each tree stores its cuts and, in each leaf, the points of one small region |
+| How are they built? | Each cut is a random line between two points; regions are split until they hold a few points; each tree uses new random cuts |
+| How do they search? | Walk down each tree to the leaf of the query, merge the points of those leaves, compare them in full |
+| What do the number of trees and `search_k` control? | How many leaves are merged, and how many candidates are collected, including neighbouring leaves |
+| When do they miss? | When the closest vector lies just across a cut, in a neighbouring leaf that was not visited |
+| Where are they used? | Annoy, and recommendation or search systems that need a simple index built once and read many times |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## Why split between two random points?
+
+A cut halfway between two points of the region tends to divide the points into two groups of similar size, and its direction follows the spread of the points. Random choices make each tree different, which is what makes merging several trees useful.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does a larger search_k not always help?
+
+With several trees, the leaves of the query already hold a number of candidates. If `search_k` is smaller than that number, the priority search can stop before it has visited the leaf of every tree. `search_k` helps when it is larger than the number of points in those leaves.
+:::
+
+::: {.callout-note collapse="true"}
+## Can the trees be saved and reused?
+
+Yes. The trees are built once and can be written to a file and read by many processes, which is one of the design goals of Annoy.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does the diagram not show the same counts as the video?
+
+The diagrams are our own 2D sketch with the same 60 points as the hub, built to show the same pattern: several trees split the space in different ways, and the search merges their leaves. The exact counts depend on the points, the query and the settings.
+:::
 
 # See also
 
 - [Vector search](vector-search-index.qmd), the hub with the video and the six methods side by side.
 - [HNSW](vs-hnsw.qmd)
 - [Locality-sensitive hashing](vs-lsh.qmd)
+- [Decision trees](../../algorithms/algo-decision-tree.qmd), trees that split the space to predict a label, in Classic ML.
+- [Vector databases at scale](../../sysdesign/vector-databases-at-scale.qmd), for choosing an index when memory is the limit.

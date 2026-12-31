@@ -1,14 +1,24 @@
 ---
 title: "Locality-sensitive hashing"
 subtitle: "Hash functions that put nearby vectors in the same bucket"
-description: "LSH uses hash functions that make nearby vectors more likely to land in the same bucket; searching more buckets can help catch matches near a boundary."
+description: "LSH uses hash functions that make nearby vectors more likely to land in the same bucket; multi-probe searching also opens neighbouring buckets and can catch matches near a boundary, with step-by-step diagrams and runnable cells."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,42 +29,539 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-Locality-sensitive hashing (LSH) uses hash functions that make nearby vectors more likely to land in the same bucket. A search compares the query in full only with the vectors in the query's bucket, or in a few buckets. In AI Engineering's video, it compares 7 vectors from one bucket and misses the closest match, because that match falls on the other side of a boundary.
+Locality-sensitive hashing (LSH) uses hash functions that make nearby vectors more likely to get the same code. Each hash function is a line: a vector gets 0 or 1 depending on the side of the line it falls on. Several lines together give a code, and the vectors with the same code are stored in the same **bucket**. A search hashes the query and compares it in full only with the vectors in the query's bucket, or in a few buckets.
+
+In AI Engineering's video, LSH compares 7 vectors from one bucket and misses the closest match, because that match falls on the other side of a boundary. On the same 60 points as the hub, with the default query, our sketch compares 8 points from the query's bucket and also misses it, returning the 3rd closest.
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+A post office sorts parcels by postcode. Parcels for nearby streets usually share a postcode and end up in the same box. But two houses on opposite sides of a street can have different postcodes, even though they are only a few metres apart.
+
+If you look only in the box for your own postcode, you find most of the nearby parcels, but you miss the ones just across the postcode border. Looking in the neighbouring postcode as well finds them.
+:::
+
+The boxes are the buckets, the postcode borders are the hash lines, and looking in neighbouring postcodes is **multi-probe**.
 
 # Source
 
-Planned section.
+Locality-sensitive hashing was introduced by Indyk and Motwani in [Approximate nearest neighbors: towards removing the curse of dimensionality](https://doi.org/10.1145/276698.276876){.external target="_blank"} (STOC, 1998). Multi-probe LSH, which also looks in neighbouring buckets, was described by Lv, Josephson, Wang, Charikar and Li in [Multi-probe LSH: efficient indexing for high-dimensional similarity search](https://www.cs.princeton.edu/cass/papers/mplsh_vldb07.pdf){.external target="_blank"} (VLDB, 2007). The diagrams on this page are inspired by AI Engineering's video.
 
 # How it picks candidates
 
-Planned section.
+LSH has two phases.
 
-# Step by step, by hand
+**Build.** Each table chooses a few lines at random. The number of lines is the number of **hash bits**. Each vector gets one bit per line, and the bits together are its code. The vectors with the same code are stored in the same bucket. Several tables can be built, each with its own lines.
 
-Planned section: a step-by-step diagram on a small set of points.
+**Search.** The query is hashed in each table. With one probe, only the query's bucket is opened. With multi-probe, the search also opens neighbouring buckets, those whose codes differ from the query's code in the bits whose lines are closest to the query. The points found in the opened buckets of all tables are merged and compared in full.
 
-# Interactive diagram
+```{mermaid}
+flowchart TD
+    subgraph B["Build the index"]
+        V["Stored vectors"] --> HL["Choose random hash lines, one per bit"]
+        HL --> CD["Give each vector one bit per line"]
+        CD --> BK["Buckets: vectors with the same code"]
+        BK --> TB["Repeat with new lines for more tables"]
+    end
+    subgraph S["Search with a query"]
+        Q["Query vector"] --> HQ["Hash the query in each table"]
+        HQ --> OB["Open the query's bucket"]
+        OB --> MP["Multi-probe: also open neighbouring buckets"]
+        MP --> MG["Merge the points of the opened buckets"]
+        MG --> FC["Full comparison with those points"]
+        FC --> TK["Top-k results"]
+    end
+    TB --> HQ
+```
 
-Planned section.
+The trade-off is in the number of hash bits, the number of tables and the number of probes. More bits make smaller buckets, so fewer comparisons, but a closest vector across a line is more likely to be missed. More tables and more probes open more buckets, compare more vectors and raise recall.
+
+# The bucket of the query, and the buckets next to it
+
+The diagram shows the same 60 points as the hub, hashed by the same two lines as the hub playground. The shaded regions are the buckets opened. With 1 probe, only the query's bucket is opened. More probes also open neighbouring buckets, starting with the one across the hash line closest to the query. Drag the query and move the probes slider.
+
+[Open full-screen ↗](lsh-buckets.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="lsh-buckets.html" title="LSH: 60 points divided into buckets by two hash lines, with the query bucket and any probed neighbour buckets shaded, showing the boundary miss and how multi-probe fixes it" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+With the default query and 1 probe, LSH compares 8 of the 60 points and misses the closest match, returning the 3rd closest, because the closest point lies just across a hash line. With 2 probes, the neighbouring bucket is opened too, and the closest match is found. This is our own sketch, built to show the same pattern as the video, so its counts are not the video's.
+
+# Step by step: building the buckets, then searching
+
+The second diagram follows the whole life of the index. It starts with the stored points, draws the first hash line, then the second, and stores the buckets. The last step searches. In the search step, controls for the number of hash bits, tables and probes show how many vectors are compared, the recall@5 for this query, and the average recall over 400 queries spread across the square.
+
+[Open full-screen ↗](lsh-build-and-search.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="lsh-build-and-search.html" title="LSH step by step: hash lines and buckets, then a search with controls for hash bits, tables and probes, showing the boundary miss, how multi-probe fixes it, the vectors compared and the recall" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+Things to try: step through the build and see how each line adds one bit to the code. Then go to **Search**: the default query misses with 1 probe. Press **Default query, 2 probes** to see the neighbouring bucket open and the missed match come back. Then try more bits, or more tables.
 
 # Try it in Python
 
-Planned section: a runnable cell.
+The cells use the same 60 points and the same hash lines as the diagrams, with NumPy only.
+
+## Hash lines and buckets
+
+The first cell draws two random lines, gives each point a code of two bits, and prints the points in each bucket.
+
+::: {.code-unit #ex-ra02-20 data-id="Ex#RA02-20"}
+<div class="code-unit-meta">
+<div class="code-unit-name">LSH: hash lines and buckets</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LSH</span> <span class="code-unit-tag">buckets</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-20](#ex-ra02-20){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Hash the 60 points into buckets with two random lines.
+import numpy as np
+import itertools
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+TABLE_SEEDS = {2: [9, 21, 33], 3: [31, 32, 33], 4: [41, 42, 43], 6: [61, 62, 63]}
+
+def make_table(bits, seed):
+    rng = np.random.default_rng(seed)
+    normals = rng.normal(size=(bits, 2))
+    rng.uniform(0, 100, bits)
+    offsets = rng.uniform(-60, 60, bits)
+    return normals, offsets
+
+def hashes(X, table):
+    normals, offsets = table
+    return ((np.atleast_2d(X) @ normals.T + offsets) > 0).astype(int)
+
+def margins(q, table):
+    normals, offsets = table
+    return np.abs(q @ normals.T + offsets) / np.sqrt((normals ** 2).sum(axis=1))
+
+def probe_buckets(q, table, probes):
+    """The query bucket, then buckets that flip the bits whose lines are closest to the query."""
+    bits = len(table[1])
+    hq = hashes(q, table)[0]
+    m = margins(q, table)
+    perts = []
+    for r in range(bits + 1):
+        for comb in itertools.combinations(range(bits), r):
+            perts.append((sum(m[b] for b in comb), comb))
+    perts.sort(key=lambda p: p[0])
+    out = []
+    for _, comb in perts[:probes]:
+        h = hq.copy()
+        for b in comb:
+            h[b] = 1 - h[b]
+        out.append(h)
+    return out
+
+def lsh_search(q, bits=2, tables=1, probes=1):
+    codes = []
+    cand = set()
+    for seed in TABLE_SEEDS[bits][:tables]:
+        table = make_table(bits, seed)
+        C = hashes(points, table)
+        for h in probe_buckets(q, table, probes):
+            ids = np.where((C == h).all(axis=1))[0]
+            cand.update(int(i) for i in ids)
+            codes.append((tuple(int(v) for v in h), len(ids)))
+    return sorted(cand), codes
+
+bits = 2
+table = make_table(bits, TABLE_SEEDS[bits][0])
+codes = hashes(points, table)
+
+buckets = {}
+for i, c in enumerate(codes):
+    buckets.setdefault(tuple(int(v) for v in c), []).append(i)
+for h in itertools.product([0, 1], repeat=bits):
+    ids = buckets.get(h, [])
+    print(f"bucket {''.join(map(str, h))}: {len(ids):2d} points  {ids}")
+```
+:::
+
+
+## Search, the boundary miss and multi-probe
+
+The search opens the query's bucket. With multi-probe, it also opens neighbouring buckets. The cell shows the default query with 1 probe and with 2 probes.
+
+::: {.code-unit #ex-ra02-21 data-id="Ex#RA02-21"}
+<div class="code-unit-meta">
+<div class="code-unit-name">LSH search: the boundary miss, and multi-probe</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LSH</span> <span class="code-unit-tag">multi-probe</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-21](#ex-ra02-21){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# LSH search: the query bucket, the boundary miss, and multi-probe.
+import numpy as np
+import itertools
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+TABLE_SEEDS = {2: [9, 21, 33], 3: [31, 32, 33], 4: [41, 42, 43], 6: [61, 62, 63]}
+
+def make_table(bits, seed):
+    rng = np.random.default_rng(seed)
+    normals = rng.normal(size=(bits, 2))
+    rng.uniform(0, 100, bits)
+    offsets = rng.uniform(-60, 60, bits)
+    return normals, offsets
+
+def hashes(X, table):
+    normals, offsets = table
+    return ((np.atleast_2d(X) @ normals.T + offsets) > 0).astype(int)
+
+def margins(q, table):
+    normals, offsets = table
+    return np.abs(q @ normals.T + offsets) / np.sqrt((normals ** 2).sum(axis=1))
+
+def probe_buckets(q, table, probes):
+    """The query bucket, then buckets that flip the bits whose lines are closest to the query."""
+    bits = len(table[1])
+    hq = hashes(q, table)[0]
+    m = margins(q, table)
+    perts = []
+    for r in range(bits + 1):
+        for comb in itertools.combinations(range(bits), r):
+            perts.append((sum(m[b] for b in comb), comb))
+    perts.sort(key=lambda p: p[0])
+    out = []
+    for _, comb in perts[:probes]:
+        h = hq.copy()
+        for b in comb:
+            h[b] = 1 - h[b]
+        out.append(h)
+    return out
+
+def lsh_search(q, bits=2, tables=1, probes=1):
+    codes = []
+    cand = set()
+    for seed in TABLE_SEEDS[bits][:tables]:
+        table = make_table(bits, seed)
+        C = hashes(points, table)
+        for h in probe_buckets(q, table, probes):
+            ids = np.where((C == h).all(axis=1))[0]
+            cand.update(int(i) for i in ids)
+            codes.append((tuple(int(v) for v in h), len(ids)))
+    return sorted(cand), codes
+
+query = np.array([50.0, 46.0])
+k = 5
+flat = [int(i) for i in np.argsort(((points - query) ** 2).sum(axis=1))[:k]]
+
+for probes in [1, 2]:
+    cand, opened = lsh_search(query, bits=2, tables=1, probes=probes)
+    got = sorted(cand, key=lambda i: ((points[i] - query) ** 2).sum())[:k]
+    print(f"probes = {probes}: buckets {[''.join(map(str, h)) for h, _ in opened]}")
+    print(f"  compared in full: {len(cand)} of {len(points)} points")
+    print(f"  LSH top {k}: {got}")
+    print("  closest match found" if flat[0] in cand else f"  closest match missed: point {flat[0]} is across a hash line")
+print(f"flat top {k}: {flat}")
+```
+:::
+
+
+## Recall against flat search
+
+The cell compares LSH with flat search for 400 queries spread across the square, with 1 probe and with 2 probes.
+
+::: {.code-unit #ex-ra02-22 data-id="Ex#RA02-22"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of LSH against flat search, over 400 queries</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LSH</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-22](#ex-ra02-22){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Recall@5 of LSH, measured against flat search.
+import numpy as np
+import itertools
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+TABLE_SEEDS = {2: [9, 21, 33], 3: [31, 32, 33], 4: [41, 42, 43], 6: [61, 62, 63]}
+
+def make_table(bits, seed):
+    rng = np.random.default_rng(seed)
+    normals = rng.normal(size=(bits, 2))
+    rng.uniform(0, 100, bits)
+    offsets = rng.uniform(-60, 60, bits)
+    return normals, offsets
+
+def hashes(X, table):
+    normals, offsets = table
+    return ((np.atleast_2d(X) @ normals.T + offsets) > 0).astype(int)
+
+def margins(q, table):
+    normals, offsets = table
+    return np.abs(q @ normals.T + offsets) / np.sqrt((normals ** 2).sum(axis=1))
+
+def probe_buckets(q, table, probes):
+    """The query bucket, then buckets that flip the bits whose lines are closest to the query."""
+    bits = len(table[1])
+    hq = hashes(q, table)[0]
+    m = margins(q, table)
+    perts = []
+    for r in range(bits + 1):
+        for comb in itertools.combinations(range(bits), r):
+            perts.append((sum(m[b] for b in comb), comb))
+    perts.sort(key=lambda p: p[0])
+    out = []
+    for _, comb in perts[:probes]:
+        h = hq.copy()
+        for b in comb:
+            h[b] = 1 - h[b]
+        out.append(h)
+    return out
+
+def lsh_search(q, bits=2, tables=1, probes=1):
+    codes = []
+    cand = set()
+    for seed in TABLE_SEEDS[bits][:tables]:
+        table = make_table(bits, seed)
+        C = hashes(points, table)
+        for h in probe_buckets(q, table, probes):
+            ids = np.where((C == h).all(axis=1))[0]
+            cand.update(int(i) for i in ids)
+            codes.append((tuple(int(v) for v in h), len(ids)))
+    return sorted(cand), codes
+
+k = 5
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+for probes in [1, 2]:
+    recalls, compared, closest_found = [], [], 0
+    for q in grid:
+        cand, _ = lsh_search(q, bits=2, tables=1, probes=probes)
+        full = np.argsort(((points - q) ** 2).sum(axis=1))
+        got = sorted(cand, key=lambda i: ((points[i] - q) ** 2).sum())[:k]
+        recalls.append(len(set(got) & set(full[:k].tolist())) / k)
+        compared.append(len(cand))
+        closest_found += int(full[0] in cand)
+    print(f"{len(grid)} queries, 2 bits, 1 table, probes = {probes}")
+    print(f"  average recall@{k}:           {np.mean(recalls):.3f}")
+    print(f"  closest match found:         {closest_found} of {len(grid)} queries")
+    print(f"  average comparisons in full: {np.mean(compared):.1f} of {len(points)}")
+```
+:::
+
+
+## Sweep of hash bits, tables and probes
+
+The last cell repeats the measurement for several numbers of hash bits, tables and probes.
+
+::: {.code-unit #ex-ra02-23 data-id="Ex#RA02-23"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Sweep of hash bits, tables and probes</div>
+<div class="code-unit-tags"><span class="code-unit-tag">LSH</span> <span class="code-unit-tag">multi-probe</span> <span class="code-unit-tag">recall</span></div>
+</div>
+
+[Ex#RA02-23](#ex-ra02-23){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Sweep the number of hash bits, tables and probes.
+import numpy as np
+import itertools
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+TABLE_SEEDS = {2: [9, 21, 33], 3: [31, 32, 33], 4: [41, 42, 43], 6: [61, 62, 63]}
+
+def make_table(bits, seed):
+    rng = np.random.default_rng(seed)
+    normals = rng.normal(size=(bits, 2))
+    rng.uniform(0, 100, bits)
+    offsets = rng.uniform(-60, 60, bits)
+    return normals, offsets
+
+def hashes(X, table):
+    normals, offsets = table
+    return ((np.atleast_2d(X) @ normals.T + offsets) > 0).astype(int)
+
+def margins(q, table):
+    normals, offsets = table
+    return np.abs(q @ normals.T + offsets) / np.sqrt((normals ** 2).sum(axis=1))
+
+def probe_buckets(q, table, probes):
+    """The query bucket, then buckets that flip the bits whose lines are closest to the query."""
+    bits = len(table[1])
+    hq = hashes(q, table)[0]
+    m = margins(q, table)
+    perts = []
+    for r in range(bits + 1):
+        for comb in itertools.combinations(range(bits), r):
+            perts.append((sum(m[b] for b in comb), comb))
+    perts.sort(key=lambda p: p[0])
+    out = []
+    for _, comb in perts[:probes]:
+        h = hq.copy()
+        for b in comb:
+            h[b] = 1 - h[b]
+        out.append(h)
+    return out
+
+def lsh_search(q, bits=2, tables=1, probes=1):
+    codes = []
+    cand = set()
+    for seed in TABLE_SEEDS[bits][:tables]:
+        table = make_table(bits, seed)
+        C = hashes(points, table)
+        for h in probe_buckets(q, table, probes):
+            ids = np.where((C == h).all(axis=1))[0]
+            cand.update(int(i) for i in ids)
+            codes.append((tuple(int(v) for v in h), len(ids)))
+    return sorted(cand), codes
+
+k = 5
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+def measure(bits, tables, probes):
+    recalls, compared, hits = [], [], 0
+    for q in grid:
+        cand, _ = lsh_search(q, bits, tables, probes)
+        full = np.argsort(((points - q) ** 2).sum(axis=1))
+        got = sorted(cand, key=lambda i: ((points[i] - q) ** 2).sum())[:k]
+        recalls.append(len(set(got) & set(full[:k].tolist())) / k)
+        compared.append(len(cand))
+        hits += int(full[0] in cand)
+    return np.mean(compared), hits / len(grid), np.mean(recalls)
+
+print("bits  tables  probes  compared  closest found  recall@5")
+for bits in [2, 4, 6]:
+    for tables in [1, 2]:
+        for probes in [1, 2, 4]:
+            comp, hit, rec = measure(bits, tables, probes)
+            bar = "#" * int(round(comp))
+            print(f"{bits:4d}  {tables:6d}  {probes:6d}  {comp:8.1f}  {hit:13.3f}  {rec:8.3f}  {bar}")
+```
+:::
+
+
+With 2 bits, 1 table and 1 probe, the closest match is found for about 92% of the queries. With 2 probes, it is found for almost every query, but about 35 of the 60 points are compared, because the buckets are large. More bits make smaller buckets: with 6 bits, 1 table and 1 probe, about 10 points are compared, and the closest match is found for about 73% of the queries. More probes or a second table bring recall back up.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What does LSH store? | For each table, the hash lines and, for each bucket, the vectors with that code |
+| How is it built? | Random lines give each vector one bit per line; vectors with the same code go into the same bucket |
+| How does it search? | Hash the query, open its bucket, and with multi-probe also neighbouring buckets; compare the points found in full |
+| What do bits, tables and probes control? | More bits make smaller buckets; more tables and more probes open more buckets |
+| When does it miss? | When the closest vector lies across a hash line, in a bucket that was not opened |
+| Where is it used? | Approximate nearest-neighbour search, and as a way to find candidate pairs among many vectors |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## Why are nearby vectors likely to share a bucket?
+
+A random line separates two nearby vectors only if it passes between them. The closer two vectors are, the less likely that is, so nearby vectors usually get the same bits.
+:::
+
+::: {.callout-note collapse="true"}
+## How does multi-probe choose the neighbouring buckets?
+
+It looks at how far the query is from each hash line. The neighbouring buckets across the nearest lines are the most likely to contain a close vector, so they are opened first.
+:::
+
+::: {.callout-note collapse="true"}
+## Why use several tables?
+
+Each table has its own lines, so a vector that falls across a line from the query in one table may share the query's bucket in another. Merging the buckets from several tables raises recall, and also the number of comparisons.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does the diagram not show the same counts as the video?
+
+The diagrams are our own 2D sketch with the same 60 points as the hub, built to show the same pattern: LSH opens the query's bucket, and can miss a closest match just across a hash line. The exact counts depend on the points, the query and the settings.
+:::
 
 # See also
 
 - [Vector search](vector-search-index.qmd), the hub with the video and the six methods side by side.
 - [Product quantization](vs-pq.qmd)
 - [Random trees](vs-random-trees.qmd)
+- [Indexing for RAG](../rag-indexing.qmd), for chunking and where the vector index fits.
+- [Vector databases at scale](../../sysdesign/vector-databases-at-scale.qmd), for choosing an index when memory is the limit.

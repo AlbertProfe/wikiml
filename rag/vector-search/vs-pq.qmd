@@ -1,14 +1,24 @@
 ---
 title: "Product quantization"
 subtitle: "Compressed codes that estimate distances before a few full comparisons"
-description: "Product quantization compresses each vector into a short code, estimates distances to all vectors from the codes, and compares only the most promising candidates in full."
+description: "Product quantization compresses each vector into a short code, estimates distances to all vectors from the codes, and compares only the most promising candidates in full, with step-by-step diagrams and runnable cells."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../../tools/code-unit.html
+      - ../../tools/fold-long-code.html
+      - ../../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
-
-::: {.callout-warning}
-# Draft
-
-This page is a placeholder: the planned outline, not the article yet.
-:::
 
 ::: {.callout-note}
 # Credit
@@ -19,42 +29,562 @@ This page is a placeholder: the planned outline, not the article yet.
 
 # Overview
 
-Product quantization (PQ) compresses each stored vector into a short code. A search uses the codes to estimate the distance from the query to every vector, then compares only the most promising candidates in full. In AI Engineering's video, it compares the top 6 in full and finds the closest match.
+Product quantization (PQ) compresses each stored vector into a short **code**. The vector is split into parts, called **subvectors**, and each part is replaced by the number of the nearest entry in a small **codebook** learned for that part. A search estimates the distance from the query to every stored vector using only the codes, then compares the most promising candidates in full.
+
+In AI Engineering's video, PQ compares the top 6 in full and finds the closest match. On the same 60 points as the hub, with the default query, our sketch also compares 6 of 60 and finds it.
 
 # Everyday example
 
-Planned section.
+::: {.callout-tip}
+# Everyday example
+
+A paint shop keeps a card for every colour it sells, but the cards do not describe each colour exactly. Each card says which of a few named shades is closest, for example "light blue" and "warm grey" for the two halves of the colour. The card is short, and many colours share the same description.
+
+When a customer brings a sample, the shop first compares the sample with the named shades and picks the cards whose shades are closest. Then it takes out those few tins and compares them with the sample directly.
+:::
+
+The cards are the codes, the named shades are the codebooks, and the tins taken out are the candidates compared in full.
 
 # Source
 
-Planned section.
+Product quantization was introduced by Jégou, Douze and Schmid in [Product quantization for nearest neighbor search](https://doi.org/10.1109/TPAMI.2010.57){.external target="_blank"} (IEEE Transactions on Pattern Analysis and Machine Intelligence, 2011), together with the inverted file used by IVF. It is part of [Faiss](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes){.external target="_blank"}, and the diagrams on this page are inspired by AI Engineering's video.
 
 # How it picks candidates
 
-Planned section.
+PQ has two phases.
 
-# Step by step, by hand
+**Build.** Each vector is split into `m` subvectors. For each subvector position, k-means learns a codebook of typical values. Each subvector is replaced by the number of its nearest codebook entry. The code of a vector is the list of these numbers, one per subvector. With a codebook of 256 entries, each number fits in one byte.
 
-Planned section: a step-by-step diagram on a small set of points.
+**Search.** For the query, the distance from each of its subvectors to every codebook entry is computed once and stored in a small table. The estimated distance to a stored vector is then the sum of the table entries named by its code. This is called an asymmetric distance, because the query is not compressed. The vectors with the smallest estimates form the shortlist, and the **rerank depth** is how many of them are compared in full. The closest of those are returned.
 
-# Interactive diagram
+```{mermaid}
+flowchart TD
+    subgraph B["Build the index"]
+        V["Stored vectors"] --> SP["Split each vector into m subvectors"]
+        SP --> CB["Learn a codebook for each subvector with k-means"]
+        CB --> CD["Replace each subvector by its nearest codebook entry"]
+        CD --> ST["Short codes, one per vector"]
+    end
+    subgraph S["Search with a query"]
+        Q["Query vector"] --> TB["Distance from each query subvector to each codebook entry"]
+        TB --> ES["Estimate the distance to every vector from its code"]
+        ES --> SL["Keep the candidates with the smallest estimates, up to the rerank depth"]
+        SL --> FC["Full comparison with those candidates"]
+        FC --> TK["Top-k results"]
+    end
+    ST --> ES
+    CB --> TB
+```
 
-Planned section.
+The trade-off is in `m`, the codebook size and the rerank depth. More subvectors and larger codebooks make the codes longer and the estimates closer to the true distances. A larger rerank depth compares more candidates in full and raises recall.
+
+Our sketch uses two dimensions. With `m = 2`, each point is split into its x part and its y part, and each part has its own codebook. With `m = 1`, the whole point is replaced by one of a set of centres, which is ordinary vector quantization.
+
+# Codes, estimates and the top candidates
+
+The diagram shows the same 60 points as the hub, with the same codes as the hub playground. The dashed lines split each coordinate into 4 levels, and the small dots are the centres of the code cells. The distance to every point is estimated from the centre its code stands for, and only the best candidates are compared in full. Drag the query and move the rerank depth slider.
+
+[Open full-screen ↗](pq-codes.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="pq-codes.html" title="Product quantization: 60 points stored as short codes on a grid of code cells; distances are estimated from the codes, and the top candidates are compared in full, with a rerank depth slider" style="width: 100%; height: 860px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+With the default query and a rerank depth of 6, PQ compares 6 of the 60 points in full and finds the closest match. This is our own sketch, built to show the same pattern as the video, so its counts are not the video's.
+
+# Step by step: building the codes, then searching
+
+The second diagram follows the whole life of the index. It starts with the stored points, splits each point into its x and y parts, learns the codebooks, and stores each point as a code. The last step searches. In the search step, controls for `m`, the codebook size and the rerank depth show how many vectors are compared, the recall@5 for this query, and the average recall over 400 queries spread across the square.
+
+[Open full-screen ↗](pq-build-and-search.html){.external target="_blank" rel="noopener"}
+
+::: {.column-page-right}
+```{=html}
+<iframe src="pq-build-and-search.html" title="Product quantization step by step: split each point into subvectors, learn the codebooks, store the codes, then search with controls for m, the codebook size and the rerank depth showing the vectors compared and the recall" style="width: 100%; height: 900px; border: 1px solid rgba(128,128,128,.35); border-radius: 8px; display: block; margin: 1rem 0; background: transparent;"></iframe>
+```
+:::
+
+
+Things to try: step through the build and look at the codes in the table. Then go to **Search**, press **A query where the top 6 misses**, and raise the rerank depth to 8 to see the missed match come back. Then try `m = 1` and a larger codebook size.
 
 # Try it in Python
 
-Planned section: a runnable cell.
+The cells use the same 60 points and the same codebooks as the diagrams, with NumPy only.
+
+## Codebooks and codes
+
+The first cell learns a codebook of 4 levels for x and one for y, and stores each point as a code of two numbers.
+
+::: {.code-unit #ex-ra02-16 data-id="Ex#RA02-16"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Product quantization: codebooks and codes</div>
+<div class="code-unit-tags"><span class="code-unit-tag">PQ</span> <span class="code-unit-tag">codebook</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-16](#ex-ra02-16){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Train product quantization codebooks and store each point as a short code.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans1d(x, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = x[rng.choice(len(x), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = np.abs(x[:, None] - c[None, :]).argmin(axis=1)
+        new = np.array([x[lab == j].mean() if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return np.sort(c)
+
+def kmeans2d(X, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = X[rng.choice(len(X), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = sqdist(X, c).argmin(axis=1)
+        new = np.array([X[lab == j].mean(axis=0) if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return c
+
+def train(m, ks):
+    """m = 1: one codebook of ks centres for the whole point.
+    m = 2: one codebook of ks levels for x and one for y."""
+    if m == 1:
+        return [kmeans2d(points, ks)]
+    return [kmeans1d(points[:, 0], ks), kmeans1d(points[:, 1], ks)]
+
+def encode(books, m):
+    if m == 1:
+        return [sqdist(points, books[0]).argmin(axis=1)]
+    return [np.abs(points[:, 0][:, None] - books[0][None, :]).argmin(axis=1),
+            np.abs(points[:, 1][:, None] - books[1][None, :]).argmin(axis=1)]
+
+def approx_points(books, codes, m):
+    if m == 1:
+        return books[0][codes[0]]
+    return np.stack([books[0][codes[0]], books[1][codes[1]]], axis=1)
+
+def pq_search(q, m, ks, rerank, k=5):
+    books = train(m, ks)
+    codes = encode(books, m)
+    approx = approx_points(books, codes, m)
+    est = ((approx - q) ** 2).sum(axis=1)          # estimated from the codes
+    cand = np.argsort(est, kind="stable")[:rerank]
+    true_d = ((points[cand] - q) ** 2).sum(axis=1)  # full comparison, rerank
+    got = cand[np.argsort(true_d, kind="stable")[:k]]
+    return books, codes, est, cand, got
+
+m, ks = 2, 4
+books = train(m, ks)
+codes = encode(books, m)
+
+print("x codebook:", np.round(books[0], 1))
+print("y codebook:", np.round(books[1], 1))
+for i in [0, 13, 31, 37, 45]:
+    print(f"point {i:2d} at ({points[i, 0]:5.1f}, {points[i, 1]:5.1f}) -> code ({codes[0][i]}, {codes[1][i]})")
+print(f"{len(points)} points stored as codes of {m} numbers, each from 0 to {ks - 1}")
+```
+:::
+
+
+## Search and rerank
+
+The search estimates the distance to every point from its code, keeps the candidates with the smallest estimates, and compares them in full.
+
+::: {.code-unit #ex-ra02-17 data-id="Ex#RA02-17"}
+<div class="code-unit-meta">
+<div class="code-unit-name">PQ search: estimate from the codes, then compare the top candidates</div>
+<div class="code-unit-tags"><span class="code-unit-tag">PQ</span> <span class="code-unit-tag">rerank</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-17](#ex-ra02-17){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# PQ search: estimate distances from the codes, then compare the top candidates in full.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans1d(x, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = x[rng.choice(len(x), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = np.abs(x[:, None] - c[None, :]).argmin(axis=1)
+        new = np.array([x[lab == j].mean() if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return np.sort(c)
+
+def kmeans2d(X, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = X[rng.choice(len(X), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = sqdist(X, c).argmin(axis=1)
+        new = np.array([X[lab == j].mean(axis=0) if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return c
+
+def train(m, ks):
+    """m = 1: one codebook of ks centres for the whole point.
+    m = 2: one codebook of ks levels for x and one for y."""
+    if m == 1:
+        return [kmeans2d(points, ks)]
+    return [kmeans1d(points[:, 0], ks), kmeans1d(points[:, 1], ks)]
+
+def encode(books, m):
+    if m == 1:
+        return [sqdist(points, books[0]).argmin(axis=1)]
+    return [np.abs(points[:, 0][:, None] - books[0][None, :]).argmin(axis=1),
+            np.abs(points[:, 1][:, None] - books[1][None, :]).argmin(axis=1)]
+
+def approx_points(books, codes, m):
+    if m == 1:
+        return books[0][codes[0]]
+    return np.stack([books[0][codes[0]], books[1][codes[1]]], axis=1)
+
+def pq_search(q, m, ks, rerank, k=5):
+    books = train(m, ks)
+    codes = encode(books, m)
+    approx = approx_points(books, codes, m)
+    est = ((approx - q) ** 2).sum(axis=1)          # estimated from the codes
+    cand = np.argsort(est, kind="stable")[:rerank]
+    true_d = ((points[cand] - q) ** 2).sum(axis=1)  # full comparison, rerank
+    got = cand[np.argsort(true_d, kind="stable")[:k]]
+    return books, codes, est, cand, got
+
+query = np.array([50.0, 46.0])
+m, ks, rerank, k = 2, 4, 6, 5
+
+books, codes, est, cand, got = pq_search(query, m, ks, rerank, k)
+flat = [int(i) for i in np.argsort(((points - query) ** 2).sum(axis=1))[:k]]
+print("candidates by estimated distance:", [int(i) for i in cand])
+print(f"compared in full: {len(cand)} of {len(points)} points")
+print(f"PQ top {k}:   {[int(i) for i in got]}")
+print(f"flat top {k}: {flat}")
+print("closest match found" if flat[0] in cand else "closest match missed")
+
+miss_q = np.array([42.5, 37.5])
+_, _, _, cand2, _ = pq_search(miss_q, m, ks, rerank, k)
+true2 = int(np.argmin(((points - miss_q) ** 2).sum(axis=1)))
+print(f"query {tuple(miss_q)} with rerank depth {rerank}: closest match", "found" if true2 in cand2 else "missed")
+_, _, _, cand3, _ = pq_search(miss_q, m, ks, 8, k)
+print(f"same query with rerank depth 8: closest match", "found" if true2 in cand3 else "missed")
+```
+:::
+
+
+## Recall against flat search
+
+The cell compares PQ with flat search for 400 queries spread across the square.
+
+::: {.code-unit #ex-ra02-18 data-id="Ex#RA02-18"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Recall of PQ against flat search, over 400 queries</div>
+<div class="code-unit-tags"><span class="code-unit-tag">PQ</span> <span class="code-unit-tag">recall</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#RA02-18](#ex-ra02-18){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Recall@5 of product quantization, measured against flat search.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans1d(x, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = x[rng.choice(len(x), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = np.abs(x[:, None] - c[None, :]).argmin(axis=1)
+        new = np.array([x[lab == j].mean() if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return np.sort(c)
+
+def kmeans2d(X, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = X[rng.choice(len(X), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = sqdist(X, c).argmin(axis=1)
+        new = np.array([X[lab == j].mean(axis=0) if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return c
+
+def train(m, ks):
+    """m = 1: one codebook of ks centres for the whole point.
+    m = 2: one codebook of ks levels for x and one for y."""
+    if m == 1:
+        return [kmeans2d(points, ks)]
+    return [kmeans1d(points[:, 0], ks), kmeans1d(points[:, 1], ks)]
+
+def encode(books, m):
+    if m == 1:
+        return [sqdist(points, books[0]).argmin(axis=1)]
+    return [np.abs(points[:, 0][:, None] - books[0][None, :]).argmin(axis=1),
+            np.abs(points[:, 1][:, None] - books[1][None, :]).argmin(axis=1)]
+
+def approx_points(books, codes, m):
+    if m == 1:
+        return books[0][codes[0]]
+    return np.stack([books[0][codes[0]], books[1][codes[1]]], axis=1)
+
+def pq_search(q, m, ks, rerank, k=5):
+    books = train(m, ks)
+    codes = encode(books, m)
+    approx = approx_points(books, codes, m)
+    est = ((approx - q) ** 2).sum(axis=1)          # estimated from the codes
+    cand = np.argsort(est, kind="stable")[:rerank]
+    true_d = ((points[cand] - q) ** 2).sum(axis=1)  # full comparison, rerank
+    got = cand[np.argsort(true_d, kind="stable")[:k]]
+    return books, codes, est, cand, got
+
+m, ks, rerank, k = 2, 4, 6, 5
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+recalls, closest_found = [], 0
+for q in grid:
+    _, _, _, cand, got = pq_search(q, m, ks, rerank, k)
+    full = np.argsort(((points - q) ** 2).sum(axis=1))
+    recalls.append(len(set(got.tolist()) & set(full[:k].tolist())) / k)
+    closest_found += int(full[0] in cand)
+
+print(f"{len(grid)} queries, m = {m}, codebook size = {ks}, rerank depth = {rerank}")
+print(f"average recall@{k}:   {np.mean(recalls):.3f}")
+print(f"closest match found: {closest_found} of {len(grid)} queries")
+print(f"compared in full:    {rerank} of {len(points)} points per query")
+```
+:::
+
+
+## Sweep of m, codebook size and rerank depth
+
+The last cell repeats the measurement for `m = 1` and `m = 2`, several codebook sizes and several rerank depths. It also prints the number of bits in each code.
+
+::: {.code-unit #ex-ra02-19 data-id="Ex#RA02-19"}
+<div class="code-unit-meta">
+<div class="code-unit-name">Sweep of m, codebook size and rerank depth</div>
+<div class="code-unit-tags"><span class="code-unit-tag">PQ</span> <span class="code-unit-tag">subvectors</span> <span class="code-unit-tag">recall</span></div>
+</div>
+
+[Ex#RA02-19](#ex-ra02-19){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Sweep m, the codebook size and the rerank depth.
+import numpy as np
+
+points = np.array([
+    [18.008, 73.942], [16.218, 66.211], [15.045, 65.554], [18.391, 80.711],
+    [14.801, 67.967], [21.184, 74.320], [38.685, 77.952], [37.810, 88.519],
+    [29.263, 81.025], [25.642, 75.618], [26.029, 82.472], [29.762, 85.763],
+    [63.019, 78.785], [45.641, 76.498], [61.685, 80.737], [52.054, 76.895],
+    [55.640, 74.743], [68.896, 74.751], [83.789, 71.749], [80.207, 65.274],
+    [84.718, 66.415], [76.037, 66.495], [92.832, 55.944], [89.586, 66.776],
+    [17.830, 53.003], [26.955, 32.205], [22.484, 43.748], [20.773, 44.439],
+    [21.568, 44.337], [31.350, 35.608], [46.320, 48.989], [45.827, 44.283],
+    [41.235, 50.725], [50.842, 59.444], [36.397, 46.835], [49.205, 39.049],
+    [66.989, 45.368], [78.171, 50.481], [67.873, 43.604], [68.374, 55.903],
+    [67.218, 44.026], [72.292, 45.215], [84.718, 20.759], [85.925, 25.117],
+    [93.580, 32.245], [85.843, 32.344], [83.791, 34.839], [85.965, 31.792],
+    [31.609, 20.253], [29.027,  4.770], [38.021, 12.150], [41.066, 32.591],
+    [34.594, 13.944], [41.335, 21.205], [62.853, 18.661], [68.566, 23.379],
+    [57.281, 19.485], [64.229, 13.146], [65.689, 14.423], [70.318, 21.253],
+])
+
+def sqdist(A, B):
+    return ((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)
+
+def kmeans1d(x, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = x[rng.choice(len(x), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = np.abs(x[:, None] - c[None, :]).argmin(axis=1)
+        new = np.array([x[lab == j].mean() if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return np.sort(c)
+
+def kmeans2d(X, k, seed=2, iters=50):
+    rng = np.random.default_rng(seed)
+    c = X[rng.choice(len(X), k, replace=False)].copy()
+    for _ in range(iters):
+        lab = sqdist(X, c).argmin(axis=1)
+        new = np.array([X[lab == j].mean(axis=0) if (lab == j).any() else c[j] for j in range(k)])
+        if np.allclose(new, c):
+            break
+        c = new
+    return c
+
+def train(m, ks):
+    """m = 1: one codebook of ks centres for the whole point.
+    m = 2: one codebook of ks levels for x and one for y."""
+    if m == 1:
+        return [kmeans2d(points, ks)]
+    return [kmeans1d(points[:, 0], ks), kmeans1d(points[:, 1], ks)]
+
+def encode(books, m):
+    if m == 1:
+        return [sqdist(points, books[0]).argmin(axis=1)]
+    return [np.abs(points[:, 0][:, None] - books[0][None, :]).argmin(axis=1),
+            np.abs(points[:, 1][:, None] - books[1][None, :]).argmin(axis=1)]
+
+def approx_points(books, codes, m):
+    if m == 1:
+        return books[0][codes[0]]
+    return np.stack([books[0][codes[0]], books[1][codes[1]]], axis=1)
+
+def pq_search(q, m, ks, rerank, k=5):
+    books = train(m, ks)
+    codes = encode(books, m)
+    approx = approx_points(books, codes, m)
+    est = ((approx - q) ** 2).sum(axis=1)          # estimated from the codes
+    cand = np.argsort(est, kind="stable")[:rerank]
+    true_d = ((points[cand] - q) ** 2).sum(axis=1)  # full comparison, rerank
+    got = cand[np.argsort(true_d, kind="stable")[:k]]
+    return books, codes, est, cand, got
+
+k = 5
+grid = np.array([[x, y] for x in np.arange(2.5, 100, 5) for y in np.arange(2.5, 100, 5)])
+
+def measure(m, ks, rerank):
+    recalls, hits = [], 0
+    for q in grid:
+        _, _, _, cand, got = pq_search(q, m, ks, rerank, k)
+        full = np.argsort(((points - q) ** 2).sum(axis=1))
+        recalls.append(len(set(got.tolist()) & set(full[:k].tolist())) / k)
+        hits += int(full[0] in cand)
+    return hits / len(grid), np.mean(recalls)
+
+print("m  codebook  rerank  bits/code  closest found  recall@5")
+for m in [1, 2]:
+    for ks in [2, 4, 8]:
+        for rerank in [3, 6, 10]:
+            hit, rec = measure(m, ks, rerank)
+            bits = int(m * np.log2(ks))
+            bar = "#" * int(round(rec * 20))
+            print(f"{m}  {ks:8d}  {rerank:6d}  {bits:9d}  {hit:13.3f}  {rec:8.3f}  {bar}")
+```
+:::
+
+
+With `m = 2`, a codebook of 4 and a rerank depth of 6, the closest match is found for about 89% of the queries, while comparing 6 of the 60 points. A larger codebook or a larger rerank depth raises recall. With `m = 1`, the codes are coarser for the same number of bits, and recall is lower.
 
 # In one table
 
-Planned section.
+| Question | Short answer |
+| --- | --- |
+| What does PQ store? | A short code for each vector, and the codebooks |
+| How is it built? | Each vector is split into `m` subvectors; each subvector is replaced by the nearest entry of the codebook learned for that position |
+| How does it search? | Estimate the distance to every vector from its code, keep the best candidates up to the rerank depth, compare them in full |
+| What do `m`, the codebook size and the rerank depth control? | `m` and the codebook size set how long and how precise the codes are; the rerank depth sets how many candidates are compared in full |
+| When does it miss? | When the estimate of the closest vector is too large, so it is not among the candidates kept |
+| Where is it used? | Faiss and many vector databases, often together with IVF, when memory is the limit |
 
 # FAQ
 
-Planned section.
+::: {.callout-note collapse="true"}
+## Why is it called product quantization?
+
+Each subvector is quantized separately, and the code of a vector is the combination of the choices for its subvectors. The set of possible codes is the product of the codebooks, so a few small codebooks describe a very large set of possible vectors.
+:::
+
+::: {.callout-note collapse="true"}
+## Why compare the query without compressing it?
+
+Keeping the query as it is makes the estimated distances more accurate. Only the stored vectors are compressed, which is where the memory is saved.
+:::
+
+::: {.callout-note collapse="true"}
+## What is the rerank depth?
+
+It is the number of candidates, chosen by their estimated distances, that are compared in full with the query. A larger rerank depth costs more comparisons and gives the true closest vectors more chances to be included.
+:::
+
+::: {.callout-note collapse="true"}
+## Why does the diagram not show the same counts as the video?
+
+The diagrams are our own 2D sketch with the same 60 points as the hub, built to show the same pattern: distances are estimated from short codes, and only a few candidates are compared in full. The exact counts depend on the points, the query and the settings.
+:::
 
 # See also
 
 - [Vector search](vector-search-index.qmd), the hub with the video and the six methods side by side.
 - [IVF](vs-ivf.qmd)
 - [Locality-sensitive hashing](vs-lsh.qmd)
+- [K-means](../../algorithms/algo-k-means.qmd), the clustering algorithm that learns the codebooks.
+- [Vector databases at scale](../../sysdesign/vector-databases-at-scale.qmd), for choosing an index when memory is the limit.
