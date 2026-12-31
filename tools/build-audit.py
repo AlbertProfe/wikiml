@@ -449,6 +449,44 @@ def inspect_html_diagrams(body: str) -> list[dict[str, str]]:
     return items
 
 
+PAGE_PARTS = (
+    ("pages_articles", "articles"),
+    ("pages_labs", "labs"),
+    ("pages_interactive_diagrams", "interactive_diagrams"),
+    ("pages_hubs_and_resources", "hubs_and_resources"),
+    ("pages_home_and_404", "home_and_404"),
+)
+
+
+def count_page_parts(pages: list[dict[str, Any]]) -> dict[str, int]:
+    """Page totals are the sum of mutually exclusive parts (Albert, 31 Dec 2026)."""
+    parts = {field: 0 for field, _ in PAGE_PARTS}
+    details = {"pages_section_hubs": 0, "pages_resources": 0, "pages_gallery": 0}
+    for a in pages:
+        kind = a["type"]
+        if a["path"] in ("index.qmd", "404.qmd"):
+            parts["pages_home_and_404"] += 1
+        elif kind == "article":
+            parts["pages_articles"] += 1
+        elif kind == "lab":
+            parts["pages_labs"] += 1
+        elif kind == "diagram":
+            parts["pages_interactive_diagrams"] += 1
+        elif kind == "index" and a["path"] == "diagrams/diagrams-index.qmd":
+            parts["pages_hubs_and_resources"] += 1
+            details["pages_gallery"] += 1
+        elif kind == "index":
+            parts["pages_hubs_and_resources"] += 1
+            details["pages_section_hubs"] += 1
+        elif kind == "resources":
+            parts["pages_hubs_and_resources"] += 1
+            details["pages_resources"] += 1
+        else:
+            raise ValueError(f"Page has no counting category: {a['path']} ({kind})")
+    parts.update(details)
+    return parts
+
+
 def detect_page_type(path: str, is_lab: bool) -> str:
     if is_lab:
         return "lab"
@@ -956,6 +994,28 @@ def build_inventory() -> dict[str, Any]:
         for did in ordered_ids
     ]
 
+    page_parts = count_page_parts(articles)
+    pages_total = sum(page_parts[field] for field, _ in PAGE_PARTS)
+    for d in by_domain_list:
+        domain_pages = [a for a in articles if a["domain_id"] == d["domain_id"]]
+        dp = count_page_parts(domain_pages)
+        previous_total = d["total"]
+        d.update(dp)
+        d["pages_breakdown"] = {key: dp[field] for field, key in PAGE_PARTS}
+        d["total"] = sum(dp[field] for field, _ in PAGE_PARTS)
+        assert d["total"] == sum(d[field] for field, _ in PAGE_PARTS), d["domain_id"]
+        assert d["total"] == len(domain_pages) == previous_total, (
+            f"Page parts do not match section {d['domain_id']}: {d['total']}, {len(domain_pages)}, {previous_total}"
+        )
+    assert pages_total == sum(page_parts[field] for field, _ in PAGE_PARTS)
+    assert pages_total == len(articles), f"Page parts {pages_total} != pages {len(articles)}"
+    assert pages_total == sum(d["total"] for d in by_domain_list), "Section totals do not match total pages"
+    for field, _ in PAGE_PARTS:
+        assert page_parts[field] == sum(d[field] for d in by_domain_list), field
+    assert page_parts["pages_hubs_and_resources"] == (
+        page_parts["pages_section_hubs"] + page_parts["pages_resources"] + page_parts["pages_gallery"]
+    )
+
     # Health flags & overall summary
     pages_done = sum(1 for a in articles if a["status"] == "done")
     pages_pending = sum(1 for a in articles if a["status"] == "draft")
@@ -976,7 +1036,9 @@ def build_inventory() -> dict[str, Any]:
     )
 
     summary = {
-        "pages_total": len(articles),
+        **page_parts,
+        "pages_breakdown": {key: page_parts[field] for field, key in PAGE_PARTS},
+        "pages_total": pages_total,
         "pages_done": pages_done,
         "pages_pending": pages_pending,
         "labs_total": labs_total,
@@ -1157,14 +1219,7 @@ def enrich_home_numbers(inv: dict[str, Any]) -> None:
     inter = list_interactive_diagram_files(get_repo_files())
     inv["interactive_diagrams"] = inter
     s["interactive_diagrams"] = len(inter)
-    qmd_md = [a for a in inv["articles"] if a.get("type") != "diagram"]
-    s["pages_breakdown"] = {
-        "articles": sum(1 for a in qmd_md if a["type"] == "article"),
-        "labs": sum(1 for a in qmd_md if a["type"] == "lab"),
-        "interactive_diagrams": sum(1 for a in inv["articles"] if a.get("type") == "diagram"),
-        "hubs_and_resources": sum(1 for a in qmd_md if a["type"] in ("index", "resources") and a["path"] != "index.qmd"),
-        "home_and_404": sum(1 for a in qmd_md if a["path"] in ("index.qmd", "404.qmd")),
-    }
+    assert s["pages_total"] == sum(s[field] for field, _ in PAGE_PARTS), "Page parts do not sum to pages_total"
     now = dt.datetime.now(MADRID_TZ)
     inv["generated_date_human"] = f"{now.day} {now.strftime('%B %Y')}"
 
