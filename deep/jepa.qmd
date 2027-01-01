@@ -1,0 +1,479 @@
+---
+title: "JEPA: Joint-Embedding Predictive Architecture"
+subtitle: "Predict the representation of what is hidden, not the pixels"
+description: "JEPA (Joint-Embedding Predictive Architecture): Yann LeCun's 2022 proposal, the core idea of predicting representations instead of pixels or tokens, the context encoder, the EMA target encoder and the predictor, how it avoids collapse, I-JEPA, V-JEPA, V-JEPA 2 and LLM-JEPA, a comparison with generative and contrastive learning, why it matters for world models, a toy JEPA in NumPy, and a calm look at the 'JEPA on LLM' claim."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/fold-long-code.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
+---
+
+# Predict the meaning, not the pixels
+
+Suppose you watch a short video of a dog running across a garden. Someone pauses it and asks: *what happens next?* You would probably say "the dog keeps running to the right". You would not try to say where every blade of grass will be, or how each leaf moves in the wind. You predict what matters, and you leave the unpredictable details aside.
+
+Most learning machines are trained the other way round. A generative model is asked to reproduce the data itself: every pixel of the next frame, or the exact next word. That forces it to spend effort on details that cannot be predicted.
+
+A **Joint-Embedding Predictive Architecture**, or **JEPA**, follows the first habit. It hides part of the input, and instead of rebuilding the hidden part, it predicts the *representation* of the hidden part: a compact summary produced by another encoder. The comparison happens in **embedding space**, not in pixels or tokens.
+
+::: {.callout-tip}
+# Everyday example
+
+Think of a friend describing a film they saw. They do not replay every frame. They tell you the story: who wanted what, what went wrong, how it ended. If you had to predict their description, you would predict the story, not the colour of the walls in each shot. A JEPA trains a model to be that kind of listener: it learns a summary of the input, and it learns to predict the summary of the part it has not seen.
+:::
+
+# The source: LeCun's 2022 position paper
+
+The idea was set out by Yann LeCun in [A Path Towards Autonomous Machine Intelligence](https://openreview.net/forum?id=BZ5a1r-kVsf){.external target="_blank"} (version 0.9.2, 27 June 2022), a position paper published on OpenReview. It asks how machines could learn as efficiently as humans and animals, and proposes an architecture built around a predictive **world model**, trained mostly by self-supervised learning.
+
+The paper calls JEPA its centerpiece. In its words, JEPA "is not generative in the sense that it cannot easily be used to predict $y$ from $x$. It merely capture[s] the dependencies between $x$ and $y$ without explicitly generating predictions of $y$." Two inputs, $x$ and $y$, go through two encoders, and a predictor tries to predict the representation of $y$ from the representation of $x$. The paper's own example is a car approaching a fork in the road: the representations can keep the car's position and speed, and ignore the trees and the texture of the pavement. A latent variable can stand for the choice of going left or right.
+
+The main advantage, the paper says, is that prediction happens in representation space, "eschewing the need to predict every detail of $y$". The encoder of $y$ can drop details that are irrelevant or impossible to predict.
+
+# How a JEPA works
+
+A JEPA used for self-supervised learning, such as I-JEPA, has three learned parts.
+
+- **The context encoder** reads the visible part of the input, the **context**, and turns it into an embedding $s_x$.
+- **The target encoder** reads the input and produces the embeddings of the hidden parts, the **targets** $s_y$. It has the same structure as the context encoder, but its weights are not trained directly.
+- **The predictor** takes the context embedding, plus information about *where* the hidden parts are (their positions), and predicts their embeddings, $\hat s_y$.
+
+The loss compares the prediction with the target embedding, for example with a squared error:
+
+$$
+\mathcal{L} = \frac{1}{M} \sum_{i=1}^{M} \left\lVert \hat s_y^{(i)} - s_y^{(i)} \right\rVert_2^2 .
+$$
+
+Nothing in this loss asks the model to reproduce a pixel. If the target encoder learns to ignore unpredictable details, the predictor is not punished for missing them.
+
+::: {.light-only}
+![The JEPA training loop: the context encoder and the predictor are trained by gradient descent, while the target encoder follows the context encoder through an exponential moving average. Figure: wiki-ml.](/images/deep/jepa-training-loop-light.svg){#fig-jepa-loop fig-alt="Diagram of the JEPA training loop. The context, the visible part of the input, goes into the context encoder, which outputs the embedding s x. The predictor, told the target positions, turns s x into a prediction of the target embedding. The target input goes into the target encoder, marked no gradient, which outputs the target embedding s y. Both embeddings meet in a box, loss in embedding space. A dashed purple arrow labelled EMA runs from the context encoder down to the target encoder." .lightbox width="100%" fig-align="center"}
+:::
+::: {.dark-only}
+![The JEPA training loop: the context encoder and the predictor are trained by gradient descent, while the target encoder follows the context encoder through an exponential moving average. Figure: wiki-ml.](/images/deep/jepa-training-loop-dark.svg){#fig-jepa-loop-dark fig-alt="The same JEPA training loop diagram on a dark background: context encoder, predictor, target encoder with no gradient, a loss in embedding space, and a dashed EMA arrow from the context encoder to the target encoder." .lightbox width="100%" fig-align="center"}
+:::
+
+## Step by step: one training step
+
+1. **Split the input.** Choose a context part and one or more target parts. In I-JEPA these are blocks of image patches.
+2. **Encode the context.** The context encoder sees only the visible patches and produces $s_x$.
+3. **Encode the targets.** The target encoder sees the input and produces the embeddings $s_y$ of the target blocks.
+4. **Predict.** The predictor receives $s_x$ and the positions of each target block, and outputs a predicted embedding $\hat s_y$ for each one.
+5. **Compare in embedding space.** The loss is the distance between $\hat s_y$ and $s_y$.
+6. **Update by gradient descent.** The gradients change the context encoder and the predictor. They do not flow into the target encoder: this is the **stop-gradient**.
+7. **Update the target encoder slowly.** Its weights become an **exponential moving average** (EMA) of the context encoder's weights: $\bar\theta \leftarrow m\,\bar\theta + (1-m)\,\theta$, with $m$ close to 1. I-JEPA starts with $m = 0.996$ and raises it towards 1 during training.
+
+```{mermaid}
+flowchart TD
+  C["Context encoder: reads the visible blocks"] --> P["Predictor, given the target positions"]
+  T["Target encoder: EMA copy, stop-gradient"]
+  P --> L["Loss in embedding space"]
+  T --> L
+  L --> G["Gradients update the context encoder and the predictor"]
+  G -.-> T
+```
+
+The dotted arrow is the EMA update: the target encoder is not changed by the gradients, it slowly follows the context encoder.
+
+## Why the target encoder is an EMA
+
+If the same encoder produced both sides and was trained on both, the easiest way to make the prediction perfect would be to ignore the input and output the same constant embedding for everything. Then prediction and target always match, the loss is zero, and the embeddings say nothing. This failure is called **representation collapse**.
+
+The stop-gradient and the EMA target encoder make that shortcut harder. The V-JEPA paper explains the intuition: with the target held fixed by the stop-gradient, the best predictor is a summary of the target (for its $\ell_1$ loss, the conditional median). The encoder then has to keep information about the input to reduce how far the targets spread around that summary. Because the target encoder moves only slowly, through the EMA, the predictor can stay close to that best predictor. I-JEPA notes that an EMA target encoder "has proven essential" for training joint-embedding methods with Vision Transformers.
+
+The EMA is a heuristic that works well in practice, not a guarantee. LeCun's paper describes a different family of protections, **non-contrastive regularizers** such as [VICReg](https://arxiv.org/abs/2105.04906){.external target="_blank"} and Barlow Twins, which explicitly keep the embeddings informative, for example by keeping their variance up and their dimensions uncorrelated.
+
+# A toy JEPA in NumPy
+
+The cells below build a very small JEPA that runs in the browser. The data are short signals of 16 samples, each a sine wave with 1, 2 or 3 cycles, a random amplitude and a random phase, plus a little noise. The **context** is the left half of the signal, and the **target** is the right half, which is hidden from the context encoder.
+
+Each input to an encoder is the signal with the hidden positions set to zero, plus a flag for each position that says whether it is visible. The encoders and the predictor are small networks with one hidden layer. The target encoder sees the whole signal, as in I-JEPA, where the target encoder runs on the full image and the target blocks are picked from its output.
+
+::: {.code-unit #ex-dl08-1 data-id="Ex#DL08-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A toy JEPA: encoder, EMA target encoder and predictor</div>
+<div class="code-unit-tags"><span class="code-unit-tag">jepa</span> <span class="code-unit-tag">self-supervised</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#DL08-1](#ex-dl08-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+T = 16
+LEFT = np.arange(0, 8)    # context: the visible left half
+ALL = np.arange(16)      # the target encoder sees the whole signal
+
+def make_signals(rng, n):
+    t = np.arange(T) / T
+    freqs = rng.choice([1, 2, 3], size=n)
+    amps = rng.uniform(0.6, 1.0, size=n)
+    phases = rng.uniform(0, 2 * np.pi, size=n)
+    x = amps[:, None] * np.sin(2 * np.pi * freqs[:, None] * t[None, :] + phases[:, None])
+    return x + rng.normal(scale=0.05, size=x.shape), freqs
+
+def inputs(x, visible):
+    values = np.zeros_like(x); values[:, visible] = x[:, visible]
+    flags = np.zeros_like(x);  flags[:, visible] = 1.0
+    return np.concatenate([values, flags], axis=1)
+
+def spread(s):
+    # average standard deviation across inputs: near 0 means collapse
+    return float(s.std(axis=0).mean())
+
+def train(mode="jepa", steps=3000, lr=0.05, m=0.99, seed=0, d=4, hid=32, every=250):
+    rng = np.random.default_rng(seed)
+    init = lambda a, b: rng.normal(scale=1 / np.sqrt(a), size=(a, b))
+    # context encoder: 32 inputs -> 32 hidden -> d embedding dimensions
+    Wc1 = init(2 * T, hid); bc1 = np.zeros(hid); Wc2 = init(hid, d); bc2 = np.zeros(d)
+    # target encoder: starts as a copy of the context encoder
+    Wt1, bt1, Wt2, bt2 = Wc1.copy(), bc1.copy(), Wc2.copy(), bc2.copy()
+    # predictor: d -> 16 -> d
+    P1 = init(d, 16); bp1 = np.zeros(16); P2 = init(16, d); bp2 = np.zeros(d)
+    log = []
+
+    def enc_c(u):
+        h = np.tanh(u @ Wc1 + bc1); return h @ Wc2 + bc2, h
+
+    def enc_t(u):
+        h = np.tanh(u @ Wt1 + bt1); return h @ Wt2 + bt2, h
+
+    for s in range(steps + 1):
+        x, _ = make_signals(rng, 64)
+        uc = inputs(x, LEFT)
+        sc, hc = enc_c(uc)                          # context embedding
+        hp = np.tanh(sc @ P1 + bp1); p = hp @ P2 + bp2   # predicted target embedding
+        if mode == "jepa":
+            ut = inputs(x, ALL); st, ht = enc_t(ut)      # EMA target encoder
+        else:
+            ut = inputs(x, np.arange(8, 16)); st, ht = enc_c(ut)  # same encoder, right half
+        err = p - st                                # error in embedding space
+        loss = float((err ** 2).mean())
+        if s % every == 0 or s == steps:
+            xe, _ = make_signals(np.random.default_rng(99), 300)
+            e = enc_t(inputs(xe, ALL))[0] if mode == "jepa" else enc_c(inputs(xe, ALL))[0]
+            log.append((s, loss, spread(e)))
+        if s == steps:
+            break
+        # gradients of the squared error
+        g = 2 * err / err.size
+        gP2 = hp.T @ g; gbp2 = g.sum(0)
+        ghp = (g @ P2.T) * (1 - hp ** 2)
+        gP1 = sc.T @ ghp; gbp1 = ghp.sum(0)
+        gsc = ghp @ P1.T
+        gWc2 = hc.T @ gsc; gbc2 = gsc.sum(0)
+        ghc = (gsc @ Wc2.T) * (1 - hc ** 2)
+        gWc1 = uc.T @ ghc; gbc1 = ghc.sum(0)
+        if mode == "naive":
+            # gradients also flow into the encoder through the target side
+            gst = -g
+            gWc2 = gWc2 + ht.T @ gst; gbc2 = gbc2 + gst.sum(0)
+            ght = (gst @ Wc2.T) * (1 - ht ** 2)
+            gWc1 = gWc1 + ut.T @ ght; gbc1 = gbc1 + ght.sum(0)
+        P1 -= lr * gP1; bp1 -= lr * gbp1; P2 -= lr * gP2; bp2 -= lr * gbp2
+        Wc1 -= lr * gWc1; bc1 -= lr * gbc1; Wc2 -= lr * gWc2; bc2 -= lr * gbc2
+        if mode == "jepa":
+            # EMA: the target encoder follows the context encoder slowly
+            Wt1 = m * Wt1 + (1 - m) * Wc1; bt1 = m * bt1 + (1 - m) * bc1
+            Wt2 = m * Wt2 + (1 - m) * Wc2; bt2 = m * bt2 + (1 - m) * bc2
+    return log
+
+log = train("jepa")
+print("step   loss (embedding space)   embedding spread")
+for s, loss, sp in log:
+    print(f"{s:5d}   {loss:20.4f}   {sp:16.3f}")
+```
+
+:::
+
+On a typical run the loss in embedding space falls from about $0.34$ to about $0.01$, while the embedding spread stays around $0.3$ or grows a little. The embeddings of different signals remain different from each other: the model has learned to predict without collapsing.
+
+## The collapse problem
+
+The second cell trains the same networks in a naive way: one shared encoder produces both the context embedding and the target embedding, and gradients flow into it from both sides. It also shows the collapsed solution directly, by setting the encoder's output to zero so that every input gets the same embedding.
+
+::: {.code-unit #ex-dl08-2 data-id="Ex#DL08-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Collapse: the naive version and the constant encoder</div>
+<div class="code-unit-tags"><span class="code-unit-tag">jepa</span> <span class="code-unit-tag">collapse</span> <span class="code-unit-tag">numpy</span></div>
+</div>
+
+[Ex#DL08-2](#ex-dl08-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+import numpy as np
+
+T = 16
+LEFT = np.arange(0, 8)    # context: the visible left half
+ALL = np.arange(16)      # the target encoder sees the whole signal
+
+def make_signals(rng, n):
+    t = np.arange(T) / T
+    freqs = rng.choice([1, 2, 3], size=n)
+    amps = rng.uniform(0.6, 1.0, size=n)
+    phases = rng.uniform(0, 2 * np.pi, size=n)
+    x = amps[:, None] * np.sin(2 * np.pi * freqs[:, None] * t[None, :] + phases[:, None])
+    return x + rng.normal(scale=0.05, size=x.shape), freqs
+
+def inputs(x, visible):
+    values = np.zeros_like(x); values[:, visible] = x[:, visible]
+    flags = np.zeros_like(x);  flags[:, visible] = 1.0
+    return np.concatenate([values, flags], axis=1)
+
+def spread(s):
+    # average standard deviation across inputs: near 0 means collapse
+    return float(s.std(axis=0).mean())
+
+def train(mode="jepa", steps=3000, lr=0.05, m=0.99, seed=0, d=4, hid=32, every=500):
+    rng = np.random.default_rng(seed)
+    init = lambda a, b: rng.normal(scale=1 / np.sqrt(a), size=(a, b))
+    # context encoder: 32 inputs -> 32 hidden -> d embedding dimensions
+    Wc1 = init(2 * T, hid); bc1 = np.zeros(hid); Wc2 = init(hid, d); bc2 = np.zeros(d)
+    # target encoder: starts as a copy of the context encoder
+    Wt1, bt1, Wt2, bt2 = Wc1.copy(), bc1.copy(), Wc2.copy(), bc2.copy()
+    # predictor: d -> 16 -> d
+    P1 = init(d, 16); bp1 = np.zeros(16); P2 = init(16, d); bp2 = np.zeros(d)
+    log = []
+
+    def enc_c(u):
+        h = np.tanh(u @ Wc1 + bc1); return h @ Wc2 + bc2, h
+
+    def enc_t(u):
+        h = np.tanh(u @ Wt1 + bt1); return h @ Wt2 + bt2, h
+
+    for s in range(steps + 1):
+        x, _ = make_signals(rng, 64)
+        uc = inputs(x, LEFT)
+        sc, hc = enc_c(uc)                          # context embedding
+        hp = np.tanh(sc @ P1 + bp1); p = hp @ P2 + bp2   # predicted target embedding
+        if mode == "jepa":
+            ut = inputs(x, ALL); st, ht = enc_t(ut)      # EMA target encoder
+        else:
+            ut = inputs(x, np.arange(8, 16)); st, ht = enc_c(ut)  # same encoder, right half
+        err = p - st                                # error in embedding space
+        loss = float((err ** 2).mean())
+        if s % every == 0 or s == steps:
+            xe, _ = make_signals(np.random.default_rng(99), 300)
+            e = enc_t(inputs(xe, ALL))[0] if mode == "jepa" else enc_c(inputs(xe, ALL))[0]
+            log.append((s, loss, spread(e)))
+        if s == steps:
+            break
+        # gradients of the squared error
+        g = 2 * err / err.size
+        gP2 = hp.T @ g; gbp2 = g.sum(0)
+        ghp = (g @ P2.T) * (1 - hp ** 2)
+        gP1 = sc.T @ ghp; gbp1 = ghp.sum(0)
+        gsc = ghp @ P1.T
+        gWc2 = hc.T @ gsc; gbc2 = gsc.sum(0)
+        ghc = (gsc @ Wc2.T) * (1 - hc ** 2)
+        gWc1 = uc.T @ ghc; gbc1 = ghc.sum(0)
+        if mode == "naive":
+            # gradients also flow into the encoder through the target side
+            gst = -g
+            gWc2 = gWc2 + ht.T @ gst; gbc2 = gbc2 + gst.sum(0)
+            ght = (gst @ Wc2.T) * (1 - ht ** 2)
+            gWc1 = gWc1 + ut.T @ ght; gbc1 = gbc1 + ght.sum(0)
+        P1 -= lr * gP1; bp1 -= lr * gbp1; P2 -= lr * gP2; bp2 -= lr * gbp2
+        Wc1 -= lr * gWc1; bc1 -= lr * gbc1; Wc2 -= lr * gWc2; bc2 -= lr * gbc2
+        if mode == "jepa":
+            # EMA: the target encoder follows the context encoder slowly
+            Wt1 = m * Wt1 + (1 - m) * Wc1; bt1 = m * bt1 + (1 - m) * bc1
+            Wt2 = m * Wt2 + (1 - m) * Wc2; bt2 = m * bt2 + (1 - m) * bc2
+    return log
+
+for mode, label in [("jepa", "JEPA: EMA target encoder, stop-gradient"),
+                    ("naive", "Naive: one shared encoder, gradients on both sides")]:
+    print(label)
+    print("  step     loss   spread")
+    for s, loss, sp in train(mode):
+        print(f"  {s:4d}   {loss:6.4f}   {sp:6.3f}")
+    print()
+
+# The collapsed solution: an encoder that ignores its input.
+# Here the encoder output is set to zero, so every signal gets the embedding [0, 0, 0, 0].
+x, _ = make_signals(np.random.default_rng(1), 300)
+constant_embeddings = np.zeros((len(x), 4))
+collapsed_loss = float(((constant_embeddings - constant_embeddings) ** 2).mean())
+print("Constant encoder: loss", collapsed_loss, " spread", spread(constant_embeddings))
+```
+
+:::
+
+The constant encoder reaches a loss of $0$ with a spread of $0$. It is a perfect solution of the prediction task, and a useless representation. In the naive run, the loss falls much lower than in the JEPA run, to about $0.0003$, but the embedding spread shrinks from about $0.3$ to about $0.17$ and keeps drifting down. In this small model the naive version does not fall all the way to a constant, but it moves towards that shortcut: a lower loss with less varied embeddings. The JEPA run keeps its spread.
+
+::: {.light-only}
+![Toy JEPA in NumPy: the embedding-space loss and the embedding spread during training, with the EMA target encoder and in the naive version. Figure: wiki-ml.](/images/deep/jepa-toy-training-light.svg){#fig-jepa-toy fig-alt="Two line charts over 3,000 training steps. Left, loss in embedding space on a log scale: both curves drop quickly; the JEPA curve levels off near 0.01, while the naive curve keeps falling to about 0.0003. Right, embedding spread: the JEPA curve dips slightly and then rises to about 0.33, while the naive curve falls from about 0.31 to about 0.17. A note marks 0 as collapse, where every input gets the same embedding." .lightbox width="100%" fig-align="center"}
+:::
+::: {.dark-only}
+![Toy JEPA in NumPy: the embedding-space loss and the embedding spread during training, with the EMA target encoder and in the naive version. Figure: wiki-ml.](/images/deep/jepa-toy-training-dark.svg){#fig-jepa-toy-dark fig-alt="The same two charts on a dark background: the JEPA loss levels off near 0.01 and its spread stays near 0.33, while the naive loss falls to about 0.0003 and its spread shrinks to about 0.17." .lightbox width="100%" fig-align="center"}
+:::
+
+# From images to video to language
+
+```{mermaid}
+flowchart LR
+  A["2022 LeCun: A Path Towards Autonomous Machine Intelligence"] --> B["2023 I-JEPA: images"]
+  B --> C["2024 V-JEPA: video"]
+  C --> D["2025 V-JEPA 2: video, and robot planning"]
+  A --> E["2025 LLM-JEPA: language models"]
+```
+
+## I-JEPA (2023)
+
+[Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture](https://arxiv.org/abs/2301.08243){.external target="_blank"} (Assran, Duval, Misra, Bojanowski, Vincent, Rabbat, LeCun and Ballas, January 2023; CVPR 2023) was the first model built on the idea. From a single context block, it predicts the representations of several target blocks in the same image. Unlike many earlier self-supervised methods, it does not rely on hand-crafted data augmentations such as crops or colour changes.
+
+The masking strategy matters. The target blocks are fairly large, with a scale between $0.15$ and $0.2$ of the image, so they carry semantic content, and the context block is large and spread out, with a scale between $0.85$ and $1.0$, so it is informative. The context encoder is a Vision Transformer that processes only the visible context patches. The predictor is a narrow Vision Transformer that receives the context output and position tokens for the target block. The target representations come from the target encoder, updated as an EMA of the context encoder, and the loss is the average squared distance between predicted and target patch representations. The paper reports that a ViT-Huge/14 trained on ImageNet with 16 A100 GPUs in under 72 hours reached strong results on linear classification, object counting and depth prediction.
+
+## V-JEPA (2024)
+
+[Revisiting Feature Prediction for Learning Visual Representations from Video](https://arxiv.org/abs/2404.08471){.external target="_blank"} (Bardes, Garrido, Ponce, Chen, Rabbat, LeCun, Assran and Ballas, February 2024) extends the idea to video. The models are trained only with a feature prediction objective, "without the use of pretrained image encoders, text, negative examples, reconstruction, or other sources of supervision", on 2 million videos from public datasets. The loss is an $\ell_1$ distance in representation space, with a stop-gradient and an EMA target encoder. The largest model, a ViT-H/16 trained only on videos, reached 81.9% on Kinetics-400, 72.2% on Something-Something-v2 and 77.9% on ImageNet-1K, using a frozen backbone.
+
+## V-JEPA 2 (2025)
+
+[V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985){.external target="_blank"} (Assran, Bardes, Fan, Garrido and colleagues, June 2025) scales the approach to more than 1 million hours of internet video. It reports 77.3% top-1 accuracy on Something-Something-v2 and 39.7 recall-at-5 on Epic-Kitchens-100 action anticipation. After aligning the model with a large language model, it reports 84.0 on PerceptionTest and 76.9 on TempCompass video question answering, at the 8-billion-parameter scale.
+
+It then post-trains an action-conditioned version, **V-JEPA 2-AC**, on less than 62 hours of unlabeled robot videos from the Droid dataset, and uses it as a world model for planning. The paper reports deploying it zero-shot on Franka robot arms in two different labs, picking and placing objects from image goals, without collecting data from those robots and without task-specific training or rewards.
+
+## LLM-JEPA (2025)
+
+[LLM-JEPA: Large Language Models Meet Joint Embedding Predictive Architectures](https://arxiv.org/abs/2509.14252){.external target="_blank"} (Huang, LeCun and Balestriero, September 2025) brings the idea to language models, as a change to **training**. It adds a JEPA term to the usual next-token loss:
+
+$$
+\mathcal{L}_{\text{LLM-JEPA}} = \sum_{\ell=2}^{L} \mathcal{L}_{\text{LLM}}(\text{Text}_{1:\ell-1}, \text{Text}_{\ell}) + \lambda \, d\big(\text{Pred}(\text{Enc}(\text{Text})),\, \text{Enc}(\text{Code})\big).
+$$
+
+The two "views" are two forms of the same content, such as a description in natural language and the regular expression or SQL query it describes. The encoder is the language model itself, and the embedding of a sequence is the last-layer hidden state of its last token. The predictor reuses the model's own weights, with extra `[PRED]` tokens appended to the input. The paper reports improvements over standard fine-tuning on NL-RX, GSM8K, Spider and Rotten Tomatoes, with models from the Llama 3, OpenELM, Gemma 2 and OLMo families. It is a trained objective with weight updates, which is worth keeping in mind for the claim discussed later on this page.
+
+# JEPA, generative models and contrastive learning
+
+Self-supervised methods differ mainly in **what** they predict and **how** they avoid trivial solutions.
+
+- **Generative methods** predict the input itself. An autoencoder rebuilds its input from a bottleneck; a masked autoencoder rebuilds hidden patches; a language model predicts the next token. The target is in input space, so every detail counts.
+- **Contrastive methods** compare pairs. They pull together the embeddings of two views of the same input, the positives, and push apart the embeddings of different inputs, the negatives. Collapse is avoided because the negatives keep embeddings apart.
+- **JEPA** predicts the embedding of one part from another part. There are no negatives and no reconstruction; collapse is avoided by the design of the architecture and the training, such as the stop-gradient and EMA target encoder, or by regularizers.
+
+```{mermaid}
+flowchart TD
+  S["Self-supervised learning"] --> G["Generative: predict pixels or tokens"]
+  S --> J["Joint embedding: compare embeddings"]
+  J --> K["Contrastive: positives and negatives"]
+  J --> N["Non-contrastive: regularizers or EMA and stop-gradient"]
+  N --> JP["JEPA: predict the target embedding from the context embedding"]
+```
+
+# In one table
+
+::: {.table-responsive}
+
+| | Generative (autoencoder, masked modelling) | Next-token prediction | Contrastive | JEPA |
+| --- | --- | --- | --- | --- |
+| What is predicted | The input, or its hidden parts, in pixels or tokens | The next token | Nothing is predicted; pairs are compared | The embedding of a hidden part |
+| Where the loss lives | Input space | Token space | Embedding space | Embedding space |
+| Negative examples | No | No | Yes | No |
+| How collapse is avoided | Not an issue while the target keeps its detail | Not an issue: the target is the real token | Negatives push different inputs apart | Stop-gradient and EMA target encoder, or regularizers |
+| Unpredictable details | Must be modelled or averaged, which can blur predictions | Must be modelled token by token | Views are made by augmentations | Can be dropped by the target encoder |
+| Produces new data | Yes, by decoding | Yes, token by token | No | No, it is not generative |
+| Examples | Autoencoders, MAE, GPT-style models | GPT-style models | SimCLR, MoCo | I-JEPA, V-JEPA, V-JEPA 2 |
+
+:::
+
+# Why it matters for world models
+
+A **world model** is an internal model of how the world behaves: given the current situation and an action, what comes next. Animals and people seem to rely on such models, and LeCun's 2022 paper argues that learning them is one of the main challenges for AI.
+
+Predicting the future in pixels is hard, because much of what happens is unpredictable in detail. A model trained to predict pixels can spend most of its capacity on leaves, ripples and textures. A JEPA can instead predict a representation that keeps what matters, such as the position and motion of objects, and it can use a latent variable to represent several possible futures. Stacked at several levels of abstraction, this becomes the **hierarchical JEPA** (H-JEPA) of the position paper, proposed as the basis for planning at different time scales.
+
+V-JEPA 2-AC is a concrete step in this direction: a model trained mostly by watching video, then taught how actions change its representation, and used to plan robot movements towards a goal image.
+
+# A claim: "JEPA on LLM"
+
+::: {.column-margin .margin-clear}
+![](/images/deep/jepa-on-llm-principles.webp){fig-alt="Diagram titled 'JEPA on LLM, not JEPA in LLM'. Under 'semantic principles', the flow goes from input and context to abstraction, intention prediction and uncertainty assessment, which splits into accept, leading to output, and reject, leading to feedback that returns to input and context. A box below reads 'Pretrained LLM: unchanged architecture, unchanged weights, no additional training', followed by 'constant principles + context-based adaptation'." .lightbox width="100%" fig-align="center"}
+
+The post's overview: a fixed pretrained LLM follows a sequence of semantic steps, and feedback updates the context rather than the weights.
+
+![](/images/deep/jepa-on-llm-prototype.webp){fig-alt="Diagram titled 'Prototype 1.4, state 1, semantic intention prediction, JEPA on LLM'. Input x plus context c goes to an encoder s x = E(x, c), then to a predictor, then to 'assess determinacy, decision a in {0, 1}'. One branch gives output A, intention, and returns A if B is empty. The other gives output B, info gap, and if B is not empty asks a clarification, and the user reply returns to the input." .lightbox width="100%" fig-align="center"}
+
+The post's "Prototype 1.4": an encoder and a predictor written as functions, followed by a decision to answer or to ask for clarification.
+
+[Images: AI-Fact-Check 2.0 (@Beauty_And_Sou) on X, 31 December 2026](https://x.com/Beauty_And_Sou/status/2138524438492512288){.shot-credit .external target="_blank"}
+:::
+
+On 31 December 2026, the account AI-Fact-Check 2.0 posted ["JEPA ON LLM — NOT JEPA IN LLM"](https://x.com/Beauty_And_Sou/status/2138524438492512288){.external target="_blank"}. It claims that an LLM can realise the JEPA principle at the semantic level "solely through the definition of its processing principles". The proposed flow is: observable input, semantic abstraction, abstract intention prediction, uncertainty assessment, and then either acceptance (output) or rejection (feedback), after which the context is updated and a new prediction is made.
+
+The post reports a test of 30 cases: 18 without clarification and 12 with semantic feedback, with 13 simulated feedback responses. Its functional assessment lists 10 pass, 5 partial and 0 fail, with no additional training and no changes to weights or architecture. It rates the claim "highly likely true", and at the same time lists its own limitations: an LLM self-test with simulated feedback, no independent replication, no control group and no objective measurement of prediction accuracy, and it notes that its criterion scores are not accuracy rates.
+
+It is an interesting idea, and it is worth separating two things.
+
+- **Training a JEPA** changes weights. The encoder learns which details to keep, and the predictor learns to predict embeddings, using a loss in embedding space.
+- **Prompting an LLM** to follow JEPA-like steps changes only the instructions. The model may describe an input in abstract terms, guess the user's intention, judge its own uncertainty and ask a clarifying question. These are useful behaviours, and LLMs can often do them when asked.
+
+So the post describes an LLM **emulating** a JEPA-like procedure at the level of language, through instructions. That is different from a model that has learned representations by predicting them. The names in the diagrams, such as "encoder" and "predictor", describe steps in a prompt, not trained networks. Also, the listed scores add up to 15 of the 30 cases, and the post does not say how the rest were counted.
+
+To test the claim properly, it would help to:
+
+1. **Define the claim in measurable terms.** For example: the procedure predicts the user's intention, expressed as an abstract description, better than a plain prompt does.
+2. **Use a control.** Compare the JEPA-style instructions with ordinary instructions and with a simple "think step by step" prompt, on the same cases.
+3. **Prepare cases independently.** Have someone other than the model write the cases and the expected intentions, including ambiguous ones where a clarification is really needed.
+4. **Score objectively.** Use predefined criteria, applied by independent raters or by checks against known answers, and report all 30 cases.
+5. **Repeat.** Run the test with several models and several random seeds or prompt wordings, and publish the prompts and outputs so others can replicate it.
+
+Until something like this is done, the post is best read as a self-run, non-peer-reviewed prompt-level experiment that suggests a direction, not as evidence that an LLM has realised JEPA.
+
+# FAQ
+
+**Is JEPA a generative model?**
+No. A JEPA predicts representations, not the input, so it does not produce pixels or text by itself. LeCun's paper describes it as non-generative: it captures the dependencies between $x$ and $y$ without generating $y$.
+
+**What does "joint embedding" mean?**
+Two inputs are each mapped to an embedding, and the learning objective compares the embeddings. In a JEPA, one embedding is used to predict the other, instead of making the two equal.
+
+**Why not just predict the pixels?**
+Because many pixel details are unpredictable or irrelevant. Predicting them spends capacity on noise, and a squared error on pixels tends to average over possible futures, which gives blurry predictions. Predicting representations lets the encoder drop those details.
+
+**Does JEPA need labels?**
+No. The targets come from the input itself: the hidden parts of the same image or video. Labels are only used later, to evaluate or adapt the learned representations.
+
+**Why is the target encoder not trained directly?**
+If gradients flowed into both encoders, the model could reduce the loss by making all embeddings similar. The stop-gradient and the slow EMA update help keep the target a stable, informative reference.
+
+**Is LLM-JEPA the same as "JEPA on LLM"?**
+No. LLM-JEPA changes training: it adds an embedding-space loss between two views, such as text and code, and updates the weights. The "JEPA on LLM" post keeps the weights fixed and describes a sequence of steps given by instructions.
+
+# See also
+
+- [ANN Types: Autoencoders](/ann/ann-types-autoencoders.qmd) — compress and rebuild, the generative counterpart
+- [Variational autoencoders](variational-autoencoders.qmd) — a latent space shaped as a distribution
+- [Generative adversarial networks](gans.qmd) — two networks trained against each other
+- [Diffusion models](diffusion-models.qmd) — add noise, then learn to take it away
+- [Embeddings](/generative/embeddings.qmd) — what an embedding is, and contrastive training of embeddings
+- [ANN: Evolution](/ann/evolution-of-neural-networks.qmd) — where these architectures sit in the longer timeline
+- [Deep Learning](deep-index.qmd) — the section overview
+
+# Resources
+
+- [A Path Towards Autonomous Machine Intelligence](https://openreview.net/forum?id=BZ5a1r-kVsf){.external target="_blank"} — Yann LeCun, 2022: the position paper that introduces JEPA and H-JEPA.
+- [Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture](https://arxiv.org/abs/2301.08243){.external target="_blank"} — Assran and colleagues, 2023: I-JEPA.
+- [I-JEPA: The first AI model based on Yann LeCun's vision for more human-like AI](https://ai.meta.com/blog/yann-lecun-ai-model-i-jepa/){.external target="_blank"} — Meta AI blog, a plain introduction.
+- [Revisiting Feature Prediction for Learning Visual Representations from Video](https://arxiv.org/abs/2404.08471){.external target="_blank"} — Bardes and colleagues, 2024: V-JEPA.
+- [V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985){.external target="_blank"} — Assran and colleagues, 2025.
+- [LLM-JEPA: Large Language Models Meet Joint Embedding Predictive Architectures](https://arxiv.org/abs/2509.14252){.external target="_blank"} — Huang, LeCun and Balestriero, 2025.
+- [VICReg: Variance-Invariance-Covariance Regularization for Self-Supervised Learning](https://arxiv.org/abs/2105.04906){.external target="_blank"} — Bardes, Ponce and LeCun, 2021: a non-contrastive way to prevent collapse.
+- [Bootstrap Your Own Latent (BYOL)](https://arxiv.org/abs/2006.07733){.external target="_blank"} — Grill and colleagues, 2020: predicting the output of a momentum target network, an idea JEPA builds on.
+- [Introduction to Latent Variable Energy-Based Models: A Path Towards Autonomous Machine Intelligence](https://arxiv.org/abs/2306.02572){.external target="_blank"} — Dawid and LeCun, 2023: lecture notes on the proposal.
