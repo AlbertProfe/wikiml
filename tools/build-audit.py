@@ -1582,6 +1582,311 @@ def build_project_tree(inv: dict) -> dict:
     return out
 
 
+def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
+    """Find counted pages absent from every sidebar and the site links that reach them."""
+    import fnmatch
+    import html as html_lib
+
+    q = yaml.safe_load((ROOT / "_quarto.yml").read_text(encoding="utf-8")) or {}
+    website = q.get("website", {}) or {}
+    articles = inv["articles"]
+    by_path = {a["path"]: a for a in articles}
+    targets: dict[str, str] = {".": "index.qmd", "": "index.qmd"}
+    for a in articles:
+        path = a["path"]
+        output = path if path.endswith(".html") else path.rsplit(".", 1)[0] + ".html"
+        targets[path] = path
+        targets[output] = path
+        if output.endswith("/index.html"):
+            targets[output[:-len("/index.html")]] = path
+
+    def resolve(source: str, ref: Any) -> str | None:
+        if not isinstance(ref, str):
+            return None
+        ref = html_lib.unescape(ref.strip()).strip("<>")
+        if not ref or ref.startswith("#"):
+            return None
+        if ref == SITE_BASE_URL or ref.startswith((SITE_BASE_URL + "/", SITE_BASE_URL + "#", SITE_BASE_URL + "?")):
+            ref = "/" + ref[len(SITE_BASE_URL):].lstrip("/")
+        elif re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", ref):
+            return None
+        ref = unquote(ref.split("#", 1)[0].split("?", 1)[0])
+        if not ref:
+            return None
+        joined = ref.lstrip("/") if ref.startswith("/") else posixpath.join(posixpath.dirname(source), ref)
+        normal = posixpath.normpath(joined) if joined else "."
+        return targets.get(normal)
+
+    sidebar_pages: set[str] = set()
+
+    def add_sidebar(entry: Any) -> None:
+        if isinstance(entry, str):
+            # "auto" expands to every rendered page in Quarto.
+            if entry == "auto":
+                sidebar_pages.update(a["path"] for a in articles if a["type"] != "diagram")
+            elif entry.startswith("auto:"):
+                folder = entry.split(":", 1)[1].strip("/")
+                sidebar_pages.update(a["path"] for a in articles
+                                     if a["type"] != "diagram" and a["path"].startswith(folder + "/"))
+            else:
+                target = resolve("index.qmd", entry)
+                if target:
+                    sidebar_pages.add(target)
+                elif not re.match(r"^https?://", entry) and any(c in entry for c in "*?["):
+                    pattern = entry.lstrip("/")
+                    sidebar_pages.update(p for p in by_path if fnmatch.fnmatch(p, pattern))
+        elif isinstance(entry, list):
+            for child in entry:
+                add_sidebar(child)
+        elif isinstance(entry, dict):
+            for key in ("href", "file"):
+                if isinstance(entry.get(key), str):
+                    target = resolve("index.qmd", entry[key])
+                    if target:
+                        sidebar_pages.add(target)
+            if "contents" in entry:
+                add_sidebar(entry["contents"])
+
+    sidebars = website.get("sidebar", []) or []
+    if isinstance(sidebars, dict):
+        sidebars = [sidebars]
+    for sidebar in sidebars:
+        if isinstance(sidebar, dict):
+            add_sidebar(sidebar.get("contents", []))
+            for key in ("footer", "tools"):
+                add_sidebar(sidebar.get(key, []))
+
+    incoming: dict[str, list[str]] = defaultdict(list)
+    redirects: dict[str, list[str]] = defaultdict(list)
+    metadata_links: dict[str, list[str]] = defaultdict(list)
+
+    def clean(text: str) -> str:
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+        lines = []
+        fence = None
+        raw_html = False
+        for line in text.splitlines():
+            m = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if m:
+                marker = m.group(1)
+                if fence is None:
+                    fence = marker
+                    # Raw HTML blocks render as part of the page.
+                    raw_html = line.strip()[len(marker):].strip() == "{=html}"
+                elif marker[0] == fence[0] and len(marker) >= len(fence) and not line.strip()[len(marker):].strip():
+                    fence = None
+                    raw_html = False
+                continue
+            if fence is None or raw_html:
+                lines.append(line)
+        return re.sub(r"(`+)(.+?)\1", "", "\n".join(lines))
+
+    def extract(body: str) -> list[str]:
+        body = clean(body)
+        refs: list[str] = []
+        # Include clickable image links, whose outer target follows the image.
+        for m in re.finditer(r"\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)", body):
+            # Ignore the target immediately following a plain image.
+            # Determine this by finding the opening bracket that matches the closing one.
+            depth = 0
+            start = None
+            for j in range(m.start(), -1, -1):
+                if body[j] == "]" and (j == 0 or body[j - 1] != "\\"):
+                    depth += 1
+                elif body[j] == "[" and (j == 0 or body[j - 1] != "\\"):
+                    depth -= 1
+                    if depth == 0:
+                        start = j
+                        break
+            if start is not None and start > 0 and body[start - 1] == "!":
+                continue
+            refs.append(m.group(1))
+        refs += re.findall(r"""<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["']""", body, flags=re.I | re.S)
+        definitions = {m.group(1).strip().lower(): m.group(2)
+                       for m in re.finditer(r"^\s{0,3}\[([^\]]+)\]:\s*(<[^>]+>|\S+)", body, flags=re.M)}
+        for m in re.finditer(r"(?<!!)\[([^\]]+)\]\[([^\]]*)\]", body):
+            label = (m.group(2) or m.group(1)).strip().lower()
+            if label in definitions:
+                refs.append(definitions[label])
+        for m in re.finditer(r"<((?:https?://)[^>\s]+)>", body):
+            refs.append(m.group(1))
+        for tag in re.findall(r"<meta\b[^>]*>", body, flags=re.I):
+            if re.search(r"""http-equiv\s*=\s*["']refresh["']""", tag, flags=re.I):
+                m = re.search(r"""url\s*=\s*([^"'\s>]+)""", tag, flags=re.I)
+                if m:
+                    refs.append(m.group(1))
+        return refs
+
+    def extract_with_includes(path: str, body: str, seen: set[str]) -> list[tuple[str, str]]:
+        found = [(path, ref) for ref in extract(body)]
+        for m in re.finditer(r"\{\{<\s*include\s+([^>]+?)\s*>\}\}", clean(body)):
+            included = resolve_local_ref(path, m.group(1))
+            if included and included not in seen and (ROOT / included).is_file():
+                seen.add(included)
+                included_body = (ROOT / included).read_text(encoding="utf-8", errors="replace")
+                found += extract_with_includes(included, included_body, seen)
+        return found
+
+    for a in articles:
+        path = a["path"]
+        text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        fm, body = parse_front_matter(text)
+        for source, ref in extract_with_includes(path, body, {path}):
+            target = resolve(source, ref)
+            if target and target != path and path not in incoming[target]:
+                incoming[target].append(path)
+        aliases = fm.get("aliases") or []
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        if isinstance(aliases, list):
+            redirects[path].extend(str(x) for x in aliases)
+
+    def config_links(value: Any, label: str) -> None:
+        if isinstance(value, str):
+            refs = extract(value)
+            target = resolve("index.qmd", value) if re.search(r"\.(?:qmd|md|html)(?:#.*)?$", value) else None
+            resolved = ([target] if target else []) + [resolve("index.qmd", r) for r in refs]
+            for target in resolved:
+                if target and label not in metadata_links[target]:
+                    metadata_links[target].append(label)
+        elif isinstance(value, list):
+            for x in value:
+                config_links(x, label)
+        elif isinstance(value, dict):
+            for key, x in value.items():
+                if key in ("href", "file") and isinstance(x, str):
+                    target = resolve("index.qmd", x)
+                    if target and label not in metadata_links[target]:
+                        metadata_links[target].append(label)
+                else:
+                    config_links(x, label)
+
+    config_links(website.get("navbar", {}), "Linked from the top navigation")
+    config_links(website.get("page-footer", {}), "Linked from the footer")
+    config_links(website.get("logo"), "Linked from the top navigation")
+
+    folder_domains = {folder: DOMAIN_LABELS.get(did, did) for did, folder in DOMAIN_FOLDERS.items()}
+    rows = []
+    diagrams = []
+    for a in articles:
+        path = a["path"]
+        if path in sidebar_pages:
+            continue
+        if a["type"] == "diagram":
+            diagrams.append(path)
+            continue
+
+        links = sorted(incoming.get(path, []), key=lambda p: (p != "index.qmd", p))
+        groups: dict[str, list[str]] = defaultdict(list)
+        for source in links:
+            src = by_path[source]
+            if source == "index.qmd":
+                label = "Linked from the home"
+            elif src["type"] == "index":
+                label = "Linked from a hub"
+            elif src["type"] == "lab":
+                label = "Linked from a lab"
+            elif src["type"] == "resources":
+                label = "Linked from resources"
+            elif src["type"] == "diagram":
+                label = "Linked from an interactive diagram"
+            else:
+                label = "Linked from an article"
+            groups[label].append(source)
+
+        reach: list[str] = []
+        if path == "index.qmd":
+            reach.append("Home page (site root)")
+        elif path == "404.qmd":
+            reach.append("Error page for unknown addresses")
+        reach.extend(metadata_links.get(path, []))
+        for label, sources in groups.items():
+            if len(sources) > 1:
+                label = {
+                    "Linked from a hub": f"Linked from {len(sources)} hubs",
+                    "Linked from a lab": f"Linked from {len(sources)} labs",
+                    "Linked from an interactive diagram": f"Linked from {len(sources)} interactive diagrams",
+                    "Linked from an article": f"Linked from {len(sources)} articles",
+                    "Linked from resources": f"Linked from {len(sources)} resources pages",
+                }.get(label, label)
+            reach.append(label)
+        if redirects.get(path):
+            reach.append("Redirects from " + ", ".join(redirects[path]))
+
+        has_incoming = bool(links or metadata_links.get(path) or redirects.get(path))
+        is_entry = path in ("index.qmd", "404.qmd")
+        no_links = not has_incoming
+        if no_links and not is_entry:
+            reach.append("Not linked anywhere")
+
+        folder = posixpath.dirname(path)
+        if a["domain_id"] != "unlisted":
+            domain = a["domain"]
+        elif folder:
+            domain = folder_domains.get(folder.split("/")[0], folder + "/")
+        else:
+            domain = "Root / Unlisted"
+
+        if path == "index.qmd":
+            kind = "Home"
+        elif path == "404.qmd":
+            kind = "Error page"
+        elif path == "diagrams/diagrams-index.qmd":
+            kind = "Gallery"
+        else:
+            kind = {"article": "Article", "lab": "Lab", "index": "Hub", "resources": "Resources"}.get(a["type"], a["type"])
+
+        title = a["title"]
+        if path == "index.qmd" and title == "index.qmd":
+            title = str(website.get("title") or "Home")
+        rows.append({
+            "path": path,
+            "url": a["url"],
+            "title": title,
+            "domain": domain,
+            "folder": folder + "/" if folder else "/",
+            "type": kind,
+            "reached_by": reach,
+            "linked_from": [{"path": p, "url": by_path[p]["url"], "title": by_path[p]["title"]} for p in links],
+            "no_incoming_links": no_links,
+            "needs_link": no_links and not is_entry,
+        })
+
+    rows.sort(key=lambda r: (0 if r["path"] == "index.qmd" else 1 if r["path"] == "404.qmd" else 2,
+                             "/" in r["path"], r["path"]))
+
+    repo_files = sorted(set(git_output(["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")) - {""})
+    repo_files = [f for f in repo_files if (ROOT / f).is_file()]
+    counted = set(by_path)
+    audit_files = [f for f in repo_files if f.startswith("audit/") and f.endswith(".html")]
+    backlog_files = [f for f in repo_files if posixpath.basename(f).upper().startswith("BACKLOG") and f not in counted]
+    published = get_published_gh_pages()
+    other = []
+    if audit_files:
+        other.append({"label": f"{len(audit_files)} audit pages", "files": audit_files})
+    for f in backlog_files:
+        other.append({"label": f + (" (archived)" if f.startswith("_archive/") else ""), "files": [f]})
+    for f in sorted(published):
+        base = posixpath.basename(f)
+        if not base.upper().startswith("BACKLOG") or not f.endswith(".html"):
+            continue
+        stem = f[:-5]
+        if f not in repo_files and stem + ".md" not in repo_files and stem + ".qmd" not in repo_files:
+            other.append({"label": f + " (still on the published site)", "files": [f], "published_only": True})
+
+    inv["unlisted_pages"] = {
+        "pages": rows,
+        "count": len(rows),
+        "not_linked_count": sum(1 for r in rows if r["needs_link"]),
+        "interactive_diagrams_omitted": len(diagrams),
+        "sidebar_pages_count": len(sidebar_pages),
+        "other_files": other,
+    }
+    assert len(rows) + len(diagrams) + len(sidebar_pages) == inv["summary"]["pages_total"], (
+        "Sidebar, unlisted pages and interactive diagrams do not match total pages"
+    )
+
+
 def stamp_published(site: Path) -> int:
     """Record master and the final commit in the published audit copies only.
 
@@ -1657,6 +1962,7 @@ def main() -> int:
     inventory = build_inventory()
     enrich_github(inventory)
     enrich_home_numbers(inventory)
+    enrich_unlisted_pages(inventory)
     if args.check_external_links:
         ext = check_external_links()
         print("external links:", ext["totals"])

@@ -128,6 +128,57 @@
       const domainRows = inv.by_domain.map(renderDomainRow).join("");
       const domainTotalRow = renderDomainRow(domainTotal);
 
+      let unlistedSection = "";
+      if (inv.unlisted_pages) {
+        const u = inv.unlisted_pages;
+        const localLink = (url, label, title) => {
+          const href = "../" + String(url).replace(/^https?:\/\/[^/]+\/?/, "");
+          return '<a href="' + esc(href) + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(label) + '</a>';
+        };
+        const rows = u.pages.map(p => {
+          const links = p.linked_from || [];
+          const sources = links.slice(0, 3).map(l => localLink(l.url, l.path, l.title)).join(", ") +
+            (links.length > 3 ? " and " + (links.length - 3) + " more" : "");
+          let reach;
+          if (p.needs_link) {
+            reach = '<span class="badge badge-warn">Not linked anywhere</span>';
+          } else {
+            reach = p.reached_by.map(x => esc(x)).join('<br>');
+            if (p.no_incoming_links) {
+              reach += '<div class="muted">No other page links to it</div>';
+            }
+          }
+          const folder = p.folder !== "/" && p.domain !== p.folder ?
+            '<div class="muted" style="font-size:0.78rem">' + esc(p.folder) + '</div>' : '';
+          return '<tr>' +
+            '<td>' + localLink(p.url, p.path) + '</td>' +
+            '<td>' + esc(p.title) + '</td>' +
+            '<td>' + esc(p.domain) + folder + '</td>' +
+            '<td>' + esc(p.type) + '</td>' +
+            '<td>' + reach + (sources ? '<div class="muted" style="font-size:0.78rem;margin-top:0.2rem">From: ' + sources + '</div>' : '') + '</td>' +
+          '</tr>';
+        }).join("");
+        const other = (u.other_files || []).map(f => {
+          if (f.files.length > 1) return '<a href="index.html">' + esc(f.label) + '</a>';
+          const file = f.files[0];
+          const href = f.published_only ? "../" + file : "https://github.com/AlbertProfe/wikiml/blob/master/" + file;
+          return '<a href="' + esc(href) + '"><code>' + esc(file) + '</code></a>' +
+            esc(f.label.slice(file.length));
+        });
+        unlistedSection =
+          '<section id="unlisted-pages">' +
+            '<h2 class="section-title">Unlisted pages <span class="muted" style="font-size:0.82rem;font-weight:400">' +
+              esc(u.count) + (u.count === 1 ? ' page' : ' pages') + ' not in any sidebar</span></h2>' +
+            '<div class="panel"><div class="table-wrap"><table aria-label="Unlisted pages">' +
+              '<thead><tr><th scope="col">Page</th><th scope="col">Title</th><th scope="col">Domain or folder</th><th scope="col">Type</th><th scope="col">How it\'s reached</th></tr></thead>' +
+              '<tbody>' + (rows || '<tr><td colspan="5" class="muted">Every page is in a sidebar.</td></tr>') + '</tbody>' +
+            '</table></div></div>' +
+            '<p class="muted" style="font-size:0.82rem;margin:0.5rem 0 0">' + esc(u.interactive_diagrams_omitted) +
+              ' interactive diagrams are left out of this table: by design they are not in the sidebar, because they are embedded in their articles.</p>' +
+            (other.length ? '<p class="muted" style="font-size:0.82rem;margin:0.3rem 0 0">Other unlisted files, not counted as pages: ' + other.join(", ") + '.</p>' : '') +
+          '</section>';
+      }
+
       const drafts = inv.articles.filter(a => a.status === "draft");
       const draftRows = drafts.length
         ? drafts.map(a =>
@@ -182,6 +233,8 @@
           '<thead><tr><th>Domain</th><th class="num">Total</th><th class="num">Done</th><th class="num">Pending</th><th>Progress</th><th class="num">Labs</th><th class="num">Mermaids</th><th class="num">Cells</th><th class="num">Repos</th></tr></thead>' +
           '<tbody>' + domainRows + domainTotalRow + '</tbody>' +
         '</table></div></div>' +
+
+        unlistedSection +
 
         '<div class="two-col">' +
           '<div>' +
