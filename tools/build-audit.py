@@ -1600,6 +1600,13 @@ def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
         if output.endswith("/index.html"):
             targets[output[:-len("/index.html")]] = path
 
+    audit_summary = "audit/index.html"
+    audit_file = ROOT / audit_summary
+    audit_html = audit_file.read_text(encoding="utf-8", errors="replace") if audit_file.is_file() else ""
+    for target_path in (audit_summary, "audit"):
+        if audit_file.is_file():
+            targets[target_path] = audit_summary
+
     def resolve(source: str, ref: Any) -> str | None:
         if not isinstance(ref, str):
             return None
@@ -1655,6 +1662,9 @@ def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
             add_sidebar(sidebar.get("contents", []))
             for key in ("footer", "tools"):
                 add_sidebar(sidebar.get(key, []))
+
+    audit_in_sidebar = audit_summary in sidebar_pages
+    sidebar_pages.discard(audit_summary)
 
     incoming: dict[str, list[str]] = defaultdict(list)
     redirects: dict[str, list[str]] = defaultdict(list)
@@ -1852,6 +1862,94 @@ def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
             "needs_link": no_links and not is_entry,
         })
 
+    audit_detail_files: list[str] = []
+    extra_rows: list[dict[str, Any]] = []
+    if audit_file.is_file() and not audit_in_sidebar:
+        links = sorted(incoming.get(audit_summary, []), key=lambda p: (p != "index.qmd", p))
+        groups: dict[str, int] = {}
+        labels = {
+            "index": ("a hub", "hubs"),
+            "lab": ("a lab", "labs"),
+            "resources": ("resources", "resources pages"),
+            "diagram": ("an interactive diagram", "interactive diagrams"),
+        }
+        reach = list(metadata_links.get(audit_summary, []))
+        for source in links:
+            if source == "index.qmd":
+                groups["home"] = groups.get("home", 0) + 1
+            else:
+                kind = by_path[source]["type"]
+                key = kind if kind in labels else "article"
+                groups[key] = groups.get(key, 0) + 1
+        for kind, n in groups.items():
+            if kind == "home":
+                reach.append("Linked from the home")
+            else:
+                one, many = labels.get(kind, ("an article", "articles"))
+                reach.append("Linked from " + (one if n == 1 else f"{n} {many}"))
+
+        # Backlog files are not counted pages, but may still provide a route to the audit.
+        all_tracked = git_output(["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")
+        backlog_sources: list[tuple[str, str, str]] = []
+        for f in sorted(set(all_tracked) - {""}):
+            if posixpath.basename(f).upper().startswith("BACKLOG") and f.endswith((".md", ".qmd", ".html")) and (ROOT / f).is_file():
+                link = f"https://github.com/{SITE_REPO}/blob/master/{f}"
+                backlog_sources.append((f, link, (ROOT / f).read_text(encoding="utf-8", errors="replace")))
+        for f in sorted(get_published_gh_pages()):
+            stem = f[:-5] if f.endswith(".html") else ""
+            if stem and posixpath.basename(f).upper().startswith("BACKLOG") and f not in all_tracked \
+                    and not (ROOT / (stem + ".md")).is_file() and not (ROOT / (stem + ".qmd")).is_file():
+                backlog_sources.append((f, f"{SITE_BASE_URL}/{f}", git_output(["show", f"origin/gh-pages:{f}"])))
+        backlog_links = []
+        for f, link, text in backlog_sources:
+            if any(resolve(f, ref) == audit_summary for ref in extract(text)):
+                backlog_links.append({"path": f, "url": link, "title": posixpath.basename(f)})
+        if backlog_links:
+            reach.append("Linked from the backlog")
+
+        audit_pages = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "audit").rglob("*.html"))
+        audit_detail_files = [f for f in audit_pages if f != audit_summary]
+        nav = ROOT / "audit" / "assets" / "audit.js"
+        nav_text = nav.read_text(encoding="utf-8", errors="replace") if nav.is_file() else ""
+        shared_nav = bool(re.search(r"""href\s*:\s*["'](?:\./)?index\.html["']""", nav_text))
+        internal = []
+        for f in audit_detail_files:
+            text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
+            if any(resolve(f, ref) == audit_summary for ref in extract(text)) or (
+                shared_nav and "assets/audit.js" in text and "Audit.renderNav" in text
+            ):
+                internal.append(f)
+
+        has_incoming = bool(links or metadata_links.get(audit_summary) or backlog_links)
+        if not has_incoming:
+            reach = ["Not linked from the wiki", "Reachable by direct URL"]
+        if internal:
+            reach.append(f"Linked back from {len(internal)} audit detail page" + ("" if len(internal) == 1 else "s"))
+
+        noindex = any(
+            re.search(r"""\bname\s*=\s*["'](?:robots|googlebot)["']""", tag, re.I)
+            and re.search(r"""\bcontent\s*=\s*["'][^"']*\b(?:noindex|none)\b""", tag, re.I)
+            for tag in re.findall(r"<meta\b[^>]*>", audit_html, flags=re.I)
+        )
+        h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", audit_html, flags=re.I | re.S)
+        title_tag = re.search(r"<title\b[^>]*>(.*?)</title>", audit_html, flags=re.I | re.S)
+        selected = h1 or title_tag
+        title = html_lib.unescape(re.sub(r"<[^>]+>", "", selected.group(1))).strip() if selected else audit_summary
+        extra_rows.append({
+            "path": audit_summary,
+            "url": f"{SITE_BASE_URL}/{audit_summary}",
+            "title": title,
+            "domain": "audit/",
+            "folder": "audit/",
+            "type": "Audit",
+            "reached_by": reach,
+            "linked_from": [{"path": p, "url": by_path[p]["url"], "title": by_path[p]["title"]} for p in links] + backlog_links,
+            "no_incoming_links": not has_incoming,
+            "needs_link": not has_incoming,
+            "counted": False,
+            "noindex": noindex,
+        })
+
     rows.sort(key=lambda r: (0 if r["path"] == "index.qmd" else 1 if r["path"] == "404.qmd" else 2,
                              "/" in r["path"], r["path"]))
 
@@ -1862,7 +1960,15 @@ def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
     backlog_files = [f for f in repo_files if posixpath.basename(f).upper().startswith("BACKLOG") and f not in counted]
     published = get_published_gh_pages()
     other = []
-    if audit_files:
+    if extra_rows:
+        remaining_audit = [f for f in audit_files if f != audit_summary]
+        if remaining_audit:
+            other.append({
+                "label": f"{len(remaining_audit)} audit detail page" + ("" if len(remaining_audit) == 1 else "s"),
+                "files": remaining_audit,
+                "audit_details": True,
+            })
+    elif audit_files:
         other.append({"label": f"{len(audit_files)} audit pages", "files": audit_files})
     for f in backlog_files:
         other.append({"label": f + (" (archived)" if f.startswith("_archive/") else ""), "files": [f]})
@@ -1875,9 +1981,10 @@ def enrich_unlisted_pages(inv: dict[str, Any]) -> None:
             other.append({"label": f + " (still on the published site)", "files": [f], "published_only": True})
 
     inv["unlisted_pages"] = {
-        "pages": rows,
+        "pages": rows + extra_rows,
         "count": len(rows),
-        "not_linked_count": sum(1 for r in rows if r["needs_link"]),
+        "not_counted": len(extra_rows),
+        "not_linked_count": sum(1 for r in rows + extra_rows if r["needs_link"]),
         "interactive_diagrams_omitted": len(diagrams),
         "sidebar_pages_count": len(sidebar_pages),
         "other_files": other,
