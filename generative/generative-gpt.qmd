@@ -1,20 +1,244 @@
 ---
 title: "GPT"
-description: "A short page on GPT as a specific kind of language model; this page is still in progress."
+subtitle: "The decoder-only family, from GPT-1 to today"
+description: "GPT, from GPT-1 to today: decoder-only next-token prediction, scaling, instruction tuning and RLHF."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
+# Generative, pre-trained, Transformer
+
+GPT stands for **Generative Pre-trained Transformer**. Each word names one choice.
+
+- **Generative** means the model writes. It produces a continuation, token by token, rather than only labelling a sentence it has already read.
+- **Pre-trained** means the first, long stage of training is on ordinary text, before any task-specific fine-tuning. The label is the next token, already in the text.
+- **Transformer** is the architecture. GPT keeps the decoder stack: one stream, a causal mask, and a prediction of the next token.
+
+This page is the story of that family, from GPT-1 in 2018 to the GPT-6 models listed by OpenAI in December 2026. The wider pipeline, from tokens to inference, is [Large Language Models](generative-llm.qmd). The architecture timeline is [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+
 ::: {.callout-note}
-This page is in progress. It replaces the old Quarto starter placeholder (“This is a Quarto website”).
+# Source
+
+The early steps follow OpenAI's own papers: [Improving Language Understanding by Generative Pre-Training](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf){.external target="_blank"} (Radford, Narasimhan, Salimans and Sutskever, 2018), [Language Models are Unsupervised Multitask Learners](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf){.external target="_blank"} (Radford and colleagues, 2019), and [Language Models are Few-Shot Learners](https://arxiv.org/abs/2005.14165){.external target="_blank"} (Brown and colleagues, 2020). Instruction tuning and RLHF follow [InstructGPT](https://arxiv.org/abs/2203.02155){.external target="_blank"} (Ouyang and colleagues, 2022). Later public descriptions are cited where they are used. The older draft of this page asked what "pre-trained" and "generative" each contribute, and asked for decoder-only models in one picture. Both are kept.
 :::
 
-# What this page will be
+::: {.callout-tip}
+# Everyday example
 
-A short page on GPT as a specific kind of large language model: generative, pre-trained, transformer. It should sit next to the [LLM](generative-llm.qmd) page and the [Transformer](generative-transformer.qmd) page, not repeat them.
+Someone starts a sentence at the dinner table: "Pass me the…". You do not need the rest of the sentence to be written down. From the words already spoken, "salt" is a better guess than "Tuesday". If you say "salt", the sentence grows, and the next guess starts from the longer sentence.
 
-The name already appears in the comparison table on the [Start here](generative-index.qmd).
+GPT is that game, learned from a very large amount of text, with a decoder that is not allowed to peek at the words that have not been written yet. Later members of the family kept the game and changed two things: how large the model was, and how it was trained afterwards to treat a prompt as a request.
+:::
 
-# Not written yet
+::: {.light-only}
+![The GPT family, from GPT-1 in 2018 to GPT-5 and GPT-6. Image: Albert Profe.](/images/generative/gpt-family-timeline-light.webp){#fig-gpt-timeline fig-alt="A two-row timeline. Top row: 2018 GPT-1, pre-train then fine-tune a head; 2019 GPT-2, 1.5 billion parameters, zero-shot tasks; 2020 GPT-3, 175 billion parameters, few-shot prompts; 2022 InstructGPT, instructions and RLHF. Bottom row: 2022 ChatGPT, a conversation built on GPT-3.5; 2023 GPT-4, image and text in, text out; 2024 GPT-4o, audio, vision and text; 2025 to 2026 GPT-5 and GPT-6, a fast answer or longer thinking." .lightbox width="100%" fig-align="center"}
+:::
 
-- What “pre-trained” and “generative” each contribute to the name
-- Decoder-only models, in one picture
-- How this family relates to the broader LLM page
+::: {.dark-only}
+![The GPT family, from GPT-1 in 2018 to GPT-5 and GPT-6. Image: Albert Profe.](/images/generative/gpt-family-timeline-dark.webp){#fig-gpt-timeline-dark fig-alt="The same two-row GPT timeline on a dark background, from GPT-1 in 2018 to GPT-5 and GPT-6." .lightbox width="100%" fig-align="center"}
+:::
+
+# Decoder-only: write the next token
+
+The 2017 Transformer has an encoder and a decoder, because the job was translation: read one language, write another. GPT keeps the decoder. Each position can attend to itself and to earlier positions. It cannot attend to later positions. That causal mask is what makes next-token training honest: the answer is not already visible on the right.
+
+The picture below is the wiki's own family tree. Encoder-only BERT reads both ways and is good at understanding. Decoder-only GPT writes the next token. Encoder–decoder T5 reads, then writes. Today's chat models mostly live in the middle box.
+
+::: {.light-only}
+![The 2017 Transformer splits into three families: encoder-only BERT, decoder-only GPT, and encoder–decoder T5. Image: Albert Profe.](/images/generative/ll-evolution-families-light.png){#fig-gpt-families fig-alt="A family tree. A parent box, 2017 Transformer, encoder plus decoder, built for translation, splits into encoder-only BERT, decoder-only GPT, and encoder–decoder T5." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![The 2017 Transformer splits into three families: encoder-only BERT, decoder-only GPT, and encoder–decoder T5. Image: Albert Profe.](/images/generative/ll-evolution-families-dark.png){#fig-gpt-families-dark fig-alt="The same family tree on a dark background, with the 2017 Transformer splitting into BERT, GPT and T5." .lightbox width="100%" fig-align="center"}
+:::
+
+How one block works, including the mask, is [The Transformer](generative-transformer.qmd). A block you can compute by hand is [Transformer by hand](transformer-by-hand.qmd) and [Transformer by hand II](transformer-by-hand-2.qmd). The paper is [Attention Is All You Need](attention-is-all-you-need.qmd).
+
+```{mermaid}
+flowchart LR
+  A["Tokens so far"] --> B["Decoder stack<br/>causal mask"]
+  B --> C["Scores for<br/>the next token"]
+  C --> D["Pick one token"]
+  D --> A
+```
+
+The cell below draws a causal mask for a short sentence. A 1 means "this position may look there". A 0 means "later, so hidden". The diagonal is allowed: a position may look at itself.
+
+::: {.code-unit #ex-ll11-1 data-id="Ex#LL11-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">A causal mask for next-token prediction</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gpt</span> <span class="code-unit-tag">causal-mask</span> <span class="code-unit-tag">decoder</span></div>
+</div>
+
+[Ex#LL11-1](#ex-ll11-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# 1 = this position may attend there. 0 = a later token, hidden.
+import numpy as np
+
+tokens = ["Pass", "me", "the", "salt"]
+n = len(tokens)
+mask = np.tril(np.ones((n, n), dtype=int))
+
+print("        " + "  ".join(f"{t:>5}" for t in tokens))
+for i, tok in enumerate(tokens):
+    row = "  ".join(f"{v:5d}" for v in mask[i])
+    print(f"{tok:>6}  {row}")
+
+print()
+print("Each row is one position. It may look left, and at itself, not right.")
+```
+
+:::
+
+# GPT-1: pre-train, then fine-tune
+
+In 2018, Radford, Narasimhan, Salimans and Sutskever published *Improving Language Understanding by Generative Pre-Training*. The model, later called GPT-1, was a decoder-only Transformer with about 117 million parameters. It was pretrained on books to predict the next token, then fine-tuned on labelled tasks such as classification and entailment, with a small task head on top.
+
+The useful claim was not that one architecture had won every benchmark. It was that generative pretraining on unlabelled text, followed by fine-tuning, transferred to several understanding tasks. The name GPT comes from that recipe.
+
+# GPT-2 and GPT-3: the same model, asked in the prompt
+
+GPT-2 (Radford and colleagues, 2019) kept the decoder-only language model and scaled it up. The largest released model had 1.5 billion parameters and was trained on WebText, about 8 million web pages. The paper's title is the idea: *Language Models are Unsupervised Multitask Learners*. A model trained only to predict the next token could still attempt tasks such as translation or question answering, if the prompt was written so that the answer was a likely continuation. That is zero-shot use: no gradient update for the task.
+
+GPT-3 (Brown and colleagues, 2020) scaled the same idea to 175 billion parameters. The paper, *Language Models are Few-Shot Learners*, showed that a large enough model can use a few examples written in the prompt, without changing its weights. That is in-context learning. It is not a new module. It is the next-token model, large enough that the prompt itself can specify the task.
+
+Scaling laws from the same period are in [Kaplan and colleagues, 2020](https://arxiv.org/abs/2001.08361){.external target="_blank"}. The later correction about data, the Chinchilla result, is on [Large Language Models](generative-llm.qmd) and in [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+
+The cell below only compares the published parameter counts of the first three models. It is a scale check, not a claim that quality grows in the same proportion.
+
+::: {.code-unit #ex-ll11-2 data-id="Ex#LL11-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">GPT-1, GPT-2 and GPT-3 by parameter count</div>
+<div class="code-unit-tags"><span class="code-unit-tag">gpt</span> <span class="code-unit-tag">scaling</span> <span class="code-unit-tag">parameters</span></div>
+</div>
+
+[Ex#LL11-2](#ex-ll11-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Published parameter counts, in millions.
+# GPT-1: about 117 million. GPT-2: 1.5 billion. GPT-3: 175 billion.
+
+models = [
+    ("GPT-1, 2018", 117),
+    ("GPT-2, 2019", 1500),
+    ("GPT-3, 2020", 175000),
+]
+
+base = models[0][1]
+print(f"{'model':16}  {'million params':>14}  {'times GPT-1':>12}")
+for name, millions in models:
+    print(f"{name:16}  {millions:14,d}  {millions / base:12.1f}")
+```
+
+:::
+
+# Instruction tuning and RLHF
+
+A large pretrained model continues text. It does not automatically follow an instruction. InstructGPT (Ouyang and colleagues, 2022) trained GPT-3 in two further steps.
+
+1. **Supervised fine-tuning.** People wrote demonstrations: a prompt, and a good reply. The model was fine-tuned to imitate those replies.
+2. **RLHF.** People ranked several model replies. A reward model learned those rankings. The language model was then updated with reinforcement learning, so that replies ranked higher became more likely.
+
+In the human evaluations reported in that paper, labelers preferred InstructGPT outputs to GPT-3 outputs, and they preferred the 1.3-billion-parameter InstructGPT to the 175-billion-parameter GPT-3. Size helped. Training after pretraining changed what the size was used for.
+
+ChatGPT, released on 30 November 2022, was fine-tuned from a model in the GPT-3.5 series with a similar method, and presented as a conversation ([Introducing ChatGPT](https://openai.com/index/chatgpt/){.external target="_blank"}). The closer pages on this later training are [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) and [Evolution of post-training](evolution-of-post-training.qmd).
+
+::: {.light-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe.](/images/generative/reasoning/ft-pipeline-light.webp){#fig-gpt-ft fig-alt="Four boxes in a row: pretrained model, supervised fine-tuning, preference learning with RLHF or DPO, and assistant." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe.](/images/generative/reasoning/ft-pipeline-dark.webp){#fig-gpt-ft-dark fig-alt="The same four-box pipeline on a dark background: pretrained model, supervised fine-tuning, preference learning, assistant." .lightbox width="100%" fig-align="center"}
+:::
+
+# From GPT-4 to today
+
+GPT-4, described in OpenAI's [technical report](https://arxiv.org/abs/2303.08774){.external target="_blank"} in March 2023, is a large multimodal model: it can accept image and text inputs and produce text. The report does not publish the parameter count or the full architecture.
+
+GPT-4o, announced on 13 May 2024, is described by OpenAI as a model that can reason across audio, vision and text in real time ([Hello GPT-4o](https://openai.com/index/hello-gpt-4o/){.external target="_blank"}). The "o" is for "omni".
+
+GPT-5, introduced on 7 August 2025, is described as a unified system: a fast model for most questions, a deeper reasoning model for harder ones, and a router that chooses between them ([Introducing GPT-5](https://openai.com/index/introducing-gpt-5/){.external target="_blank"}). The public description is about the system and its behaviour, not a new public blueprint of the decoder.
+
+By December 2026 the family name had continued into GPT-6. OpenAI's [model release notes](https://help.openai.com/en/articles/9624314-model-release-notes){.external target="_blank"} list GPT-6.3 Astra in the API on 11 December 2026, and note that GPT-6.2 models accept text and images and return text. Those notes are a product record. They are not an architecture paper. What we can say safely is that the public GPT line is still the assistant line that began with decoder-only next-token pretraining, then grew through scale, instruction tuning, multimodal inputs, and models that can spend longer on a hard problem.
+
+Reasoning as a chapter of its own starts at [What is a reasoning model?](what-is-a-reasoning-model.qmd). Open-weights models taken apart one at a time are under [Models](models-index.qmd).
+
+# In one table
+
+::: {.column-page-right}
+
+| Year | Model | What changed | What stayed |
+| ---: | --- | --- | --- |
+| 2018 | GPT-1 | Generative pretraining, then fine-tuning with a task head | Decoder-only next-token prediction |
+| 2019 | GPT-2 | Larger model; tasks attempted zero-shot from the prompt | The same language-model objective |
+| 2020 | GPT-3 | 175 billion parameters; few-shot examples in the context | No task-specific weight update at use time |
+| 2022 | InstructGPT | Instruction tuning, then RLHF from human rankings | The pretrained GPT-3 weights as the start |
+| 2022 | ChatGPT | A conversational product, fine-tuned from GPT-3.5 | Dialogue as next-token generation |
+| 2023 | GPT-4 | Image and text inputs, text output | A large model used as an assistant |
+| 2024 | GPT-4o | Audio, vision and text | The assistant interface |
+| 2025–26 | GPT-5 and GPT-6 | A fast answer or longer thinking; later GPT-6 releases | Public notes describe behaviour more than architecture |
+
+:::
+
+# FAQ
+
+## Is GPT the same thing as a large language model?
+
+GPT is one family of large language models. A large language model is the broader idea: a next-token model at scale, usually a Transformer, taken from tokens through pretraining, later training and inference. That overview is [Large Language Models](generative-llm.qmd).
+
+## Why is GPT called decoder-only if the 2017 Transformer has an encoder too?
+
+Because GPT keeps the decoder stack and drops the encoder. The decoder already predicts the next token, and a causal mask stops it from seeing the future. For generation, that was enough. The distinction is drawn in [The Transformer](generative-transformer.qmd).
+
+## Did GPT-3 learn new tasks by changing its weights?
+
+Not in the few-shot setting of the paper. The examples are written in the prompt. The weights stay as they were after pretraining. Fine-tuning is a different step, and it does change weights.
+
+## Does RLHF replace pretraining?
+
+No. InstructGPT starts from a pretrained GPT-3. Supervised fine-tuning and RLHF come afterwards, and they use much less data than pretraining. They change how the model answers, not the fact that it writes one token at a time.
+
+## Are the later GPT models still decoder-only Transformers?
+
+OpenAI has not published the architecture details of GPT-4 and the models after it in the way the GPT-1, GPT-2 and GPT-3 papers did. The public papers and product notes describe inputs, outputs and behaviour. It is reasonable to treat them as successors of that line. It is not reasonable to copy an unpublished diagram and call it the architecture.
+
+# See also
+
+- [Large Language Models](generative-llm.qmd) — the end-to-end overview
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) — the architecture timeline after 2017
+- [The Transformer](generative-transformer.qmd), [Transformer by hand](transformer-by-hand.qmd) and [Transformer by hand II](transformer-by-hand-2.qmd)
+- [Tokenization](tokenization-and-embeddings.qmd)
+- [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) and [Evolution of post-training](evolution-of-post-training.qmd)
+- [Models](models-index.qmd)
+
+# References
+
+- [1] Alec Radford, Karthik Narasimhan, Tim Salimans and Ilya Sutskever, *Improving Language Understanding by Generative Pre-Training*, 2018. [PDF](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf){.external target="_blank"}.
+- [2] Alec Radford and colleagues, *Language Models are Unsupervised Multitask Learners*, 2019. [PDF](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf){.external target="_blank"}.
+- [3] Tom B. Brown and colleagues, *Language Models are Few-Shot Learners*, 2020. [https://arxiv.org/abs/2005.14165](https://arxiv.org/abs/2005.14165){.external target="_blank"}.
+- [4] Jared Kaplan and colleagues, *Scaling Laws for Neural Language Models*, 2020. [https://arxiv.org/abs/2001.08361](https://arxiv.org/abs/2001.08361){.external target="_blank"}.
+- [5] Long Ouyang and colleagues, *Training language models to follow instructions with human feedback*, 2022. [https://arxiv.org/abs/2203.02155](https://arxiv.org/abs/2203.02155){.external target="_blank"}.
+- [6] OpenAI, *Introducing ChatGPT*, 30 November 2022. [https://openai.com/index/chatgpt/](https://openai.com/index/chatgpt/){.external target="_blank"}.
+- [7] OpenAI, *GPT-4 Technical Report*, 2023. [https://arxiv.org/abs/2303.08774](https://arxiv.org/abs/2303.08774){.external target="_blank"}.
+- [8] OpenAI, *Hello GPT-4o*, 13 May 2024. [https://openai.com/index/hello-gpt-4o/](https://openai.com/index/hello-gpt-4o/){.external target="_blank"}.
+- [9] OpenAI, *Introducing GPT-5*, 7 August 2025. [https://openai.com/index/introducing-gpt-5/](https://openai.com/index/introducing-gpt-5/){.external target="_blank"}.
+- [10] OpenAI, *Model Release Notes*, including GPT-6.3 Astra on 11 December 2026. [https://help.openai.com/en/articles/9624314-model-release-notes](https://help.openai.com/en/articles/9624314-model-release-notes){.external target="_blank"}.
+- [11] Ashish Vaswani and colleagues, *Attention Is All You Need*, 2017. [https://arxiv.org/abs/1706.03762](https://arxiv.org/abs/1706.03762){.external target="_blank"}.

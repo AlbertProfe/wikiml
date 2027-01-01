@@ -1,18 +1,238 @@
 ---
 title: "Large Language Models"
-description: "A pointer page for large language models; the teaching material on what a language model is now lives on its own page."
+subtitle: "From tokens and pretraining to fine-tuning, alignment and inference"
+description: "What a large language model is, end to end: tokens, pretraining, scaling, fine-tuning and alignment, and inference."
+format:
+  live-html:
+    fontsize: "1.0em"
+    theme:
+      light: cosmo
+      dark: [darkly, tools/dark-rosepine.scss]
+    css: ../styles.css
+    toc: true
+    toc-depth: 5
+    include-after-body:
+      - ../tools/code-unit.html
+      - ../tools/copy-code.html
+pyodide:
+  packages:
+    - numpy
 ---
 
+# Large, language, and a model
+
+A language model assigns a probability to each next token, given the tokens already written. An *LLM* is that idea at scale, almost always sitting on a Transformer. The three words in the name are a useful map.
+
+- **Language** is the job: read a stretch of text and say what is likely to come next.
+- **Model** is the machine that does the job: a network of learned numbers, not a hand-written grammar.
+- **Large** is the change of the last decade: more parameters, more text, and more compute, until the same next-token habit started to cover many tasks.
+
+This page is the overview of that machine, end to end. The next-token idea itself, the chain rule and sampling, is [What is a language model?](what-is-a-language-model.qmd). The pieces of the pipeline each have a closer page, and this article walks over to them instead of repeating them.
+
 ::: {.callout-note}
-The teaching page on what a language model *is* — next-token probabilities, the chain rule, and how we sample — is now [What is a language model?](what-is-a-language-model.qmd). This page stays as a short pointer, and as a list of topics not yet written.
+# Source
+
+The pipeline on this page follows the public papers behind it: the Transformer ([Vaswani and colleagues, 2017](https://arxiv.org/abs/1706.03762){.external target="_blank"}), subword tokenization ([Sennrich, Haddow and Birch, 2016](https://arxiv.org/abs/1508.07909){.external target="_blank"}), scaling laws ([Kaplan and colleagues, 2020](https://arxiv.org/abs/2001.08361){.external target="_blank"}; [Hoffmann and colleagues, 2022](https://arxiv.org/abs/2203.15556){.external target="_blank"}), and instruction tuning with human feedback ([Ouyang and colleagues, 2022](https://arxiv.org/abs/2203.02155){.external target="_blank"}). The wording is ours. The older draft of this page was a short pointer; its outline — tokenization, the context window, and scaling — is kept below.
 :::
 
-# What this page is
+::: {.callout-tip}
+# Everyday example
 
-A language model assigns a probability to each next token, given the tokens already written. An *LLM* is that idea at scale, almost always sitting on a Transformer. The comparison table on the [Start here](generative-index.qmd) already names LLMs. For the architecture, see [Language model architecture](language-model-architecture.qmd) and [The evolution of attention](evolution-of-attention.qmd); for how the typist is trained and run, see [Language model training](language-model-training.qmd) and [Language model inference](language-model-inference.qmd).
+Think of a very well-read assistant who finishes your sentences. You hand over a note: "The library closes at". The assistant does not look the sentence up in a book of rules. From everything already read, one continuation feels more likely than another: "six" more than "purple". You write that word down, hand the longer note back, and ask again.
 
-# Not written yet
+A large language model is that habit, learned from a huge amount of text, then taught to treat the note as a request rather than as a sentence to continue. The rest of this page is the path from the note to the reply.
+:::
 
-- Tokenization and embeddings, in plain language
-- The context window, as a teaching topic of its own (a builder's note is already on the [architecture](language-model-architecture.qmd) and [inference](language-model-inference.qmd) pages)
-- Scaling, without turning it into a leaderboard
+::: {.light-only}
+![A large language model, end to end: text, tokens, pretraining, fine-tuning and alignment, then inference. Image: Albert Profe.](/images/generative/llm-end-to-end-light.webp){#fig-llm-end-to-end fig-alt="Five boxes in a row. Text, a prompt or a training page. Tokens, pieces of text, then ids. Pretraining, predict the next token. Fine-tuning and alignment, follow a request and prefer a good reply. Inference, one token, then the next." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![A large language model, end to end: text, tokens, pretraining, fine-tuning and alignment, then inference. Image: Albert Profe.](/images/generative/llm-end-to-end-dark.webp){#fig-llm-end-to-end-dark fig-alt="The same five-box pipeline on a dark background: text, tokens, pretraining, fine-tuning and alignment, then inference." .lightbox width="100%" fig-align="center"}
+:::
+
+# Tokens, before the model can read
+
+The model does not see letters as we type them. A tokenizer cuts the text into pieces from a fixed vocabulary, and each piece becomes an integer. Common words may be one token. A rare word may be several pieces. Byte-pair encoding, used for neural translation by Sennrich, Haddow and Birch in 2016, builds that vocabulary by merging frequent pairs. GPT-2 later used a byte-level version, so every byte can be written and nothing falls through as "unknown".
+
+Each id then selects a row of an embedding table: a vector the model can do arithmetic with. How the pieces are chosen, and how a vector comes to carry a hint of meaning, is [Tokenization](tokenization-and-embeddings.qmd) and [Embeddings](embeddings.qmd). We only need the hand-off here: text in, a sequence of vectors out.
+
+## The context window
+
+The model does not see the whole library at once. It sees a window: the tokens currently in front of it, up to a maximum length. GPT-2's released models used a context of 1,024 tokens. Later models use much longer windows, but the window is still finite. What falls outside it is not in the model's view for that step.
+
+That limit matters twice. In training, examples are cut or packed to fit. At inference, a long conversation may have to drop its oldest turns, or the product may summarise them. A builder's note on the same limit is on [Language model architecture](language-model-architecture.qmd) and [Language model inference](language-model-inference.qmd).
+
+# Pretraining: predict the next token
+
+Pretraining is the long first stage. The model reads a large mix of text and, at each position, tries to predict the next token. The loss is next-token cross-entropy: a high probability on the token that really came next is a small loss, and a low probability is a large one. No person labels each sentence. The text itself is the label, shifted by one token.
+
+Most chat models do this with a decoder-only Transformer: each position may look at earlier tokens, not at later ones. The 2017 paper was an encoder–decoder for translation. The decoder-only line, and the other two families, are the story of [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd). One block, computed by hand, is [Transformer by hand](transformer-by-hand.qmd). How the Transformer is trained all at once and then run one token at a time is [The Transformer](generative-transformer.qmd).
+
+The training map, including the data pipeline and the stages after pretraining, is [Language model training](language-model-training.qmd).
+
+```{mermaid}
+flowchart LR
+  T["Text"] --> K["Tokens"]
+  K --> E["Embeddings"]
+  E --> P["Pretraining:<br/>next token"]
+  P --> F["Fine-tuning<br/>and alignment"]
+  F --> I["Inference:<br/>sample, repeat"]
+```
+
+# Scaling, without a leaderboard
+
+"Large" is not a fixed threshold. It is a direction. Kaplan and colleagues (2020) found that the language-model loss falls in a smooth way as you grow the parameters, the data and the compute, over several orders of magnitude. Hoffmann and colleagues (2022), in the Chinchilla paper, looked at a fixed training budget and found that many large models of that time had seen too little text. For that budget, a smaller model trained on more tokens was the better use of the compute. The later open models followed the spirit of that result: more tokens, not only more weights.
+
+Scaling does not, by itself, make a model follow an instruction. A pretrained model continues text. It may continue a question with another question. Turning that continuation into a helpful reply is the next stage.
+
+The cell below is a classroom count, not a measurement of a real training run. It uses the rough rule of thumb from the Chinchilla paper: about 20 training tokens per parameter, for a compute-optimal dense model. Change the parameter count and watch the token count move with it.
+
+::: {.code-unit #ex-ll10-1 data-id="Ex#LL10-1"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">Tokens for a compute-optimal model</div>
+<div class="code-unit-tags"><span class="code-unit-tag">scaling</span> <span class="code-unit-tag">chinchilla</span> <span class="code-unit-tag">pretraining</span></div>
+</div>
+
+[Ex#LL10-1](#ex-ll10-1){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Classroom rule of thumb from Hoffmann et al., 2022:
+# about 20 training tokens per parameter.
+# These are not the published token counts of any one model.
+
+tokens_per_parameter = 20
+
+models = [
+    ("a small classroom model", 100_000_000),
+    ("about GPT-2, 1.5B", 1_500_000_000),
+    ("about GPT-3, 175B", 175_000_000_000),
+]
+
+print(f"rule of thumb: {tokens_per_parameter} tokens per parameter")
+print()
+for name, params in models:
+    tokens = params * tokens_per_parameter
+    print(f"{name:28}  {params/1e9:7.2f} B parameters   {tokens/1e9:8.1f} B tokens")
+```
+
+:::
+
+# Fine-tuning and alignment
+
+After pretraining, the same next-token machinery is trained again, on a smaller and more careful set of examples.
+
+**Supervised fine-tuning**, also called instruction tuning, shows the model pairs: a request, and a good reply. The loss is still next-token prediction, usually counted on the reply.
+
+**Preference learning** comes after that, or sometimes instead of a long instruction set. People compare two replies and say which is better. RLHF trains a reward model from those comparisons, then updates the language model to score well on it. Direct Preference Optimization (DPO, Rafailov and colleagues, 2023) learns from the same kind of comparisons without a separate reward model.
+
+The closer pages are [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) and [Evolution of post-training](evolution-of-post-training.qmd). How tasks, verifiers and judges are used later is [Tasks, verifiers and judges](tasks-verifiers-and-judges.qmd) and [RL at scale](rl-at-scale.qmd).
+
+::: {.light-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe.](/images/generative/reasoning/ft-pipeline-light.webp){#fig-llm-ft fig-alt="Four boxes in a row: pretrained model, next-token prediction on a huge text mix; supervised fine-tuning, imitate written good answers; preference learning, RLHF with a reward model or DPO directly; assistant, follows the request, helpful and careful." .lightbox width="100%" fig-align="center"}
+:::
+
+::: {.dark-only}
+![From a pretrained model to an assistant: supervised fine-tuning on demonstrations, then preference learning with RLHF or DPO. Image: Albert Profe.](/images/generative/reasoning/ft-pipeline-dark.webp){#fig-llm-ft-dark fig-alt="The same four-box pipeline on a dark background: pretrained model, supervised fine-tuning, preference learning, assistant." .lightbox width="100%" fig-align="center"}
+:::
+
+# Inference: one token, then the next
+
+Training changes the weights. Inference uses them. The prompt is read, often in one pass called prefill. Then the model writes one token, adds it to the context, and repeats until it stops or hits a limit. Sampling, temperature and the choice among likely tokens are in [What is a language model?](what-is-a-language-model.qmd). The serving side — prefill and decode, caches, batching — is [Language model inference](language-model-inference.qmd) and [LLMs: Inference](llm-inference.qmd).
+
+A second cell makes the window concrete. It does not call a tokenizer. It uses a rough classroom rate, about four characters per token for English prose, and asks how much text fits in a window.
+
+::: {.code-unit #ex-ll10-2 data-id="Ex#LL10-2"}
+
+<div class="code-unit-meta">
+<div class="code-unit-name">How much text fits in a context window</div>
+<div class="code-unit-tags"><span class="code-unit-tag">context-window</span> <span class="code-unit-tag">tokens</span> <span class="code-unit-tag">inference</span></div>
+</div>
+
+[Ex#LL10-2](#ex-ll10-2){.code-unit-id}
+
+```{pyodide}
+#| autorun: true
+# Rough classroom rate for English prose: about 4 characters per token.
+# Real tokenizers vary with the language and the text.
+
+chars_per_token = 4
+
+windows = [
+    ("GPT-2 context", 1024),
+    ("a longer window", 8192),
+    ("a long-context window", 128000),
+]
+
+print(f"assuming about {chars_per_token} characters per token")
+print()
+for name, tokens in windows:
+    chars = tokens * chars_per_token
+    pages = chars / 3000  # about 3,000 characters on a page of prose
+    print(f"{name:24}  {tokens:7,d} tokens   about {chars:9,d} characters   about {pages:5.1f} pages")
+```
+
+:::
+
+# What a large language model can and cannot do on its own
+
+A pretrained model is good at continuing text that looks like its training mix. An aligned model is better at treating the prompt as a request. Neither one, on its own, looks up a private document, remembers a conversation after the window has moved on, or guarantees that a fluent sentence is true. Retrieval, tools and agents are one answer to the first of those limits, and they live in [RAG and agents](../rag/rag-index.qmd).
+
+The family that made this pipeline famous is [GPT](generative-gpt.qmd). Real open-weights models, one page each, are under [Models](models-index.qmd).
+
+# In one table
+
+::: {.column-page-right}
+
+| Stage | What goes in | What the model learns or does | Closer page |
+| --- | --- | --- | --- |
+| Tokens | Raw text | Pieces from a fixed vocabulary, then ids and vectors | [Tokenization](tokenization-and-embeddings.qmd) |
+| Context window | A sequence of tokens | Only the tokens inside the window are in view | [Language model architecture](language-model-architecture.qmd) |
+| Pretraining | A large text mix | Predict the next token | [Language model training](language-model-training.qmd) |
+| Scaling | Parameters, data, compute | Loss falls smoothly; data should grow with the model | [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd) |
+| Fine-tuning and alignment | Requests, replies, preferences | Follow the request; prefer the better reply | [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) |
+| Inference | A prompt | Write one token, then the next | [Language model inference](language-model-inference.qmd) |
+
+:::
+
+# FAQ
+
+## Is every large language model a GPT?
+
+No. GPT is one family, and a very influential one: decoder-only, pretrained to predict the next token. Other large language models share that habit without sharing the name. Encoder-only models such as BERT are language models too, but they are trained to fill in a blank, not to write a continuation. The family picture is on [GPT](generative-gpt.qmd) and in [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd).
+
+## Does "large" mean a particular number of parameters?
+
+No. There is no official cutoff. The word marks models that are large compared with earlier neural language models, and that were trained on very large text collections. GPT-1, in 2018, had about 117 million parameters. GPT-3, in 2020, had 175 billion. Both are called GPT; only the later scale made "large language model" the ordinary name.
+
+## Why can a model write a fluent answer that is wrong?
+
+Because the training goal is to predict likely tokens, not to check a fact against the world. A fluent continuation can be the likely one and still be false. Alignment reduces some of that, and it does not remove it. Checking an answer against a source is a separate step, often with retrieval.
+
+## Is the context window the model's memory of everything it was trained on?
+
+No. Training changes the weights, and those weights are a compressed record of the training text. The context window is only the text in front of the model for this request. A fact can be in the weights and still be hard to recall, and a fact in the prompt can be used even if it was never in training.
+
+## Do fine-tuning and alignment replace pretraining?
+
+No. They start from a pretrained model. Pretraining is where most of the language ability is learned. Fine-tuning and alignment change how that ability is used: as a reply to a request, and as a reply people prefer.
+
+# See also
+
+- [What is a language model?](what-is-a-language-model.qmd) — next-token probabilities, the chain rule, and sampling
+- [Tokenization](tokenization-and-embeddings.qmd) and [Embeddings](embeddings.qmd)
+- [Language model training](language-model-training.qmd), [Fine-tuning and alignment](fine-tuning-and-alignment.qmd) and [Language model inference](language-model-inference.qmd)
+- [Evolution of LLM Architecture](evolution-of-llm-architecture.qmd), [The Transformer](generative-transformer.qmd), [Transformer by hand](transformer-by-hand.qmd) and [Transformer by hand II](transformer-by-hand-2.qmd)
+- [GPT](generative-gpt.qmd) and [Models](models-index.qmd)
+
+# References
+
+- [1] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser and Illia Polosukhin, *Attention Is All You Need*, 2017. [https://arxiv.org/abs/1706.03762](https://arxiv.org/abs/1706.03762){.external target="_blank"}.
+- [2] Rico Sennrich, Barry Haddow and Alexandra Birch, *Neural Machine Translation of Rare Words with Subword Units*, 2016. [https://arxiv.org/abs/1508.07909](https://arxiv.org/abs/1508.07909){.external target="_blank"}.
+- [3] Jared Kaplan and colleagues, *Scaling Laws for Neural Language Models*, 2020. [https://arxiv.org/abs/2001.08361](https://arxiv.org/abs/2001.08361){.external target="_blank"}.
+- [4] Jordan Hoffmann and colleagues, *Training Compute-Optimal Large Language Models*, 2022. [https://arxiv.org/abs/2203.15556](https://arxiv.org/abs/2203.15556){.external target="_blank"}.
+- [5] Long Ouyang and colleagues, *Training language models to follow instructions with human feedback*, 2022. [https://arxiv.org/abs/2203.02155](https://arxiv.org/abs/2203.02155){.external target="_blank"}.
+- [6] Rafael Rafailov and colleagues, *Direct Preference Optimization: Your Language Model is Secretly a Reward Model*, 2023. [https://arxiv.org/abs/2305.18290](https://arxiv.org/abs/2305.18290){.external target="_blank"}.
+- [7] Alec Radford and colleagues, *Language Models are Unsupervised Multitask Learners*, 2019. [PDF](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf){.external target="_blank"}.
