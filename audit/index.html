@@ -70,22 +70,63 @@
         { title: "Dead external links", desc: s.external_links_checked_at ? ("404/410/DNS · " + s.external_links_total + " checked " + String(s.external_links_checked_at).slice(0, 10)) : "Not checked yet (--check-external-links)", count: (s.external_links_dead_count === null || s.external_links_dead_count === undefined) ? "—" : s.external_links_dead_count, href: "links.html?cat=dead", cls: s.external_links_dead_count > 0 ? "err" : "ok" }
       ];
 
-      const domainRows = inv.by_domain.map(d => {
+      const domainTotal = { isTotal: true, domain: "Total", albertprofe_repos: [] };
+      [
+        "total", "done", "pending", "labs_done", "labs_total", "labs_pending",
+        "mermaids", "mermaid_warnings", "code_cells", "github_repo_count",
+        ...pagePartLabels.map(([key]) => key)
+      ].forEach(key => {
+        domainTotal[key] = inv.by_domain.reduce((sum, d) => sum + (d[key] ?? 0), 0);
+      });
+      domainTotal.albertprofe_repos = inv.by_domain.flatMap(d => d.albertprofe_repos || []);
+
+      const assertDomainTotal = (label, actual, expected) => {
+        if (actual !== expected) {
+          throw new Error("Domain breakdown mismatch for " + label + ": " + actual + " rows, " + expected + " expected.");
+        }
+      };
+      [
+        ["total", "pages_total"], ["done", "pages_done"], ["pending", "pages_pending"],
+        ["labs_done", "labs_done"], ["labs_total", "labs_total"], ["labs_pending", "labs_pending"],
+        ["mermaids", "mermaid_total"], ["mermaid_warnings", "mermaid_warnings_count"],
+        ["code_cells", "code_cells_total"],
+        ...pagePartLabels.map(([key]) => [key, key])
+      ].forEach(([key, summaryKey]) => assertDomainTotal(summaryKey, domainTotal[key], s[summaryKey]));
+      [...inv.by_domain, domainTotal].forEach(d => {
+        assertDomainTotal(d.domain + " page types", pagePartLabels.reduce((sum, [key]) => sum + (d[key] ?? 0), 0), d.total);
+        assertDomainTotal(d.domain + " done and pending", d.done + d.pending, d.total);
+        assertDomainTotal(d.domain + " hidden Home and 404 pages",
+          d.isTotal || d.domain_id === "unlisted" ? 0 : (d.pages_home_and_404 ?? 0), 0);
+      });
+      assertDomainTotal("GitHub repos", domainTotal.github_repo_count,
+        inv.by_domain.reduce((sum, d) => sum + (d.github_repos || []).length, 0));
+
+      const renderDomainRow = d => {
+        const isTotal = Boolean(d.isTotal);
         const pct = d.total ? Math.round((d.done / d.total) * 100) : 0;
         const url = "articles.html?domain=" + encodeURIComponent(d.domain);
-        return '<tr>' +
-          '<td><a href="' + url + '"><strong>' + esc(d.domain) + '</strong></a> <a class="muted" style="font-size:0.75rem" href="' + esc(d.github_folder_url) + '" target="_blank" rel="noopener" title="Folder on GitHub">GH ↗</a>' +
-          '<span class="sub-path">' + pagePartLabels.map(([key, label]) => esc(label) + ' ' + esc(d[key] ?? 0)).join(' + ') + ' = ' + esc(d.total) + '</span></td>' +
-          '<td class="num">' + d.total + '</td>' +
-          '<td class="num">' + d.done + '</td>' +
-          '<td class="num">' + (d.pending ? '<span class="badge badge-warn">' + d.pending + '</span>' : '<span class="muted">0</span>') + '</td>' +
+        const parts = pagePartLabels.filter(([key]) => key !== "pages_home_and_404" || isTotal || d.domain_id === "unlisted");
+        const name = isTotal ? '<strong>Total</strong> ' :
+          '<a href="' + url + '"><strong>' + esc(d.domain) + '</strong></a> <a class="muted" style="font-size:0.75rem" href="' + esc(d.github_folder_url) + '" target="_blank" rel="noopener" title="Folder on GitHub">GH ↗</a>';
+        const reposUrl = isTotal ? "repos.html" : "repos.html?domain=" + encodeURIComponent(d.domain);
+        const weight = isTotal ? ' style="font-weight:700"' : '';
+        const uniqueRepos = isTotal && d.github_repo_count !== s.github_repos_total ?
+          '<br><span class="muted">' + esc(s.github_repos_total) + ' unique</span>' : '';
+        return '<tr' + (isTotal ? ' id="domain-total"' : '') + '>' +
+          '<td>' + name +
+          '<span class="sub-path">' + parts.map(([key, label]) => esc(label) + ' ' + esc(d[key] ?? 0)).join(' + ') + ' = ' + esc(d.total) + '</span></td>' +
+          '<td class="num"' + weight + '>' + d.total + '</td>' +
+          '<td class="num"' + weight + '>' + d.done + '</td>' +
+          '<td class="num"' + weight + '>' + (d.pending ? '<span class="badge badge-warn">' + d.pending + '</span>' : '<span class="muted">0</span>') + '</td>' +
           '<td><span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span><span class="muted">' + pct + '%</span></td>' +
-          '<td class="num">' + d.labs_done + ' / ' + d.labs_total + '</td>' +
-          '<td class="num">' + d.mermaids + (d.mermaid_warnings ? ' <span class="badge badge-warn">' + d.mermaid_warnings + 'w</span>' : '') + '</td>' +
-          '<td class="num">' + d.code_cells + '</td>' +
-          '<td class="num">' + (d.github_repo_count ? '<a href="repos.html?domain=' + encodeURIComponent(d.domain) + '">' + d.github_repo_count + '</a>' + (d.albertprofe_repos.length ? ' <span class="badge badge-ok">' + d.albertprofe_repos.length + ' AP</span>' : '') : '<span class="muted">0</span>') + '</td>' +
+          '<td class="num"' + weight + '>' + d.labs_done + ' / ' + d.labs_total + '</td>' +
+          '<td class="num"' + weight + '>' + d.mermaids + (d.mermaid_warnings ? ' <span class="badge badge-warn">' + d.mermaid_warnings + 'w</span>' : '') + '</td>' +
+          '<td class="num"' + weight + '>' + d.code_cells + '</td>' +
+          '<td class="num"' + weight + '>' + (d.github_repo_count ? '<a href="' + reposUrl + '">' + d.github_repo_count + '</a>' + (d.albertprofe_repos.length ? ' <span class="badge badge-ok">' + d.albertprofe_repos.length + ' AP</span>' : '') : '<span class="muted">0</span>') + uniqueRepos + '</td>' +
         '</tr>';
-      }).join("");
+      };
+      const domainRows = inv.by_domain.map(renderDomainRow).join("");
+      const domainTotalRow = renderDomainRow(domainTotal);
 
       const drafts = inv.articles.filter(a => a.status === "draft");
       const draftRows = drafts.length
@@ -139,7 +180,7 @@
         '<h2 class="section-title">Breakdown by domain <a class="btn" href="articles.html">All ' + s.pages_total + ' articles →</a></h2>' +
         '<div class="panel"><div class="table-wrap"><table>' +
           '<thead><tr><th>Domain</th><th class="num">Total</th><th class="num">Done</th><th class="num">Pending</th><th>Progress</th><th class="num">Labs</th><th class="num">Mermaids</th><th class="num">Cells</th><th class="num">Repos</th></tr></thead>' +
-          '<tbody>' + domainRows + '</tbody>' +
+          '<tbody>' + domainRows + domainTotalRow + '</tbody>' +
         '</table></div></div>' +
 
         '<div class="two-col">' +

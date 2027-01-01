@@ -1191,6 +1191,29 @@ def enrich_github(inv: dict[str, Any]) -> None:
     s["external_repos_total"] = sum(1 for e in repos_list if not e["is_albertprofe"])
     s["domains_with_repos"] = sum(1 for d in inv["by_domain"] if d["github_repo_count"])
     s["pages_with_repos"] = sum(1 for a in inv["articles"] if a["github_repo_count"])
+    for field, summary_key in [
+        ("total", "pages_total"),
+        ("done", "pages_done"),
+        ("pending", "pages_pending"),
+        ("labs_done", "labs_done"),
+        ("labs_total", "labs_total"),
+        ("labs_pending", "labs_pending"),
+        ("mermaids", "mermaid_total"),
+        ("mermaid_warnings", "mermaid_warnings_count"),
+        ("code_cells", "code_cells_total"),
+        *((field, field) for field, _ in PAGE_PARTS),
+    ]:
+        row_sum = sum(d[field] for d in inv["by_domain"])
+        assert row_sum == s[summary_key], (
+            f"Domain breakdown mismatch for {summary_key}: rows sum to {row_sum}, summary has {s[summary_key]}"
+        )
+    for d in inv["by_domain"]:
+        assert sum(d[field] for field, _ in PAGE_PARTS) == d["total"], d["domain"]
+        if d["domain_id"] != "unlisted":
+            assert d["pages_home_and_404"] == 0, f"Home or 404 pages outside Root / Unlisted: {d['domain']}"
+    assert sum(d["github_repo_count"] for d in inv["by_domain"]) == sum(
+        len(d["github_repos"]) for d in inv["by_domain"]
+    ), "Domain repository counts do not match"
     inv["totals"] = s
 
 
